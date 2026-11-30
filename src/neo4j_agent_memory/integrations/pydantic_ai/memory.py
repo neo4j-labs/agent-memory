@@ -189,7 +189,8 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
 
         Args:
             query: Search query
-            memory_types: Types to search (episodic, semantic, reasoning)
+            memory_types: Types to search. Use episodic (short_term), semantic
+                (long_term), or reasoning. Omit to search all types.
 
         Returns:
             Relevant memories as formatted text
@@ -197,12 +198,12 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         results = []
         types = memory_types or ["short_term", "long_term", "reasoning"]
 
-        if "short_term" in types:
+        if "short_term" in types or "episodic" in types:
             messages = await memory.short_term.search_messages(query, limit=5)
             for msg in messages:
                 results.append(f"[{msg.role.value}] {msg.content}")
 
-        if "long_term" in types:
+        if "long_term" in types or "semantic" in types:
             entities = await memory.long_term.search_entities(query, limit=5)
             for entity in entities:
                 desc = f": {entity.description}" if entity.description else ""
