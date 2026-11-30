@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from neo4j_agent_memory import MemoryClient, MemorySettings
 from neo4j_agent_memory.integrations.pydantic_ai.memory import nams_memory_tools
 
 
@@ -110,6 +111,30 @@ class TestGetEntityHistory:
 
 
 class TestGetEntityProvenance:
+    @pytest.mark.parametrize(
+        ("payload", "count"),
+        [
+            ({"provenance": [{"id": "step-1", "action_taken": "Looked up the source"}]}, 1),
+            ({"steps": [{"id": "step-1", "action_taken": "Looked up the source"}]}, 1),
+            ({"steps": None, "provenance": []}, 0),
+        ],
+    )
+    async def test_formats_hosted_provenance(self, nams_config, respx_mock, payload, count):
+        route = respx_mock.get("https://memory.test/v1/reasoning/provenance/entity-1")
+        route.respond(200, json={"entity_id": "entity-1", **payload})
+
+        settings = MemorySettings(backend="nams", nams=nams_config)
+        async with MemoryClient(settings) as client:
+            tools = nams_memory_tools(client)
+            get_prov = next(t for t in tools if t.__name__ == "get_entity_provenance")
+            result = await get_prov("entity-1")
+
+        assert route.called
+        assert result.splitlines()[0] == f"Steps ({count}):"
+        if count:
+            assert "step-1" in result
+            assert "Looked up the source" in result
+
     async def test_formats_provenance(self, mock_client):
         mock_client.long_term.get_entity_provenance = AsyncMock(
             return_value={

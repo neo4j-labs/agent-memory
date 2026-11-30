@@ -13,6 +13,7 @@ Targets PydanticAI 2.x (``pydantic-ai-slim>=2.0,<3``, installed by the
 * ``@agent.instructions`` is the preferred dynamic-prompt hook.
 """
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -487,8 +488,8 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
     * ``get_entity_history`` — the conversation-and-mention history
       for an entity, useful for the agent to reason about whether an
       entity has shown up before.
-    * ``get_entity_provenance`` — the source messages and extractors
-      that produced an entity (great for citation-style outputs).
+    * ``get_entity_provenance`` — the recorded steps that influenced an
+      entity, or source messages and extractors when using Bolt.
     * ``cypher_query`` — read-only Cypher escape hatch via NAMS
       ``POST /v1/query``.
 
@@ -563,7 +564,7 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
 
     async def get_entity_provenance(entity_id: str) -> str:
         """
-        Get the provenance (source messages + extractors) for an entity.
+        Get the recorded provenance for an entity.
 
         Args:
             entity_id: Entity UUID.
@@ -572,6 +573,15 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
             Formatted provenance summary.
         """
         prov = await memory.long_term.get_entity_provenance(entity_id)
+        if "steps" in prov or "provenance" in prov:
+            # Hosted REST uses "provenance"; bridge and older responses use "steps".
+            steps = prov.get("steps")
+            if steps is None:
+                steps = prov.get("provenance") or []
+            step_lines = [f"Steps ({len(steps)}):"]
+            step_lines.extend(f"- {json.dumps(step, ensure_ascii=False)}" for step in steps[:10])
+            return "\n".join(step_lines)
+
         sources = prov.get("sources") or []
         extractors = prov.get("extractors") or []
         lines = [f"Sources ({len(sources)}):"]
@@ -593,10 +603,8 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
         Returns:
             JSON-encoded result rows.
         """
-        import json as _json
-
         rows = await memory.query.cypher(query, params)
-        return _json.dumps(rows, default=str)
+        return json.dumps(rows, default=str)
 
     return [
         *create_memory_tools(memory),
