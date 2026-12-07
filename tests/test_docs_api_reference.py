@@ -1,0 +1,294 @@
+"""Checks that keep the generated API reference (docs/modules/ROOT/partials/generated/api-*.adoc)
+true to the code.
+
+- The committed partials must equal what docs/tools/generate_api_reference.py writes now: a
+  signature, default, field, error class or tool schema that changes in the code makes this fail
+  until the partials are generated again.
+- Every public object has a hand-written description, and every description names an object
+  that exists; every exception the source raises is described or explained away. The generator
+  enforces this; the tests below check that it does, by breaking a copy of the notes.
+- What the generator finds by reading the source is checked against the running library on
+  embedded Relate where that is cheap: the calls it says require a `conversation_id` refuse a
+  scope without one, and each tool returns the result keys the reference lists.
+- Every name the package exports is documented here or in the configuration reference.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+PAGES = DOCS / "modules" / "ROOT" / "pages"
+
+
+def _generator():
+    spec = importlib.util.spec_from_file_location("generate_api_reference", DOCS / "tools" / "generate_api_reference.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+GEN = _generator()
+
+
+# --- The partials are what the code generates ---------------------------------------------
+
+
+def test_api_reference_is_what_the_code_generates():
+    texts = GEN.render()
+    stale = [name for name, text in texts.items()
+             if not (GEN.OUT_DIR / name).exists() or (GEN.OUT_DIR / name).read_text(encoding="utf-8") != text]
+    assert not stale, f"stale: {stale}: run `uv run python docs/tools/generate_api_reference.py`"
+    committed = {p.name for p in GEN.OUT_DIR.glob("api-*.adoc")}
+    assert committed == set(texts), f"partials no generator writes: {sorted(committed - set(texts))}"
+
+
+def test_every_export_is_documented_here_or_in_the_configuration_reference():
+    import neo4j_agent_memory as nam
+    from neo4j_agent_memory import stores, tools
+
+    keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
+    undocumented = [name for name in nam.__all__ if name not in keys and not name.endswith("Config")]
+    undocumented += [f"stores.{name}" for name in stores.__all__ if f"stores.{name}" not in keys]
+    undocumented += [f"tools.{name}" for name in tools.__all__ if f"tools.{name}" not in keys]
+    assert not undocumented, f"exported but not in the API reference: {undocumented}"
+
+
+def test_every_public_method_of_memory_and_its_namespaces_is_documented():
+    from neo4j_agent_memory import memory
+
+    keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
+    missing = []
+    for cls in (memory.Memory, memory.ShortTermMemory, memory.LongTermMemory, memory.ReasoningMemory, memory.RetentionMemory):
+        for name in dir(cls):
+            if not name.startswith("_") and callable(getattr(cls, name)) and f"{cls.__name__}.{name}" not in keys:
+                missing.append(f"{cls.__name__}.{name}")
+    assert not missing, missing
+
+
+# --- The notes are complete and name nothing that is gone ---------------------------------
+
+
+def _render_with(notes_text: str, tmp_path: Path, monkeypatch) -> str:
+    """The generator's complaint about these notes, or '' when it accepts them."""
+    notes = tmp_path / "notes.toml"
+    notes.write_text(notes_text, encoding="utf-8")
+    monkeypatch.setattr(GEN, "NOTES", notes)
+    try:
+        GEN.render()
+    except SystemExit as error:
+        return str(error)
+    return ""
+
+
+def _notes() -> str:
+    return GEN.NOTES.read_text(encoding="utf-8")
+
+
+def test_the_notes_are_accepted_as_they_stand(tmp_path, monkeypatch):
+    assert _render_with(_notes(), tmp_path, monkeypatch) == ""
+
+
+@pytest.mark.parametrize("change, complaint", [
+    # an object with no description
+    (lambda text: text.replace('["Memory.close"]\ntext = ', '["Memory.close"]\nunused = '), '["Memory.close"] has no text'),
+    # a description of an object that is not in the code
+    (lambda text: text + '\n["Memory.recall_everything"]\ntext = "x"\n', '["Memory.recall_everything"]: a note for an object'),
+    # a parameter with no meaning
+    (lambda text: text.replace('k = "Hits returned at most for each kind."\n', ""), '["Memory.search"] params.k has no meaning'),
+    # a parameter that does not exist
+    (lambda text: text.replace('k = "Hits returned at most for each kind."\n', 'k = "x"\ntop_k = "x"\n'), "params.top_k: no such parameter"),
+    # an exception the source raises, not described
+    (lambda text: text.replace('UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service\'s schema: run', 'Unused = "'),
+     '["Memory.setup"] the source raises UpgradeRequiredError'),
+    # an exception described that the source does not raise
+    (lambda text: text.replace('["Memory.forget".raises]\n', '["Memory.forget".raises]\nNotFoundError = "never"\n'),
+     '["Memory.forget"] raises or ignore names NotFoundError'),
+    # a result field with no meaning
+    (lambda text: text.replace('index = "Its place in the conversation, from 0."\n', ""), '["Message"] fields.index has no meaning'),
+    # a configuration value that does not exist
+    (lambda text: text.replace("`learn.enabled`], off by default", "`learn.switched_on`], off by default"), "`learn.switched_on`, which is not a configuration value"),
+    # internal history in public text
+    (lambda text: text.replace('text = "Closes the store.', 'text = "Since ADR 0080, closes the store.'), "mentions internal history"),
+])
+def test_the_generator_refuses_broken_notes(change, complaint, tmp_path, monkeypatch):
+    broken = change(_notes())
+    assert broken != _notes(), "the change did not apply: update this test"
+    assert complaint in _render_with(broken, tmp_path, monkeypatch)
+
+
+def test_every_note_parses_and_every_tool_has_result_keys():
+    notes = tomllib.loads(_notes())
+    from neo4j_agent_memory.tools import TOOL_SPECS
+
+    for name in TOOL_SPECS:
+        assert notes[f"tool:{name}"]["result_keys"], name
+
+
+# --- What the generator reads from the source holds when the code runs ----------------------
+
+# The calls whose source reaches the check that a scope has a conversation, and arguments that
+# would otherwise be accepted.
+NEEDS_CONVERSATION = {
+    "Memory.remember": lambda m, s: m.remember(s, [{"role": "user", "content": "x"}]),
+    "ShortTermMemory.add_message": lambda m, s: m.short_term.add_message(s, "user", "x"),
+    "ShortTermMemory.add_messages": lambda m, s: m.short_term.add_messages(s, [{"role": "user", "content": "x"}]),
+    "ShortTermMemory.get_conversation": lambda m, s: m.short_term.get_conversation(s),
+    "ShortTermMemory.clear_session": lambda m, s: m.short_term.clear_session(s),
+    "ReasoningMemory.start_trace": lambda m, s: m.reasoning.start_trace(s, "a task"),
+}
+
+
+def _tagged(text: str) -> dict[str, str]:
+    """Each tag of a partial and the text inside it, nested tags included."""
+    out = {}
+    for match in re.finditer(r"^// tag::([^\[]+)\[\]$", text, re.M):
+        end = text.index(f"// end::{match.group(1)}[]", match.end())
+        out[match.group(1)] = text[match.end():end]
+    return out
+
+
+def _requiring(fact: str) -> set[str]:
+    """The members whose generated scope line states this fact."""
+    found = set()
+    for text in GEN.render().values():
+        for key, body in _tagged(text).items():
+            if fact in body and "// tag::" not in body:
+                found.add(key)
+    return found
+
+
+def test_the_calls_said_to_require_a_conversation_are_these():
+    assert _requiring("`conversation_id` is required") == set(NEEDS_CONVERSATION)
+
+
+def test_the_calls_said_to_require_a_conversation_refuse_a_scope_without_one(tmp_path):
+    pytest.importorskip("relate")
+    from neo4j_agent_memory import Memory, Scope
+    from neo4j_agent_memory.stores import RelateStore
+
+    async def run() -> list[str]:
+        memory = Memory(await RelateStore.open(tmp_path / "m.rl"))
+        await memory.setup()
+        accepted = []
+        try:
+            for key, call in NEEDS_CONVERSATION.items():
+                try:
+                    await call(memory, Scope("alice"))
+                except ValueError as error:
+                    assert "conversation_id" in str(error), (key, error)
+                else:
+                    accepted.append(key)
+            for call in NEEDS_CONVERSATION.values():  # each is accepted with a conversation
+                await call(memory, Scope("alice", conversation_id="c1"))
+        finally:
+            await memory.close()
+        return accepted
+
+    assert asyncio.run(run()) == []
+
+
+def test_the_calls_said_to_refuse_the_shared_scope_do(tmp_path):
+    pytest.importorskip("relate")
+    from neo4j_agent_memory import Memory, Scope
+    from neo4j_agent_memory.stores import RelateStore
+
+    said = _requiring("The shared scope (`user_id` `''`) is refused")
+    assert said == {"RetentionMemory.archived", "RetentionMemory.reinstate", "RetentionMemory.release", "RetentionMemory.clear"}
+
+    async def run() -> None:
+        memory = Memory(await RelateStore.open(tmp_path / "m.rl"))
+        await memory.setup()
+        try:
+            for call in (memory.retention.archived(Scope("")), memory.retention.reinstate(Scope(""), ["x"]),
+                         memory.retention.release(Scope(""), ["x"]), memory.retention.clear(Scope(""))):
+                with pytest.raises(ValueError, match="shared scope"):
+                    await call
+        finally:
+            await memory.close()
+
+    asyncio.run(run())
+
+
+def test_each_tool_returns_the_result_keys_the_reference_lists(tmp_path):
+    pytest.importorskip("relate")
+    from neo4j_agent_memory import Memory, Scope
+    from neo4j_agent_memory.stores import RelateStore
+    from neo4j_agent_memory.tools import call_tool
+
+    notes = tomllib.loads(_notes())
+    scope = Scope("alice", conversation_id="trip-planning")
+
+    async def run() -> dict[str, dict]:
+        memory = Memory(await RelateStore.open(tmp_path / "m.rl"))
+        await memory.setup()
+        results = {}
+        try:
+            results["memory_remember"] = await call_tool(memory, scope, "memory_remember", {"note": "Alice prefers window seats."})
+            results["memory_search"] = await call_tool(memory, scope, "memory_search", {"query": "window seats"})
+            results["memory_context"] = await call_tool(memory, scope, "memory_context", {"question": "Which seat?"})
+            # With no embedder, as here, the result has both keys; with one, only `context`.
+            results["memory_recall_traces"] = await call_tool(memory, scope, "memory_recall_traces", {"task": "Book a seat"})
+            trace = results["memory_start_trace"] = await call_tool(memory, scope, "memory_start_trace", {"task": "Book a flight"})
+            step = results["memory_add_step"] = await call_tool(memory, scope, "memory_add_step", {"trace_id": trace["trace_id"]})
+            results["memory_record_tool_call"] = await call_tool(
+                memory, scope, "memory_record_tool_call", {"step_id": step["step_id"], "tool_name": "flight_search"})
+            results["memory_complete_trace"] = await call_tool(
+                memory, scope, "memory_complete_trace", {"trace_id": trace["trace_id"], "success": True})
+            results["error"] = await call_tool(memory, scope, "memory_search", {"query": "x", "user": "bob"})
+        finally:
+            await memory.close()
+        return results
+
+    results = asyncio.run(run())
+    for name, result in results.items():
+        if name == "error":
+            assert set(result) == {"error"} and result["error"].startswith("ValueError: ")
+            continue
+        assert sorted(result) == sorted(notes[f"tool:{name}"]["result_keys"]), name
+
+
+# --- The pages include tags the partials have ---------------------------------------------
+
+
+def test_every_included_api_tag_exists():
+    texts = {name: text for name, text in GEN.render().items()}
+    missing = []
+    for page in PAGES.rglob("*.adoc"):
+        for name, tags in re.findall(r"include::partial\$generated/(api-[a-z-]+\.adoc)\[tags?=([^\]]+)\]", page.read_text(encoding="utf-8")):
+            for tag in tags.split(";"):
+                tag = tag.strip().lstrip("!")
+                if tag not in ("*", "**") and f"// tag::{tag}[]" not in texts.get(name, ""):
+                    missing.append(f"{page.name}: {name}[tag={tag}]")
+    assert not missing, missing
+
+
+def test_raises_follows_an_error_raised_through_a_variable(tmp_path):
+    """`raise error`, where `error` holds a caught or a constructed exception, counts as raising
+    what it can hold; a call through an object the package does not define is not followed
+    (docs/README.md states that limit)."""
+    generator = _generator()
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "m.py").write_text(
+        "def caught(run):\n"
+        "    error = None\n"
+        "    try:\n"
+        "        run()\n"
+        "    except (ScopeError, OutputError) as failure:\n"
+        "        error = failure\n"
+        "    raise error\n"
+        "\n"
+        "def built():\n"
+        "    problem = StoreError('closed')\n"
+        "    raise problem\n",
+        encoding="utf-8")
+    raises = generator.Raises(package)
+    assert raises.raises("neo4j_agent_memory.m.caught") == ["OutputError", "ScopeError"]
+    assert raises.raises("neo4j_agent_memory.m.built") == ["StoreError"]

@@ -1,0 +1,1290 @@
+{
+ "after_conversation_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "id": "c2",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   },
+   {
+    "labels": [
+     "ReasoningTrace"
+    ],
+    "props": {
+     "completedAt": {
+      "$datetime": "2026-11-26T09:00:08+00:00"
+     },
+     "conversationId": "c2",
+     "id": "fixed-005",
+     "outcome": "Cancelled",
+     "startedAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "task": "Cancel a booking",
+     "taskEmbedding": [
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:08+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "name": "find_booking",
+     "toolName": "find_booking"
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "name": "move_booking",
+     "toolName": "move_booking"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c2",
+    "b": [
+     "ReasoningTrace"
+    ],
+    "bid": "fixed-005",
+    "props": {},
+    "type": "HAS_TRACE"
+   }
+  ]
+ },
+ "after_user_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "name": "find_booking",
+     "toolName": "find_booking"
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "name": "move_booking",
+     "toolName": "move_booking"
+    }
+   }
+  ],
+  "relationships": []
+ },
+ "before_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "AgentStep"
+    ],
+    "props": {
+     "actionTaken": "Looked up the booking",
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "id": "fixed-001",
+     "reasoning": "look it up",
+     "result": "found it",
+     "stepNumber": 1,
+     "traceId": "fixed-000"
+    }
+   },
+   {
+    "labels": [
+     "AgentStep"
+    ],
+    "props": {
+     "actionTaken": "Moved the booking",
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:04+00:00"
+     },
+     "id": "fixed-003",
+     "stepNumber": 2,
+     "traceId": "fixed-000"
+    }
+   },
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "id": "c1",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "id": "c2",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "Please move my booking to Friday.",
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "embedding": [
+      0.0,
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m1",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "metadata": "{}",
+     "role": "user",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   },
+   {
+    "labels": [
+     "ReasoningTrace"
+    ],
+    "props": {
+     "completedAt": {
+      "$datetime": "2026-11-26T09:00:06+00:00"
+     },
+     "conversationId": "c1",
+     "id": "fixed-000",
+     "outcome": "Moved to Friday",
+     "startedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "success": true,
+     "task": "Move a booking to another day",
+     "taskEmbedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0
+     ],
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:06+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "ReasoningTrace"
+    ],
+    "props": {
+     "completedAt": {
+      "$datetime": "2026-11-26T09:00:08+00:00"
+     },
+     "conversationId": "c2",
+     "id": "fixed-005",
+     "outcome": "Cancelled",
+     "startedAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "task": "Cancel a booking",
+     "taskEmbedding": [
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:08+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "name": "find_booking",
+     "toolName": "find_booking"
+    }
+   },
+   {
+    "labels": [
+     "Tool"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "lastUsedAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "name": "move_booking",
+     "toolName": "move_booking"
+    }
+   },
+   {
+    "labels": [
+     "ToolCall"
+    ],
+    "props": {
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "id": "fixed-002",
+     "input": "{\"day\": \"Friday\"}",
+     "output": "{\"ok\": true}",
+     "payloadFormat": "json",
+     "status": "success",
+     "stepId": "fixed-001",
+     "toolName": "find_booking"
+    }
+   },
+   {
+    "labels": [
+     "ToolCall"
+    ],
+    "props": {
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "error": "full",
+     "id": "fixed-004",
+     "input": "{\"to\": \"Friday\"}",
+     "output": "{\"error\": \"full\"}",
+     "payloadFormat": "json",
+     "status": "error",
+     "stepId": "fixed-003",
+     "toolName": "move_booking"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "a": [
+     "AgentStep"
+    ],
+    "aid": "fixed-001",
+    "b": [
+     "ToolCall"
+    ],
+    "bid": "fixed-002",
+    "props": {},
+    "type": "USED_TOOL"
+   },
+   {
+    "a": [
+     "AgentStep"
+    ],
+    "aid": "fixed-003",
+    "b": [
+     "ToolCall"
+    ],
+    "bid": "fixed-004",
+    "props": {},
+    "type": "USED_TOOL"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "AgentStep"
+    ],
+    "bid": "fixed-001",
+    "props": {},
+    "type": "HAS_STEP"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "AgentStep"
+    ],
+    "bid": "fixed-003",
+    "props": {},
+    "type": "HAS_STEP"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "Message"
+    ],
+    "bid": "m1",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "ReasoningTrace"
+    ],
+    "bid": "fixed-000",
+    "props": {},
+    "type": "HAS_TRACE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c2",
+    "b": [
+     "ReasoningTrace"
+    ],
+    "bid": "fixed-005",
+    "props": {},
+    "type": "HAS_TRACE"
+   },
+   {
+    "a": [
+     "ReasoningTrace"
+    ],
+    "aid": "fixed-000",
+    "b": [
+     "AgentStep"
+    ],
+    "bid": "fixed-001",
+    "props": {
+     "order": 1
+    },
+    "type": "HAS_STEP"
+   },
+   {
+    "a": [
+     "ReasoningTrace"
+    ],
+    "aid": "fixed-000",
+    "b": [
+     "AgentStep"
+    ],
+    "bid": "fixed-003",
+    "props": {
+     "order": 2
+    },
+    "type": "HAS_STEP"
+   },
+   {
+    "a": [
+     "ToolCall"
+    ],
+    "aid": "fixed-002",
+    "b": [
+     "Tool"
+    ],
+    "bid": "find_booking",
+    "props": {},
+    "type": "INSTANCE_OF"
+   },
+   {
+    "a": [
+     "ToolCall"
+    ],
+    "aid": "fixed-004",
+    "b": [
+     "Tool"
+    ],
+    "bid": "move_booking",
+    "props": {},
+    "type": "INSTANCE_OF"
+   }
+  ]
+ },
+ "calls": [
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) WITH c, coalesce(max(x.index), -1) AS last UNWIND $messages AS row MERGE (m:Message {id: row.id}) ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps WITH c, m, row WHERE m.conversationId = c.id SET m += row.props, m.userId = c.userId MERGE (c)-[:HAS_MESSAGE]->(m)",
+     {
+      "conversationId": "c1",
+      "messages": [
+       {
+        "createProps": {
+         "extractionStatus": "pending",
+         "ingestedAt": {
+          "$datetime": "2026-11-26T09:00:00+00:00"
+         }
+        },
+        "id": "m1",
+        "offset": 0,
+        "props": {
+         "content": "Please move my booking to Friday.",
+         "createdAt": {
+          "$datetime": "2026-11-26T09:00:00+00:00"
+         },
+         "embedding": [
+          0.0,
+          1.0,
+          0.1,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+         ],
+         "metadata": "{}",
+         "role": "user"
+        }
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:00+00:00"
+      },
+      "sessionId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (m:Message) WHERE m.id IN $ids AND (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt",
+   {
+    "conversationId": "c1",
+    "ids": [
+     "m1"
+    ],
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) MERGE (rt:ReasoningTrace {id: $traceId}) ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId WITH c, rt WHERE rt.conversationId = c.id SET rt += $trace MERGE (c)-[:HAS_TRACE]->(rt)",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:01+00:00"
+      },
+      "sessionId": null,
+      "trace": {
+       "startedAt": {
+        "$datetime": "2026-11-26T09:00:01+00:00"
+       },
+       "task": "Move a booking to another day",
+       "taskEmbedding": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.1,
+        0.0
+       ],
+       "updatedAt": {
+        "$datetime": "2026-11-26T09:00:01+00:00"
+       },
+       "workspaceId": null
+      },
+      "traceId": "fixed-000",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt",
+   {
+    "conversationId": "c1",
+    "traceId": "fixed-000",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) MATCH (c:Conversation {id: rt.conversationId}) OPTIONAL MATCH (rt)-[:HAS_STEP]->(prev:AgentStep) WITH rt, c, coalesce(max(prev.stepNumber), 0) + 1 AS n MERGE (s:AgentStep {id: $stepId}) ON CREATE SET s.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId WITH rt, c, s WHERE s.traceId = rt.id SET s += $step, rt.updatedAt = $now MERGE (rt)-[h:HAS_STEP]->(s) ON CREATE SET h.order = s.stepNumber MERGE (c)-[:HAS_STEP]->(s)",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:02+00:00"
+      },
+      "step": {
+       "actionTaken": "Looked up the booking",
+       "createdAt": {
+        "$datetime": "2026-11-26T09:00:02+00:00"
+       },
+       "reasoning": "look it up",
+       "result": "found it"
+      },
+      "stepId": "fixed-001",
+      "traceId": "fixed-000",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {id: $stepId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) RETURN s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, s.actionTaken AS actionTaken, s.result AS result, s.createdAt AS createdAt",
+   {
+    "conversationId": "c1",
+    "stepId": "fixed-001",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {id: $stepId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) MERGE (tc:ToolCall {id: $toolCallId}) ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId WITH s, tc WHERE tc.stepId = s.id SET tc += $toolCall MERGE (s)-[:USED_TOOL]->(tc) MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now SET t.lastUsedAt = $now MERGE (tc)-[:INSTANCE_OF]->(t)",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:03+00:00"
+      },
+      "stepId": "fixed-001",
+      "toolCall": {
+       "createdAt": {
+        "$datetime": "2026-11-26T09:00:03+00:00"
+       },
+       "durationMs": null,
+       "error": null,
+       "input": "{\"day\": \"Friday\"}",
+       "output": "{\"ok\": true}",
+       "payloadFormat": "json",
+       "status": "success",
+       "toolName": "find_booking"
+      },
+      "toolCallId": "fixed-002",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall {id: $toolCallId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) RETURN tc.id AS id, tc.stepId AS stepId, tc.toolName AS toolName, tc.input AS input, tc.output AS output, tc.status AS status, tc.durationMs AS durationMs, tc.error AS error, tc.createdAt AS createdAt, tc.payloadFormat AS payloadFormat",
+   {
+    "conversationId": "c1",
+    "toolCallId": "fixed-002",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) MATCH (c:Conversation {id: rt.conversationId}) OPTIONAL MATCH (rt)-[:HAS_STEP]->(prev:AgentStep) WITH rt, c, coalesce(max(prev.stepNumber), 0) + 1 AS n MERGE (s:AgentStep {id: $stepId}) ON CREATE SET s.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId WITH rt, c, s WHERE s.traceId = rt.id SET s += $step, rt.updatedAt = $now MERGE (rt)-[h:HAS_STEP]->(s) ON CREATE SET h.order = s.stepNumber MERGE (c)-[:HAS_STEP]->(s)",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:04+00:00"
+      },
+      "step": {
+       "actionTaken": "Moved the booking",
+       "createdAt": {
+        "$datetime": "2026-11-26T09:00:04+00:00"
+       },
+       "reasoning": null,
+       "result": null
+      },
+      "stepId": "fixed-003",
+      "traceId": "fixed-000",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {id: $stepId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) RETURN s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, s.actionTaken AS actionTaken, s.result AS result, s.createdAt AS createdAt",
+   {
+    "conversationId": "c1",
+    "stepId": "fixed-003",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {id: $stepId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) MERGE (tc:ToolCall {id: $toolCallId}) ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId WITH s, tc WHERE tc.stepId = s.id SET tc += $toolCall MERGE (s)-[:USED_TOOL]->(tc) MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now SET t.lastUsedAt = $now MERGE (tc)-[:INSTANCE_OF]->(t)",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:05+00:00"
+      },
+      "stepId": "fixed-003",
+      "toolCall": {
+       "createdAt": {
+        "$datetime": "2026-11-26T09:00:05+00:00"
+       },
+       "durationMs": null,
+       "error": "full",
+       "input": "{\"to\": \"Friday\"}",
+       "output": "{\"error\": \"full\"}",
+       "payloadFormat": "json",
+       "status": "error",
+       "toolName": "move_booking"
+      },
+      "toolCallId": "fixed-004",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall {id: $toolCallId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) RETURN tc.id AS id, tc.stepId AS stepId, tc.toolName AS toolName, tc.input AS input, tc.output AS output, tc.status AS status, tc.durationMs AS durationMs, tc.error AS error, tc.createdAt AS createdAt, tc.payloadFormat AS payloadFormat",
+   {
+    "conversationId": "c1",
+    "toolCallId": "fixed-004",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:06+00:00"
+      },
+      "outcome": "Moved to Friday",
+      "success": true,
+      "traceId": "fixed-000",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt",
+   {
+    "conversationId": "c1",
+    "traceId": "fixed-000",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) MERGE (rt:ReasoningTrace {id: $traceId}) ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId WITH c, rt WHERE rt.conversationId = c.id SET rt += $trace MERGE (c)-[:HAS_TRACE]->(rt)",
+     {
+      "conversationId": "c2",
+      "now": {
+       "$datetime": "2026-11-26T09:00:07+00:00"
+      },
+      "sessionId": null,
+      "trace": {
+       "startedAt": {
+        "$datetime": "2026-11-26T09:00:07+00:00"
+       },
+       "task": "Cancel a booking",
+       "taskEmbedding": [
+        1.0,
+        0.1,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+       ],
+       "updatedAt": {
+        "$datetime": "2026-11-26T09:00:07+00:00"
+       },
+       "workspaceId": null
+      },
+      "traceId": "fixed-005",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt",
+   {
+    "conversationId": "c2",
+    "traceId": "fixed-005",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now",
+     {
+      "conversationId": "c2",
+      "now": {
+       "$datetime": "2026-11-26T09:00:08+00:00"
+      },
+      "outcome": "Cancelled",
+      "success": null,
+      "traceId": "fixed-005",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt",
+   {
+    "conversationId": "c2",
+    "traceId": "fixed-005",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt",
+   {
+    "conversationId": "c1",
+    "traceId": "fixed-000",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace {id: $traceId})-[:HAS_STEP]->(s:AgentStep) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) WITH s, tc ORDER BY tc.createdAt, tc.id WITH s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls RETURN s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, s.actionTaken AS actionTaken, s.result AS result, s.createdAt AS createdAt, [x IN calls WHERE x IS NOT NULL] AS toolCalls ORDER BY stepNumber, createdAt",
+   {
+    "conversationId": "c1",
+    "traceId": "fixed-000",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($conversationId IS NULL OR rt.conversationId = $conversationId) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt ORDER BY startedAt DESC, id LIMIT $limit",
+   {
+    "conversationId": null,
+    "limit": 100,
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($toolName IS NULL OR tc.toolName = $toolName) WITH DISTINCT tc WITH tc.toolName AS name, count(tc) AS totalCalls, sum(CASE WHEN tc.status = 'success' THEN 1 ELSE 0 END) AS successfulCalls, sum(CASE WHEN tc.status IN ['failure', 'error', 'timeout'] THEN 1 ELSE 0 END) AS failedCalls, avg(tc.durationMs) AS avgDurationMs RETURN name, totalCalls, successfulCalls, failedCalls, avgDurationMs ORDER BY totalCalls DESC, name",
+   {
+    "conversationId": null,
+    "toolName": null,
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE ($successOnly = false OR rt.success = true) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "embedding": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.1
+    ],
+    "fetch": 50,
+    "k": 5,
+    "successOnly": false,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE m.userId = $userId LIMIT $k) SCORE AS score RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC",
+   {
+    "embedding": [
+     0.1,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "k": 5,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "conversationId": null,
+    "fetch": 50,
+    "k": 5,
+    "text": "booking",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE rt.userId = $userId LIMIT $fetch) SCORE AS score WHERE ($successOnly = false OR rt.success = true) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) RETURN rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, rt.completedAt AS completedAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "embedding": [
+     0.1,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "fetch": 50,
+    "k": 5,
+    "successOnly": false,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE m.userId = $userId AND m.conversationId = $conversationId LIMIT $k) SCORE AS score RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC",
+   {
+    "conversationId": "c1",
+    "embedding": [
+     0.1,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "k": 20,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "conversationId": "c1",
+    "fetch": 200,
+    "k": 20,
+    "text": "move my booking",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE m.userId = $userId LIMIT $k) SCORE AS score RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC",
+   {
+    "embedding": [
+     0.1,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "k": 20,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "conversationId": null,
+    "fetch": 200,
+    "k": 20,
+    "text": "move my booking",
+    "userId": "alice"
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) WITH DISTINCT tc DETACH DELETE tc",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (rt:ReasoningTrace) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($conversationId IS NULL OR rt.conversationId = $conversationId) DETACH DELETE rt",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (m:Message) WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) DETACH DELETE m",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (s:Statement) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND ($conversationId IS NULL OR s.conversationId = $conversationId) DETACH DELETE s",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) WITH DISTINCT a DETACH DELETE a",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) DETACH DELETE e",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) DETACH DELETE c",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) WITH DISTINCT tc DETACH DELETE tc",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (rt:ReasoningTrace) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($conversationId IS NULL OR rt.conversationId = $conversationId) DETACH DELETE rt",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (m:Message) WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) DETACH DELETE m",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (s:Statement) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND ($conversationId IS NULL OR s.conversationId = $conversationId) DETACH DELETE s",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) WITH DISTINCT a DETACH DELETE a",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) DETACH DELETE e",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) DETACH DELETE c",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ]
+ ],
+ "context": [
+  "[2026-11-26] user: Please move my booking to Friday.",
+  [
+   "excerpts"
+  ],
+  "[2026-11-26] user: Please move my booking to Friday."
+ ],
+ "flushed": [
+  0,
+  0
+ ],
+ "listed": [
+  "fixed-005",
+  "fixed-000"
+ ],
+ "search": [
+  [
+   "message",
+   "m1",
+   [
+    "fulltext",
+    "vector"
+   ]
+  ],
+  [
+   "trace",
+   "fixed-005",
+   [
+    "vector"
+   ]
+  ],
+  [
+   "trace",
+   "fixed-000",
+   [
+    "vector"
+   ]
+  ]
+ ],
+ "similar": [
+  [
+   "trace",
+   "fixed-000",
+   [
+    "vector"
+   ]
+  ],
+  [
+   "trace",
+   "fixed-005",
+   [
+    "vector"
+   ]
+  ]
+ ],
+ "stats": [
+  [
+   "find_booking",
+   1,
+   1,
+   0
+  ],
+  [
+   "move_booking",
+   1,
+   0,
+   1
+  ]
+ ],
+ "with_steps": [
+  [
+   1,
+   "Looked up the booking",
+   [
+    "find_booking"
+   ]
+  ],
+  [
+   2,
+   "Moved the booking",
+   [
+    "move_booking"
+   ]
+  ]
+ ]
+}

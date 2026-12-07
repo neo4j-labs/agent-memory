@@ -1,0 +1,480 @@
+"""Schema version 2's draft (ADRs 0241, 0242, 0249, 0250): its declarations, and the step from
+version 1 on both engines, on stores with data, with duplicates, interrupted, at another draft,
+provisioned by NAMS, and opened read-only."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from conftest import DIM, NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI
+from neo4j_agent_memory import Memory, ReadOnlyError, SchemaError, Scope, UpgradeRequiredError, migrate, setup
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.keys import alias_id
+from neo4j_agent_memory.schema import MIGRATIONS, v1, v2
+from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from support.schema_stores import (
+    contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
+)
+
+DRAFT_1 = {"schemaVersion": 2, "schemaDraft": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+# NAMS's range indexes on a key, which version 2's constraints replace.
+REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
+            "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
+            "idx_tool_toolname"}
+KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
+                   "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
+                   "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
+ADDED = {"idx_community_user", "idx_entitypath_user", "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
+         "idx_alias_user"}
+
+
+# --- The declarations -------------------------------------------------------------------------
+
+
+def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
+    keys = {(key.label, key.properties) for key in v2.KEY_CONSTRAINT_OBJECTS}
+    assert keys == {*((label, ("id",)) for label in (
+        "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
+        "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias")),
+        ("Tool", ("toolName",))}
+    assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
+
+
+@pytest.mark.parametrize("draft, refused", [(1, False), (True, True), (1.0, True), ("1", True), (None, True), (2, True)])
+def test_only_the_integer_draft_1_is_this_librarys_draft(draft, refused):
+    assert (v2.draft_refusal(2, draft) is not None) is refused
+    assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
+
+
+def test_version_2_is_version_1_with_each_keys_index_replaced_and_six_indexes_added():
+    replaced = {o.name for objects in v2.REPLACED_INDEXES.values() for o in objects}
+    assert replaced == REPLACED
+    assert v2.DECLARED_INDEXES == (v1.DECLARED_INDEXES - REPLACED) | ADDED
+    assert v2.DECLARED_CONSTRAINTS == v1.DECLARED_CONSTRAINTS | KEY_CONSTRAINTS
+    statements = v2.fresh_store_statements(DIM)
+    assert all(" IF NOT EXISTS " in s for s in statements)
+    assert len(statements) == len(v1.fresh_store_statements(DIM)) - len(REPLACED) + len(KEY_CONSTRAINTS) + len(ADDED)
+
+
+def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
+    statements = v2.upgrade_from_v1_statements()
+    assert statements[:2] == (
+        "DROP INDEX idx_conversation_id IF EXISTS",
+        "CREATE CONSTRAINT conversation_id IF NOT EXISTS FOR (c:Conversation) REQUIRE c.id IS UNIQUE",
+    )
+    assert "CREATE CONSTRAINT alias_id IF NOT EXISTS FOR (a:Alias) REQUIRE a.id IS UNIQUE" in statements
+    assert statements[-1] == "CREATE INDEX idx_alias_user IF NOT EXISTS FOR (a:Alias) ON (a.userId)"
+    drops = [s.split()[2] for s in statements if s.startswith("DROP INDEX")]
+    assert set(drops) == REPLACED and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
+    assert [m.source for m in MIGRATIONS] == [0, 1] and MIGRATIONS[-1].target == 2
+
+
+# --- What each engine does ----------------------------------------------------------------------
+
+
+async def test_a_uniqueness_constraint_over_duplicate_values_fails_and_creates_nothing(store):
+    """What the step's check for duplicates guards against, on both engines: the constraint's
+    statement fails and leaves no constraint (Relate: ConstraintCreationFailed; Neo4j: unable to
+    create the constraint)."""
+    try:
+        await store.write("CREATE (:DuplicateProbe {id: 'a'}), (:DuplicateProbe {id: 'a'})", {})
+        with pytest.raises(Exception, match=r"(?i)constraint"):
+            await store.write("CREATE CONSTRAINT probe_dup IF NOT EXISTS FOR (n:DuplicateProbe) REQUIRE n.id IS UNIQUE", {})
+        assert "probe_dup" not in (await schema_snapshot(store))["constraints"]
+        assert (await store.read("MATCH (n:DuplicateProbe) RETURN count(n) AS n", {}))[0]["n"] == 2
+    finally:
+        await store.write("MATCH (n:DuplicateProbe) DELETE n", {})
+        await store.write("DROP CONSTRAINT probe_dup IF EXISTS", {})
+
+
+async def test_two_writers_creating_one_conversation_make_one_node(neo4j_store, config):
+    """ADR 0242's reason on Neo4j: concurrent first writes into one new conversation, from two
+    connections, leave one Conversation node."""
+    await setup(neo4j_store, config)
+    other = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE)
+    try:
+        writers = [Memory(neo4j_store, config=config), Memory(other, config=config)]
+        scope = Scope("u1", conversation_id="c-race")
+        await asyncio.gather(*(writers[i % 2].remember(scope, [{"id": f"m{i}", "role": "user", "content": f"message {i}"}])
+                               for i in range(8)))
+    finally:
+        await other.close()
+    rows = await neo4j_store.read("MATCH (c:Conversation {id: 'c-race'}) RETURN count(c) AS n", {})
+    assert rows == [{"n": 1}]
+    assert (await neo4j_store.read("MATCH (m:Message {conversationId: 'c-race'}) RETURN count(m) AS n", {})) == [{"n": 8}]
+
+
+BOB = {"id": "8c88264e-f0eb-5517-887e-ed13b1fab929", "norm": "bob"}
+ROB = {"id": "4d1a7c39-0000-5000-8000-000000000001", "norm": "rob"}
+
+
+async def write_aliases(store, rows, target="e1") -> None:
+    await store.write(Q.RESOLVE_ALIASES_WRITE, {"userId": "u1", "conversationId": None, "targetId": target, "rows": rows})
+
+
+async def test_an_alias_write_beside_aliases_another_writer_stored_for_the_pair_is_not_an_error(store, config):
+    """The owner's decision of 2026-12-06: the alias write merges on the key, as conversations,
+    messages and tools do. Two aliases a writer stored for one pair without an id (NAMS's shape) do
+    not make it fail; every row of the statement is written, and theirs are left as they were."""
+    await setup(store, config)
+    await store.write("CREATE (e:Entity {id: 'e1', userId: 'u1', name: 'Robert'}) "
+                      "CREATE (:Alias {norm: 'bob', entityId: 'e1'})-[:ALIAS_OF]->(e) "
+                      "CREATE (:Alias {norm: 'bob', entityId: 'e1'})-[:ALIAS_OF]->(e)", {})
+    await write_aliases(store, [BOB, ROB])
+    await write_aliases(store, [BOB, ROB])  # again: nothing more
+    assert await aliases(store) == [("bob", BOB["id"], "u1"), ("bob", None, None), ("bob", None, None),
+                                    ("rob", ROB["id"], "u1")]
+    linked = await store.read("MATCH (:Alias)-[r:ALIAS_OF]->(:Entity {id: 'e1'}) RETURN count(r) AS n", {})
+    assert linked == [{"n": 4}]
+
+
+async def test_concurrent_writers_of_one_new_alias_make_one_node_and_no_error(neo4j_store, config):
+    """The same decision on Neo4j: six connections writing the same five new aliases at once, over
+    ten rounds, raise nothing and leave one node per alias."""
+    await setup(neo4j_store, config)
+    await neo4j_store.write("CREATE (:Entity {id: 'e1', userId: 'u1', name: 'Robert'})", {})
+    others = [Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE) for _ in range(5)]
+    stores = [neo4j_store, *others]
+    try:
+        for round_ in range(10):
+            rows = [{"id": f"alias-{round_}-{k}", "norm": f"n{round_}-{k}"} for k in range(5)]
+            await asyncio.gather(*(write_aliases(stores[i % 6], rows) for i in range(12)))
+    finally:
+        for other in others:
+            await other.close()
+    counted = await neo4j_store.read("MATCH (a:Alias) RETURN count(a) AS n, count(DISTINCT a.id) AS ids", {})
+    assert counted == [{"n": 50, "ids": 50}]
+
+
+async def test_an_alias_a_hosted_service_writer_adds_without_a_user_is_found_and_forgotten(store, config):
+    """A store at draft 1 into which a writer adds an alias as the hosted service does (no id, no
+    userId): the resolver's lookup finds it, and forgetting the user removes it with the user's
+    other aliases, and the alias holding the user's userId whose entity is gone; another user's
+    and the shared scope's aliases stay."""
+    await make_version_1_store(store)
+    await migrate(store, config)
+    await store.write("MATCH (e:Entity {id: 'e1'}) CREATE (:Alias {norm: 'rob', entityId: 'e1'})-[:ALIAS_OF]->(e) "
+                      "CREATE (e9:Entity {id: 'e9', key: 'u9|person|robert', userId: 'u9', name: 'Robert', "
+                      "normName: 'robert', type: 'person'}) "
+                      "CREATE (:Alias {norm: 'rob', entityId: 'e9', userId: 'u9'})-[:ALIAS_OF]->(e9)", {})
+    found = await store.read(Q.RESOLVE_ALIAS_CANDIDATES, {"userId": "u1", "conversationId": None, "norm": "rob",
+                                                          "entityType": "person", "entityId": "e-other"})
+    assert [row["id"] for row in found] == ["e1"]
+    await store.write("MATCH (e:Entity {id: 'e1'}) CREATE (:Alias {norm: 'gone', entityId: 'e-gone', userId: 'u1'})", {})
+    await Memory(store, config=config).forget(Scope("u1"))
+    left = await store.read("MATCH (a:Alias) RETURN a.norm AS norm, a.entityId AS entity ORDER BY norm, entity", {})
+    # u1's aliases (bob, robbie, rob, and gone, whose entity is gone) are removed; u9's and the
+    # shared entity's stay, and so does ghost, which holds no user and reaches no entity.
+    assert [(row["norm"], row["entity"]) for row in left] == [("acme corp", "e2"), ("ghost", "gone"), ("rob", "e9")]
+
+
+def test_forget_removes_a_users_aliases_through_entities_then_by_userid_before_the_entities():
+    """The order the recordings cannot see: the aliases of the user's entities go while those
+    entities exist (after them, an alias without the user's userId would be left with no entity to
+    reach it by), then the aliases holding the user's userId, then the entities."""
+    for scope in (Scope("u1"), Scope("u1", conversation_id="c1")):
+        statements = Q.forget_statements(scope)
+        at = statements.index(Q.DELETE_SCOPE_ALIASES)
+        assert statements[at:at + 3] == (Q.DELETE_SCOPE_ALIASES, Q.DELETE_USER_ALIASES, Q.DELETE_SCOPE_ENTITIES)
+
+
+async def alias_norms(store) -> list[str]:
+    return [row["norm"] for row in await store.read("MATCH (a:Alias) RETURN a.norm AS norm ORDER BY norm", {})]
+
+
+async def test_forget_removes_every_alias_of_the_user_and_nothing_of_another_user_or_the_shared_scope(store, config):
+    """Forgetting u1 removes an alias of u1's entity holding another userId, and one holding u1's
+    userId whose entity is gone; forgetting a conversation removes no alias; forgetting the shared
+    scope removes only the shared entity's alias, not an alias without a userId on another user's
+    entity, nor one that holds no user and reaches no entity; another user's aliases stay."""
+    await setup(store, config)
+    await store.write(
+        "CREATE (e1:Entity {id: 'e1', key: 'u1|person|a', userId: 'u1', name: 'A', normName: 'a', type: 'person'}) "
+        "CREATE (:Alias {id: 'x1', norm: 'a1', entityId: 'e1', userId: 'u7'})-[:ALIAS_OF]->(e1) "
+        "CREATE (:Alias {id: 'x2', norm: 'a2', entityId: 'gone', userId: 'u1'}) "
+        "CREATE (e9:Entity {id: 'e9', key: 'u9|person|b', userId: 'u9', name: 'B', normName: 'b', type: 'person'}) "
+        "CREATE (:Alias {norm: 'a9', entityId: 'e9'})-[:ALIAS_OF]->(e9) "
+        "CREATE (:Alias {id: 'x9', norm: 'a9b', entityId: 'gone9', userId: 'u9'}) "
+        "CREATE (es:Entity {id: 'es', key: '|person|c', name: 'C', normName: 'c', type: 'person'}) "
+        "CREATE (:Alias {id: 'xs', norm: 'as', entityId: 'es'})-[:ALIAS_OF]->(es) "
+        "CREATE (:Alias {id: 'xo', norm: 'ao', entityId: 'nowhere'})", {})
+    memory = Memory(store, config=config)
+    await memory.forget(Scope("u1", conversation_id="c1"))
+    assert await alias_norms(store) == ["a1", "a2", "a9", "a9b", "ao", "as"]
+    await memory.forget(Scope(""))
+    assert await alias_norms(store) == ["a1", "a2", "a9", "a9b", "ao"]
+    await memory.forget(Scope("u1"))
+    assert await alias_norms(store) == ["a9", "a9b", "ao"]
+
+
+# --- The step from version 1 ----------------------------------------------------------------------
+
+
+async def aliases(store) -> list[tuple]:
+    rows = await store.read("MATCH (a:Alias) RETURN a.norm AS norm, a.id AS id, a.userId AS userId ORDER BY norm, id", {})
+    return [(row["norm"], row["id"], row["userId"]) for row in rows]
+
+
+async def test_migrate_brings_a_version_1_store_to_draft_1_and_keeps_every_row(store, config):
+    await make_version_1_store(store)
+    before = await contents(store)
+    with pytest.raises(UpgradeRequiredError, match=r"schema version 1") as raised:
+        await setup(store, config)
+    assert "migrate()" in raised.value.required
+
+    status = await migrate(store, config)
+
+    assert (status.version, status.action, len(status.applied)) == (2, "migrated", 1)
+    assert await record(store) == DRAFT_1
+    assert await contents(store) == before
+    # Each alias's id is keys.alias_id(entityId, norm); its userId is that of the entity its entityId
+    # names, linked or not (robbie), and none when that entity is shared (acme corp) or gone (ghost).
+    assert await aliases(store) == [("acme corp", "23308cdc-7f15-53a1-9468-1436b41fa8d8", None),
+                                    ("bob", "8c88264e-f0eb-5517-887e-ed13b1fab929", "u1"),
+                                    ("ghost", "d0716275-0181-5887-9c49-8d1754f11d6a", None),
+                                    ("robbie", "2d2165e0-dcc3-58cf-a3f5-ed81845e9938", "u1")]
+    snapshot = await schema_snapshot(store)
+    assert KEY_CONSTRAINTS <= set(snapshot["constraints"])
+    indexes = {name for name, _ in snapshot["indexes"]}
+    assert ADDED <= indexes and not REPLACED & indexes
+    assert (await setup(store, config)).action == "verified"
+    again = await migrate(store, config)
+    assert (again.action, again.applied) == ("current", ())
+    # A key now refuses a second node.
+    with pytest.raises(Exception, match=r"(?i)toolcall_id|already exists"):
+        await store.write("CREATE (:ToolCall {id: 'tc1'})", {})
+
+
+async def test_migrate_refuses_duplicate_keys_with_a_report_and_changes_nothing(store, config):
+    await make_version_1_store(store)
+    await store.write("CREATE (:Message {id: 'm1', conversationId: 'c1', content: 'a second m1'}), "
+                      "(:Tool {toolName: 'calc'}), (:Tool {toolName: 'calc'}) "
+                      "WITH 1 AS one MATCH (e:Entity {id: 'e1'}) "
+                      "CREATE (:Alias {norm: 'bob', entityId: 'e1'})-[:ALIAS_OF]->(e)",
+                      {})
+    before = (await schema_snapshot(store), await contents(store), await aliases(store))
+
+    with pytest.raises(SchemaError) as raised:
+        await migrate(store, config)
+
+    message = str(raised.value)
+    assert "Message.id: 1 value(s) held by 2 nodes" in message
+    assert "Tool.toolName: 1 value(s) held by 3 nodes" in message
+    assert "Alias.id (as the step would derive it): 1 value(s) held by 2 nodes" in message
+    assert "Conversation" not in message and "schema version 1" in message
+    assert (await schema_snapshot(store), await contents(store), await aliases(store)) == before
+
+    await store.write("MATCH (m:Message {content: 'a second m1'}) DETACH DELETE m", {})
+    await store.write("MATCH (t:Tool {toolName: 'calc'}) WHERE NOT (t)<-[:INSTANCE_OF]-() DETACH DELETE t", {})
+    await store.write("MATCH (a:Alias {norm: 'bob'}) WITH a LIMIT 1 DETACH DELETE a", {})
+    assert (await migrate(store, config)).action == "migrated"
+
+
+@pytest.mark.parametrize("held, linked, expected", [
+    (None, True, "u1"),     # its entity exists: the entity's userId
+    ("u7", True, "u1"),     # its entity exists: the entity's userId, replacing the alias's
+    ("u7", False, "u7"),    # its entity is gone: the userId it holds is kept
+    (None, False, None),    # its entity is gone and it holds none: none
+])
+async def test_the_backfill_never_drops_a_userid_it_cannot_justify(store, config, held, linked, expected):
+    """Where the entity an alias's entityId names exists, the alias takes that entity's userId (ADR
+    0250); where it is gone, the alias keeps the userId it held, so its user's forget still reaches it."""
+    await make_version_1_store(store)
+    entity = "e1" if linked else "e-missing"
+    await store.write("CREATE (a:Alias {norm: 'checked', entityId: $entity}) SET a.userId = $held",
+                      {"entity": entity, "held": held})
+    await migrate(store, config)
+    rows = await store.read("MATCH (a:Alias {norm: 'checked'}) RETURN a.id AS id, a.userId AS userId", {})
+    assert rows == [{"id": alias_id(entity, "checked"), "userId": expected}]
+
+
+@pytest.mark.parametrize("planted, reported", [
+    ("CREATE (:Alias {norm: 5, entityId: 'e1'}), (:Alias {norm: 'x', entityId: ['e1', 'e2']})",
+     "Alias: 2 alias(es) whose entityId or norm is not a string"),
+    # Two pairs whose parts join to the same text derive one id (keys.derived_id joins with U+001F).
+    ("CREATE (:Alias {norm: 'a\u001fb', entityId: 'e1'}), (:Alias {norm: 'b', entityId: 'e1\u001fa'})",
+     "Alias.id (as the step would derive it): 1 value(s) held by 2 nodes"),
+    # An alias already holding the id the backfill would give another.
+    ("CREATE (:Alias {norm: 'bob', entityId: 'e1', id: '8c88264e-f0eb-5517-887e-ed13b1fab929'})",
+     "Alias.id (as the step would derive it): 1 value(s) held by 2 nodes"),
+])
+async def test_migrate_refuses_aliases_it_could_not_key_and_changes_nothing(store, config, planted, reported):
+    """The step's check finds, before any change, an alias part that is not a string, and an id the
+    backfill would give to more than one alias: it refuses with the report, as for duplicates."""
+    await make_version_1_store(store)
+    await store.write(planted, {})
+    before = (await schema_snapshot(store), await contents(store), await aliases(store))
+    with pytest.raises(SchemaError) as raised:
+        await migrate(store, config)
+    assert reported in str(raised.value) and "schema version 1" in str(raised.value)
+    assert (await schema_snapshot(store), await contents(store), await aliases(store)) == before
+
+
+class _FailOnConstraint:
+    """Wraps a store so that its `nth` CREATE CONSTRAINT fails, as if the process died part way
+    through the step's DDL: some indexes dropped, some constraints made, the aliases backfilled."""
+
+    def __init__(self, inner, nth: int) -> None:
+        self._inner, self._left = inner, nth
+
+    async def read(self, cypher, params):
+        return await self._inner.read(cypher, params)
+
+    async def write(self, cypher, params):
+        if cypher.startswith("CREATE CONSTRAINT"):
+            self._left -= 1
+            if self._left == 0:
+                raise RuntimeError("interrupted")
+        await self._inner.write(cypher, params)
+
+    async def write_batch(self, ops):
+        await self._inner.write_batch(ops)
+
+    async def close(self):
+        await self._inner.close()
+
+
+@pytest.mark.parametrize("nth", [1, 4, 16])
+async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
+    """Interrupted at the first, the fourth and the last (alias_id) constraint, the store stays at
+    version 1, refused by setup(), with the constraints before it made and their indexes dropped."""
+    await make_version_1_store(store)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        await migrate(_FailOnConstraint(store, nth), config)
+    half = await schema_snapshot(store)
+    assert half["meta"][0]["schemaVersion"] == 1
+    made = [c.name for c in v2.KEY_CONSTRAINT_OBJECTS[:nth - 1]]
+    assert set(made) <= set(half["constraints"]) and v2.KEY_CONSTRAINT_OBJECTS[nth - 1].name not in half["constraints"]
+    with pytest.raises(UpgradeRequiredError, match="schema version 1"):
+        await setup(store, config)
+
+    status = await migrate(store, config)
+
+    assert (status.version, status.action) == (2, "migrated")
+    assert await record(store) == DRAFT_1
+    assert KEY_CONSTRAINTS <= set((await schema_snapshot(store))["constraints"])
+    assert (await setup(store, config)).action == "verified"
+
+
+async def test_a_store_at_draft_1_is_current_and_left_as_it_is(store, config):
+    await setup(store, config)
+    before = await schema_snapshot(store)
+    status = await migrate(store, config)
+    assert (status.version, status.action, status.applied) == (2, "current", ())
+    assert await schema_snapshot(store) == before
+
+
+@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (2, "draft 2")])
+async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, config, draft, found):
+    """ADR 0241: a store recorded at version 2 with another draft, older, newer or none, is refused by
+    setup() (read-only or not) and migrate(), naming a rebuild, and nothing is changed."""
+    await setup(store, config)
+    await write_record(store, schemaDraft=draft)
+    before = await schema_snapshot(store)
+    for call in (lambda: setup(store, config), lambda: setup(store, config, read_only=True),
+                 lambda: migrate(store, config)):
+        with pytest.raises(UpgradeRequiredError) as raised:
+            await call()
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 1" in raised.value.found
+        assert raised.value.required.startswith("rebuild the store")
+    assert await schema_snapshot(store) == before
+
+
+async def test_a_store_nams_provisioned_reaches_draft_1_and_nams_ddl_then_changes_nothing(store, config):
+    """ADR 0252's hosted-service store: migrate() runs both steps; NAMS's aliases get their keys; and
+    NAMS's own DDL, run again afterwards (`IF NOT EXISTS`), creates nothing on either engine."""
+    await provision_like_nams(store)
+    await store.write("CREATE (e:Entity {id: 'e-nams', name: 'Grace', userId: 'alice'}) "
+                      "CREATE (:Alias {norm: 'grace', entityId: 'e-nams'})-[:ALIAS_OF]->(e)", {})
+
+    status = await migrate(store, config)
+
+    assert (status.version, status.action, len(status.applied)) == (2, "migrated", 2)
+    assert await record(store) == DRAFT_1
+    assert await aliases(store) == [("grace", "2eecb252-9bfc-5c11-bbfa-c44c497d2b3a", "alice")]
+    after = await schema_snapshot(store)
+    assert KEY_CONSTRAINTS <= set(after["constraints"]) and not REPLACED & {name for name, _ in after["indexes"]}
+    for statement in v1.nams_statements(DIM):
+        await store.write(statement, {})
+    assert await schema_snapshot(store) == after
+    assert (await setup(store, config)).action == "verified"
+
+
+async def test_a_nams_store_with_duplicate_ids_stops_at_version_1_with_the_report(store, config):
+    await provision_like_nams(store)
+    await store.write("CREATE (:Message {id: 'm-bob-0', conversationId: 'conv-bob', content: 'again'})", {})
+    with pytest.raises(SchemaError, match=r"Message\.id: 1 value\(s\) held by 2 nodes"):
+        await migrate(store, config)
+    assert (await record(store))["schemaVersion"] == 1
+    with pytest.raises(UpgradeRequiredError, match="schema version 1"):
+        await setup(store, config)
+
+
+async def _reopened(store, *, read_only: bool = False):
+    """A new store object over the same data: a second connection to Neo4j's database; Relate's
+    file reopened after its writer is closed (relate-db refuses the two side by side)."""
+    if isinstance(store, Neo4jStore):
+        return Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE, read_only=read_only)
+    await store.close()
+    return await RelateStore.open(store.path, read_only=read_only)
+
+
+async def test_a_read_only_store_at_version_1_is_refused_before_anything_is_written(store, config):
+    await make_version_1_store(store)
+    before = await schema_snapshot(store)
+    reader = await _reopened(store, read_only=True)
+    try:
+        with pytest.raises(UpgradeRequiredError, match="schema version 1"):
+            await setup(reader, config)
+        with pytest.raises(ReadOnlyError, match="stays at schema version 1"):
+            await migrate(reader, config)
+        assert await schema_snapshot(reader) == before
+        assert await aliases(reader) == [("acme corp", None, None), ("bob", None, None), ("ghost", None, None),
+                                         ("robbie", None, None)]
+    finally:
+        await reader.close()
+
+
+# --- Writes into a store at another version or draft (the owner's decision of 2026-12-06) -------------
+
+
+async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(store, config):
+    """A Memory that never called setup() writes nothing into a store at version 1: the write raises
+    the UpgradeRequiredError naming migrate(); a read goes through; after migrate() writes do."""
+    await make_version_1_store(store)
+    memory = Memory(store, config=config)
+    before = await contents(store)
+    with pytest.raises(UpgradeRequiredError) as raised:
+        await memory.remember(Scope("u1", conversation_id="c1"), [{"role": "user", "content": "hello"}])
+    assert str(raised.value) == ("The store is at schema version 1; nothing was written. "
+                                 "Needed: migrate() to bring it to schema version 2")
+    assert await contents(store) == before
+    assert [m.id for m in (await memory.short_term.get_conversation(Scope("u1", conversation_id="c1"))).messages] == [
+        "m1", "m2"]
+    await migrate(store, config)
+    assert len(await memory.remember(Scope("u1", conversation_id="c1"), [{"role": "user", "content": "hello"}])) == 1
+
+
+@pytest.mark.parametrize("record, found, needed", [
+    ({"schemaDraft": 2}, "The store is at schema version 2 with draft 2, and this library's is draft 1; nothing was written",
+     "rebuild the store"),
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 1; "
+     "nothing was written", "rebuild the store"),
+    ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
+     "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),
+])
+async def test_a_write_into_a_store_at_another_draft_or_a_newer_version_is_refused(store, config, record, found, needed):
+    await setup(store, config)
+    await write_record(store, **record)
+    reopened = await _reopened(store)  # a new store object, whose record the first write reads
+    try:
+        memory = Memory(reopened, config=config)
+        with pytest.raises(UpgradeRequiredError) as raised:
+            await memory.long_term.add_entity(Scope("u1"), "Ada", "person")
+        assert (raised.value.found, raised.value.required.split(":")[0]) == (found, needed)
+        assert await reopened.read("MATCH (e:Entity) RETURN count(e) AS n", {}) == [{"n": 0}]
+        assert (await memory.search("Ada", Scope("u1"))).hits == ()
+    finally:
+        await reopened.close()

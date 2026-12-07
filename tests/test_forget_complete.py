@@ -1,0 +1,285 @@
+"""`forget` is complete (ADR 0100) and takes the user-level reflections drawn from a
+forgotten conversation (ADR 0101): docs/candidates/decisions-2026-11-27-second.md sections
+1 and 2, on both backends. The store is filled with every stage and `learn` on, through
+scripted fakes, then forgotten through a `Memory` with the default configuration, every
+switch off. No real model is called; the communities are put in place with
+`write_partition`, so no Graph Data Science is needed."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from typing import Any, Mapping, Sequence
+
+import pytest
+
+from graph_seed import groups
+from graph_seed import say as mention
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.write import communities as C
+from test_four_tracks_meet import BASE, EVERY_STAGE, GROUPS, T0, count, models, ticking
+from test_learn import BOOKING, Embedder, record
+from support.recording import dump
+
+# Every stage that writes, with every summary level and periods of one conversation each, so
+# each conversation has its own period and the recurring reflection draws on both.
+FILL = EVERY_STAGE.with_values({
+    "summarize.levels": ["observation", "conversation", "period", "recurring"],
+    "summarize.period_conversations": 1, "summarize.min_conversations": 1, "summarize.reflect_min_observations": 1,
+})
+ORDER = [("find_order", {"id": 1}, "success"), ("cancel_order", {"ok": True}, "success")]
+
+
+class Recorder:
+    """A store that records what it is sent and does nothing."""
+
+    def __init__(self) -> None:
+        self.batches: list[list[tuple[str, dict[str, Any]]]] = []
+
+    async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        # Its one read (the review of 2026-11-27): whether the store holds anything of the conversation.
+        if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
+            return [{"n": 1}]
+        if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write (issue 10)
+            return [{"schemaVersion": 2, "schemaDraft": 1, "embeddingModel": None, "embeddingDimensions": 8}]
+        raise AssertionError(f"forget() read: {cypher}")
+
+    async def write(self, cypher: str, params: Mapping[str, Any]) -> None:
+        raise AssertionError(f"forget() wrote outside a batch: {cypher}")
+
+    async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        self.batches.append([(cypher, dict(params)) for cypher, params in ops])
+
+    async def close(self) -> None:
+        pass
+
+
+async def fill(store: Any, user: str, prefix: str) -> dict[str, str]:
+    """`user`'s memory from every stage, in two conversations `<prefix>1` and `<prefix>2`:
+    messages naming entities, two communities with summaries, observations, conversation,
+    period and recurring reflections, distilled statements, a learned skill drawn from runs
+    of both conversations and one drawn only from the second, learned decisions; then the
+    things a write stage would put there by Cypher: relations with sourceMessages, and
+    verbatim rules grounded in messages."""
+    c1, c2 = f"{prefix}1", f"{prefix}2"
+    memory = Memory(store, Embedder(), FILL, llm=models(), clock=ticking())
+    await memory.setup()
+    ids = await groups(memory, user, GROUPS, conversation=c1)
+    ids["m:c2:a"] = await mention(memory, user, "Dmitri moved to Porto", [ids["Dmitri"]], conversation=c2,
+                                  at=T0 + timedelta(days=1))
+    ids["m:c2:b"] = await mention(memory, user, "Eva plays chess on Sundays", [ids["Eva"]], conversation=c2,
+                                  at=T0 + timedelta(days=1, hours=1))
+    await C.write_partition(memory, user, [[ids[n] for n in g] for g in GROUPS])
+    await record(memory, user, c1, "Change booking", BOOKING)
+    await record(memory, user, c2, "Change booking again", BOOKING)
+    await record(memory, user, c2, "Cancel an order", ORDER)
+    result = await memory.flush()
+    assert result.complete, result
+    assert (await memory.learn(Scope(user))).complete
+    first = (await store.read("MATCH (m:Message {conversationId: $c}) RETURN m.id AS id ORDER BY id LIMIT 1", {"c": c1}))[0]["id"]
+    ids["m:c1"] = first
+    # Relations as extraction writes them: sources in both conversations, in c1 only; and an
+    # explicit relation with no sourceMessages.
+    await store.write(
+        "MATCH (a:Entity {id: $a}), (b:Entity {id: $b}), (c:Entity {id: $c}) "
+        "MERGE (a)-[r:KNOWS]->(b) SET r.sourceMessages = [$m1, $m2] "
+        "MERGE (a)-[q:LIVES_WITH]->(c) SET q.sourceMessages = [$m1] "
+        "MERGE (b)-[:WORKS_WITH]->(c)",
+        {"a": ids["Dmitri"], "b": ids["Eva"], "c": ids["Femi"], "m1": first, "m2": ids["m:c2:a"]})
+    # Verbatim rules as ADR 0103 writes them: one from c1's message only, one from messages of
+    # both conversations, and one grounded in nothing (left as it is).
+    await store.write(
+        "MATCH (m1:Message {id: $m1}), (m2:Message {id: $m2}) "
+        "CREATE (only:Statement:Rule {id: $only, userId: $u, text: 'only in the first'}) "
+        "CREATE (both:Statement:Rule {id: $both, userId: $u, text: 'in both'}) "
+        "CREATE (none:Statement:Rule {id: $none, userId: $u, text: 'grounded in nothing'}) "
+        "CREATE (only)-[:GROUNDED_IN {sourceType: 'Message'}]->(m1) "
+        "CREATE (both)-[:GROUNDED_IN {sourceType: 'Message'}]->(m1) "
+        "CREATE (both)-[:GROUNDED_IN {sourceType: 'Message'}]->(m2)",
+        {"m1": first, "m2": ids["m:c2:a"], "u": user, "only": f"rule-only-{user}", "both": f"rule-both-{user}",
+         "none": f"rule-none-{user}"})
+    return ids
+
+
+async def skill_tools(store: Any, user: str) -> list[list[str]]:
+    rows = await store.read("MATCH (sk:Skill {userId: $u}) RETURN sk.toolChain AS tools ORDER BY sk.id", {"u": user})
+    return sorted(row["tools"] for row in rows)
+
+
+async def user_reflections(store: Any, user: str) -> list[tuple[str, list[str]]]:
+    """Each user-level reflection: its kind and the conversations whose summaries it is grounded in."""
+    rows = await store.read(
+        "MATCH (r:Reflection) WHERE r.conversationId IS NULL AND r.userId = $u "
+        "OPTIONAL MATCH (r)-[:GROUNDED_IN]->(x) OPTIONAL MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
+        "RETURN r.id AS id, r.kind AS kind, collect(DISTINCT c.id) AS conversations", {"u": user})
+    return sorted((row["kind"], sorted(row["conversations"])) for row in rows)
+
+
+async def test_forget_sends_one_list_whatever_the_switches():
+    """ADR 0100: the statements depend only on the shape of the scope."""
+    async def sent(cfg: Any, scope: Scope) -> list[list[str]]:
+        recorder = Recorder()
+        await Memory(recorder, None, cfg).forget(scope)
+        return [[cypher for cypher, _ in batch] for batch in recorder.batches]
+
+    if True:
+        on = FILL.with_values({"extract.enabled": True, "resolve.enabled": True, "communities.enabled": True})
+        for scope in (Scope("u1", conversation_id="c1"), Scope("u1"), Scope("", conversation_id="c1"), Scope("")):
+            expected = [list(Q.forget_statements(scope))]
+            assert await sent(BASE, scope) == expected == await sent(on, scope), scope
+        # 19 and 15 of the decisions track, then the graph rows' five deletes (merged 2026-11-27) and
+        # rows 21a, 21b and G6's three (suggestions, betweenness, neighbourhood embeddings; ADR 0100).
+        assert len(Q.ANALYSIS_FORGET) == 8
+        # Rows 22 and 23 add one to the conversation list (FORGET_RETENTION_COVERS, ADR 0113's dated note),
+        # and schema version 2 one to both (DELETE_USER_ALIASES, ADR 0250; like DELETE_SCOPE_ALIASES it
+        # does nothing when the scope has a conversation).
+        assert len(Q.forget_statements(Scope("u1", conversation_id="c1"))) == 19 + 1 + 1 + len(Q.ANALYSIS_FORGET)
+        assert len(Q.forget_statements(Scope("u1"))) == 15 + 1 + len(Q.ANALYSIS_FORGET)
+        assert Q.FORGET_MENTION_COUNTS_SHARED in Q.forget_statements(Scope("", conversation_id="c1"))
+        assert Q.RECONCILE_UNTIL_REPAIR_SHARED in Q.forget_statements(Scope("", conversation_id="c1"))
+
+
+async def test_forget_conversation_with_every_switch_off_after_they_wrote(store):
+    ids = await fill(store, "u1", "c")
+    await fill(store, "u2", "d")
+    assert await skill_tools(store, "u1") == [["find_booking", "change_booking"], ["find_order", "cancel_order"]]
+    before = await user_reflections(store, "u1")
+    assert before == [("period", ["c1"]), ("period", ["c2"]), ("recurring", [])], before
+    summaries = "MATCH (c:Community {userId: 'u1'}) WHERE c.summary IS NOT NULL RETURN count(c) AS n"
+    assert await count(store, summaries) == 2
+    u2_before = await dump(store)
+
+    await Memory(store, Embedder(), BASE).forget(Scope("u1", conversation_id="c1"))
+
+    # Nothing is left that holds c1's id.
+    assert await count(store, "MATCH (n) WHERE n.conversationId = 'c1' OR n.id = 'c1' RETURN count(n) AS n") == 0
+    # The period drawn from c1 and the recurring reflection drawn through it are gone; c2's stays.
+    after = await user_reflections(store, "u1")
+    assert after == [("period", ["c2"])], after
+    # The skill with a version distilled from c1's run is gone whole; the one drawn only from c2 stays.
+    assert await skill_tools(store, "u1") == [["find_order", "cancel_order"]]
+    assert await count(store, "MATCH (sv:SkillVersion)-[:DISTILLED_FROM]->(rt:ReasoningTrace) "
+                              "WHERE rt.conversationId = 'c1' RETURN count(sv) AS n") == 0
+    assert await count(store, "MATCH (sv:SkillVersion) WHERE NOT EXISTS { MATCH (:Skill)-[:HAS_VERSION]->(sv) } "
+                              "RETURN count(sv) AS n") == 0
+    # The rule copied only from c1 is gone; the one with a source left in c2 and the one
+    # grounded in nothing stay.
+    rules = await store.read("MATCH (s:Statement:Rule {userId: 'u1'}) RETURN s.id AS id ORDER BY id", {})
+    assert [r["id"] for r in rules] == ["rule-both-u1", "rule-none-u1"]
+    assert await count(store, "MATCH (:Statement {id: 'rule-both-u1'})-[:GROUNDED_IN]->(m) RETURN count(m) AS n") == 1
+    # Every community summary of the user cleared, the Community nodes kept; entities kept.
+    assert await count(store, summaries) == 0
+    assert await count(store, "MATCH (c:Community {userId: 'u1'}) RETURN count(c) AS n") == 2
+    assert await count(store, "MATCH (e:Entity {userId: 'u1'}) RETURN count(e) AS n") == 7
+    # Stage cursors of c1 gone, c2's kept.
+    cursors = await store.read("MATCH (p:PipelineMeta) WHERE p.userId = 'u1' AND p.stage IS NOT NULL "
+                               "RETURN DISTINCT p.conversationId AS c", {})
+    assert {row["c"] for row in cursors} == {"c2"}
+    # u2's memory is untouched.
+    u2_after = await dump(store)
+
+    def of_u2(d: dict[str, Any]) -> list[Any]:
+        return [n for n in d["nodes"] if n["props"].get("userId") == "u2"]
+
+    assert of_u2(u2_after) == of_u2(u2_before)
+
+
+async def test_forget_user_with_every_switch_off_after_they_wrote(store):
+    await fill(store, "u1", "c")
+    await fill(store, "u2", "d")
+    await store.write("CREATE (:Skill {id: 'nams-skill', name: 'a NAMS skill', namespace: 'x'})", {})
+    shared = Memory(store, Embedder(), FILL, llm=models(), clock=ticking())
+    await record(shared, "", "s1", "Change booking shared", BOOKING)
+    assert (await shared.learn(Scope(""))).complete
+    before = await dump(store)
+
+    off = Memory(store, Embedder(), BASE)
+    await off.forget(Scope("u1"))
+    assert await count(store, "MATCH (n) WHERE n.userId = 'u1' RETURN count(n) AS n") == 0
+    for label in ("Observation", "SkillVersion", "SkillStep", "SkillComponent", "Community", "Reflection"):
+        assert await count(store, f"MATCH (n:{label}) WHERE n.userId = 'u1' OR n.conversationId IN ['c1', 'c2'] "
+                                  "RETURN count(n) AS n") == 0, label
+    assert await count(store, "MATCH (sv:SkillVersion) WHERE NOT EXISTS { MATCH (:Skill)-[:HAS_VERSION]->(sv) } "
+                              "RETURN count(sv) AS n") == 0
+    after = await dump(store)
+
+    def not_u1(d: dict[str, Any]) -> list[Any]:
+        return [n for n in d["nodes"] if n["props"].get("userId") == "u2"]
+
+    assert not_u1(after) == not_u1(before)
+    assert await count(store, "MATCH (t:Tool) RETURN count(t) AS n") > 0
+    # The shared scope: its learned skill goes, NAMS's skill (no origin, no userId) stays.
+    await off.forget(Scope(""))
+    rows = await store.read("MATCH (sk:Skill) WHERE sk.userId IS NULL RETURN sk.id AS id", {})
+    assert [r["id"] for r in rows] == ["nams-skill"]
+
+
+async def test_mention_count_after_a_conversation_is_forgotten(store):
+    memory = Memory(store, Embedder(), BASE, clock=ticking())
+    await memory.setup()
+    ana = (await memory.long_term.add_entity(Scope("u1"), "Ana", "person")).id
+    tomb = (await memory.long_term.add_entity(Scope("u1"), "Ana M", "person")).id
+    bob = (await memory.long_term.add_entity(Scope("u1"), "Bob", "person")).id
+    await store.write("MATCH (t:Entity {id: $t}) SET t.mergedInto = $a", {"t": tomb, "a": ana})
+    await mention(memory, "u1", "Ana is here", [ana], conversation="c1")
+    await mention(memory, "u1", "Ana M again", [tomb], conversation="c1")
+    await mention(memory, "u1", "Ana in the other", [ana], conversation="c2")
+    await mention(memory, "u1", "Bob only in the other", [bob], conversation="c2")
+    await store.write("MATCH (e:Entity) WHERE e.id IN [$a, $b] SET e.mentionCount = CASE e.id WHEN $a THEN 3 ELSE 1 END",
+                      {"a": ana, "b": bob})
+    await memory.forget(Scope("u1", conversation_id="c1"))
+    rows = await store.read("MATCH (e:Entity) WHERE e.id IN [$a, $b] RETURN e.id AS id, e.mentionCount AS n",
+                            {"a": ana, "b": bob})
+    assert {r["id"]: r["n"] for r in rows} == {ana: 1, bob: 1}
+
+
+async def test_relation_sources_after_a_conversation_is_forgotten(store):
+    ids = await fill(store, "u1", "c")
+    await Memory(store, Embedder(), BASE).forget(Scope("u1", conversation_id="c1"))
+    rows = await store.read("MATCH (:Entity)-[r]->(:Entity) WHERE type(r) IN ['KNOWS', 'LIVES_WITH', 'WORKS_WITH'] "
+                            "RETURN type(r) AS type, r.sourceMessages AS src ORDER BY type", {})
+    assert [(r["type"], r["src"]) for r in rows] == [
+        ("KNOWS", [ids["m:c2:a"]]), ("LIVES_WITH", []), ("WORKS_WITH", None)]
+
+
+async def test_learn_after_forget_rebuilds(store):
+    await fill(store, "u1", "c")
+    await Memory(store, Embedder(), BASE).forget(Scope("u1", conversation_id="c1"))
+    assert await skill_tools(store, "u1") == [["find_order", "cancel_order"]]
+    memory = Memory(store, Embedder(), FILL, llm=models(), clock=ticking(T0 + timedelta(days=5)))
+    result = await memory.learn(Scope("u1"))
+    assert result.stage("learn").written.get("skills") == 1
+    assert await skill_tools(store, "u1") == [["find_booking", "change_booking"], ["find_order", "cancel_order"]]
+    # And the next flush rebuilds the recurring reflection from what remains (ADR 0101).
+    assert (await memory.flush()).complete
+    assert [kind for kind, _ in await user_reflections(store, "u1")][0] == "period"
+
+
+async def test_forget_twice_changes_nothing(store):
+    await fill(store, "u1", "c")
+    off = Memory(store, Embedder(), BASE)
+    for scope in (Scope("u1", conversation_id="c1"), Scope("u1")):
+        await off.forget(scope)
+        once = await dump(store)
+        await off.forget(scope)
+        assert await dump(store) == once
+
+
+async def test_forget_takes_the_flush_lock(store):
+    recorder = Recorder()
+    memory = Memory(recorder, None, BASE)
+    async with memory._flush_lock():
+        task = asyncio.ensure_future(memory.forget(Scope("u1", conversation_id="c1")))
+        await asyncio.sleep(0.05)
+        assert not task.done() and recorder.batches == []
+    await task
+    assert len(recorder.batches) == 1
+
+
+@pytest.mark.parametrize("scope", [Scope("u1", conversation_id="c1"), Scope("u1")])
+async def test_a_read_only_memory_refuses_forget(store, scope):
+    from neo4j_agent_memory import ReadOnlyError
+
+    with pytest.raises(ReadOnlyError):
+        await Memory(store, None, BASE, read_only=True).forget(scope)

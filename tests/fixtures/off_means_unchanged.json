@@ -1,0 +1,1463 @@
+{
+ "after_conversation_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "id": "c2",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "id": "shared",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     }
+    }
+   },
+   {
+    "labels": [
+     "Entity"
+    ],
+    "props": {
+     "canonicalName": "Grace",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "description": "my sister",
+     "embedding": [
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "id": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+     "key": "alice|person|grace",
+     "name": "Grace",
+     "normName": "grace",
+     "type": "person",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Entity"
+    ],
+    "props": {
+     "canonicalName": "Lisbon",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:04+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1
+     ],
+     "id": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+     "key": "alice|location|lisbon",
+     "name": "Lisbon",
+     "normName": "lisbon",
+     "type": "location",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:04+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "A shared budget note.",
+     "conversationId": "shared",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m4",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "metadata": "{}",
+     "role": "user"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "I live in Lisbon.",
+     "conversationId": "c2",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "embedding": [
+      0.0,
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m3",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "metadata": "{}",
+     "role": "user",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c2",
+    "b": [
+     "Message"
+    ],
+    "bid": "m3",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "shared",
+    "b": [
+     "Message"
+    ],
+    "bid": "m4",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Entity"
+    ],
+    "aid": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+    "b": [
+     "Entity"
+    ],
+    "bid": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+    "props": {
+     "firstSeenAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "id": "57212bde-4c60-5192-b8b5-7ebe84b2b6e0",
+     "lastSeenAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "method": "explicit"
+    },
+    "type": "LIVES_IN"
+   }
+  ]
+ },
+ "after_user_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "id": "shared",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     }
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "A shared budget note.",
+     "conversationId": "shared",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m4",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "metadata": "{}",
+     "role": "user"
+    }
+   },
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "shared",
+    "b": [
+     "Message"
+    ],
+    "bid": "m4",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   }
+  ]
+ },
+ "before_delete": {
+  "nodes": [
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "id": "c1",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "id": "c2",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Conversation"
+    ],
+    "props": {
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "id": "shared",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     }
+    }
+   },
+   {
+    "labels": [
+     "Entity"
+    ],
+    "props": {
+     "canonicalName": "Grace",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "description": "my sister",
+     "embedding": [
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "id": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+     "key": "alice|person|grace",
+     "name": "Grace",
+     "normName": "grace",
+     "type": "person",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:03+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Entity"
+    ],
+    "props": {
+     "canonicalName": "Lisbon",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:04+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1
+     ],
+     "id": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+     "key": "alice|location|lisbon",
+     "name": "Lisbon",
+     "normName": "lisbon",
+     "type": "location",
+     "updatedAt": {
+      "$datetime": "2026-11-26T09:00:04+00:00"
+     },
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Fact",
+     "Statement"
+    ],
+    "props": {
+     "conversationId": "c1",
+     "embedding": [
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "id": "fixed-000",
+     "object": "6200 euros",
+     "predicate": "HAS_BUDGET",
+     "saidAt": {
+      "$datetime": "2026-11-26T09:00:06+00:00"
+     },
+     "subject": "user",
+     "text": "user has budget 6200 euros",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "A shared budget note.",
+     "conversationId": "shared",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m4",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:02+00:00"
+     },
+     "metadata": "{}",
+     "role": "user"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "I live in Lisbon.",
+     "conversationId": "c2",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "embedding": [
+      0.0,
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m3",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:01+00:00"
+     },
+     "metadata": "{}",
+     "role": "user",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "My budget for the trip is 6200 euros.",
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1,
+      0.0
+     ],
+     "extractionStatus": "pending",
+     "id": "m1",
+     "index": 0,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "metadata": "{}",
+     "role": "user",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "Message"
+    ],
+    "props": {
+     "content": "Noted: a budget of 6200 euros.",
+     "conversationId": "c1",
+     "createdAt": {
+      "$datetime": "2026-11-26T09:01:00+00:00"
+     },
+     "embedding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.1
+     ],
+     "extractionStatus": "pending",
+     "id": "m2",
+     "index": 1,
+     "ingestedAt": {
+      "$datetime": "2026-11-26T09:00:00+00:00"
+     },
+     "metadata": "{}",
+     "role": "assistant",
+     "userId": "alice"
+    }
+   },
+   {
+    "labels": [
+     "PipelineMeta"
+    ],
+    "props": {
+     "embeddingDimensions": 8,
+     "embeddingModel": "fixed-embedder",
+     "id": "schema",
+     "schemaVersion": 1,
+     "workspaceId": ""
+    }
+   },
+   {
+    "labels": [
+     "Preference",
+     "Statement"
+    ],
+    "props": {
+     "category": "travel",
+     "conversationId": "c1",
+     "embedding": [
+      1.0,
+      0.1,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "id": "fixed-001",
+     "kind": "preference",
+     "preference": "Prefers trains to planes",
+     "saidAt": {
+      "$datetime": "2026-11-26T09:00:07+00:00"
+     },
+     "text": "Prefers trains to planes",
+     "userId": "alice"
+    }
+   }
+  ],
+  "relationships": [
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "Message"
+    ],
+    "bid": "m1",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c1",
+    "b": [
+     "Message"
+    ],
+    "bid": "m2",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "c2",
+    "b": [
+     "Message"
+    ],
+    "bid": "m3",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Conversation"
+    ],
+    "aid": "shared",
+    "b": [
+     "Message"
+    ],
+    "bid": "m4",
+    "props": {},
+    "type": "HAS_MESSAGE"
+   },
+   {
+    "a": [
+     "Entity"
+    ],
+    "aid": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+    "b": [
+     "Entity"
+    ],
+    "bid": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+    "props": {
+     "firstSeenAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "id": "57212bde-4c60-5192-b8b5-7ebe84b2b6e0",
+     "lastSeenAt": {
+      "$datetime": "2026-11-26T09:00:05+00:00"
+     },
+     "method": "explicit"
+    },
+    "type": "LIVES_IN"
+   }
+  ]
+ },
+ "calls": [
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) WITH c, coalesce(max(x.index), -1) AS last UNWIND $messages AS row MERGE (m:Message {id: row.id}) ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps WITH c, m, row WHERE m.conversationId = c.id SET m += row.props, m.userId = c.userId MERGE (c)-[:HAS_MESSAGE]->(m)",
+     {
+      "conversationId": "c1",
+      "messages": [
+       {
+        "createProps": {
+         "extractionStatus": "pending",
+         "ingestedAt": {
+          "$datetime": "2026-11-26T09:00:00+00:00"
+         }
+        },
+        "id": "m1",
+        "offset": 0,
+        "props": {
+         "content": "My budget for the trip is 6200 euros.",
+         "createdAt": {
+          "$datetime": "2026-11-26T09:00:00+00:00"
+         },
+         "embedding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.1,
+          0.0
+         ],
+         "metadata": "{}",
+         "role": "user"
+        }
+       },
+       {
+        "createProps": {
+         "extractionStatus": "pending",
+         "ingestedAt": {
+          "$datetime": "2026-11-26T09:00:00+00:00"
+         }
+        },
+        "id": "m2",
+        "offset": 1,
+        "props": {
+         "content": "Noted: a budget of 6200 euros.",
+         "createdAt": {
+          "$datetime": "2026-11-26T09:01:00+00:00"
+         },
+         "embedding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.1
+         ],
+         "metadata": "{}",
+         "role": "assistant"
+        }
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:00+00:00"
+      },
+      "sessionId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (m:Message) WHERE m.id IN $ids AND (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt",
+   {
+    "conversationId": "c1",
+    "ids": [
+     "m1",
+     "m2"
+    ],
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) WITH c, coalesce(max(x.index), -1) AS last UNWIND $messages AS row MERGE (m:Message {id: row.id}) ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps WITH c, m, row WHERE m.conversationId = c.id SET m += row.props, m.userId = c.userId MERGE (c)-[:HAS_MESSAGE]->(m)",
+     {
+      "conversationId": "c2",
+      "messages": [
+       {
+        "createProps": {
+         "createdAt": {
+          "$datetime": "2026-11-26T09:00:01+00:00"
+         },
+         "extractionStatus": "pending",
+         "ingestedAt": {
+          "$datetime": "2026-11-26T09:00:01+00:00"
+         }
+        },
+        "id": "m3",
+        "offset": 0,
+        "props": {
+         "content": "I live in Lisbon.",
+         "embedding": [
+          0.0,
+          1.0,
+          0.1,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+         ],
+         "metadata": "{}",
+         "role": "user"
+        }
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:01+00:00"
+      },
+      "sessionId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (m:Message) WHERE m.id IN $ids AND (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt",
+   {
+    "conversationId": "c2",
+    "ids": [
+     "m3"
+    ],
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) WITH c, coalesce(max(x.index), -1) AS last UNWIND $messages AS row MERGE (m:Message {id: row.id}) ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps WITH c, m, row WHERE m.conversationId = c.id SET m += row.props, m.userId = c.userId MERGE (c)-[:HAS_MESSAGE]->(m)",
+     {
+      "conversationId": "shared",
+      "messages": [
+       {
+        "createProps": {
+         "createdAt": {
+          "$datetime": "2026-11-26T09:00:02+00:00"
+         },
+         "extractionStatus": "pending",
+         "ingestedAt": {
+          "$datetime": "2026-11-26T09:00:02+00:00"
+         }
+        },
+        "id": "m4",
+        "offset": 0,
+        "props": {
+         "content": "A shared budget note.",
+         "embedding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.1,
+          0.0
+         ],
+         "metadata": "{}",
+         "role": "user"
+        }
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:02+00:00"
+      },
+      "sessionId": null,
+      "userId": null,
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (m:Message) WHERE m.id IN $ids AND (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt",
+   {
+    "conversationId": "shared",
+    "ids": [
+     "m4"
+    ],
+    "userId": null,
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "UNWIND $entities AS row MERGE (e:Entity {key: row.key}) ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now WITH e, row WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) OPTIONAL MATCH (t:Entity {id: e.mergedInto}) WHERE (t.userId = $userId OR ($userId IS NULL AND t.userId IS NULL)) WITH row, coalesce(t, e) AS live SET live.updatedAt = $now, live.description = coalesce(row.description, live.description), live.embedding = CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding ELSE row.embedding END, live.aliases = CASE WHEN row.name = live.name OR row.name IN coalesce(live.aliases, []) THEN live.aliases ELSE coalesce(live.aliases, []) + row.name END",
+     {
+      "conversationId": "c1",
+      "entities": [
+       {
+        "description": "my sister",
+        "embedding": [
+         1.0,
+         0.1,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0
+        ],
+        "id": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+        "key": "alice|person|grace",
+        "name": "Grace",
+        "normName": "grace",
+        "type": "person"
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:03+00:00"
+      },
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (e:Entity {key: $key}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto",
+   {
+    "conversationId": "c1",
+    "key": "alice|person|grace",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "UNWIND $entities AS row MERGE (e:Entity {key: row.key}) ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now WITH e, row WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) OPTIONAL MATCH (t:Entity {id: e.mergedInto}) WHERE (t.userId = $userId OR ($userId IS NULL AND t.userId IS NULL)) WITH row, coalesce(t, e) AS live SET live.updatedAt = $now, live.description = coalesce(row.description, live.description), live.embedding = CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding ELSE row.embedding END, live.aliases = CASE WHEN row.name = live.name OR row.name IN coalesce(live.aliases, []) THEN live.aliases ELSE coalesce(live.aliases, []) + row.name END",
+     {
+      "conversationId": "c1",
+      "entities": [
+       {
+        "description": null,
+        "embedding": [
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         0.0,
+         1.0,
+         0.1
+        ],
+        "id": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+        "key": "alice|location|lisbon",
+        "name": "Lisbon",
+        "normName": "lisbon",
+        "type": "location"
+       }
+      ],
+      "now": {
+       "$datetime": "2026-11-26T09:00:04+00:00"
+      },
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (e:Entity {key: $key}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto",
+   {
+    "conversationId": "c1",
+    "key": "alice|location|lisbon",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (e:Entity {id: $entityId}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto",
+   {
+    "conversationId": "c1",
+    "entityId": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "MATCH (e:Entity {id: $entityId}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto",
+   {
+    "conversationId": "c1",
+    "entityId": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "UNWIND $relationships AS row MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND (t.userId = $userId OR ($userId IS NULL AND t.userId IS NULL)) AND s.mergedInto IS NULL AND t.mergedInto IS NULL MERGE (s)-[r:$(row.type)]->(t) ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method SET r += row.props, r.lastSeenAt = $now",
+     {
+      "conversationId": "c1",
+      "now": {
+       "$datetime": "2026-11-26T09:00:05+00:00"
+      },
+      "relationships": [
+       {
+        "id": "57212bde-4c60-5192-b8b5-7ebe84b2b6e0",
+        "method": "explicit",
+        "predicate": null,
+        "props": {},
+        "sourceId": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+        "targetId": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+        "type": "LIVES_IN"
+       }
+      ],
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (s:Entity {id: $sourceId})-[r]->(t:Entity {id: $targetId}) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND s.mergedInto IS NULL AND t.mergedInto IS NULL AND type(r) = $type AND (r.predicate = $predicate OR ($predicate IS NULL AND r.predicate IS NULL)) RETURN r.id AS id, s.id AS sourceId, t.id AS targetId, type(r) AS type, r.predicate AS predicate, properties(r) AS properties",
+   {
+    "conversationId": "c1",
+    "predicate": null,
+    "sourceId": "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+    "targetId": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+    "type": "LIVES_IN",
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Fact, s.userId = $userId WITH s, row WHERE s:Fact AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) SET s += row.props",
+     {
+      "conversationId": "c1",
+      "statements": [
+       {
+        "id": "fixed-000",
+        "props": {
+         "conversationId": "c1",
+         "embedding": [
+          0.0,
+          0.0,
+          1.0,
+          0.1,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+         ],
+         "object": "6200 euros",
+         "predicate": "HAS_BUDGET",
+         "saidAt": {
+          "$datetime": "2026-11-26T09:00:06+00:00"
+         },
+         "subject": "user",
+         "text": "user has budget 6200 euros"
+        }
+       }
+      ],
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (s:Statement) WHERE s.id IN $ids AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt",
+   {
+    "conversationId": "c1",
+    "ids": [
+     "fixed-000"
+    ],
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Preference, s.userId = $userId WITH s, row WHERE s:Preference AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) SET s += row.props",
+     {
+      "conversationId": "c1",
+      "statements": [
+       {
+        "id": "fixed-001",
+        "props": {
+         "category": "travel",
+         "context": null,
+         "conversationId": "c1",
+         "embedding": [
+          1.0,
+          0.1,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+         ],
+         "kind": "preference",
+         "preference": "Prefers trains to planes",
+         "saidAt": {
+          "$datetime": "2026-11-26T09:00:07+00:00"
+         },
+         "text": "Prefers trains to planes"
+        }
+       }
+      ],
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "read",
+   "MATCH (s:Statement) WHERE s.id IN $ids AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt",
+   {
+    "conversationId": "c1",
+    "ids": [
+     "fixed-001"
+    ],
+    "userId": "alice",
+    "workspaceId": null
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE m.userId = $userId AND m.conversationId = $conversationId LIMIT $k) SCORE AS score RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC",
+   {
+    "conversationId": "c1",
+    "embedding": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.1
+    ],
+    "k": 5,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "conversationId": "c1",
+    "fetch": 50,
+    "k": 5,
+    "text": "budget",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (s:Statement) SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE s.userId = $userId LIMIT $fetch) SCORE AS score WHERE $label IN labels(s) AND ($category IS NULL OR s.category = $category) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "category": null,
+    "embedding": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.1
+    ],
+    "fetch": 50,
+    "k": 5,
+    "label": "Fact",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (s:Statement) SEARCH s IN (FULLTEXT INDEX idx_statement_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND $label IN labels(s) AND ($category IS NULL OR s.category = $category) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "category": null,
+    "fetch": 50,
+    "k": 5,
+    "label": "Fact",
+    "text": "budget",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (s:Statement) SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE s.userId = $userId LIMIT $fetch) SCORE AS score WHERE $label IN labels(s) AND ($category IS NULL OR s.category = $category) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "category": null,
+    "embedding": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.1
+    ],
+    "fetch": 50,
+    "k": 5,
+    "label": "Preference",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (s:Statement) SEARCH s IN (FULLTEXT INDEX idx_statement_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND $label IN labels(s) AND ($category IS NULL OR s.category = $category) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, s.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS saidAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "category": null,
+    "fetch": 50,
+    "k": 5,
+    "label": "Preference",
+    "text": "budget",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (e:Entity) SEARCH e IN (VECTOR INDEX idx_entity_embedding FOR $embedding WHERE e.userId = $userId LIMIT $fetch) SCORE AS score WHERE e.mergedInto IS NULL RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto, score ORDER BY score DESC LIMIT $k",
+   {
+    "embedding": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.1
+    ],
+    "fetch": 50,
+    "k": 5,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (e:Entity) SEARCH e IN (FULLTEXT INDEX idx_entity_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) AND e.mergedInto IS NULL RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto, score ORDER BY score DESC LIMIT $k",
+   {
+    "fetch": 50,
+    "k": 5,
+    "text": "budget",
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE m.userId = $userId AND m.conversationId = $conversationId LIMIT $k) SCORE AS score RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC",
+   {
+    "conversationId": "c1",
+    "embedding": [
+     0.0,
+     0.0,
+     1.0,
+     0.1,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "k": 20,
+    "userId": "alice"
+   }
+  ],
+  [
+   "read",
+   "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) RETURN m.id AS id, m.conversationId AS conversationId, m.userId AS userId, m.role AS role, m.content AS content, m.metadata AS metadata, m.index AS `index`, m.createdAt AS createdAt, score ORDER BY score DESC LIMIT $k",
+   {
+    "conversationId": "c1",
+    "fetch": 200,
+    "k": 20,
+    "text": "what is my budget",
+    "userId": "alice"
+   }
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) WITH DISTINCT tc DETACH DELETE tc",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (rt:ReasoningTrace) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($conversationId IS NULL OR rt.conversationId = $conversationId) DETACH DELETE rt",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (m:Message) WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) DETACH DELETE m",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (s:Statement) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND ($conversationId IS NULL OR s.conversationId = $conversationId) DETACH DELETE s",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) WITH DISTINCT a DETACH DELETE a",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) DETACH DELETE e",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) DETACH DELETE c",
+     {
+      "conversationId": "c1",
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ],
+  [
+   "write_batch",
+   [
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) WITH DISTINCT tc DETACH DELETE tc",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (rt:ReasoningTrace) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND ($conversationId IS NULL OR rt.conversationId = $conversationId) DETACH DELETE rt",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (m:Message) WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) DETACH DELETE m",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (s:Statement) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND ($conversationId IS NULL OR s.conversationId = $conversationId) DETACH DELETE s",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) WITH DISTINCT a DETACH DELETE a",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) DETACH DELETE e",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ],
+    [
+     "MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND ($conversationId IS NULL OR c.id = $conversationId) DETACH DELETE c",
+     {
+      "conversationId": null,
+      "userId": "alice",
+      "workspaceId": null
+     }
+    ]
+   ]
+  ]
+ ],
+ "context": "[2026-11-26] user: My budget for the trip is 6200 euros.\n\n[2026-11-26] assistant: Noted: a budget of 6200 euros.",
+ "search": [
+  [
+   "message",
+   "m2",
+   [
+    "fulltext",
+    "vector"
+   ]
+  ],
+  [
+   "message",
+   "m1",
+   [
+    "fulltext",
+    "vector"
+   ]
+  ],
+  [
+   "fact",
+   "fixed-000",
+   [
+    "fulltext",
+    "vector"
+   ]
+  ],
+  [
+   "preference",
+   "fixed-001",
+   [
+    "vector"
+   ]
+  ],
+  [
+   "entity",
+   "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+   [
+    "vector"
+   ]
+  ],
+  [
+   "entity",
+   "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca",
+   [
+    "vector"
+   ]
+  ]
+ ]
+}

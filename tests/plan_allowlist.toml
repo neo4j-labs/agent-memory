@@ -1,0 +1,522 @@
+# The scoped statements whose plan may scan, and why (tests/test_query_plans.py).
+#
+# One entry per statement, engines and reason: `shapes` are the shapes of scope it is sent in
+# (`user`, `shared`, each with `+conversation` or `+any conversation` when the statement holds
+# the conversation half of the filter; `as written` when it holds neither half). An entry that
+# no longer scans fails the gate: remove it. `scans` (1 when absent) is how many scanning operators
+# the plan has, so a second scan in an allowed statement fails the gate too.
+# Measured on relate-db 1.2.0 and Neo4j 2026.10 on the gate's seeded store (2026-12-05), and again
+# on schema version 2, draft 1 (2026-12-06), whose keys and indexes removed 62 engine and shape
+# entries (src/neo4j_agent_memory/schema/CHANGELOG.md, "Version 2 (draft)").
+
+[[scan]]
+statement = "ANCHORED_MESSAGES_SHARED"
+engines = ["relate"]
+shapes = ["shared+conversation", "shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "ANCHORED_STATEMENTS_SHARED"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "ANCHOR_NORM_ENTITIES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "CLEAR_SCOPE_COMMUNITY_SUMMARIES"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "Community has no userId index"
+
+[[scan]]
+statement = "CLOSED_STATEMENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "CONTEXT_ENTITIES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "CONTEXT_ENTITY_STATEMENTS_SHARED"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "CONTEXT_STATEMENTS_BY_ID"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "CONVERSATIONS_LIST"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "CONVERSATION_STARTS"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DECISIONS_BY_ID"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "DECISIONS_BY_ID"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "DECISIONS_UNCHECKED_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "DELETE_MESSAGE_RELATION_SOURCES"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_ALIASES"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_COMMUNITIES"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "Community has no userId index"
+
+[[scan]]
+statement = "DELETE_SCOPE_CONVERSATIONS"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_ENTITIES"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_MESSAGES"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_SKILLS"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "Skill has no userId index"
+
+[[scan]]
+statement = "DELETE_SCOPE_SKILL_COMPONENTS"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "Skill has no userId index"
+
+[[scan]]
+statement = "DELETE_SCOPE_SKILL_STEPS"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "Skill has no userId index"
+
+[[scan]]
+statement = "DELETE_SCOPE_STATEMENTS"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_STEPS"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_SUMMARIES"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_TOOL_CALLS"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "DELETE_SCOPE_TRACES"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "ENTITIES_BY_NAME"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "ENTITY_SOURCE_COUNTS"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "ENTITY_SOURCE_COUNTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "EXTRACTED_ENTITIES"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "EXTRACTED_ENTITIES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "FORGET_CONVERSATION_RULES"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "FORGET_RELATION_SOURCES"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_OF_TRACES"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_OF_TRACES"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_OF_TRACES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_PRUNE"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_PRUNE"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_PRUNE"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_RECHECK"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_RECHECK"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_UNLINK_PRECEDENTS"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_UNLINK_PRECEDENTS"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "LEARNED_DECISIONS_UNLINK_PRECEDENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "LEARN_SKILLS"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "Skill has no userId index"
+
+[[scan]]
+statement = "LEG_MESSAGES_BY_ID"
+engines = ["relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "LEG_STATEMENTS_BY_ID"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "MENTIONED_ENTITIES"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "MENTIONED_ENTITIES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "MESSAGES_BY_ID"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "NEIGHBOURHOOD_OF"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "OWNED_ENTITIES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "OWNED_MESSAGES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "OWNED_STATEMENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "PRECEDENTS_WRITE"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+scans = 2
+
+[[scan]]
+statement = "PRECEDENTS_WRITE"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+scans = 2
+
+[[scan]]
+statement = "RECALL_DECISIONS"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "RECALL_DECISIONS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RECONCILE_KIND_CANDIDATES_OF_IDS_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "RECONCILE_KIND_CANDIDATES_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "RECONCILE_SLOT_CANDIDATES_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "RECONCILE_STATEMENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RECONCILE_WORK_OF_MESSAGES"
+engines = ["relate"]
+shapes = ["user"]
+reason = "Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RECONCILE_WORK_OF_MESSAGES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RESOLVE_ENTITIES_BY_IDS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RESOLVE_NORM_CANDIDATES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "RESOLVE_ORIGINS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RESOLVE_PROPERTY_CANDIDATES_SHARED"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "RESOLVE_USER_ENTITIES"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "RETENTION_OF_MESSAGES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "RETENTION_OF_STATEMENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "SALIENCE_OF_MESSAGES"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "SALIENCE_OF_STATEMENTS"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "SKILLS_ARCHIVE"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "Skill has no userId index"
+
+[[scan]]
+statement = "SPREAD_MESSAGE_LINKS_SHARED"
+engines = ["relate"]
+shapes = ["shared+conversation", "shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "SPREAD_STATEMENT_LINKS_SHARED"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "STANDING_KIND_PAGE_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "STANDING_STATEMENTS_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "STANDING_UNDATED_PAGE_USER"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Relate uses no property index on a node matched with a second label"
+
+[[scan]]
+statement = "STATEMENTS_BY_ID"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "STATEMENT_CONTRADICTIONS"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "TOOL_STATS"
+engines = ["neo4j"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "TRACES_LIST"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "USER_REFLECTION_GROUNDED_IN_REFLECTIONS"
+engines = ["relate"]
+shapes = ["as written"]
+reason = "Reflection has no userId index"
