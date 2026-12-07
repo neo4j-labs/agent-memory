@@ -1,4 +1,0 @@
-# Railway reads nixpacks.toml for build + start. This file only pins the
-# builder; the start command is defined once, in nixpacks.toml [start].
-[build]
-builder = "nixpacks"
