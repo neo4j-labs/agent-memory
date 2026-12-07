@@ -1,0 +1,83 @@
+# Nightly, and on demand: everything ci.yml and ci-neo4j.yml run, plus (nightly
+# only) the library suite on embedded Relate on the lowest and highest supported
+# Python. A scheduled run does nothing when main has had no commit in the last 24
+# hours, so an idle repository spends only the gate job's minute. CI is advisory:
+# no branch protection requires it.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "23 3 * * *" # 03:23 UTC daily (scheduled runs use main's latest commit)
+  workflow_dispatch:
+    inputs:
+      pythons:
+        description: "Also run the library suite on Python 3.11 and 3.14 (the nightly run always does)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: commits in the last 24 hours
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      active: ${{ steps.check.outputs.active }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          last=$(git log -1 --format=%ct HEAD)
+          age=$(( $(date +%s) - last ))
+          echo "main's latest commit $(git log -1 --format='%h at %cI' HEAD), ${age} s ago"
+          if [[ $EVENT != schedule || $age -lt 86400 ]]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "No commit on main in the last 24 hours: nothing to run." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  relate:
+    needs: gate
+    if: needs.gate.outputs.active == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  neo4j:
+    needs: gate
+    if: needs.gate.outputs.active == 'true'
+    uses: ./.github/workflows/ci-neo4j.yml
+
+  pythons:
+    name: relate / library (Python ${{ matrix.python }})
+    needs: gate
+    if: needs.gate.outputs.active == 'true' && (github.event_name == 'schedule' || inputs.pythons)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor and ceiling of requires-python (>=3.11,<3.15); 3.13 runs in ci.yml.
+        python: ["3.11", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The action has no timeout input; its download gives up only after 3 minutes with no
+      # data, so a stalled download can hold a job for many minutes. Normally the step takes
+      # seconds with the cache restore; 5 minutes leaves room for the action's own retry.
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: library-py${{ matrix.python }}
+      - name: Library suite on embedded Relate
+        run: .github/scripts/run_suite.sh library relate

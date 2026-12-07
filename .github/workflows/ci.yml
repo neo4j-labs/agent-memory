@@ -1,0 +1,105 @@
+# The suites on embedded Relate, one job per suite, in parallel. No Neo4j: each
+# job points NAM_TEST_NEO4J_URI at a closed port, so the Neo4j half of a suite
+# skips by design, and check_junit.py fails the job on any other skip or when
+# the Relate half did not run (see .github/scripts/run_suite.sh). The langchain
+# and pydantic-ai jobs also run the documentation's examples that use their adapter.
+#
+# Runs on every pull request into main (pull requests run on embedded Relate
+# only), on every push to main, and from nightly.yml. The Neo4j-with-GDS half is
+# ci-neo4j.yml. CI is advisory: no branch protection requires it.
+# The `docs` job builds and checks the documentation site in docs/.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request cancels the older run; runs on main are never cancelled.
+  group: ci-relate-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  relate:
+    name: relate / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [library, tck, langchain, pydantic-ai]
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The action has no timeout input; its download gives up only after 3 minutes with no
+      # data, so a stalled download can hold a job for many minutes. Normally the step takes
+      # seconds with the cache restore; 5 minutes leaves room for the action's own retry.
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: relate-${{ matrix.suite }}
+      - name: ${{ matrix.suite }} on embedded Relate
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: .github/scripts/run_suite.sh "$SUITE" relate
+
+  # The documentation site (docs/, built with Antora; docs/README.md). Builds it as a reader
+  # would get it, failing on any Antora warning or broken cross-reference, checks the built
+  # pages in headless Chrome (the runner's own), and keeps the site as an artifact. Its
+  # examples run in the library suite (tests/test_docs_*.py), and those that use a framework
+  # adapter in that adapter's `relate /` job (run_suite.sh), not here.
+  docs:
+    name: docs / site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: docs
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        timeout-minutes: 5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install the library and the pinned Node packages
+        run: |
+          uv sync --locked --extra relate
+          npm ci --prefix docs --no-audit --no-fund
+      - name: Build the site (fails on warnings and broken xrefs)
+        working-directory: docs
+        run: npm run build
+      # The UI bundle is Neo4j's unversioned "latest": record which one this run built with, since a
+      # new one can change or break the build with no change in this repository.
+      - name: Show the UI bundle the build used
+        run: sha256sum "$HOME"/.cache/antora/ui/*.zip
+      - name: Check the built pages in headless Chrome
+        working-directory: docs
+        run: npm run test:browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: docs-site
+          path: docs/build/site
+          retention-days: 14
+          if-no-files-found: warn

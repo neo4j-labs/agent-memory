@@ -1,0 +1,106 @@
+# The Neo4j-with-GDS half: every suite that has a Neo4j half, in sequence, against
+# one throwaway Neo4j 2026.10.2 with GDS in a service container, with
+# NAM_TEST_REQUIRE_NEO4J=1 so an unreachable database fails instead of skipping.
+# Suites run one after another: two suites sharing one database corrupt each
+# other's results.
+#
+# Runs on every push to main, from nightly.yml (nightly and on demand), and on a
+# pull request that carries the label `ci:neo4j` (pull requests run on embedded
+# Relate only unless opted in). On a pull request without the label the job is
+# skipped. CI is advisory: no branch protection requires it.
+name: CI Neo4j
+
+on:
+  pull_request:
+    branches: [main]
+    # `labeled`: adding the label starts the run. Any label added while `ci:neo4j` is
+    # present starts it again, so a skipped job never stands in for an earlier result.
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request cancels the older run; runs on main are never cancelled.
+  group: ci-neo4j-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  neo4j:
+    name: neo4j-gds (suites in sequence)
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:neo4j')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      neo4j:
+        image: neo4j:2026.10.2-community
+        ports:
+          - 7687:7687
+        env:
+          # A throwaway for a container that lives for this one job: not a secret.
+          NEO4J_AUTH: neo4j/ci-throwaway-db-pw
+          NEO4J_PLUGINS: '["graph-data-science"]'
+          NEO4J_dbms_security_procedures_unrestricted: gds.*
+          NEO4J_server_memory_heap_initial__size: 1G
+          NEO4J_server_memory_heap_max__size: 1G
+          NEO4J_server_memory_pagecache_size: 512M
+    env:
+      UV_PYTHON: "3.13"
+      NAM_TEST_NEO4J_URI: bolt://127.0.0.1:7687
+      NAM_TEST_NEO4J_USER: neo4j
+      NAM_TEST_NEO4J_PASSWORD: ci-throwaway-db-pw
+      NAM_TEST_NEO4J_DATABASE: neo4j
+      NAM_TEST_REQUIRE_NEO4J: "1"
+      OPENAI_API_KEY: stub-not-a-key
+      OPENAI_BASE_URL: http://127.0.0.1:18765/v1
+      AZURE_OPENAI_API_KEY: stub-not-a-key
+      AZURE_OPENAI_ENDPOINT: http://127.0.0.1:18765
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The action has no timeout input; its download gives up only after 3 minutes with no
+      # data, so a stalled download can hold a job for many minutes. Normally the step takes
+      # seconds with the cache restore; 5 minutes leaves room for the action's own retry.
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-suffix: neo4j
+      - name: Install the root project
+        run: uv sync --locked --extra relate --extra tck
+      - name: Wait until Bolt answers and GDS is loaded
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import os, time
+          from neo4j import GraphDatabase
+          uri, auth = os.environ["NAM_TEST_NEO4J_URI"], (os.environ["NAM_TEST_NEO4J_USER"], os.environ["NAM_TEST_NEO4J_PASSWORD"])
+          deadline, last = time.monotonic() + 300, None
+          while time.monotonic() < deadline:
+              try:
+                  with GraphDatabase.driver(uri, auth=auth, connection_timeout=5) as driver:
+                      driver.verify_connectivity()
+                      version = driver.execute_query("RETURN gds.version() AS v").records[0]["v"]
+                      print(f"{driver.get_server_info().agent} at {uri}, GDS {version}")
+                      break
+              except Exception as error:  # still starting, or the plugin not yet loaded
+                  last = error
+                  time.sleep(3)
+          else:
+              raise SystemExit(f"Neo4j with GDS did not answer within 300 s: {type(last).__name__}: {last}")
+          EOF
+      - name: Library suite (Neo4j and Relate)
+        run: .github/scripts/run_suite.sh library neo4j
+      - name: Compliance kit on Neo4j
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run_suite.sh tck neo4j
+      - name: LangChain adapter (Neo4j and Relate)
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run_suite.sh langchain neo4j
+      - name: Pydantic AI adapter (Neo4j and Relate)
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run_suite.sh pydantic-ai neo4j
