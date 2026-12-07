@@ -1,0 +1,147 @@
+= Scope memory to users and conversations
+:description: Choose the Scope each call takes so that writes land in the right user's memory and reads see only it, use shared memory deliberately, and know what a scope does not isolate.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when one memory serves several users, or one user over several conversations.
+Every read and write of the library takes a `Scope`, which says whose memory the call is about.
+
+== Build a scope
+
+A `Scope` has two fields that select memory:
+
+* `user_id`, required: the user whose memory it is. The empty string, `Scope("")`, is the shared scope: memory that belongs to no user.
+* `conversation_id`, optional: one of that user's conversations.
+
+It has two more:
+
+* `workspace_id`, optional: written on some nodes as a label for your own use. No query filters on it, so it separates nothing; see the known limits below.
+* `namespace`: reserved. A `Scope` with one is refused with `ValueError`.
+
+There is no agent field.
+Memory is partitioned by user, not by agent: several agents serving the same user read and write the same memory.
+To keep two agents' memories apart, give them separate stores.
+
+[source,python]
+----
+include::example$scope-memory/scopes.py[tags=write]
+----
+
+== Know what each call needs from the scope
+
+Calls that work on one conversation need a `conversation_id` and raise `ValueError` without one:
+
+[source,python]
+----
+include::example$scope-memory/scopes.py[tags=needs-conversation]
+----
+
+[cols="2,3"]
+|===
+| Calls | What the scope does
+
+| `remember`, `short_term.add_message`, `short_term.add_messages`, `short_term.get_conversation`, `short_term.clear_session`, `reasoning.start_trace`
+| Needs a conversation. Creates the conversation for the user on first use, and raises `ScopeError` for a conversation of another user before anything is written.
+
+| `long_term.add_entity`, `long_term.add_relationship`, `long_term.get_entity`, `long_term.get_related_entities`, `long_term.merge_duplicate_entities`
+| User-level: a conversation in the scope is ignored. Each user has their own entities, even for the same person or place.
+
+| `long_term.add_fact`, `long_term.add_preference`, `reasoning.record_decision`
+| User-level, and visible in every conversation of the user. A conversation in the scope is recorded on the statement, which is then removed when that conversation is forgotten; write it with a user-only scope to keep it beyond the conversation. The conversation is created for the user if it does not exist, and one of another user raises `ScopeError` before anything is written.
+
+| `search`, `context`, `short_term.search_messages`
+| Messages are read from the scope's conversation when it has one, otherwise from all of the user's conversations. Facts, preferences, entities and traces are read at user level.
+
+| `short_term.list_sessions`, `recall_traces`
+| The user's conversations or traces: a conversation in the scope is ignored.
+
+| `reasoning.list_traces`, `reasoning.get_tool_stats`, `retention.archived`
+| The user's, or only the conversation's when the scope has one.
+
+| `forget`, `short_term.delete_message`
+| A conversation, or the whole user without one. See xref:how-to/forget-and-delete.adoc[].
+
+| `learn`
+| Refuses a scope with a conversation: it reads the user's traces across conversations.
+|===
+
+A trace's steps and tool calls are reached through the trace: `reasoning.add_step` and `reasoning.record_tool_call` look for the trace or step among the scope's user's items, whatever conversation the scope names, and raise `NotFoundError` when that user has none with the id.
+
+== Read one user's memory
+
+A read sees only the scope's user: Bob's search finds none of Alice's memory, and neither of them finds the shared fact.
+
+[source,python]
+----
+include::example$scope-memory/scopes.py[tags=read]
+----
+
+[source,text]
+----
+include::example$scope-memory/scopes.out[]
+----
+
+In the graph, every node the library scopes to a user carries that user's id in `userId`, and a scoped query matches on it.
+The blocks below run on the sample memory of a trip-planning assistant, in your browser (xref:how-to/query-with-cypher.adoc[] describes it).
+These are the nodes that carry Alice's user id; her agent steps and tool calls, which carry none and are reached through her traces, and the shared `Tool` nodes are not among them:
+
+live-cypher::example$cypher/scope-memory-user.cypher[]
+
+Each user has their own entities, so Alice and Bob each have a node for Alice and a node for Bob:
+
+live-cypher::example$cypher/scope-memory-same-name.cypher[]
+
+A conversation in the scope narrows messages to that conversation; the facts recorded in it are what forgetting it would remove:
+
+live-cypher::example$cypher/scope-memory-conversation.cypher[]
+
+== Share memory across users
+
+Memory written with `Scope("")` is stored with no `userId` at all.
+Only a call with `Scope("")` reads it: a user's own reads do not include it, so to give a user both, make two calls and combine the results yourself.
+
+live-cypher::example$cypher/scope-memory-shared.cypher[]
+
+The shared scope is one partition for the whole database, and every caller that passes `Scope("")` can read it, write to it and forget it.
+`forget(Scope(""))` deletes every shared item.
+Retention never applies to it: `memory.retention`'s calls refuse it with `ValueError`.
+
+== Use conversation ids that are unique across users
+
+Conversation ids are one namespace for the whole database, not one per user.
+Every call that writes into the scope's conversation (`remember`, `short_term.add_message` and `add_messages`, `reasoning.start_trace`, `long_term.add_fact`, `long_term.add_preference`, and `reasoning.record_decision` without a `trace_id`) refuses a conversation id that another user already has, with `ScopeError`, and writes nothing:
+
+[source,python]
+----
+include::example$scope-memory/scopes.py[tags=conversation-ids]
+----
+
+A decision recorded with a `trace_id` takes the trace's conversation, and the trace must be the scope user's.
+The refusal tells the caller that the id exists: see the known limit below.
+Make conversation ids unique across users, for example by generating them, or by prefixing them with the user's id.
+
+== Known limits
+
+The scope keeps users apart in what each call returns.
+It does not give users of one database separate indexes, statistics or capacity.
+These limits concern many users sharing one database; a memory with one user, or one database per user or per customer, is not affected.
+xref:how-to/many-users.adoc[] is the guide to running many users in one database.
+
+include::partial$known-limits/shared-scope.adoc[]
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+include::partial$known-limits/workspace-isolates-nothing.adoc[]
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
+== Related
+
+* xref:explanation/scope-and-isolation.adoc[]: why memory is scoped by user, and what that isolates.
+* xref:reference/scope.adoc[]: `Scope` in full.
+* xref:how-to/forget-and-delete.adoc[]: remove a user's or a conversation's memory.
+* xref:how-to/query-with-cypher.adoc[]: read the graph with your own queries.

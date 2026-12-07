@@ -1,0 +1,4 @@
+Take the 09:11 from Rossio.
+Find a morning train to Sintra -> Take the 09:11 from Rossio. (success=None)
+Book Monserrate Palace for 14 May -> ConnectionError: the ticket service is not answering (success=False)
+Book Pena Palace in Sintra for 12 May -> Booked two tickets for Pena Palace on 13 May (PP-4471). (success=True)

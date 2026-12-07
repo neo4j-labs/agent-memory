@@ -1,0 +1,135 @@
+= Turn on a write stage
+:description: Have a language model process stored messages: what each write stage does, the value that turns it on, what it needs and what it writes, with a worked example of the distill stage.
+
+include::partial$unreleased.adoc[]
+
+A write stage is a processing step that `flush()` runs over stored messages, or traces, and that writes what it derives: statements, entities, merges, summaries or judgements.
+Every write stage is off by default, and each is turned on by its own configuration value.
+This guide turns one on, the distill stage, then lists the others and what each needs.
+Why they are off is explained in xref:explanation/defaults.adoc[].
+
+== Turn on the distill stage
+
+The example has the distill stage turn three of Alice's messages into facts.
+Save one of these as `models.py`, the OpenAI models or local models run by Ollama:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$enable-write-stage/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$enable-write-stage/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Turn the stage on in the configuration, and give `Memory` the LLM:
+
+[source,python]
+----
+include::example$enable-write-stage/distill.py[tags=memory]
+----
+
+Store messages as usual; `remember()` calls no LLM:
+
+[source,python]
+----
+include::example$enable-write-stage/distill.py[tags=remember]
+----
+
+Then run the stage with `flush()`, and read what it wrote:
+
+[source,python]
+----
+include::example$enable-write-stage/distill.py[tags=flush]
+----
+
+[source,python]
+----
+include::example$enable-write-stage/distill.py[tags=read]
+----
+
+The output below was recorded in the library's tests, where scripted stand-ins replace both models; the stand-in for the LLM writes a fact ("The user said: ...") for a message that states something, and a preference ("The user prefers: ...") for one that says what the user always does or likes.
+A real model writes its own statements, in its own words.
+
+[source,text]
+----
+include::example$enable-write-stage/distill.out[]
+----
+
+The distill stage reads only the user's messages as the ones to distill, as `distill.roles` says; the assistant's message is shown to the model as context.
+
+To turn on several stages, give `MemoryConfig` each stage's section, as the example gives it `DistillConfig`; `MemoryConfig.with_values` does the same from a mapping of dotted names, such as `distill.enabled`, to values.
+
+== Choose another stage
+
+Each stage is a section of `MemoryConfig`; the section's `enabled` value turns it on, and its other values tune it (see the linked section of xref:reference/configuration.adoc[]).
+`flush()` runs the stages that are on in the order of this table.
+
+[cols="1,3,2,3"]
+|===
+|Stage |What it does |What it needs |What it writes
+
+|xref:reference/configuration.adoc#config-distill[`distill`]
+|A model reads windows of the user's messages and writes down the facts, preferences, instructions and decisions in them.
+|An LLM with structured output. An embedder is optional.
+|Facts, preferences and decisions, each linked to the message it came from.
+
+|xref:reference/configuration.adoc#config-extract[`extract`]
+|A model finds the people, places, organisations and other things the messages mention, and the relationships between them.
+|An LLM with structured output (with `extract.schema` set, only when `extract.graphrag_structured_output` is on). An embedder is optional.
+|Entities and relationships, linked to the messages that mention them.
+
+|xref:reference/configuration.adoc#config-resolve[`resolve`]
+|Compares each entity the extract stage wrote with the user's other entities of the same type, by name and, with an embedder, by meaning, and merges those that are the same.
+|The extract stage on. An LLM with structured output only with `resolve.judge` on. Without an embedder, only identical names and aliases are merged on their score; other pairs are at most marked for review, or put to the judge when it is on.
+|Merges: the merged entity points at the one it was merged into, which gains its names and relationships.
+
+|xref:reference/configuration.adoc#config-reconcile[`reconcile`]
+|Compares each new distilled statement with the user's earlier ones and decides whether it replaces or contradicts one, by rule and, for the rest, by a model's judgement.
+|The distill stage on. An LLM with structured output while `reconcile.judge` is on, as it is by default.
+|Links from an earlier statement to the later one that replaces or contradicts it.
+
+|xref:reference/configuration.adoc#config-summarize[`summarize`]
+|A model summarises stretches of each conversation, then each conversation, and optionally each user's periods of conversations.
+|An LLM with structured output. An embedder is optional.
+|Observations and reflections.
+
+|xref:reference/configuration.adoc#config-outcome[`outcome`]
+|A model reads each completed trace whose success you left unset, and with `outcome.conversations` each conversation, and judges whether the task was accomplished.
+|An LLM with structured output.
+|A verdict, a score and a reason on the trace or conversation. What you recorded is never changed.
+|===
+
+Two other processing steps call a model and are off by default too.
+`learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
+Entity communities and their summaries, which `flush()` runs after the stages, are covered in xref:how-to/graph-legs.adoc[].
+
+== Conditions and pitfalls
+
+* *The checks run when `flush()` starts.* A stage that calls a model and a `Memory` without an LLM, or with one that does not support structured output, make `flush()` raise `ConfigError` before it reads anything. See xref:how-to/add-llm.adoc[].
+* *Ollama.* neo4j-graphrag's `OllamaLLM` does not report structured output, so every stage that needs it refuses it. The Ollama tab above reaches the same local model through `OpenAILLM` and Ollama's OpenAI-compatible endpoint. This combination is constructed in the library's tests, but has not been run against a real Ollama server. See xref:how-to/local-models.adoc[].
+* *Turning a stage on over a store that holds messages.* The next `flush()` processes every message already stored, for every user, in model calls.
+* *Order.* A stage that needs another (resolve needs extract, reconcile needs distill) does nothing while that one is off; `flush()` says so in the stage's report.
+* *Stored text in the prompts.* Each stage quotes the stored text it sends, so it cannot pass for a line of the prompt's own. In the outcome stage, a trace step's labelled lines (`Thought:`, `Action:`, `Tool call:`, `Status:`, `Result:`, `Then:`) are indented once and a stored value's later lines twice, so a tool's output cannot add a line that looks like one of them. Quoting does not make the text trustworthy: it can still address the model (xref:how-to/security-hardening.adoc[]).
+* *Flushing after every message.* Each `flush()` processes the last, partial window of each conversation as it stands, so flushing after every turn makes about one model call per turn, each with the stage's full instructions, where flushing after many messages makes one call per window of up to `distill.window_size` messages. The two also give different statements.
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+== Related
+
+* xref:how-to/flush.adoc[]: run the stages, and what happens when one fails.
+* xref:how-to/add-llm.adoc[]: the LLM the stages call, and the settings to give it.
+* xref:reference/configuration.adoc[]: every value of every stage.
+* xref:explanation/write-and-read-paths.adoc[]: how storing, processing and reading fit together.
+* xref:explanation/changing-facts.adoc[]: what the reconcile stage does with a fact that changes.

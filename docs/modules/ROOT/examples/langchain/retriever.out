@@ -1,0 +1,3 @@
+excerpts message | [2026-12-05] user: Our budget is $6,200.
+message ['fulltext'] | [2026-12-05, user] Our budget is $6,200.
+message ['fulltext'] | [2026-12-05, user] I'm planning a trip to Lisbon in May with my partner Bob.

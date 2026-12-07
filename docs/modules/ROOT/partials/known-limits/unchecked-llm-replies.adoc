@@ -1,0 +1,9 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: model replies are not checked for being cut or refused
+====
+The library sets no temperature and no output ceiling on the LLM you give it, and nothing in it detects a reply that the provider cut at its length limit or replaced with a refusal: neo4j-graphrag's `OpenAILLM` passes the reply on as it is.
+A reply your own code asks for, such as a chat answer, reaches you as it came, cut or not.
+A write stage asks for structured output, so a reply cut short does not parse: that call fails, and its window is tried again at a later `flush()`.
+What you can do: set the temperature and an output ceiling in the LLM's `model_params` (`max_completion_tokens` for OpenAI, `max_tokens` for an OpenAI-compatible server such as Ollama's), and check the finish reason yourself where a cut answer matters.
+====

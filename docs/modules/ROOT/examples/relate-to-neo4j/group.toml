@@ -1,0 +1,3 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# The same program on Neo4j is in ../relate-to-neo4j-server/.
+run = ["trip.py"]

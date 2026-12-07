@@ -1,0 +1,8 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+['memory_remember', 'memory_search', 'memory_context']
+call:   memory_remember {'note': 'Bob is vegetarian.'}
+return: {"stored": true, "id": "e408dbe8-f476-4473-888e-957dedcddbdd"}
+output: (scripted reply)
+call:   memory_search {'query': "Bob's diet."}
+return: {"results": [{"kind": "message", "id": "e408dbe8-f476-4473-888e-957dedcddbdd", "text": "[2026-12-05, assistant] Bob is vegetarian."}, {"kind": "message", "id": "5ac43172-3b3d-4a4a-9cbb-dd8ba280159c", "text": "[2026-12-05, user] I'm planning a trip to Lisbon in May with my partner Bob."}], "unavailable": ["message vector: no embedder is configured", "fact vector: no embedder is configured", "preference vector: no embedder is configured", "entity vector: no embedder is configured"]}
+output: (scripted reply)

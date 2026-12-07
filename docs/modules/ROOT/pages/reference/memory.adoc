@@ -1,0 +1,148 @@
+= Memory
+:description: The Memory class of neo4j-agent-memory: its constructor, its attributes and its verbs, with their parameters, results and errors.
+
+include::partial$unreleased.adoc[]
+
+`Memory` is the object you use for everything: you create it over a store, call `setup()` once, and then store and read memory with its verbs.
+This page lists the constructor, the attributes and the verbs.
+The explicit methods for conversations, entities, traces and retention are on xref:reference/namespaces.adoc[], the `Scope` every call takes is on xref:reference/scope.adoc[], and what the calls return is on xref:reference/results.adoc[].
+
+== How to read this page
+
+Each entry gives the signature, what the call does, what it does with the scope, what it needs that is off by default, its parameters, what it returns and the errors the library raises in it.
+The signatures, defaults, types and the errors are generated from the code.
+
+*Every method is a coroutine*, including the ones that only read, such as `setup()`, and `close()`: call each with `await`, inside a running event loop (for example under `asyncio.run`).
+Calling one without `await` returns a coroutine object and does nothing.
+For programs without an event loop there is a synchronous wrapper, `SyncMemory` (xref:how-to/sync-code.adoc[]); for agent frameworks there are adapters (xref:how-to/pydantic-ai.adoc[Pydantic AI], xref:how-to/langchain.adoc[LangChain]).
+
+*Errors the library does not raise itself* reach you unchanged, in addition to the ones listed for each call: errors from the database driver or the Relate engine, and errors from the embedder or the LLM you passed in.
+After `close()`, every call that reaches the store raises `StoreError`.
+Arguments of the wrong shape can also raise Python's own errors where the library does not check them: a message mapping without `role` or `content` raises `KeyError`, and a plain string passed as the scope raises `AttributeError`.
+xref:reference/errors.adoc[] lists the library's errors.
+
+*Off by default.* With the default configuration, no call but the embedder's (when you pass one) reaches a model: `flush()` has no stage to run and returns at once, `learn()` returns an empty result, and `context()` builds one section of message excerpts.
+Each further feature is switched on by a value in xref:reference/configuration.adoc[the configuration]; each entry below says what it needs.
+
+== Create a memory
+
+The constructor takes the store; everything else is optional.
+`setup()` then creates the schema, or checks it, before any other call:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=open]
+----
+
+Besides the store, the embedder, the LLM and the configuration, the constructor takes two keyword-only arguments that the quick start does not show: `calls`, a model caller that caches embedding and LLM calls and records their usage, and `clock`, a function that returns the current time, which a test can fix.
+`read_only` is the fourth positional argument; pass it by name.
+The model caller, `ModelCaller`, and its caches and usage ledger come from `neo4j_agent_memory.model_calls`; xref:how-to/timeouts-and-limits.adoc[] shows how to use them.
+
+include::partial$generated/api-memory.adoc[tag=Memory.head]
+
+include::partial$generated/api-memory.adoc[tag=Memory.__init__]
+
+[#read-only]
+=== What `read_only` covers
+
+With `read_only=True`, or over a store opened read-only, every method of this `Memory` and of its namespaces that writes raises `ReadOnlyError` before anything is sent: `remember()`, `flush()` (even when no stage is on), `learn()` (even when `learn.enabled` is off), `forget()`, every namespace method that writes (the `add_`, `start_`, `complete_`, `record_`, `merge_`, `delete_` and `clear_` methods), and `retention.reinstate()`, `release()` and `clear()`.
+`setup()` writes nothing: on a store at the current version it checks the schema version, the embedding settings, the indexes and the constraints, and on an empty store, which it would have to write to, it raises `ReadOnlyError`.
+Reads, `search()`, `context()`, `recall_procedures()`, `recall_traces()` and `retention.archived()` among them, work as usual.
+
+Opening the trip-planning memory read-only: a read works, and `remember()` and `flush()` are refused:
+
+[source,python]
+----
+include::example$trip-planning/reference_read_only.py[tags=read-only]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_read_only.out[]
+----
+
+The argument alone does not make the store read-only: over a store opened for writing, as in this example, these still write:
+
+* the store object itself: `memory.store.write()` and `write_batch()` run whatever they are given;
+* another `Memory` over the same store, opened without `read_only`;
+* the functions that take a store rather than a `Memory`: `migrate()`, `setup()` called without `read_only=True`, and the snapshot restores (xref:reference/stores.adoc[]).
+
+Open the store read-only (`RelateStore.open(path, read_only=True)`, `Neo4jStore.connect(..., read_only=True)`) and the store refuses those writes too, and the `Memory` over it is read-only whatever this argument says: xref:how-to/read-only.adoc[].
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+include::partial$generated/api-memory.adoc[tag=Memory.attributes]
+
+include::partial$generated/api-memory.adoc[tag=Memory.setup]
+
+Call `setup()` before the first write: on a store with no schema record, every call that writes raises `SchemaError` and writes nothing, `forget()`, `flush()`, `learn()` and the namespaces' writes included (xref:how-to/setup-and-checks.adoc[]).
+On a store recorded at another schema version, or another draft of this one, every such call raises `UpgradeRequiredError` and writes nothing: run `migrate()` on an older store; reads still work.
+The library reads the schema record once per store object in a process, before the first write through any `Memory` over it, unless `setup()` or `migrate()` has already completed on that store object.
+On a store at the current schema version, `setup()` also raises `SchemaError` when an index or constraint of that version is missing or failed to build, and on Neo4j it waits, up to 300 seconds, for one still being built.
+
+include::partial$generated/api-memory.adoc[tag=Memory.remember]
+
+Storing four messages in one conversation:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=remember]
+----
+
+include::partial$generated/api-memory.adoc[tag=Memory.flush]
+
+include::partial$known-limits/flush-whole-store.adoc[]
+
+include::partial$generated/api-memory.adoc[tag=Memory.search]
+
+Searching one user's messages, and listing the legs that did not run:
+
+[source,python]
+----
+include::example$first-memory/search.py[tags=search;legs]
+----
+
+[source,text]
+----
+include::example$first-memory/search.out[]
+----
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+include::partial$known-limits/argument-order.adoc[]
+
+include::partial$generated/api-memory.adoc[tag=Memory.context]
+
+[source,python]
+----
+include::example$first-memory/context.py[tags=context;sections]
+----
+
+[source,text]
+----
+include::example$first-memory/context.out[]
+----
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+include::partial$generated/api-memory.adoc[tag=Memory.learn]
+
+include::partial$generated/api-memory.adoc[tag=Memory.recall_procedures]
+
+include::partial$generated/api-memory.adoc[tag=Memory.recall_traces]
+
+include::partial$generated/api-memory.adoc[tag=Memory.forget]
+
+include::partial$known-limits/forget-one-transaction.adoc[]
+
+include::partial$generated/api-memory.adoc[tag=Memory.close]
+
+== Model calls
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+include::partial$known-limits/blocking-embedders.adoc[]

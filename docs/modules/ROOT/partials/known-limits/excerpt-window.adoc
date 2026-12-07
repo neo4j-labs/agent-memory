@@ -1,0 +1,9 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: a cut excerpt can miss the answer
+====
+When a message is longer than its role's excerpt length (`context.user_excerpt_chars`, `context.assistant_excerpt_chars`), the excerpt is the window of at most that many characters that holds the most distinct words of the query, the earliest such window; with none of them, the head of the message.
+The window starts at the first query word it holds, moved back to a paragraph or line break when one lies within 15% of the length, and to the start of the message when the word itself lies within 15% of it; it never reaches further back, even when there is room.
+So when that word comes late in a sentence, the excerpt holds little but the word, and what the message said before it, often the answer, is left out: cut to 60 characters for the query word "river", "We settled it in the end: the hotel we booked is Casa do Rio by the river." gives "… river.".
+Set a longer excerpt length, keep the best hits whole with `context.whole_top`, or leave excerpts uncut.
+====

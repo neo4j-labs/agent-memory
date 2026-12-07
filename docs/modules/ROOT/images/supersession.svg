@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 570" width="960" height="570" role="img" aria-labelledby="ss-title ss-desc">
+  <title id="ss-title">A statement superseded by a later one</title>
+  <desc id="ss-desc">Two messages: in the trip-planning conversation on 2 April at 09:00, "Our budget is $6,200", and in the restaurants conversation on 5 April at 09:02, "our budget is now $7,000". Below each, a fact the distill stage drew from it, linked to its message by EXTRACTED_FROM: "Alice has budget $6,200 for the Lisbon trip", said at 2 April 09:00, and "Alice has budget $7,000 for the Lisbon trip", said at 5 April 09:02. A SUPERSEDED_BY link goes from the earlier fact to the later one, with the properties method "judge", probability 0.92, closed true and stage "reconcile", plus reason, model, prompt, lane and decidedAt. Because the link is closed, the earlier fact has validUntil set to 5 April 09:02, the time the later fact was said. A link is closed when a rule decided it or the judge's probability is at least 0.8; below 0.8 it is kept unclosed for audit and changes nothing a reader sees; below 0.5 nothing is written. CONTRADICTS is written instead when both cannot be true and the later is not a correction. The sample graph does not hold this link: only the reconcile stage writes it, over statements the distill stage drew from messages, both off by default and needing a language model.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
+    .title { font-size: 16px; font-weight: 600; }
+    .h { font-weight: 600; }
+    .muted { fill: #57606a; font-size: 12px; }
+    .msg { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .stmt { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.5; }
+    .props { fill: #f6f8fa; stroke: #8250df; stroke-width: 1.2; }
+    .until { fill: #8250df; font-weight: 600; }
+    .rel { fill: #8250df; font-weight: 600; font-size: 12.5px; }
+    .line { stroke: #424a53; stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+    .sup { stroke: #8250df; stroke-width: 2.2; fill: none; }
+    .head { fill: #424a53; }
+    .sup-head { fill: #8250df; }
+    .warn { fill: #fff1e5; stroke: #bc4c00; stroke-width: 1.2; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #161b22; stroke: #30363d; }
+      text { fill: #e6edf3; }
+      .muted { fill: #9ba5b0; }
+      .msg { fill: #0c2d4a; stroke: #4493f8; }
+      .stmt { fill: #33290a; stroke: #d29922; }
+      .props { fill: #1c2128; stroke: #c297ff; }
+      .until, .rel { fill: #c297ff; }
+      .line { stroke: #c9d1d9; }
+      .sup { stroke: #c297ff; }
+      .head { fill: #c9d1d9; }
+      .sup-head { fill: #c297ff; }
+      .warn { fill: #3d1d00; stroke: #f0883e; }
+    }
+  </style>
+  <defs>
+    <marker id="ss-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+    <marker id="ss-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="sup-head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="959" height="569" rx="8"/>
+  <text class="title" x="20" y="30">A fact replaced by a later one: what reconciliation writes</text>
+
+  <!-- Messages -->
+  <rect class="msg" x="40" y="52" width="350" height="62" rx="6"/>
+  <text class="muted" x="54" y="72">Message · trip-planning · createdAt 2 April, 09:00</text>
+  <text x="54" y="98">"… Our budget is $6,200."</text>
+  <rect class="msg" x="570" y="52" width="350" height="62" rx="6"/>
+  <text class="muted" x="584" y="72">Message · restaurants · createdAt 5 April, 09:02</text>
+  <text x="584" y="98">"… And good news: our budget is now $7,000."</text>
+
+  <!-- Statements -->
+  <rect class="stmt" x="40" y="190" width="350" height="112" rx="6"/>
+  <text class="muted" x="54" y="210">Statement:Fact · distilled from the message</text>
+  <text class="h" x="54" y="234">Alice has budget $6,200 for the Lisbon trip</text>
+  <text x="54" y="258">saidAt: 2 April, 09:00</text>
+  <text class="until" x="54" y="282">validUntil: 5 April, 09:02</text>
+  <text class="muted" x="232" y="282">set when the link is closed</text>
+
+  <rect class="stmt" x="570" y="190" width="350" height="112" rx="6"/>
+  <text class="muted" x="584" y="210">Statement:Fact · distilled from the message</text>
+  <text class="h" x="584" y="234">Alice has budget $7,000 for the Lisbon trip</text>
+  <text x="584" y="258">saidAt: 5 April, 09:02</text>
+  <text class="muted" x="584" y="282">no validUntil: it still holds</text>
+
+  <line class="line" x1="215" y1="190" x2="215" y2="117" marker-end="url(#ss-a)"/>
+  <text class="muted" x="223" y="158">EXTRACTED_FROM</text>
+  <line class="line" x1="745" y1="190" x2="745" y2="117" marker-end="url(#ss-a)"/>
+  <text class="muted" x="753" y="158">EXTRACTED_FROM</text>
+
+  <!-- The decision -->
+  <line class="sup" x1="390" y1="236" x2="566" y2="236" marker-end="url(#ss-s)"/>
+  <text class="rel" x="478" y="228" text-anchor="middle">SUPERSEDED_BY</text>
+  <rect class="props" x="398" y="250" width="164" height="112" rx="4"/>
+  <text x="408" y="270">method: "judge"</text>
+  <text x="408" y="287">probability: 0.92</text>
+  <text x="408" y="304">closed: true</text>
+  <text x="408" y="321">stage: "reconcile"</text>
+  <text class="muted" x="408" y="338">reason, model, prompt,</text>
+  <text class="muted" x="408" y="354">lane, decidedAt</text>
+
+  <!-- What decides the outcome -->
+  <text x="40" y="396"><tspan class="h">Closed</tspan> when a rule decided the pair, or the judge's probability is at least 0.8 (reconcile.close_threshold).</text>
+  <text x="40" y="414">The earlier statement then gets validUntil, the time the later one was said.</text>
+  <text x="40" y="438"><tspan class="h">Not closed</tspan> below 0.8: kept for audit and changes nothing a reader sees. Below 0.5 (reconcile.min_confidence): not written.</text>
+  <text x="40" y="462"><tspan class="h">CONTRADICTS</tspan> is written instead when both cannot be true and the later one is not a correction; no validUntil is set.</text>
+
+  <rect class="warn" x="40" y="482" width="880" height="74" rx="6"/>
+  <text x="56" y="506"><tspan class="h">Not in the sample graph.</tspan> Only the reconcile stage writes this link, over statements the distill stage drew</text>
+  <text x="56" y="526">from messages; both are off by default and need a language model. The sample graph's two budget facts were</text>
+  <text x="56" y="544">stored with add_fact, and both are current.</text>
+</svg>

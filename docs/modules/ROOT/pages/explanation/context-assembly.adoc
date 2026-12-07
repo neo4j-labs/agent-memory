@@ -1,0 +1,132 @@
+= How context is assembled
+:description: How neo4j-agent-memory builds the text an agent puts in its prompt: the sections, their order, the token budget, and what is cut first when the budget is short.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+`context` returns the memory relevant to a query as text an agent can put in a prompt, together with the structure behind that text.
+Building it means answering four questions: what to include, in what order, how much, and what to leave out when it does not all fit.
+This page explains how {product} answers each, and why.
+
+== The default: message excerpts
+
+With the default configuration a context has one section, the *excerpts*: messages that search finds for the query.
+The library runs the message legs (the fulltext leg, and the vector leg when `Memory` has an embedding model), 20 hits each, merges them rank by rank as `search` does, and takes the first 20 messages, whole.
+It renders them oldest first, one per line, each as its date, its role and its text, with a blank line between them.
+A message that holds line breaks keeps them, with every line after its first indented by four spaces, so that only the context's own lines start at the left margin and a stored text cannot pass for a line of its own.
+Statements, entity descriptions and community summaries are shown the same way, names and other one-line fields have their line breaks replaced by spaces, and trace and outline lines collapse what they show onto one line.
+
+The result is the same 20 messages that a message search with `k` of 20 returns, in time order instead of rank order.
+Facts, preferences and entities your code stored are not in it, however relevant: they reach the context only through the optional sections that read them.
+
+The scope decides where the messages come from: with a scope that names a conversation, the message legs read that conversation only, so the excerpts, and the Timeline section's turns, come from it; Instructions, Statements and Entities are read across all the user's conversations whatever the scope names (xref:explanation/scope-and-isolation.adoc[]).
+
+The default is messages because they are the one kind of memory that is always there and that no model has interpreted.
+xref:explanation/defaults.adoc[] explains why everything else is off until it has shown that it helps.
+
+== The sections and their order
+
+`context` can render up to eleven sections, always in this order:
+
+. *Guidance*: a fixed note telling the reading model how the lines are arranged and that a later statement replaces an earlier one it changes.
+. *Instructions*: the user's standing instructions and preferences, whatever the query.
+. *Traces*: past runs of tasks like the query, successful ones first.
+. *Statements*: facts, preferences and decisions that match the query, each with the date it was said.
+. *Timeline*: the user's own turns that best match the query, a few from each conversation, labelled with the conversation and turn.
+. *Contradictions*: both sides of each recorded disagreement between statements that bear on the query.
+. *Entities*: the entities the query names and those the top hits mention, with their relationships and the statements linked to them.
+. *Paths*: the shortest chains of relationships between the entities the query names.
+. *Communities*: summaries of groups of related entities, for a query that touches many.
+. *Outline*: summaries of conversations and periods, for a broad query.
+. *Excerpts*: the messages, as above.
+
+The diagram shows the same order, and how much of a token budget each section may take by default:
+
+image::context-sections.svg["Diagram of the eleven context sections in render order with each one's default ceiling as a share of the token budget, from 10 to 30 percent; the excerpts, the only section on by default, take whatever remains."]
+
+Every section but the excerpts is off by default, and each is turned on by its own value in the `context` section of the configuration.
+Several read what only a processing step writes (summaries, communities, contradictions), and render nothing until that step has run; others, such as Instructions, Statements and Entities, also show what your code stored explicitly; Traces finds past runs through their embeddings, so it needs an embedding model.
+xref:reference/context-sections.adoc[] lists what each needs.
+
+The order runs from the general to the particular: how to read, what always applies, what has been learned, then specific evidence, with the raw messages last.
+It is fixed, so the same configuration lays out every context the same way, and code or a prompt can rely on where things are.
+
+The rendered text has no headings: sections are separated by blank lines like the lines within them.
+The structure is in the result rather than in the text: `Context.sections` gives each section by name, and every line carries its kind and the ids of the stored items behind it, so your code can tell which memory produced which line, or render the sections its own way.
+
+== Rank decides what goes in; time decides where
+
+Inside a section, two orders are at work.
+Items are *chosen* in order of relevance: the best-ranked hits first, or, for Instructions, by kind and newest first.
+Most sections then *show* what they chose in time order, oldest first: messages by when they were said, statements by when they were said.
+Entity lines, community summaries and traces stay in relevance order, since they have no single time.
+
+Ranking for selection and time for display serve the reader.
+A model reading a conversation's history follows it as a story, and it can only tell that a later statement replaced an earlier one if it sees them in the order they were said.
+
+== The budget
+
+The budget is a number of *estimated tokens*: the library counts about {chars-per-token} characters to a token, for the whole rendered text, so it needs no tokenizer and gives the same count whatever model reads the result.
+`context` takes the budget as an argument, or from `context.token_budget`.
+The returned `Context` records the budget and the text's estimated size.
+The count is of the text as rendered, so the indentation of a stored text's later lines counts against the budget like any other character.
+
+All sections draw on one budget, in the order they are rendered:
+
+* The guidance note, when on, is taken first, and dropped at the end if nothing else is in the context.
+* Each section with a share fills next, in order, line by line, as long as each line fits both what is left of the budget and the section's own share of it, such as 30% for Statements.
+* The excerpts are filled last, with whatever remains.
+
+A share is a ceiling, not a reservation.
+The shares are checked one at a time and may add up to more than the whole budget, as the defaults do ({context-share-sum} times the budget with every section on), so with several sections on, the ones before the excerpts can take everything.
+`context.excerpts_share` keeps a part of the budget back for the excerpts while the others fill.
+
+== What is cut first
+
+When the budget is short, three rules decide what is left out:
+
+* *The excerpts lose first*, because they are filled last.
+* *Within a section, the lowest-ranked items go*: a section takes lines in its order of choice and stops at the first one that does not fit.
+It does not skip ahead to a shorter one, so what goes in is always a prefix of the ranking.
+* *A long message ends the excerpts, unless excerpts are cut.*
+With no excerpt length set, the default, a message that does not fit stops the excerpts there, even if shorter ones follow.
+With `context.user_excerpt_chars` and `context.assistant_excerpt_chars` set, a message longer than its role's length is cut to the passage that holds the most of the query's words, marked with an ellipsis, rather than left out; the first `context.whole_top` hits are kept whole if they fit.
+A cut passage can lose what the message said before the query's words (see the known limits below).
+
+There is also a count limit independent of the budget: at most `context.max_items` excerpts, 20 by default.
+
+The excerpts are cut by position, not by a score threshold: an excerpt is never left out as too weak, only for lack of room.
+The Timeline section is the exception: a user turn enters it only when its vector score reaches `context.timeline_floor` of the best one's.
+
+== Why it is built this way
+
+*Predictable over clever.*
+With the defaults, the context is exactly the top messages of a search, rendered in order.
+Each optional section adds one well-defined thing, and the result says what every line came from, so a change in an agent's answers can be traced to a change in its context.
+
+*Caps, so one kind of memory cannot crowd out the rest.*
+Without a share per section, the first section on would fill the whole budget and the later ones would never be read.
+
+*No model at read time.*
+Assembling a context calls no language model; the only model call is the embedding of the query, made once and shared by every leg that needs it.
+So `context` is as fast and as cheap as the searches behind it, and its result depends only on what is stored, the query and the configuration.
+
+== Known limits
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/excerpt-window.adoc[]
+
+include::partial$known-limits/entity-line-statements.adoc[]
+
+include::partial$known-limits/search-crowding.adoc[]
+
+== Related
+
+* xref:how-to/context-budget.adoc[]: building a context within a token budget.
+* xref:how-to/context-sections.adoc[]: turning sections on.
+* xref:reference/context-sections.adoc[]: every section, what it reads and what it needs.
+* xref:explanation/search-ranking.adoc[]: the legs and the merge the excerpts use.

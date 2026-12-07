@@ -1,0 +1,281 @@
+= Glossary
+:description: The terms used across the neo4j-agent-memory documentation, each with the name the code uses for it.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+The terms the documentation uses, in alphabetical order.
+Each entry gives the name the code uses, in code type, where there is one.
+Where the documentation or the code uses two words for one thing, the entry is under the code's word and lists the other as _also called_.
+
+[#a]
+== A–C
+
+[[glossary-adapter]]adapter::
+A package, installed separately from the library, that connects the memory to an agent framework: `neo4j_agent_memory_pydantic_ai` for Pydantic AI (xref:how-to/pydantic-ai.adoc[]) and `neo4j_agent_memory_langchain` for LangChain (xref:how-to/langchain.adoc[]).
+_Also called_: framework adapter.
+In the <<glossary-conformance-kit,conformance kit>> the word means something else: the class that maps the kit's calls onto an implementation, for this library `neo4j_agent_memory.tck_adapter.MemoryAdapter`.
+
+[[glossary-after-pass-step]]after-pass step::
+A piece of graph analysis that `flush()` runs for each user after the write stages, such as finding communities, scoring salience or computing retention states.
+Each is off by default and turned on by its own configuration value; several need Graph Data Science.
+Not to be confused with a <<glossary-step,step>> of a trace.
+_Also called_: analysis step.
+Write stages and after-pass steps together are the *processing steps* that `flush()` runs.
+
+[[glossary-agent]]agent::
+The program that uses the memory, usually a loop around a language model that calls tools.
+The library has no identity for an agent: what an agent did is recorded as <<glossary-trace,traces>> in a <<glossary-conversation,conversation>> of a <<glossary-user,user>>.
+
+[[glossary-alias]]alias (`Alias`, `Entity.aliases`)::
+Another name of an <<glossary-entity,entity>>: a different surface form written for it, or the name of an entity merged into it.
+Entity resolution also writes each one as an `Alias` node.
+
+[[glossary-community]]community (`Community`)::
+A group of one user's entities that are closely connected in the graph, found by an after-pass step while `communities.enabled` is on, and optionally summarised by a language model while `communities.summaries` is on.
+
+[[glossary-conformance-kit]]conformance kit (`neo4j-agent-memory-tck`)::
+A suite of pytest tests, separate from the library, that any agent memory implementation can be run against, grouped in tiers; it is installed by the library's `tck` extra (xref:how-to/conformance-kit.adoc[]).
+_Also called_: Technology Compatibility Kit, TCK.
+
+[[glossary-context]]context (`Memory.context()`, `Context`)::
+The text the library assembles for an agent to put in a prompt, from what search finds for a query, in named <<glossary-section,sections>>, within an optional <<glossary-token-budget,token budget>>.
+A `Context` also holds its sections, their lines with the ids of the stored items behind each line, its estimated tokens and a report of every leg it ran.
+
+[[glossary-conversation]]conversation (`Conversation`, `Scope.conversation_id`)::
+A sequence of messages and agent runs under one `conversation_id`, owned by one user.
+It is created the first time a scope with that id is written to; writing messages or starting a trace needs a scope with a conversation.
+A conversation id that belongs to another user is refused with `ScopeError`.
+_Also called_: session.
+The code keeps a separate `session_id`, an optional lookup key recorded on the conversation, and `list_sessions()` lists conversations.
+
+[#d]
+== D–F
+
+[[glossary-decision]]decision (`Decision`, `Statement:Decision`)::
+A choice an agent or user made: what was chosen, the alternatives, the reason, and what it was based on.
+Recorded with `reasoning.record_decision()`; the distill stage and `learn()` can also write them.
+A decision is a kind of <<glossary-statement,statement>>.
+
+[[glossary-embedder]]embedder::
+An embedding model given to `Memory` as `embedder`: any neo4j-graphrag `Embedder`, an object whose `embed_query()` turns a text into a list of floats.
+With one, the library embeds what it stores and searches by meaning as well as by words; without one, search uses words only.
+
+[[glossary-embedding-dimensions]]embedding dimensions (`embedding.dimensions`)::
+The length of the vectors the embedder returns.
+`setup()` creates every vector index with this size and refuses a store set up with another, so it is chosen before the first `setup()`.
+The default is 1536.
+
+[[glossary-entity]]entity (`Entity`)::
+A person, place, organisation or other thing a user's memory is about.
+There is one entity per user, type and normalised name, identified by its `key`.
+Written with `long_term.add_entity()`, or by the extract stage.
+
+[[glossary-excerpt]]excerpt::
+A message as it appears in a context: whole, or cut to the part that holds the most words of the query.
+The Excerpts section, `excerpts`, is the one section a context has by default.
+
+[[glossary-fact]]fact (`Fact`, `Statement:Fact`)::
+A statement made of a subject, a predicate and an object, such as "Alice is vegetarian".
+Written with `long_term.add_fact()`, or by the distill stage.
+
+[[glossary-feature-leg]]feature leg (`salience`, `structural_feature`, `betweenness`)::
+A <<glossary-leg,leg>> of `context()` that adds no candidates of its own: it reorders the candidates of the legs before it by a score an <<glossary-after-pass-step,after-pass step>> wrote. It needs `context.fusion` set to `rrf`.
+
+[[glossary-flush]]flush (`Memory.flush()`)::
+The call that runs every enabled <<glossary-write-stage,write stage>>, and the after-pass steps, until nothing is <<glossary-pending,pending>>.
+It returns a `FlushResult`, with one `StageReport` per enabled stage, and raises `ProcessingError` after doing what it can when some work failed.
+With every stage off, the default, it does nothing.
+`remember()` never processes what it stores; processing happens only in `flush()`.
+
+[[glossary-forget]]forget (`Memory.forget()`)::
+Deleting memory at the caller's request: one conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory.
+`short_term.delete_message()` deletes one message and what was derived only from it.
+
+[#g]
+== G–L
+
+[[glossary-gds]]Graph Data Science (GDS)::
+Neo4j's library of graph algorithms, installed as a plugin of the Neo4j server.
+Some optional features call it; they cannot run on embedded Relate, which has no such plugin.
+xref:reference/compatibility.adoc[] lists them.
+
+[[glossary-hosted-service]]hosted service (Neo4j Agent Memory Service)::
+A hosted memory service from Neo4j that writes the same graph schema; some labels, relationship types and indexes in the schema exist only so that its stores and this library's stay compatible, and this library never writes them.
+_Also called_: NAMS.
+The library has no client for it; xref:explanation/hosted-service-and-0-8.adoc[] explains how the two relate.
+
+[[glossary-hit]]hit (`Hit`)::
+One result of a search: its kind, the item's id, the item, and one score per <<glossary-leg,leg>> that found it; `Hit.legs` names those legs.
+
+[[glossary-kind]]kind::
+What a search looks for: `message`, `fact`, `preference`, `entity` or `trace`.
+`search()` searches the first four by default.
+A trace is found only by its task's embedding, so without an embedder a search for `trace` finds nothing and reports its legs as skipped.
+`get_precedents()` returns hits of a sixth kind, `decision`.
+Elsewhere "kind" also names the kinds of memory (short-term, long-term, reasoning, procedural) and the value of some properties, such as a preference's `kind`.
+
+[[glossary-learn]]learn (`Memory.learn()`)::
+The call that turns a user's completed traces into <<glossary-skill,skills>>, and, when switched on, policy rules and decisions, with a language model.
+Off by default (`learn.enabled`).
+
+[[glossary-leg]]leg (`LegReport.leg`)::
+One way of finding candidates for a search: the `fulltext` leg, through a fulltext index, and the `vector` leg, through a vector index, which runs only with an embedder.
+Each leg ranks its own hits; `search()` and `context()` merge them rank by rank, and `context()` can use reciprocal rank fusion instead (`context.fusion`).
+Optional graph legs, off by default, add candidates from the graph around the first hits.
+A `LegReport` says whether each leg ran, was skipped and why, or was switched off.
+
+[#m]
+== M–P
+
+[[glossary-memory]]memory (`Memory`)::
+The library's main object: it holds a <<glossary-store,store>>, a configuration, and optionally an embedder and a language model, and offers the verbs (`remember()`, `search()`, `context()`, `flush()`, `forget()` and others) and the <<glossary-namespace,namespaces>>.
+In prose, "memory" also means what is stored for a user.
+
+[[glossary-message]]message (`Message`)::
+One turn of a conversation, with a role (`user`, `assistant`, `system` or `tool`), its text and optional metadata.
+Stored with `remember()` or `short_term.add_messages()`.
+
+[[glossary-namespace]]namespace::
+One of the groups of methods on `Memory`: `short_term` (conversations and messages), `long_term` (entities, relationships, facts and preferences), `reasoning` (traces, steps, tool calls and decisions) and `retention` (what retention archived or demoted, and its undo); xref:reference/namespaces.adoc[] lists their methods.
+`Scope.namespace` is a different thing: a reserved field of a scope that must be `None`, because no query filters on it yet.
+
+[[glossary-observation]]observation (`Observation`)::
+A summary of a stretch of a conversation's messages, written by the summarize stage.
+
+[[glossary-pending]]pending work::
+What a write stage has not processed yet: for each stage, the messages of each conversation after the point its cursor records.
+`flush()` returns when no enabled stage has pending work.
+
+[[glossary-policy-rule]]policy rule (`Rule`, `Statement:Rule`)::
+A rule copied word for word from a system message of an agent's conversation by `learn()`, while `learn.rules` is on.
+
+[[glossary-preference]]preference (`Preference`, `Statement:Preference`)::
+A statement of what the user likes or wants, with a category, such as "Prefers window seats" under `travel`.
+Written with `long_term.add_preference()`, or by the distill stage, which also writes standing instructions as preferences of kind `instruction`.
+
+[#r]
+== R–S
+
+[[glossary-reconciliation]]reconciliation (the `reconcile` stage)::
+The write stage that compares a user's statements and links a statement replaced by a later one (`SUPERSEDED_BY`) or two that disagree (`CONTRADICTS`).
+Off by default (`reconcile.enabled`).
+
+[[glossary-reflection]]reflection (`Reflection`)::
+A summary of summaries: of a conversation's observations, or, at user level, of a period or a theme that recurs across conversations.
+Written by the summarize stage.
+
+[[glossary-relate]]Relate (`RelateStore`)::
+An embedded graph database: it runs inside the Python process and keeps the graph in one file, with no server.
+`await RelateStore.open(path)` opens a store file, creating it if it does not exist.
+_Also called_: embedded Relate.
+
+[[glossary-relationship]]relationship::
+A typed, directed connection between two nodes of the graph.
+Between two entities, a relationship has the type the caller named when that type is on `long_term.allowed_relations`, and is stored as `RELATED_TO` with the name in its `predicate` property otherwise; `long_term.add_relationship()` returns it as a `Relationship`.
+
+[[glossary-retention]]retention (`memory.retention`, the `retention` step)::
+Setting old or unused items aside without deleting them: an after-pass step that marks messages, statements and observations as `demoted` or `archived`, and brings them back when the reason no longer holds.
+Search can leave archived items out (`search.exclude_archived`, off by default).
+Off by default (`retention.enabled`).
+Deleting memory is <<glossary-forget,forget>>, not retention.
+
+[[glossary-sample-graph]]sample graph::
+The store that the trip-planning example of these pages writes: the memory of an assistant helping Alice plan a trip to Lisbon and her partner Bob book a day trip, with one fact in the <<glossary-shared-scope,shared scope>>.
+The live Cypher blocks of these pages run their queries on it, in the browser.
+_Also called_: sample store, for the store file the example writes.
+
+[[glossary-schema-version]]schema version::
+The version of the graph's labels, properties, indexes and constraints.
+A store records its version, and `setup()` refuses a store at a version other than the library's.
+While version 2 is in development the store also records the draft of it that it was made with, and a store of another draft is refused too.
+xref:reference/schema-changelog.adoc[] lists the versions.
+
+[[glossary-scope]]scope (`Scope`)::
+Whose memory a read or write is about, given on every call that reads or writes memory: a `user_id`, and optionally a `conversation_id` and a `workspace_id`.
+Every call that takes a scope filters on its user. `flush()` takes none and processes every user's pending messages; the `Tool` nodes are shared by every user; and a fulltext index's word statistics cover every user's text (xref:explanation/scope-and-isolation.adoc[]).
+
+[[glossary-section]]section (`ContextSection`)::
+A named part of a <<glossary-context,context>>, such as `excerpts`, the messages search found, or `timeline`, a user's turns across conversations.
+Every section but `excerpts` is off by default.
+
+[[glossary-setup]]setup (`Memory.setup()`, `setup()`)::
+The call that creates the schema on an empty store, or checks a store already at the library's schema version.
+It returns a `SchemaStatus`.
+`migrate()` is the call that moves a store from an older schema.
+
+[[glossary-shared-scope]]shared scope::
+A scope whose `user_id` is the empty string, `Scope("")`.
+Items written with it belong to no user and are stored with no `userId` property.
+Only a read in the shared scope finds them: a user's scope never does, and the shared scope reads nothing of any user's.
+
+[[glossary-skill]]skill (`Skill`)::
+A procedure an agent can follow, learned by `learn()` from the agent's completed traces, with versions, steps and components.
+Found again with `recall_procedures()`.
+
+[[glossary-statement]]statement (`Statement`)::
+The common label of facts, preferences, decisions and policy rules.
+One fulltext index and one vector index cover all statements.
+
+[[glossary-step]]step (`Step`, `AgentStep`)::
+One step of a <<glossary-trace,trace>>: what the agent thought, did and observed, numbered from 1, written with `reasoning.add_step()`.
+The Python object is `Step`; the stored label is `AgentStep`.
+Not to be confused with an <<glossary-after-pass-step,after-pass step>>.
+
+[[glossary-store]]store (`GraphStore`)::
+The database the memory is kept in, behind the `GraphStore` interface, which any object with its methods implements: `Neo4jStore` for a Neo4j server, or `RelateStore` for an embedded Relate file.
+The library runs Cypher through the store and nothing else.
+
+[[glossary-supersession]]supersession::
+One statement replacing an earlier one, recorded by reconciliation as a `SUPERSEDED_BY` relationship from the earlier statement to the later.
+A statement is superseded when it has such a relationship marked `closed`; its `validUntil` is then the time the replacement was said.
+Search can leave superseded facts and preferences out (`search.exclude_superseded`, off by default).
+
+[#t]
+== T–Z
+
+[[glossary-tenant]]tenant::
+A customer or group of users that an application keeps apart from the others, for example in a database of its own; the library itself knows only users (xref:explanation/scope-and-isolation.adoc[]).
+
+[[glossary-tombstone]]tombstone (`Entity.mergedInto`)::
+An entity that was merged into another: it is kept, with `mergedInto` set to the id of the entity it was merged into, and entity search, `get_entity_by_name()` and `get_related_entities()` skip it; `get_entity()` still returns it by id.
+
+[[glossary-token-budget]]token budget (`context.token_budget`, the `token_budget` argument of `context()`)::
+The most tokens a context may hold, estimated at about {chars-per-token} characters a token.
+There is none by default.
+
+[[glossary-tool-call]]tool call (`ToolCall`)::
+One call of a tool by an agent, made in a step: the tool's name, its arguments and result as JSON, its status and duration.
+Written with `reasoning.record_tool_call()`; each call is linked to a shared `Tool` node for its tool.
+
+[[glossary-trace]]trace (`Trace`, `ReasoningTrace`)::
+A record of one run of an agent on one task, in a conversation: its steps, their tool calls, and its outcome.
+Started with `reasoning.start_trace()` and finished with `complete_trace()`.
+The Python object is `Trace`; the stored label is `ReasoningTrace`.
+_Also called_: agent run, reasoning trace.
+
+[[glossary-user]]user (`Scope.user_id`)::
+The person whose memory it is, named by a string the caller chooses.
+Every item belongs to one user or is shared; a read sees only the scope's user's items.
+The library does not authenticate users: the caller is trusted to pass the right `user_id`.
+
+[[glossary-window]]window::
+The messages a write stage sends to the language model in one call: a run of a conversation's pending messages, with a few earlier ones for context.
+
+[[glossary-workspace]]workspace (`Scope.workspace_id`)::
+An optional label written on conversations, entities, traces and skills.
+It isolates nothing: separate workspaces are separate databases, chosen by the store.
+
+[[glossary-write-stage]]write stage (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`)::
+One kind of processing that `flush()` runs over stored messages, traces or conversations, writing what it derives.
+Each is off by default and is turned on by its section's `enabled` value. `distill`, `extract`, `summarize` and `outcome` call a language model. `reconcile` calls one while `reconcile.judge` is on, as it is by default, and decides by rules alone otherwise; `resolve` decides by rules and calls one only while `resolve.judge` is on, which it is not by default:
++
+* `distill`: writes facts, preferences, instructions and decisions found in messages;
+* `extract`: writes the entities and relationships messages mention;
+* `resolve`: finds entities that are the same and merges them;
+* `reconcile`: links statements that replace or contradict each other (<<glossary-reconciliation,reconciliation>>);
+* `summarize`: writes observations and reflections;
+* `outcome`: judges whether traces and conversations succeeded.
++
+_Also called_: stage.

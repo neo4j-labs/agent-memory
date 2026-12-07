@@ -1,0 +1,125 @@
+= Add a language model
+:description: Give the memory an LLM for the write stages, check that it supports structured output, and set the request settings the library leaves to you: temperature, an output ceiling and a timeout.
+
+include::partial$unreleased.adoc[]
+
+Give `Memory` an LLM when you turn on a write stage, or `learn()`, that calls a model.
+Nothing else uses it: `remember()`, `search()` and `context()` never call an LLM.
+
+== Pass the LLM
+
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$add-llm/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$add-llm/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+A stage that calls a model and a `Memory` without an LLM make `flush()` raise `ConfigError` when it starts, before it reads or writes anything; storing works as before:
+
+[source,python]
+----
+include::example$add-llm/llm.py[tags=missing]
+----
+
+Pass the LLM as `llm`:
+
+[source,python]
+----
+include::example$add-llm/llm.py[tags=llm]
+----
+
+`Memory` accepts any object with an async `ainvoke` method, the shape of neo4j-graphrag's LLM classes, and raises `ConfigError` for anything else.
+
+== Use the structured output the stages need
+
+Every write stage that calls a model asks for its reply in a fixed JSON shape, through the LLM's structured output.
+When `flush()` starts, it checks that the LLM reports supporting it, by its `supports_structured_output` attribute, and raises `ConfigError` naming the stage and the LLM's class when it does not.
+In neo4j-graphrag 1.24:
+
+* `OpenAILLM`, `AnthropicLLM` and `VertexAILLM` support it.
+* `AzureOpenAILLM`, `OllamaLLM`, `MistralAILLM`, `CohereLLM`, `GeminiLLM` and `BedrockLLM` do not.
+
+`OpenAILLM` with a `base_url` is meant to reach any server with an OpenAI-compatible API, such as Ollama: see xref:how-to/local-models.adoc[]; the library's tests construct it this way but have not run it against such a server.
+For `AzureOpenAILLM`, `MistralAILLM`, `CohereLLM`, `GeminiLLM` and `BedrockLLM` there is no route that has been tried: the stages that need structured output refuse them, and nothing has been run against Azure or these providers.
+The one stage that can run without structured output is extract with `extract.schema` set and `extract.graphrag_structured_output` off.
+
+== Set what the library leaves to the LLM
+
+The library sends each stage's instructions and input, and the shape of the reply; nothing else.
+Everything else is the LLM's own setting, made when you build it:
+
+[cols="1,2,2"]
+|===
+|Setting |Where it is set |What to set
+
+|Temperature
+|`model_params`
+|0, for replies that repeat for the same input. Reasoning models accept only their default; leave it out for them.
+
+|Output ceiling
+|`model_params`: `max_completion_tokens` for OpenAI, `max_tokens` for Ollama's OpenAI-compatible endpoint
+|A ceiling such as 4,000 tokens, so that a runaway reply stops instead of running up cost.
+
+|Timeout and retries
+|The client's arguments, such as `timeout` and `max_retries` for `OpenAILLM`
+|See xref:how-to/timeouts-and-limits.adoc[].
+
+|Rate limits
+|neo4j-graphrag's rate-limit handler on the LLM, which by default tries a call 3 times on a rate-limit error, waiting longer each time
+|The default, or your own handler.
+|===
+
+The provider files above set temperature and an output ceiling.
+On top of the LLM's own retries, `flush()` tries a failed window again, `flush.attempts` times in all within one call.
+
+== Use a different model for a stage
+
+Give `llm` a mapping from model names to LLMs, and name each stage's model in its `model` value, such as `distill.model`:
+
+[source,python]
+----
+include::example$add-llm/llm.py[tags=mapping]
+----
+
+Key each LLM by its own model's name: that name is what the stage's calls are recorded under.
+With a mapping, every stage that calls a model must name its entry, or `flush()` raises `ConfigError`.
+With one LLM, a stage whose `model` value is set must name that LLM's `model_name`.
+
+The three snippets print the following; the output comes from scripted stand-ins for the models, which the library's tests use, and a real model writes other statements:
+
+[source,text]
+----
+include::example$add-llm/llm.out[]
+----
+
+[NOTE]
+.Known limit: refused and cut replies
+====
+neo4j-graphrag's `OpenAILLM` does not detect a reply the model refused, or one cut short at the output ceiling, and the library adds no detection of its own.
+Such a reply does not parse as the stage's output, so the window fails as unreadable: it is tried again, `flush.attempts` times, and given up on after `flush.max_failures` calls of `flush()` (xref:how-to/flush.adoc[]), each try billed.
+On one path a cut reply can pass: with `extract.schema` set and `extract.graphrag_structured_output` off, the reply is read through neo4j-graphrag's JSON repair, which can complete a cut reply, and the entities it held so far are written.
+Turn on `extract.graphrag_structured_output` there, or keep the output ceiling well above what a window's reply needs.
+====
+
+== Related
+
+* xref:how-to/enable-write-stage.adoc[]: the stages that call the LLM.
+* xref:how-to/timeouts-and-limits.adoc[]: timeouts, retries and spending.
+* xref:how-to/local-models.adoc[]: an LLM run locally.
+* xref:reference/memory.adoc[]: the `Memory` constructor.

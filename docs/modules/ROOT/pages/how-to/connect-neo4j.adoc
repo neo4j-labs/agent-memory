@@ -1,0 +1,162 @@
+= Connect to Neo4j or Aura
+:description: Point a memory at a database on a Neo4j server or an Aura instance, choose the database, and recognise the errors a wrong connection gives.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to keep a memory in a Neo4j server, self-managed or on Aura, instead of an embedded Relate file.
+The outputs shown were recorded against a self-managed Neo4j 2026.10 Community Edition server with the Graph Data Science plugin.
+The memory talks to the server through a `Neo4jStore`, which wraps one database on one server.
+You need the library installed (xref:install.adoc[]; the Neo4j Python driver is installed with it today because neo4j-graphrag, one of its required dependencies, depends on it: the library does not declare it itself) and a server the library supports (xref:reference/compatibility.adoc[]).
+
+== Connect with the store's own driver
+
+Put the connection details in environment variables.
+The examples read the names an Aura credentials file uses:
+
+[source,shell]
+----
+include::example$connect-neo4j/set-connection.sh[]
+----
+
+`Neo4jStore.connect()` creates a driver for the store, and the store closes it when you close the memory.
+Save this as `connect.py`:
+
+[source,python]
+----
+include::example$connect-neo4j/connect.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$connect-neo4j/run-connect.sh[]
+----
+
+[source,text]
+----
+include::example$connect-neo4j/connect.out[]
+----
+
+`connect()` passes any further keyword arguments to the Neo4j driver, such as `max_transaction_retry_time` or `connection_timeout`.
+It turns the server's query notifications off unless you pass `notifications_min_severity` yourself.
+
+== Connect with a driver you create
+
+Create the driver yourself when your application already has one, or when you want to check the connection before the memory uses it.
+Pass it to `Neo4jStore(driver, database=...)`:
+
+[source,python]
+----
+include::example$connect-neo4j/own_driver.py[tags=driver]
+----
+
+A store made this way does not own the driver: closing the memory closes the store and leaves the driver open, and you close the driver yourself.
+To hand the driver over to the store instead, pass `owns_driver=True`.
+
+[source,python]
+----
+include::example$connect-neo4j/own_driver.py[tags=close]
+----
+
+[source,text]
+----
+include::example$connect-neo4j/own_driver.out[]
+----
+
+The output says `verified` because `connect.py` had already set up this database.
+
+== Choose the database
+
+The store reads and writes one database, named by `database`, `neo4j` by default.
+Every call of the memory goes to that database; the library never creates, drops or switches databases.
+Create the database with Neo4j's own tools first, for example `CREATE DATABASE` on an edition of Neo4j that holds more than one database.
+
+Several memories that must not see each other's data belong in separate databases, one store each.
+A memory's users share one database and are kept apart by the scope of each call; xref:how-to/scope-memory.adoc[] says what that does and does not separate.
+
+== Connect to Aura
+
+An Aura instance is a Neo4j server, and the memory connects to it with the same `Neo4jStore`.
+What changes is the address.
+The credentials file Aura gives you when you create an instance holds `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD`; load it into the environment, or set them yourself:
+
+[source,shell]
+----
+include::example$connect-neo4j/set-connection-aura.sh[]
+----
+
+* The URI starts with `neo4j+s://`. The `+s` makes the driver encrypt the connection and verify the server's certificate, which Aura requires. Pass the URI as Aura gives it.
+* The database is `neo4j` unless the credentials file names another one in `NEO4J_DATABASE`.
+* Whether the instance has Graph Data Science depends on the Aura product; check as the next section shows.
+
+The library treats an Aura instance like any other Neo4j server: it has no Aura-specific code.
+
+include::partial$not-run/aura.adoc[]
+
+Server limits, such as how much memory one transaction may use, are set by Aura and can differ from a self-managed server's; they matter for the large single transactions xref:how-to/forget-and-delete.adoc[] describes.
+
+[#needs-gds]
+== Know what needs Graph Data Science
+
+Plain Neo4j is enough for everything the library does by default, and for all of its verbs: storing and reading messages, entities, facts, preferences, traces and decisions; search and `context()`; `forget`; the write stages that call a model; retention.
+
+Some off-by-default features run graph algorithms with the Graph Data Science (GDS) plugin, through the `gds.*` procedures of the database the store points at.
+They are the configuration values `communities.enabled`, `structural.enabled`, `link_prediction.enabled`, `betweenness.enabled`, `resolve.structure`, `resolve.clusters`, `resolve.node_similarity`, `salience.enabled` with a PageRank or ArticleRank method, `path_embeddings.enabled` with the random-walk method, `learn.grouping = "gds"`, `reconcile.candidates = "knn"` and `context.pagerank_leg`.
+Switch one on over a database without GDS and the call that would use it, `flush()`, `learn()` or `context()`, raises a `ConfigError` that names the value, before it reads or writes anything.
+xref:how-to/graph-legs.adoc[] covers these features.
+
+To find out whether a database has GDS, call `gds.version()` in it:
+
+[source,python]
+----
+include::example$connect-neo4j/check_gds.py[tags=check]
+----
+
+[source,text]
+----
+include::example$connect-neo4j/check_gds.out[]
+----
+
+The library uses the plugin installed in the database.
+It does not start Aura Graph Analytics sessions or any other GDS service outside the database.
+
+== Recognise connection errors
+
+`Neo4jStore.connect()` and `Neo4jStore(driver)` do not contact the server.
+The first call that does, usually `setup()`, is where a wrong connection shows.
+Errors from the driver reach you unchanged, as the driver's own exception classes with the server's error codes.
+
+This script makes three mistakes, one at a time, and checks the connection with `verify_connectivity()` before `setup()`:
+
+[source,python]
+----
+include::example$connect-neo4j/connection_errors.py[tags=errors]
+----
+
+[source,text]
+----
+include::example$connect-neo4j/connection_errors.out[]
+----
+
+* *Wrong address*: `neo4j.exceptions.ServiceUnavailable`, from `verify_connectivity()`. Without that check, the first call of the memory retries for the driver's `max_transaction_retry_time` (30 seconds by default, longer for a `neo4j://` address, which first looks for the cluster's routing table) before it raises the same error, and the driver logs each retry.
+* *Wrong user name or password*: `neo4j.exceptions.AuthError`, code `Neo.ClientError.Security.Unauthorized`. Neo4j can lock an account for a while after several failed attempts.
+* *Missing database*: `neo4j.exceptions.ClientError`, code `Neo.ClientError.Database.DatabaseNotFound`, from the first call of the memory. `verify_connectivity()` passes, because it does not check the database.
+
+== Pitfalls
+
+* *Close the memory.* `await memory.close()` closes a store made by `connect()` and its driver; leaving it open leaves connections open until the process ends. A store over your own driver leaves the driver to you.
+* *One store per database per process is enough.* A store can be shared by many tasks of one event loop. Every session of a store shares one bookmark manager, so on a cluster a read should see the store's own earlier writes even when another member serves it (see the note on clusters below).
+* *Several processes or `Memory` objects writing the same memory* make one node for a new conversation, trace or tool, but can give two steps of one trace, or two messages of one conversation, the same number: see the known limit below.
+* *Run `setup()` before the first write.* xref:how-to/setup-and-checks.adoc[] says why.
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$not-run/clusters.adoc[]
+
+== Related
+
+* xref:how-to/use-relate.adoc[]: the embedded store, with no server.
+* xref:tutorials/relate-to-neo4j.adoc[]: move a program from Relate to Neo4j.
+* xref:reference/stores.adoc[]: `Neo4jStore` and `RelateStore` in full.
+* xref:reference/compatibility.adoc[]: the supported Neo4j, Python and GDS versions.

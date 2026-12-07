@@ -1,0 +1,215 @@
+= Record what an agent did
+:description: Record a small agent's run as a trace, with its steps, tool calls, a failure and a retry, its outcome and the decision it made, then find them again.
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you give a trip-planning agent a record of its own work.
+The agent books Alice a hotel in Lisbon with two tools, one that searches hotels and one that books one.
+The first booking attempt times out and the agent tries again.
+You record all of it in the memory: the run as a *trace*, each *step* the agent took, each *tool call* with its arguments and result, how the run ended, and the *decision* the agent made, with the alternative it turned down and why.
+Then you read the record back.
+
+You need no model, no server and no network.
+The tools answer the same way every time, so you see exactly what this page shows.
+
+It takes about fifteen minutes.
+
+== Before you start
+
+You need:
+
+* {product} 1.0 installed with the `relate` extra, as xref:install.adoc[] describes;
+* a terminal in which the Python environment you installed it into is active, so that `python` is that environment's Python.
+
+xref:tutorials/first-memory.adoc[] introduces the memory, the store and the scope; this tutorial assumes you have seen them.
+
+Make a folder for this tutorial in your home folder, outside the repository checkout, and work in it (on Windows, use any empty folder):
+
+[source,shell]
+----
+include::example$agent-traces/make-folder.sh[]
+----
+
+== Step 1: Run the agent and record what it does
+
+The agent's two tools stand in for real hotel and booking services.
+`book_hotel()` fails the first time it is called, as a real service sometimes does.
+Save them as `tools.py`:
+
+[source,python]
+----
+include::example$agent-traces/tools.py[]
+----
+
+Save the agent as `agent.py`, in the same folder; it imports the tools from `tools.py`:
+
+[source,python]
+----
+include::example$agent-traces/agent.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$agent-traces/run-agent.sh[]
+----
+
+You see the agent's steps as it records them:
+
+[source,text]
+----
+include::example$agent-traces/agent.out[]
+----
+
+Here is what the program recorded, in order.
+
+It stored Alice's request as a message, and started a trace for it:
+
+[source,python]
+----
+include::example$agent-traces/agent.py[tags=start]
+----
+
+A trace belongs to a conversation, so its scope names one, `hotel-booking`; the conversation is created if it does not exist.
+
+Each step is added with `add_step()`, with what the agent was thinking and the action it took.
+Steps are numbered from 1 in the order you add them.
+The function `call_tool()` runs a tool and records the call on its step with `record_tool_call()`, whether the tool succeeded or not:
+
+[source,python]
+----
+include::example$agent-traces/agent.py[tags=call-tool]
+----
+
+A tool call is recorded with the tool's name, its arguments and its result, which are stored as JSON, its `status` and how long it took.
+The timed-out call is recorded with the status `timeout` and the error message, so the record shows the failure as well as the retry that followed it, in step 3.
+
+Last, the program completed the trace with its outcome and recorded the decision:
+
+[source,python]
+----
+include::example$agent-traces/agent.py[tags=finish]
+----
+
+`complete_trace()` records how the run ended, `success=True` here.
+`record_decision()` records what the agent chose, the alternatives it turned down and the reason.
+`decision.text` is written for you from those three.
+The decision records the trace it was made in (`trace_id`, stored as its `traceId` property), and is linked by relationships to the entity it is about (`entities`, the hotel, which the program stores as an entity first) and to what it was based on (`based_on`, here the search call whose results it chose from).
+Every id you pass must belong to Alice's memory, or the call raises an error and records nothing.
+
+The block below replays a recording of what `agent.py` writes into an empty `memory.rl`, made when this page was built; it does not read your file.
+Press *Next* to see everything the program left appear at once, and click a node to see its properties: the conversation and its two messages, the trace and its three steps, each step's tool call and the tool it used, the hotel entity, and the decision with its links.
+
+step-through::example$agent-traces/steps.cypher[]
+
+Run `agent.py` only once.
+Each run starts a new trace, so a second run records a second trace and a second decision, and the next steps then list both.
+If that happens, delete `memory.rl` and run `agent.py` again.
+An application that may record the same run twice, after a retry for example, can give the trace, each step and each tool call an id of its own (`trace_id`, `step_id`, `tool_call_id`), so that recording them again returns what is stored instead of a copy: xref:how-to/record-traces-decisions.adoc[] shows how.
+
+== Step 2: Read the trace back
+
+Save this as `traces.py`:
+
+[source,python]
+----
+include::example$agent-traces/traces.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$agent-traces/run-traces.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$agent-traces/traces.out[]
+----
+
+The output has four parts:
+
+* `list_traces()` lists the user's traces, newest first, each with its task and how it ended.
+With `Scope("alice")` it covers all of Alice's conversations; with a conversation in the scope, only that conversation's.
+* `get_trace_with_steps()` reads one trace with its steps, and each step with its tool calls.
+The arguments and results come back as the Python values you recorded.
+* `get_tool_stats()` counts the calls of each tool in the same traces as `list_traces()`: the user's, or only the conversation's when the scope names one.
+The timed-out call counts as failed.
+* `search()` with `kinds=["trace"]` found nothing, and its report says why.
+Traces have only a vector leg, which compares the meaning of the query with the trace's task and needs an embedder; the fulltext leg reports itself skipped, because the schema has no fulltext index on a trace's task.
+To find past traces without an embedder, list them as this program does.
+
+include::partial$known-limits/listing-cost.adoc[]
+
+On a small store, such as this tutorial's, it does not show.
+
+== Step 3: Find the decision again
+
+When the agent meets a similar situation later, it can look up what it decided before.
+Save this as `decisions.py`:
+
+[source,python]
+----
+include::example$agent-traces/decisions.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$agent-traces/run-decisions.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$agent-traces/decisions.out[]
+----
+
+`get_precedents()` searches the user's past decisions for a situation and returns them as hits whose items are `Decision` objects.
+It matched the words of the question with the decision's text; with an embedder it also matches by meaning.
+From the decision you can go back to the trace it was made in.
+
+== Step 4: See traces as a graph
+
+The live blocks below run Cypher, the graph query language of Neo4j and Relate, in your browser.
+They do not query your `memory.rl`: they query the site's sample graph, the memory of the same trip-planning assistant, in which one trace booked Alice's hotel and another failed to book a day trip for her partner, Bob.
+You can edit a query and run it again.
+
+A trace, its steps, their tool calls and the tools they used:
+
+live-cypher::example$cypher/agent-traces-trace.cypher[]
+
+Every tool call of both users, with its status; Bob's trace failed with an error and was not retried:
+
+live-cypher::example$cypher/agent-traces-calls.cypher[]
+
+Each decision, what it was about and the trace it was made in:
+
+live-cypher::example$cypher/agent-traces-decisions.cypher[]
+
+`Tool` nodes are shared by all users of a database; traces, steps and tool calls belong to one user's memory.
+
+== What you built
+
+You have an agent that records:
+
+* each run as a trace, with its task and its outcome;
+* each step, with the thought and the action;
+* each tool call, with its arguments, its result or error, its status and its duration;
+* the decision it made, linked to the trace, to the entity it is about and to what it was based on;
+
+and you can read all of it back, by listing, by trace, by tool and by searching past decisions, with no model.
+The record is written only when your code calls these methods; the library does nothing to traces on its own by default.
+With an embedder and settings that are off by default, the memory can also find similar past traces and put them in the context for a model, and with an LLM it can learn reusable skills from completed traces: xref:how-to/record-traces-decisions.adoc[] says how.
+
+== Next steps
+
+* Add an embedder and an LLM to a chat agent: xref:tutorials/chat-agent.adoc[].
+* Learn how traces fit with the other kinds of memory: xref:explanation/memory-model.adoc[].
+* Look up every method of `reasoning`: xref:reference/namespaces.adoc[].

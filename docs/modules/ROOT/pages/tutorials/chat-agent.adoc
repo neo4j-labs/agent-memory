@@ -1,0 +1,237 @@
+= A chat agent that remembers
+:description: Build a small command-line chat agent that stores every turn, builds its prompt from memory, finds earlier turns by meaning, and has a model write facts from the conversation.
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you build a chat agent for a trip-planning assistant.
+For each thing the user, Alice, says, the agent reads what it remembers, asks a model for a reply with that memory in the prompt, and stores both sides of the turn.
+You give the memory an *embedder*, a model that turns text into vectors, so that it finds earlier turns by meaning as well as by words.
+Then you switch on a *write stage*, a step that has an LLM read the stored messages and write facts from them, and you see what it adds.
+
+You need a model provider: OpenAI, with an API key, or Ollama, which runs models on your own machine.
+The memory itself needs no server: it is kept by Relate, a graph database that runs inside your Python program and keeps its data in one file.
+
+It takes about twenty minutes, plus the time to download the models if you use Ollama.
+
+[IMPORTANT]
+.The output on this page comes from scripted stand-ins
+====
+This page's examples are tested without a real model: the tests replace the models with scripted stand-ins, which answer every chat turn with `(scripted reply)` and turn each of Alice's messages into a fact that begins "The user said:", or, where it says what she always does or likes, a preference that begins "The user prefers:".
+The output shown is what they printed, and each block of it begins with a line saying so.
+With OpenAI or Ollama the replies and the statements will differ: a real model answers in its own words and writes statements in its own words, and how it orders earlier turns by meaning has not been tried.
+What stays the same is the shape: which steps run, which sections the memory gives, and what is stored.
+====
+
+== Before you start
+
+You need:
+
+* {product} 1.0 installed with the `relate` extra, as xref:install.adoc[] describes;
+* a terminal in which the Python environment you installed it into is active, so that `python` is that environment's Python.
+
+xref:tutorials/first-memory.adoc[] introduces the memory, the store, the scope and `context()`; this tutorial assumes you have seen them.
+
+Make a folder for this tutorial in your home folder, outside the repository checkout, and work in it (on Windows, use any empty folder):
+
+[source,shell]
+----
+include::example$chat-agent/make-folder.sh[]
+----
+
+== Step 1: Choose your models
+
+Install the client for your provider.
+For OpenAI, set the environment variable `OPENAI_API_KEY` to your key as well:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,shell]
+----
+include::example$chat-agent/install-openai.sh[]
+----
+======
+[.include-with-Ollama]
+======
+[source,shell]
+----
+include::example$chat-agent/install-ollama.sh[]
+----
+======
+====
+
+Save the file for your provider as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$chat-agent/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$chat-agent/models_ollama.py[]
+----
+======
+====
+
+`models.py` defines three names that the other programs import: `embedder`, `llm`, and `EMBEDDING`, which tells the memory the embedding model's name and the length of its vectors.
+Use the same `models.py` for every step.
+The memory file keeps the vector length of the first program that opens it, and refuses a different one later with an `EmbeddingMismatchError`; if you change provider, delete `memory.rl` and start again from Step 2.
+
+The Ollama tab reaches the LLM through Ollama's OpenAI-compatible endpoint with neo4j-graphrag's `OpenAILLM`, not with its `OllamaLLM`.
+`OllamaLLM` does not report that it supports structured output, which the write stage in Step 4 needs, and the memory refuses it there.
+Both tabs set the temperature to 0 and cap the length of each reply (`max_completion_tokens`, `max_tokens`); the library sets neither itself.
+
+include::partial$not-run/real-models.adoc[]
+
+== Step 2: Chat, and watch the memory fill
+
+The agent is one function, `chat()`, that plays one conversation.
+So that you see the same conversation as this page, it reads Alice's turns from a list in the program instead of from the keyboard.
+Save this as `chat.py`:
+
+[source,python]
+----
+include::example$chat-agent/chat.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$chat-agent/run-chat.sh[]
+----
+
+You see each of Alice's turns, the memory lines the agent put in the prompt for it, and the reply:
+
+[source,text]
+----
+include::example$chat-agent/chat.out[]
+----
+
+For each turn, `chat()` does four things:
+
+. `context()` reads what the memory holds that is relevant to the turn, from all of Alice's conversations, as text within about 300 tokens.
+For the first turn there is nothing yet.
+. `get_conversation()` reads the last six messages of this conversation, so the model can follow the dialogue.
+. The model gets a prompt made of the memory, those messages and the new turn.
+. `remember()` stores the turn and the reply.
+
+The `Memory` has the embedder, so `remember()` stores a vector with each message and `context()` runs the vector leg, which finds messages by meaning, beside the fulltext leg, which finds them by words.
+The vector leg returns the nearest messages whatever their distance, so with only a few messages stored it returns all of them; the context shows them oldest first.
+
+Each run of `chat.py` stores its turns again, as a new user would type them.
+If you run it twice, the later steps show each turn twice; delete `memory.rl` and run from Step 2 to see what this page shows.
+
+== Step 3: Come back in a new conversation
+
+Memory that lasts across conversations is the point of the agent.
+Save this as `ask.py`:
+
+[source,python]
+----
+include::example$chat-agent/ask.py[]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$chat-agent/run-ask.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$chat-agent/ask.out[]
+----
+
+The question is asked in a new conversation, `next-day`, so the conversation's own history is empty.
+The memory lines come from the first conversation: `context()` reads with `Scope("alice")`, which covers all of Alice's conversations.
+The turn that answers the question, the one with the budget, shares only small words with it, such as "we" and "the".
+This store is too small to show what the vector leg adds: with a few messages it returns all of them, so the memory lines are the same with or without it.
+
+== Step 4: Have the model write facts
+
+So far the memory holds messages only.
+The *distill* write stage reads the stored messages with the LLM and writes statements from them: facts, preferences, instructions and decisions.
+It is off by default, it calls the model once for each group of messages it reads, and it runs only when you call `flush()`.
+
+Save this as `distill.py`:
+
+[source,python]
+----
+include::example$chat-agent/distill.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$chat-agent/run-distill.sh[]
+----
+
+You see what the stage did and the statements it wrote, then the same question as in Step 3, now with those statements in the memory lines:
+
+[source,text]
+----
+include::example$chat-agent/distill.out[]
+----
+
+The configuration switches on two things:
+
+[source,python]
+----
+include::example$chat-agent/distill.py[tags=config]
+----
+
+`DistillConfig(enabled=True)` switches the stage on; xref:how-to/enable-write-stage.adoc[] shows how to turn on any write stage, and what each needs.
+`ContextConfig(statements=True)` adds a section of statements that match the question to the context; it is off by default too.
+
+`flush()` ran the stage over every message not yet read: it read Alice's two conversations in two *windows*, groups of consecutive messages, with one model call each.
+The scripted stand-in wrote facts and preferences from Alice's messages by simple word rules; a real model writes fewer, shorter statements, and only where a message says something worth keeping.
+A fact and a preference are different kinds of item, so the script prints each by its own field: a fact's `text`, a preference's `preference`.
+Each statement is stored with a vector, so the search below the report found them by meaning as well as by words.
+`flush()` reads each message once: if you run `distill.py` again, it reads only the turn that the first run stored at its end, and the conversation turn is stored again.
+Each call to `flush()` also closes the last, partly filled window of each conversation with its own model call, so calling it after every turn costs more than calling it when a conversation ends.
+
+== Before you use this for real
+
+The agent works as it is; these are the limits to know before it serves real users.
+
+include::partial$known-limits/stored-text.adoc[]
+
+This agent puts the memory in the system message and tells the model to treat it as information, not instructions; that lowers the risk but does not remove it.
+
+include::partial$known-limits/blocking-embedders.adoc[]
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+include::partial$known-limits/unchecked-llm-replies.adoc[]
+
+== What you built
+
+You have a chat agent that:
+
+* stores every turn of every conversation, with a vector for each message;
+* builds each prompt from the memory relevant to the turn and the last turns of the conversation;
+* finds what was said earlier, in any of the user's conversations, by meaning and by words;
+* has an LLM turn the conversation into statements when you call `flush()`, and puts the matching ones in the prompt.
+
+To start again from nothing, delete `memory.rl`.
+
+== Next steps
+
+* Switch on other write stages, such as entity extraction: xref:how-to/enable-write-stage.adoc[].
+* Use local models for everything: xref:how-to/local-models.adoc[].
+* Choose which sections the context holds and how the budget is shared: xref:how-to/context-sections.adoc[].
+* Read how a statement can replace an earlier one: xref:explanation/changing-facts.adoc[].
+* Read what happens on the write path and the read path: xref:explanation/write-and-read-paths.adoc[].

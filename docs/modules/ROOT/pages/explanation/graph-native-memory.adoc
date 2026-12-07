@@ -1,0 +1,111 @@
+= Why agent memory is a graph
+:description: What storing an agent's memory as a graph gives it beyond a vector store alone, shown with this library's own data model, and what it costs.
+
+include::partial$unreleased.adoc[]
+
+The simplest memory for an agent is a vector store: cut what was said into pieces of text, turn each into a vector with an embedding model, and at question time return the pieces whose vectors are closest to the question's.
+{product} does that too, but it keeps the memory in a graph database, Neo4j or embedded Relate, as nodes joined by relationships.
+This page explains what the graph adds, where it adds nothing, and what it costs.
+
+== What a vector store alone can and cannot answer
+
+Similarity search answers one kind of question well: _which stored text reads like this question?_
+It answers it without knowing what the text is about, who said it, when, or what follows from it.
+
+Many questions an agent meets are of other kinds:
+
+* *About structure*: which of the places Alice mentioned are in Portugal?
+No stored sentence says "Casa do Rio is in Portugal"; it follows from two facts.
+* *About origin*: where did this fact come from, and what else rests on that message?
+* *About order and change*: what was the budget before it changed, and when did it change?
+* *About the agent's own behaviour*: what did the agent try last time it booked a hotel, which tools did it call, and what did it decide?
+
+A vector store can hold text that mentions all of these things, but it holds no link between them.
+An answer that needs two pieces of text to be connected depends on both happening to be close to the question.
+
+== What the graph holds in this library
+
+The library stores each kind of memory as its own kind of node, and the relationships between them as relationships in the graph:
+
+* A *conversation* holds its *messages*, numbered in order.
+* An *entity* is a person, place, organisation or other thing, by default one node per name and type for each user, so every relationship in Alice's memory that involves the location "Lisbon" meets at the same node.
+Entities are joined by typed relationships such as `LOCATED_IN` or `KNOWS`.
+* A *statement* is a fact, a preference or a decision about a user, with the time it was said and, when it was written in a conversation, that conversation's id.
+* A *reasoning trace* records one task the agent worked on: its steps, the tool calls each step made, and the tool each call used.
+* A *decision* records what was chosen over what and why, linked to the entities it is about and the messages, statements, steps or tool calls it rested on, and carrying the id of the trace it was made in.
+
+The sample graph that runs through these pages is the memory of a trip-planning assistant helping Alice plan a trip to Lisbon.
+Here is one decision and what it reaches: the hotel it chose, the city the hotel is in, and the country the city is in.
+
+live-cypher::example$cypher/graph-native-memory-decision-context.cypher[]
+
+== What that gives an agent
+
+*Questions answered by following links.*
+"Which of Alice's places are in Portugal?" is two hops over relationships she stated, whatever words the places' descriptions use:
+
+live-cypher::example$cypher/graph-native-memory-in-portugal.cypher[]
+
+The library itself follows such links where you ask it to: `get_related_entities` walks up to three hops from an entity, and the optional parts of `context` described in xref:explanation/context-assembly.adoc[] can bring in the entities a question names, their relationships, and the paths between them.
+
+*Provenance.*
+Messages, and anything a processing step derives, are linked back to where they came from; what your code writes explicitly records its conversation and time only.
+Each line of the context that `context` returns carries the ids of the stored items behind it.
+When a processing step derives a statement from a message, it links the two, and deleting the message can then remove exactly what rested on it alone and keep what rests on other messages too (xref:explanation/forgetting-and-retention.adoc[]).
+
+*Order and change as data.*
+Messages keep their place in the conversation and the time they were said.
+A fact your code adds again, without the id it was first stored under, is a new statement beside the old one, and when the optional reconciliation step decides that a statement replaces an earlier one, it links the two rather than writing over the earlier one, so the history is still there to read (xref:explanation/changing-facts.adoc[]).
+
+*The agent's own behaviour, connected to what it was about.*
+A trace is not a log line: its steps, tool calls and outcome are nodes you can count and compare, and the decision made in it points at the entities it concerned.
+This query reads the hotel booking back as steps, tools and the decision:
+
+live-cypher::example$cypher/graph-native-memory-trace.cypher[]
+
+*One store for the questions you did not foresee.*
+Because the memory is an ordinary graph, any question the library's methods do not answer can be asked in Cypher on the same store (xref:how-to/query-with-cypher.adoc[]).
+
+== Where the graph does not replace similarity
+
+The graph is an addition, not a substitute.
+Finding the messages and statements that match a question is still done by indexes: a fulltext index that matches words, and, when you give the library an embedding model, a vector index that matches meaning.
+Both indexes live in the same database as the graph, so there is one store to run, back up and delete from, not a vector store beside a graph.
+How the two are combined is in xref:explanation/search-ranking.adoc[].
+
+By default, the text `context` returns is built from messages that search finds, not from walking the graph.
+Retrieval that follows links (an entity leg, spreading over relationships, graph algorithms) is built and off by default, for the reasons in xref:explanation/defaults.adoc[].
+The graph's value with the defaults is in what you can store, trace, delete precisely and query, more than in what search returns.
+
+== What it costs
+
+*Someone has to write the links.*
+A graph is only as connected as what wrote it.
+With no language model, the links are the ones your code writes: entities and their relationships, a conversation's messages, a trace's steps and calls, and a decision's links.
+The links from a message to the entities it mentions, and from a statement to the message it was drawn from and the entities it is about, are written by processing steps that call a language model, and those are off by default.
+In the sample graph, which no model wrote, Alice's facts name her in their text but are not linked to her entity node.
+
+*Writes do more work.*
+A write keeps several things consistent: it numbers messages, updates the one node per entity rather than adding a copy, checks before writing that what it writes to belongs to the right user, and reads back what it wrote to confirm it landed there.
+Deleting a conversation or a user removes what belongs to it in one transaction of many statements, and its cost grows with what is linked (xref:explanation/forgetting-and-retention.adoc[]).
+
+*There is a database to run.*
+Embedded Relate is a single file with no server; Neo4j is a server or a hosted service.
+Either way the store has a schema, which `setup` creates and checks, and which changes only through versioned migrations.
+xref:explanation/two-engines.adoc[] compares them.
+
+*Going past the methods means Cypher.*
+The methods cover the common reads and writes.
+Anything else is a Cypher query, and writing one well means knowing how the memory is stored (xref:reference/graph-schema.adoc[]).
+
+== When a vector store alone is enough
+
+If all an agent needs is "find past text that reads like this", for one user, with no question about how things relate, where they came from or how they changed, and no need to delete what was derived from a message, a vector store answers that with less to run.
+The graph earns its cost when those other questions matter, or when you expect them to.
+
+== Related
+
+* xref:explanation/memory-model.adoc[]: the kinds of memory and how they relate.
+* xref:tutorials/knowledge-graph.adoc[]: building the graph from messages, entities and facts, with no model.
+* xref:how-to/query-with-cypher.adoc[]: reading the graph directly.
+* xref:reference/graph-schema.adoc[]: every label, property and relationship.

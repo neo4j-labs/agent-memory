@@ -1,0 +1,10 @@
+['entities', 'excerpts']
+
+Casa do Rio (organization): Hotel in Cais do Sodré. Relations: Casa do Rio LOCATED_IN Lisbon. Facts: [2026-12-04] Chose Casa do Rio over Hotel Avenida because it is by the river and under budget.
+
+Lisbon (location): Capital of Portugal. Relations: Alice TRAVELS_TO Lisbon; Casa do Rio LOCATED_IN Lisbon; Belém LOCATED_IN Lisbon; Lisbon LOCATED_IN Portugal.
+
+entity fulltext ran 2
+
+0.15 ['excerpts']
+0.5 ['entities', 'excerpts']

@@ -1,0 +1,143 @@
+= Add an embedding model
+:description: Give the memory an embedder, so that what it stores gets a vector and search finds by meaning as well as by words; embed what was stored before, and keep the embedder from blocking your event loop.
+
+include::partial$unreleased.adoc[]
+
+Give `Memory` an embedder, a model that turns text into vectors, when you want search to find memories by meaning as well as by the words they contain.
+Without one, the library stores and searches by words only.
+
+== Pass an embedder and its size
+
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$add-embedder/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$add-embedder/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Any neo4j-graphrag embedder works, and so does any object with an `embed_query` method or an async `async_embed_query` method.
+Pass it to `Memory` with an `EmbeddingConfig` that names the model and the length of its vectors:
+
+[source,python]
+----
+include::example$add-embedder/search.py[tags=memory]
+----
+
+`setup()` sizes the store's vector indexes to `embedding.dimensions` when it creates the store, and records `embedding.model`.
+On an existing store it refuses, with `EmbeddingMismatchError`, a size other than the one the indexes have, or a model other than the one recorded; a store recorded with no model is given the configured one.
+The size cannot be changed on an existing store: choose it before you create the store, as xref:how-to/choose-embedding-dimensions.adoc[] explains.
+Every vector the embedder returns is checked, and one of another length raises `EmbeddingLengthError`.
+
+Search then has a vector leg as well as the fulltext leg:
+
+[source,python]
+----
+include::example$add-embedder/search.py[tags=search]
+----
+
+The output below comes from scripted stand-ins for the models, which the library's tests use; a real embedder finds other matches and gives other scores.
+
+[source,text]
+----
+include::example$add-embedder/search.out[]
+----
+
+== What the embedder is used for
+
+* *On every write*: the content of each message, an entity's name and description, the text of each fact, preference and decision, and the task of each trace. A write stage that is on embeds what it writes, too.
+* *In search and context*: `search()`, `context()` and the `search_*` calls run a vector leg for messages, facts, preferences and entities. Without an embedder the leg is reported as skipped.
+* *For traces*: `get_similar_traces()` and `recall_traces()` find traces only by the vector of their task; with no embedder they find nothing.
+* *In the write stages*: resolve compares entity names by meaning, and reconcile finds earlier statements by meaning; without an embedder they fall back on words.
+
+The embedder is given at most the first `embedding.max_input_bytes` bytes of each text (8,000 by default), which keeps it under the input limit of OpenAI's embedding models; what is stored and searched by words is the whole text.
+
+== Embed what was stored before the embedder
+
+Nothing embeds stored items again.
+What was written with no embedder has no vector, and only the fulltext leg finds it, until you write it again with the embedder.
+This works only on a store whose vector indexes already have the embedder's size: a store created with the default configuration has indexes of 1,536 dimensions, and `setup()` refuses an embedder of another size on it.
+
+The example first writes a store with no embedder, created with the embedder's size, then opens it with the embedder:
+
+[source,python]
+----
+include::example$add-embedder/backfill.py[tags=before]
+----
+
+[source,python]
+----
+include::example$add-embedder/backfill.py[tags=open]
+----
+
+Sending a message again with its id updates it in place, with a vector; adding an entity again with its name, type and description gives it one:
+
+[source,python]
+----
+include::example$add-embedder/backfill.py[tags=backfill]
+----
+
+[source,python]
+----
+include::example$add-embedder/backfill.py[tags=after]
+----
+
+[source,text]
+----
+include::example$add-embedder/backfill.out[]
+----
+
+Send each message's metadata with it, as the example does, or it is reset to none; a message sent again without a time keeps the one it was first stored with.
+`list_sessions()` returns at most 100 conversations unless you pass a larger `limit`.
+Facts, preferences and traces cannot be written again with new values (without an id of your own the call makes a copy, and with one a call with other values is refused), so they keep no vector; a decision recorded with `record_decision()` can be recorded again with its `decision_id` and every one of its fields.
+
+== Keep the embedder from blocking the event loop
+
+include::partial$known-limits/blocking-embedders.adoc[]
+
+Until that changes, wrap the embedder in an object that has only `embed_query`.
+The library then calls it on worker threads, one per text, so the event loop keeps running and a batch's texts are embedded at the same time:
+
+[source,python]
+----
+include::example$add-embedder/threaded.py[tags=wrapper]
+----
+
+[source,python]
+----
+include::example$add-embedder/threaded.py[tags=use]
+----
+
+[source,text]
+----
+include::example$add-embedder/threaded.out[]
+----
+
+Each text of a batch takes a thread from Python's default executor, so a very large `remember()` makes as many requests at once as that executor has threads.
+
+== Pitfalls
+
+* *Two models of one size.* `setup()` compares the model only when `embedding.model` is set. Leave it unset, and a store embedded with one model can be read and written with another of the same size without an error, mixing two vector spaces. Always set it.
+* *An embedder that fails.* When the embedder raises, `remember()`, `search()` and `context()` raise the embedder's own exception (neo4j-graphrag's `OpenAIEmbeddings` wraps every failure in its `EmbeddingsGenerationError`; `OllamaEmbeddings` lets the client's error through), even though the fulltext leg could have answered. Inside `flush()`, see xref:how-to/flush.adoc[].
+* *No timeout.* The library sets none on embedding calls; set one on the embedder's client, as xref:how-to/timeouts-and-limits.adoc[] shows.
+
+== Related
+
+* xref:how-to/choose-embedding-dimensions.adoc[]: choose the size before creating the store.
+* xref:how-to/local-models.adoc[]: embeddings from a local model through Ollama.
+* xref:how-to/search.adoc[]: the search legs and how to read their reports.
+* xref:reference/configuration.adoc#config-embedding[The `embedding` section]: the values named here.

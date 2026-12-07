@@ -1,0 +1,269 @@
+= Move a memory from Relate to Neo4j
+:description: Run a memory program on embedded Relate, then start a local Neo4j server, point the same program at it, and look at the result in Neo4j Browser.
+include::partial$generated/graph-schema.adoc[tag=count]
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you move a program from embedded Relate to a Neo4j server.
+You run a small trip-planning memory program on Relate, which keeps the memory in a file, then start Neo4j on your own machine, change the one function that opens the store, create the memory's schema in Neo4j and run the same program there.
+Last, you look at the memory in Neo4j Browser.
+
+Only the store changes: everything else in the program stays the same, and so does everything it prints but its first line, where `setup()` reports that it found the schema in place.
+
+You need Docker, to run Neo4j, and no model.
+It takes about twenty minutes, plus the time Docker takes to download the Neo4j image the first time.
+
+== Before you start
+
+You need:
+
+* {product} 1.0 installed with the `relate` extra, as xref:install.adoc[] describes; the Neo4j driver comes with it;
+* a terminal in which the Python environment you installed it into is active, so that `python` is that environment's Python;
+* Docker, with nothing else listening on ports 7474 and 7687.
+
+The program is a short version of the one built step by step in xref:tutorials/knowledge-graph.adoc[]; you do not need to have done that tutorial.
+
+Make a folder for this tutorial in your home folder, outside the repository checkout, and work in it (on Windows, use any empty folder):
+
+[source,shell]
+----
+include::example$relate-to-neo4j/make-folder.sh[]
+----
+
+== Step 1: Run the program on Relate
+
+Save this program as `trip.py`:
+
+[source,python]
+----
+include::example$relate-to-neo4j/trip.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$relate-to-neo4j/run-trip.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$relate-to-neo4j/trip.out[]
+----
+
+The program stores a conversation, three places and a person with the relationships between them, then reads them back: the conversation, the entities next to Lisbon, and a search.
+The memory is in the file `memory.rl`.
+Every item has a fixed identity (the messages have ids, the entities are identified by their names), so running the program again stores nothing new.
+
+All of the store is chosen in one function, `open_store()`:
+
+[source,python]
+----
+include::example$relate-to-neo4j/trip.py[tags=store]
+----
+
+== Step 2: Start Neo4j
+
+Start a Neo4j server in Docker:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/start-neo4j.sh[]
+----
+
+This runs the Neo4j 2026.10.2 Community Edition image in the background, in a container named `nam-neo4j`.
+Port 7687 is where programs connect, over the Bolt protocol, and port 7474 serves Neo4j Browser.
+`NEO4J_AUTH` sets the password of the user `neo4j`; choose your own, at least eight characters, and use it wherever this page says `change-this-password`.
+The database is kept in the folder `neo4j-data`, so it survives the container.
+
+The server takes about half a minute to start.
+Open http://localhost:7474 in a browser; when the login page appears, the server is ready.
+Log in as `neo4j` with your password.
+The database is empty.
+
+include::partial$not-run/docker.adoc[]
+
+== Step 3: Point the program at Neo4j
+
+The program reads where Neo4j is from three environment variables.
+Set them in the terminal you run the program from:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/neo4j-env.sh[]
+----
+
+Now change `trip.py` in two places.
+Import `Neo4jStore` instead of `RelateStore`, and add `import os` at the top:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/trip.py[tags=imports]
+----
+
+Replace `open_store()` with this one:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/trip.py[tags=store]
+----
+
+`Neo4jStore.connect()` creates a driver for the server and the store closes it when the memory is closed.
+The database is `neo4j`, the default database of a new server, unless you set `NEO4J_DATABASE`.
+
+The whole program is now:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/trip.py[tags=**]
+----
+
+== Step 4: Create the schema in Neo4j
+
+The program calls `setup()` itself, as it did on Relate, but creating the schema is worth a look on its own the first time.
+Save this as `setup_neo4j.py`; it uses the `open_store()` of `trip.py`:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/setup_neo4j.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/run-setup.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$relate-to-neo4j-server/setup_neo4j.out[]
+----
+
+`setup()` found an empty database and created the schema: the {schema-index-count} indexes and {schema-constraint-count} uniqueness constraints the memory's queries use, and a node recording the schema's version.
+The query leaves out the indexes `setup()` did not create: the two lookup indexes Neo4j keeps of its own, and the index each constraint brings with it.
+The schema is the same one it creates in a Relate file.
+It also fixed the length of the vectors the database's vector indexes hold, here 1536, the default, because the memory has no embedder.
+A later program whose embedder makes vectors of another length is refused with an `EmbeddingMismatchError`, so choose the embedding model before the first `setup()` of a database you will keep (xref:how-to/choose-embedding-dimensions.adoc[]).
+
+If the program cannot connect, the server is not ready yet, or the variables are not set in this terminal: wait a few seconds, check them, and run it again.
+Running it again on a database that has the schema prints `schema: verified` and changes nothing.
+
+== Step 5: Run the same program on Neo4j
+
+`trip.py` now opens its store with the `open_store()` you changed in Step 3:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/trip.py[tags=store]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/run-trip.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$relate-to-neo4j-server/trip.out[]
+----
+
+The output is the one from Step 1, except the first line: Step 4 created the schema, so `setup()` only verified it.
+The memory is now in Neo4j, not in `memory.rl`; the program wrote it again rather than copying the file.
+xref:how-to/snapshot-restore.adoc[] covers taking a snapshot of a store and restoring it.
+
+== Step 6: Look at the memory in Neo4j Browser
+
+A Neo4j database can be read by any Neo4j tool while your program uses it.
+Save this program as `look.py`; it runs two Cypher queries, the ones you will paste into Neo4j Browser, and prints what they return:
+
+[source,python]
+----
+include::example$relate-to-neo4j-server/look.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/run-look.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$relate-to-neo4j-server/look.out[]
+----
+
+Now paste the first query into Neo4j Browser and run it:
+
+[source,cypher]
+----
+include::example$relate-to-neo4j-server/look.py[tags=messages]
+----
+
+Browser shows the same four rows as a table: Alice's conversation, turn by turn.
+
+Then the second:
+
+[source,cypher]
+----
+include::example$relate-to-neo4j-server/look.py[tags=entities]
+----
+
+Browser draws it as a graph: Alice, Lisbon, Portugal and Casa do Rio, with the three relationships between them.
+Alice's link to Lisbon is a `RELATED_TO` relationship with `predicate: "travels_to"`, because `TRAVELS_TO` is not one of the relationship types stored as their own type.
+Click a node or a relationship to see its properties.
+
+include::partial$not-run/neo4j-browser.adoc[]
+
+xref:how-to/query-with-cypher.adoc[] has more queries for a memory graph.
+
+== Before you share the database
+
+A Relate file is open in one connection at a time; a Neo4j database serves every program and tool that connects, as Browser did in Step 6.
+That changes what to watch for once several programs, or several users, share it:
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+Planning for many users in one database is covered in xref:how-to/many-users.adoc[].
+What else differs between the two engines, and why the library runs on both, is in xref:explanation/two-engines.adoc[].
+
+== Clean up
+
+Stop and remove the container when you are done:
+
+[source,shell]
+----
+include::example$relate-to-neo4j-server/stop-neo4j.sh[]
+----
+
+The database stays in the folder `neo4j-data`; delete the folder to start again from an empty database.
+
+== What you built
+
+The same memory program on two engines:
+
+* on embedded Relate, with the memory in a file;
+* on a Neo4j server, with the memory in a database that other programs and tools can read.
+
+Moving it took one function, `open_store()`, three environment variables and a `setup()` on the new database.
+
+== Next steps
+
+* Connect to Neo4j Aura or another server: xref:how-to/connect-neo4j.adoc[].
+* Add an embedder and an LLM: xref:tutorials/chat-agent.adoc[].
+* Look up the stores and their options: xref:reference/stores.adoc[].

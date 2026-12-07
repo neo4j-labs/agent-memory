@@ -1,0 +1,140 @@
+= Open a memory read-only
+:description: Open a store read-only so that the database connection refuses every write, read and search as usual, and know what each engine allows beside it.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when part of a program, or a whole process, should read a memory without being able to change it: a reporting job, an inspection tool, a process that only serves `context()`.
+
+== Open the store read-only
+
+Open the store with `read_only=True`, and create the `Memory` over it as usual:
+
+[source,python]
+----
+include::example$read-only/read_only.py[tags=open]
+----
+
+The examples open a store written by this script:
+
+[source,python]
+----
+include::example$read-only/write_memory.py[]
+----
+
+On embedded Relate, `RelateStore.open(path, read_only=True)` (or `RelateStore(path, read_only=True)` outside an event loop) opens the file with relate-db's read-only open.
+On Neo4j, `Neo4jStore.connect(uri, auth, database=..., read_only=True)`, or `Neo4jStore(driver, database, read_only=True)` over a driver you created, runs every transaction of the store in read access mode; its reads always did, and what it adds is described below.
+Either way, the store's `read_only` property is `True`, and a `Memory` over it is read-only whatever its own `read_only` argument says.
+
+== Read as usual
+
+Reads work as on any memory: `search()`, `context()`, the namespaces' get, list and search calls, `recall_procedures()`, `recall_traces()` and `memory.retention.archived()`.
+`setup()` checks the store's schema version, embedding settings, indexes and constraints, and writes nothing; on a writable memory it may record the embedding model, and on a read-only one it does not.
+
+[source,python]
+----
+include::example$read-only/read_only.py[tags=read]
+----
+
+== Know what it refuses
+
+Every call of the `Memory` that would write raises `ReadOnlyError` before anything reaches the store: `remember()` and the namespaces' add, record, merge and delete calls, `reasoning.start_trace()`, `complete_trace()` and `set_decision_outcome()`, `forget()`, `flush()` (even when every write stage is off), `learn()`, and `memory.retention`'s `reinstate()`, `release()` and `clear()`.
+So do the store's own `write()` and `write_batch()`:
+
+[source,python]
+----
+include::example$read-only/read_only.py[tags=refused]
+----
+
+A statement that writes, sent through the store's `read()`, reaches the engine, which refuses it with its own error, not the library's:
+
+[source,python]
+----
+include::example$read-only/read_only.py[tags=engine]
+----
+
+[source,text]
+----
+include::example$read-only/read_only.out[]
+----
+
+The functions that take a store follow it too: `setup(store, config)` writes nothing on a read-only store, and `migrate(store, config)` raises `ReadOnlyError` wherever it would write.
+
+A read-only memory also does not record which items `context()` showed, which retention's `never_retrieved` rule counts (xref:how-to/retention.adoc[]).
+
+=== On Relate: the file must exist
+
+A read-only open never creates a file.
+A path that does not exist, a typing mistake for instance, is an error from relate-db, an `OperationalError` whose message begins `storage error: database not found` and ends with the full path:
+
+[source,python]
+----
+include::example$read-only/missing_store.py[]
+----
+
+[source,text]
+----
+include::example$read-only/missing_store.out[]
+----
+
+An existing file is left exactly as it was: nothing is written to it, and no other file is created beside it.
+
+=== On Neo4j: read access mode
+
+The same steps against Neo4j, with a writable store setting the database up first:
+
+[source,python]
+----
+include::example$read-only-neo4j/read_only_neo4j.py[]
+----
+
+[source,text]
+----
+include::example$read-only-neo4j/read_only_neo4j.out[]
+----
+
+`Neo4jStore.read()` runs in a read transaction on every store, read-only or not, so the server refuses a write sent through it in either case.
+What `read_only=True` adds on Neo4j is that `write()` and `write_batch()`, and the writes of the Graph Data Science steps, raise `ReadOnlyError` instead of reaching the server, and that a `Memory` over the store is read-only.
+In read access mode the server refuses every statement that writes to the database, with `Neo.ClientError.Statement.AccessMode`: creating, changing or deleting nodes and relationships, creating or dropping indexes and constraints, and write procedures such as the `write` modes of Graph Data Science's algorithms.
+It allows what writes nothing to the database, such as Graph Data Science's in-memory graph projections.
+It does not stop the same credentials from writing through another session, another store or another driver.
+
+== Set up the store with a writable memory
+
+A read-only memory cannot create a schema, so `setup()` on an empty store raises `ReadOnlyError`.
+This script opens a new file for writing and gives `Memory` `read_only=True`, which refuses the write:
+
+[source,python]
+----
+include::example$read-only/empty_store.py[]
+----
+
+[source,text]
+----
+include::example$read-only/empty_store.out[]
+----
+
+Set the store up once with a writable memory, then open it read-only.
+
+== Read-only on the Memory alone
+
+`Memory(store, read_only=True)` over a store opened for writing refuses the `Memory`'s own calls, as above, and nothing more: the store still writes.
+`memory.store.write()` and `write_batch()` run, `migrate(memory.store, config)` would apply a migration to an older store, the snapshot restores write, and another `Memory` over the same store writes.
+Use it for a read-only view of a store that the same process also writes through another `Memory`; anywhere else, open the store read-only.
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+== Know what it does not cover
+
+* *On Relate, a reader cannot open a file a writer holds.* With relate-db 1.2.0, several read-only opens of one file can be held at the same time, but a read-only open fails with `storage locked` while a writable store holds the file, in the same process or another, and a writable open fails while a read-only one holds it (xref:how-to/use-relate.adoc[]). A process that reads a store while another process writes it needs Neo4j.
+* *On Neo4j, read access mode binds the store, not the credentials.* The server refuses writes in the store's own transactions; the same user can still write through any other session, including a second store or the driver you passed to `Neo4jStore`.
+
+For a guarantee on Neo4j whatever the code does, connect the read-only process as a database user that has only read privileges, on an edition of Neo4j that has roles; Neo4j then refuses any write, whatever the library or your code sends.
+
+include::partial$not-run/read-only-user.adoc[]
+
+== Related
+
+* xref:how-to/query-with-cypher.adoc[]: read the graph with your own Cypher.
+* xref:how-to/setup-and-checks.adoc[]: check a store without changing it.
+* xref:reference/stores.adoc[]: the stores' `read_only` arguments.
+* xref:reference/errors.adoc[]: `ReadOnlyError` and the other errors.

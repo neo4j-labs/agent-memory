@@ -1,0 +1,5 @@
+alice: ['Alice has budget $6,200 for the Lisbon trip', 'Our budget for Lisbon is $6,200.']
+bob:   ['Book Pena Palace for 13 May, within budget.']
+shared: ['Lisbon Card includes free public transport in Lisbon']
+refused: conversation 'trip-planning' belongs to another user
+refused: this call needs a Scope with a conversation_id

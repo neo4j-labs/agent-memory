@@ -1,0 +1,127 @@
+= Forgetting and retention
+:description: What neo4j-agent-memory removes when asked to forget a conversation, a user or a message, what it hides with the optional retention step, and what remains afterwards.
+
+include::partial$unreleased.adoc[]
+
+{product} has two different ways of making memory go away, and they are easy to confuse.
+*Forgetting* deletes, at your code's request, and cannot be undone.
+*Retention*, an optional processing step, deletes nothing: it ranks old memory lower or sets it aside from retrieval, and can give it back.
+Without either, memory grows: nothing expires on its own.
+This page explains both, and what each leaves behind.
+
+== Forgetting: deleting at your request
+
+Three methods delete:
+
+* `forget` with a scope that names a conversation deletes that conversation and everything recorded in it;
+* `forget` with a scope that names only a user deletes all of that user's memory;
+* `delete_message` deletes one message and what was derived from it alone.
+
+`clear_session` is `forget` for a conversation, under another name.
+`forget` with the shared scope deletes every item stored with no user.
+
+=== What forgetting a conversation removes, and what it keeps
+
+Forgetting a conversation removes its messages, its traces with their steps and tool calls, the statements recorded in it (facts, preferences and decisions written in its scope, and any a processing step drew from it), the summaries drawn from it, and the progress the processing steps kept for it.
+
+It keeps what belongs to the user rather than to the conversation: entities, their names and descriptions, and their relationships.
+Those may rest on other conversations too, so they go only with the whole user.
+The library recounts how often each entity is mentioned and removes the forgotten messages from each relationship's list of sources, so nothing points at what is gone.
+The results of the graph analyses for the user are cleared too, and the next `flush` computes them without the forgotten conversation.
+It also keeps statements your code stored with a scope that named no conversation: they belong to no conversation, so they go only with the user.
+
+This query marks which nodes of Alice's memory forgetting her `restaurants` conversation would remove (the steps, tool calls and tools are those of her trace):
+
+live-cypher::example$cypher/forgetting-and-retention-conversation.cypher[]
+
+=== What forgetting a user removes, and what it keeps
+
+Forgetting a user removes everything that carries the user's id or hangs from something that does: conversations, messages, traces, steps, tool calls, entities with their aliases and relationships, statements, summaries, groups of entities, learned skills, and the results of the graph analyses.
+
+It keeps the `Tool` nodes, one per tool name, which every user's tool calls share.
+A tool name your agent used stays in the database after every user who used it is forgotten.
+
+=== Deleting one message
+
+`delete_message` removes the message, and with it whatever a processing step drew from that message and no other: statements, summaries listing only it, and what was in turn drawn only from those.
+An item that also rests on another message stays and loses its link to this one.
+Entities stay, with their mention counts corrected.
+
+It is not an erasure of what the message said.
+An entity's description and aliases, a relationship (kept, with an empty list of sources, when this message was its only source), and any item that also rests on another message can still carry the message's content.
+
+=== How forgetting works, and why
+
+Each kind of scope has one fixed list of delete statements, and `forget` sends the whole list in one transaction.
+The list does not depend on the configuration: it removes what every processing step could have written for the scope, whether or not that step is on now, so a store written with a feature on is cleaned completely after the feature is turned off.
+A deletion either happens completely or not at all.
+
+Because the graph links what was derived to what it was derived from, deletion can follow those links: it can tell a summary drawn only from the forgotten messages from one that also rests on messages that stay.
+
+=== What remains after forgetting
+
+Forgetting acts on the store.
+It does not reach copies: snapshots or backups you made, exports, logs your application wrote, caches of model calls you configured, or what your model and embedding providers received and keep.
+An erasure obligation has to cover those separately.
+
+include::partial$known-limits/forget-one-transaction.adoc[]
+
+== Retention: setting memory aside by policy
+
+Retention is a processing step that runs at the end of `flush`, and it is off by default.
+It exists for memory that is still worth keeping but has stopped deserving a place in every answer: an old message nobody has asked about in a year, a statement a later one replaced.
+
+It gives each item it may change one of these states:
+
+* *active*, the default, with no state written;
+* *demoted*: found by `search()` as before; `context()` ranks it lower once `context.retention` is set to use the states;
+* *archived*: kept in the graph; left out of `search()` once `search.exclude_archived` is on, and out of `context()` once `context.retention` says so;
+* *kept*: set only by your code, and never changed by a policy.
+
+Two policies, each its own value, decide the states:
+
+* *by age*: an item that has not been said again, restated or returned in a context for a set time is demoted, and later archived; a statement a later one superseded is demoted at once and archived sooner;
+* *by relevance*: an item is archived when something else covers it, such as a statement that replaced it or a summary that includes it; further rules, each chosen by name, demote items that are never retrieved or whose importance score is low.
+
+Age is measured against the time of the user's latest message by default, not against the clock, so a user who comes back after a year finds their memory as they left it.
+
+=== What retention may change
+
+Retention changes only messages (other than `system` messages), statements that a processing step drew from messages, and summaries over stretches of messages.
+It never changes what your code wrote explicitly: statements stored with `add_fact`, `add_preference` or `record_decision`, standing instructions, entities, relationships, traces, skills, or anything in the shared scope.
+Statements, entities, relationships and traces your code wrote are never set aside by a policy; the messages it stored can be.
+
+=== Setting aside is reversible
+
+An item comes back when the reason no longer holds: it is said again, it is retrieved, the statement that replaced it is removed, or your code marks it kept.
+The state is computed afresh by each flush from the store, the configuration and the recorded retrievals, so it does not depend on when `flush` ran.
+`memory.retention` lists archived and demoted items with the reason and policy for each, marks items kept and releases them, and clears every state, for instance after turning retention off.
+
+=== Retention changes nothing a reader sees until you say so
+
+Writing states and reading them are separate.
+With the retention step on and nothing else changed, `search` and `context` return exactly what they did: archived items are still found and demoted ones are not ranked lower.
+`search.exclude_archived` leaves archived messages, facts and preferences out of `search`, and `context.retention` makes `context` leave archived items out and rank demoted ones lower, or include them with a mark.
+That lets you run the policies, inspect what they would set aside, and only then let them change what an agent reads.
+
+Retention calls no model and needs no Graph Data Science.
+The one policy input it cannot compute from the store is what was retrieved: with `retention.record_retrievals` on, a writable `Memory` remembers which items its `context` calls returned, and the next `flush` writes them down.
+A read-only `Memory` records nothing, and neither does a process that never flushes, so retrievals served by one process are not seen by a flush in another.
+
+== The positions behind this
+
+*Deletion is explicit and complete for what the library wrote.*
+The library never deletes on its own, and when asked to, it removes from the store everything it could have written for the scope.
+
+*Hiding is reversible and never deletion.*
+A policy that judges memory stale can be wrong, so its judgement is a state on the item, not the item's removal.
+
+*What your code wrote is yours.*
+Explicit memory leaves only when your code deletes it.
+
+== Related
+
+* xref:how-to/forget-and-delete.adoc[]: forgetting a conversation, a user or a message.
+* xref:how-to/retention.adoc[]: turning on retention and auditing what it sets aside.
+* xref:reference/configuration.adoc#config-retention[The `retention` configuration values].
+* xref:explanation/scope-and-isolation.adoc[]: when deleting a tenant means dropping a database.

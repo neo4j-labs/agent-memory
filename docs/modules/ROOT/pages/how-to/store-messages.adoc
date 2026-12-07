@@ -1,0 +1,158 @@
+= Store messages
+:description: Store the turns of an agent's conversations with remember(): one message or many, with your own ids, times and metadata, and safely again after a retry.
+
+include::partial$unreleased.adoc[]
+
+Store each turn of a conversation, what the user said, what the agent answered and any system or tool messages, with `remember()`.
+It writes the messages to the scope's conversation, creating the conversation on first use, and returns the stored messages.
+It calls no language model; with an embedder, it embeds each message.
+
+== Store a batch of messages
+
+Pass a scope with a conversation and a list of messages, oldest first:
+
+[source,python]
+----
+include::example$store-messages/remember.py[tags=many]
+----
+
+The messages are written in one write, in the order given.
+Each gets an `index`, its place in the conversation in order of arrival, starting after the highest index already there, and an `id`, generated when you give none.
+The scope must name a conversation: a scope with only a user raises `ValueError`.
+
+== Store one message
+
+`memory.short_term.add_message()` stores one message from its parts, with the same optional fields as keyword arguments (`metadata`, `created_at`, `message_id`), and `session_id`, which is recorded on the conversation when this message creates it:
+
+[source,python]
+----
+include::example$store-messages/remember.py[tags=one]
+----
+
+Read the conversation back with `get_conversation()`, which returns it with its messages in order:
+
+[source,python]
+----
+include::example$store-messages/remember.py[tags=read]
+----
+
+The three snippets print:
+
+[source,text]
+----
+include::example$store-messages/remember.out[]
+----
+
+== Give each message an id, a time and metadata
+
+A message is a mapping, such as a `dict`, with these keys; other keys are ignored:
+
+[cols="1,1,3"]
+|===
+|Key |Required |What it holds
+
+|`role`
+|yes
+|`user`, `assistant`, `system` or `tool`. Anything else raises `ValueError`.
+
+|`content`
+|yes
+|The text, a string of any length. Anything else raises `TypeError`.
+
+|`id`
+|no
+|Your own id for the message, a string of at most 1,024 characters. Ids are unique across the whole database, not per conversation. An empty string, like no id, gets a generated one.
+
+|`created_at`
+|no
+|When the message was said, as a timezone-aware `datetime`; a naive one raises `ValueError`. Without it, the time `remember()` is called.
+
+|`metadata`
+|no
+|A mapping of your own, stored as JSON and returned as a `dict`. It is not searched and does not appear in `context()`.
+|===
+
+[source,python]
+----
+include::example$store-messages/shape.py[tags=shape]
+----
+
+Messages are read back in the order of `created_at`, then `index`, then `id`, so a message stored late with an earlier time takes its place by time:
+
+[source,python]
+----
+include::example$store-messages/shape.py[tags=late]
+----
+
+[source,text]
+----
+include::example$store-messages/shape.out[]
+----
+
+The message with index 2 arrived last and is read first.
+Give every message of a conversation its time, or none: messages without one get the time they were stored, which can sort them after messages stored with their own, earlier times.
+
+This is how a conversation of the sample memory is stored, as a query on the graph:
+
+live-cypher::example$cypher/store-messages-conversation.cypher[]
+
+== Send the same messages again
+
+A retry after a timeout, or a framework that sends the whole history at each turn, stores messages that are already stored.
+Without ids they are stored again; with ids they are not:
+
+[source,python]
+----
+include::example$store-messages/redeliver.py[tags=without-ids]
+----
+
+[source,python]
+----
+include::example$store-messages/redeliver.py[tags=with-ids]
+----
+
+[source,text]
+----
+include::example$store-messages/redeliver.out[]
+----
+
+A message sent again with the same id is updated in place: its role, content, metadata and embedding become what you sent, and its index, the time it was first stored and whether the write stages have processed it are kept.
+Its `created_at` changes only when you send one.
+Send the metadata again too: a message sent again without metadata is left with none.
+A message the write stages have already processed is not processed again when it is sent again with other content: what they wrote from it stays as it was.
+When one batch holds the same id twice, the message is stored once, with the values of the last one.
+
+== What remember() does besides storing
+
+* *With an embedder*, it embeds the content of every message before writing, all of the batch's messages at once.
+The embedder is given at most the first `embedding.max_input_bytes` bytes of each text (8,000 by default); the message is stored and searchable by its words in full.
+See xref:how-to/add-embedder.adoc[].
+* *With write stages on*, the new messages become pending for each of them, and nothing else happens: no stage runs until you call `flush()`, and nothing runs in the background.
+See xref:how-to/flush.adoc[].
+* It sets the conversation's `updated_at`.
+
+A message has no maximum length.
+The write stages read at most a fixed number of characters of each message, set by values such as `distill.max_message_chars`, and `context()` returns whole messages unless a token budget limits it (xref:reference/configuration.adoc#config-context[`context.token_budget`]).
+
+== Pitfalls
+
+* *An id used elsewhere.* A message id that belongs to another conversation, or a conversation id that belongs to another user, raises `ScopeError`, and nothing of the batch is stored: not the other messages, and not a new conversation.
+The error names the message ids that are in use elsewhere, so the batch can be sent again without them.
+A message id longer than 1,024 characters raises `ValueError`, and an id that is bytes, a list, a tuple, a set or a mapping raises `TypeError`; neither stores anything either.
+Make ids unique across your application, for example by prefixing them with the conversation's id.
+* *An embedder that fails.* When the embedder raises, `remember()` raises the embedder's own exception (neo4j-graphrag's `OpenAIEmbeddings` wraps every failure in its `EmbeddingsGenerationError`) and stores nothing of the batch.
+With ids, calling it again is safe.
+* *Role `system` for text you do not control.* `learn()`, with `learn.rules` on, reads the `system` messages of a user's conversations as trusted policy text.
+Store what users and tools say as `user` and `tool` messages, never as `system`.
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+== Related
+
+* xref:how-to/flush.adoc[]: run the write stages over the stored messages.
+* xref:how-to/scope-memory.adoc[]: users, conversations and shared memory.
+* xref:how-to/forget-and-delete.adoc[]: delete a message, a conversation or a user's memory.
+* xref:reference/namespaces.adoc[]: every call of `memory.short_term`.
+* xref:explanation/write-and-read-paths.adoc[]: why storing and processing are separate steps.

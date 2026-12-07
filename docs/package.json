@@ -1,22 +1,26 @@
 {
   "name": "neo4j-agent-memory-docs",
-  "version": "1.0.0",
-  "description": "Documentation for neo4j-agent-memory",
   "private": true,
-  "engines": {
-    "node": ">=18.0.0"
-  },
+  "description": "The public developer documentation of neo4j-agent-memory, built with Antora",
+  "license": "Apache-2.0",
   "scripts": {
-    "build": "antora antora-playbook.yml",
-    "build:local": "antora --fetch antora-playbook.yml",
-    "clean": "rm -rf build",
-    "serve": "npm run build && npx http-server build/site -p 8080 -o",
-    "lint": "python3 ../scripts/check_docs.py --build",
-    "lint:source": "python3 ../scripts/check_docs.py"
+    "sample-graph": "uv run --locked --project .. --extra relate python tools/export_sample_graph.py build/generated/sample-graph.cypher",
+    "build:component": "node ui/build.mjs",
+    "build:site": "antora --stacktrace --log-failure-level=warn antora-playbook.yml",
+    "build": "npm run sample-graph && npm run build:component && npm run build:site",
+    "serve": "node ui/serve.mjs",
+    "test:browser": "node ui/test/browser-check.mjs"
+  },
+  "dependencies": {
+    "@neo4j-nvl/base": "2.1.1",
+    "@relate/relate-wasm": "1.5.0"
   },
   "devDependencies": {
-    "@antora/cli": "^3.1.0",
-    "@antora/site-generator": "^3.1.0",
-    "http-server": "^14.1.1"
+    "antora": "3.2.3",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

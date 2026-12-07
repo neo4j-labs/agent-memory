@@ -1,0 +1,7 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+{'user': 'alice', 'conversation': 'trip-planning', 'pending': 2, 'failures': None}
+{'user': 'bob', 'conversation': 'day-trip', 'pending': 1, 'failures': None}
+distill | windows: 2 | model calls: 2 | wrote: {'facts': 1, 'preferences': 1} | skipped: []
+passes: 1 | complete: True
+again: windows 0 | passes 0
+pending: []

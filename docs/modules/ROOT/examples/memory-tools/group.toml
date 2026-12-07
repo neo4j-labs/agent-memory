@@ -1,0 +1,7 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them,
+# and the provider files a reader saves as models.py. trip_planning.py writes the memory the
+# scripts read; the tests use tests/docs_models/memory_tools.py, whose LLM calls tools.
+run = ["trip_planning.py", "specs.py", "default_list.py", "bind.py", "mistakes.py", "round_trip.py"]
+uses = ["trip-planning/trip_planning.py"]
+models = ["models_openai.py", "models_ollama.py"]
+stand_in = "memory_tools"

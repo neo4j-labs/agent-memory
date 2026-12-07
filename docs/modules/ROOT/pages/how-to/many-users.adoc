@@ -1,0 +1,162 @@
+= Run many users in one database
+:description: Keep many end users in one store: scope every call from your own identity of the user, know which calls grow with the whole database rather than one user's memory, measure where it matters, and give a tenant its own database when it should have one.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+Use this guide when one store serves many end users of your application: a chat product, an assistant per customer account, an agent with a memory per person.
+The library partitions memory by user within one database; xref:explanation/scope-and-isolation.adoc[] explains what that partition is.
+This guide is about running it: what to do in your code, what grows as users are added, what to measure, and when to move a tenant to a database of its own.
+
+== Scope every call from your own identity of the user
+
+Every read and write takes a `Scope`, and the library trusts the one it is given: it filters by the scope's user, and it has no idea who is actually asking.
+So, in your code:
+
+* Build the scope from the user your application has authenticated, never from text the user typed or from a model's output. The memory tools take the scope from your code and offer the model no argument to change it (xref:how-to/memory-tools.adoc[]).
+* Refuse a missing user id rather than building `Scope("")`, which is the one shared partition every caller can read, write and forget.
+* Make conversation ids unique across users, for example random UUIDs with the user's id in front: conversation ids are one name space for the whole database.
+
+xref:how-to/scope-memory.adoc[] shows the scopes each call needs, and xref:how-to/security-hardening.adoc#_bind_the_scope_in_your_code[] a function that builds them and refuses a missing user.
+
+== Know what grows with the whole database
+
+What each call returns depends only on its user.
+What some calls *read* to get there depends on every user in the database, because the users share the indexes and, in those calls, each user's rows are kept by a filter applied after the data is reached.
+
+[cols="2,3"]
+|===
+| Call | What its cost or result depends on
+
+| `search()`, `context()`, the namespaces' searches, the memory tools that search
+| Fulltext legs read a fixed number of rows across all users, then keep the user's: other users' better matches can crowd the user's own out. The leg's report says when this may have happened, and `search.fulltext_max_fetch` lets it read deeper.
+
+| `short_term.list_sessions()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()`
+| For a user, only that user's conversations (or traces) are read, through the user's index. With the shared scope, every user's are read.
+
+| `forget()`, `short_term.delete_message()`
+| One transaction. For a user, the user's nodes are found through the user's index. With the shared scope, most of its statements read every node of their label.
+
+| `flush()`, once a write stage is on
+| Every message in the store is read on each pass, and every user's pending work is processed.
+
+| `reasoning.record_tool_call()`
+| Every user's calls of one tool update the one shared `Tool` node for that name.
+|===
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+include::partial$known-limits/forget-one-transaction.adoc[]
+
+include::partial$known-limits/flush-whole-store.adoc[]
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
+== Measure crowding on your own data
+
+Whether a user's matches are crowded out depends on how many other users' rows rank above them for a given query, which depends on your data.
+This script reproduces the effect: one user stores a message, then other users store messages that match the same query better, and the script searches again as their number grows:
+
+[source,python]
+----
+include::example$many-users/crowding.py[tags=measure]
+----
+
+[source,text]
+----
+include::example$many-users/crowding.out[]
+----
+
+With the defaults, `search()` reads {search-fetch-default} fulltext rows (`k`, {search-default-k}, times `search.fulltext_overfetch`, {fulltext-overfetch}): once more than that many other users' rows outrank Alice's message, it is gone; the leg still reports `ran`, and its `crowded` flag says that it may have missed matches.
+The script runs on embedded Relate; the same happens on Neo4j, at thresholds that depend on how each engine scores.
+The other users here store their messages innocently, but a user who wants to hide another user's memory can do the same on purpose; where users are not trusted, xref:how-to/security-hardening.adoc#untrusted-users[] says what to do.
+
+To check your own store, take queries whose answers you know are in a user's memory, such as phrases from that user's recent messages, run them at the scope your application uses, and count how often the answer is missing and how often a fulltext leg reports `crowded` (`result.crowded()`).
+Do it on a copy of production data, or on test data with as many users as you expect.
+
+Set `search.fulltext_max_fetch` for a store that many users share; 10,000 is a good value.
+A crowded fulltext leg then asks its index again for ten times as many rows, and again, up to that many, so only the searches that need it read deeper:
+
+[source,python]
+----
+include::example$many-users/crowding.py[tags=max-fetch]
+----
+
+A leg still short at the ceiling is reported `crowded`.
+
+The flag is for your application, not for your users.
+Whoever can read it and choose the query and `k` can raise `k` until it clears and so count how many rows of other users hold a word, to within `search.fulltext_overfetch`.
+Use it in your code, to retry deeper, to log how often searches are crowded, or to treat an empty result as unknown; do not show it, the `reason` text of a crowded leg, or `crowded()` to end users, and do not put them in a prompt.
+The memory tools' results, `context()` text and the neo4j-graphrag retrievers never carry it.
+Keeping the flag from a model removes the direct signal, not the effect: a caller who can vary how many results are asked for can still infer how crowded a word is from the point at which their own matches start to appear.
+Only reading deeper (`search.fulltext_max_fetch`) or a store per tenant removes the effect itself.
+Raising `search.fulltext_overfetch` instead makes every such leg read more rows on every search, and also makes every vector leg ask its index for more rows, which `search.fulltext_max_fetch` does not.
+
+Give `Memory` an embedder as well: the vector leg for messages filters by user inside its index, so it is not crowded out by other users (xref:how-to/add-embedder.adoc[]).
+
+== Measure what grows
+
+Before a store holds as many users as you expect, measure these with that many users, or a test store of that size:
+
+* *Listing.* The time of `short_term.list_sessions()` for a user with a handful of conversations. When it grows with the number of users rather than staying flat, the listing cost above is the reason.
+* *Forgetting.* The time of `forget()` for your largest user, and whether it succeeds within your database's transaction limits.
+* *Search quality.* The share of searches that come back empty for questions you know the answer to, and the share with a `crowded` fulltext leg, as above.
+* *Processing.* With a write stage on, how long each `flush()` takes when little is pending; that time is the cost of reading the whole store.
+* *The database.* On Neo4j, its own query log and metrics show which statements read the most; they are the library's, not yours to tune, but they tell you when one database has outgrown its users.
+
+== Give a tenant its own database
+
+A *tenant* here is a group of users whose data must stay apart from other groups': a customer of your product, an organisation, a workspace.
+The library separates tenants only by store: `Memory` works on the store it is given, so a tenant with its own store shares no index, id or `Tool` node with any other.
+`Scope.workspace_id` is not a substitute; it separates nothing.
+
+With embedded Relate, a store per tenant is a file per tenant:
+
+[source,python]
+----
+include::example$many-users/store_per_tenant.py[tags=tenants]
+----
+
+[source,python]
+----
+include::example$many-users/store_per_tenant.py[tags=use]
+----
+
+[source,text]
+----
+include::example$many-users/store_per_tenant.out[]
+----
+
+The tenant's name becomes a file name, so the class accepts only names that are plain identifiers; check whatever you derive a path from.
+Each file can be open in one process at a time (xref:how-to/use-relate.adoc[]), so a service with several processes routes each tenant to the one process that holds its file, or uses Neo4j.
+
+On Neo4j, a tenant's store is a database of its own: create one `Neo4jStore` per database, with `database=` (xref:how-to/connect-neo4j.adoc[]), and run `setup()` on each.
+Neo4j Community Edition holds one user database per server, so many databases on one server need an edition that supports them.
+
+include::partial$not-run/clusters.adoc[]
+
+Move a tenant to its own database when:
+
+* its users are a separate customer, whose data must not change another's results or scores;
+* its size makes other users' listings, searches or deletions slower, or crowds their search results;
+* deleting it must be complete and easy to verify: dropping a database or deleting a file is both;
+* it needs its own write stages, models or spending: `flush()` and the configuration belong to a store and its `Memory`, not to a user.
+
+Keep users in one database when they belong to one application whose code you control, when the measurements above stay flat at the size you expect, and when you want to query across them.
+
+include::partial$known-limits/workspace-isolates-nothing.adoc[]
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Related
+
+* xref:explanation/scope-and-isolation.adoc[]: what a scope isolates and what it does not.
+* xref:how-to/scope-memory.adoc[]: the scope each call takes.
+* xref:how-to/security-hardening.adoc[]: the checklist for a deployment with many users.
+* xref:how-to/forget-and-delete.adoc[]: forgetting a user, and what it costs.
+* xref:how-to/flush.adoc[]: what `flush()` does once a write stage is on.

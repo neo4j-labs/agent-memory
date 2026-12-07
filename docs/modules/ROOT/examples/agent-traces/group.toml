@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+run = ["agent.py", "traces.py", "decisions.py"]
+# tools.py defines the agent's tools; agent.py imports it.
+helpers = ["tools.py"]

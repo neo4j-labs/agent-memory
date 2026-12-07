@@ -1,0 +1,127 @@
+= The write path and the read path
+:description: What happens when an agent stores and reads memory with neo4j-agent-memory, which work is done during the call and which waits for flush, and why storing never waits on a language model.
+
+include::partial$unreleased.adoc[]
+
+{product} separates storing memory from processing it.
+Storing is fast, certain and calls no language model.
+Processing, which turns messages into facts, entities and summaries, is a separate step that runs only when your code asks for it, and only for what you have turned on.
+Reading calls no language model either.
+This page follows each path through the library and explains the split.
+
+The diagram follows the three calls, and shows which of them reach a model:
+
+image::write-read-paths.svg["Sequence diagram of remember(), flush() and search() or context() between your code, Memory, an optional embedder, the store and an optional LLM: only flush() with a processing step on calls the LLM."]
+
+== Storing: what `remember` does
+
+`remember` takes a scope that names a conversation and a list of messages, and stores them.
+Within the call, in order, it:
+
+. checks each message: a known role, text content, and, if you give the time the message was said, a time with a timezone;
+. reads the store once, and refuses the whole batch, before anything is embedded or written, if the conversation belongs to another user or a message id you gave belongs to another conversation, so a message never lands quietly in the wrong memory;
+. asks the embedding model for each message's vector, if `Memory` has one, all the messages at once;
+. writes everything in one transaction: the conversation on first use, then each message, numbered after the conversation's last one, with the time it was said (yours, or now) and the time it was stored;
+. reads the messages back, and refuses the batch if another writer took the conversation or one of its ids while it was being embedded, in which case nothing was written;
+. returns the stored messages.
+
+When `remember` returns, the messages are in the store, indexed and searchable.
+Sending the same message id again in the same conversation replaces its content and leaves its place and its first storage time alone, so a retried call does not duplicate it.
+
+The other methods that write explicitly, such as `add_entity`, `add_fact` and `record_decision`, follow the same pattern: check, including whether what they would write to belongs to another scope, embed if there is an embedding model, write in one transaction, read back, return.
+A refused call leaves nothing behind.
+Nothing is queued and nothing is left for later.
+
+Some of them take an id of your own, so that a call retried after a lost reply does not write twice: a trace, a step, a tool call, a fact or a preference given an id already stored with the same values returns what is stored and writes nothing, and given one stored with other values raises `IdConflictError`.
+Messages and decisions keep the replace behaviour: sent again with their id, they are updated in place.
+
+Each stored message carries two times and a marker:
+
+live-cypher::example$cypher/write-and-read-paths-messages.cypher[]
+
+`createdAt` is when the message was said, which your code can supply when it stores a conversation after the fact; `ingestedAt` is when the library stored it.
+The `extractionStatus` of `pending` is set on every new message for compatibility with other tools that read the same graph; the library's own processing steps do not use it.
+
+== Processing: what is pending, and what `flush` does
+
+With the default configuration nothing is pending, ever.
+Every processing step (distillation, extraction, resolution, reconciliation, summarisation, outcome judging, and the graph analyses after them) is off, and `flush` returns at once without touching the store.
+
+When you turn a step on, it keeps one progress record per conversation in the graph: the last message it has processed.
+Every message after that record is pending for the step.
+A store no step has run on holds only the schema's own record:
+
+live-cypher::example$cypher/write-and-read-paths-records.cypher[]
+
+`flush` runs every step that is on until nothing is pending.
+A step such as distillation reads its pending messages in windows, asks the language model about the windows of one round at the same time, then writes the results one window at a time, each window together with its progress record in one transaction.
+So a flush can stop anywhere, from an error, a crash or a cancelled task, and the next flush resumes where it stopped; a second flush with nothing new does nothing.
+A window whose model call fails is tried again, then left for the next flush; after `flush.max_failures` failing flushes it is given up on, which means that step moves past it and never processes those messages, and records them in its progress record's `skipped` list.
+A failure counts towards giving up only when the reply was unreadable, or the model answered other calls of the step in the same flush or, as the store records, in any flush since the window last failed; never when it is a rate limit, an outage or a timeout. So neither an outage nor a misconfiguration such as a mistyped model name makes a step skip a window (see the known limits below).
+Either way `flush` raises `ProcessingError` at the end, after doing everything else it could.
+
+Three consequences are easy to miss:
+
+* *The library runs nothing in the background.*
+If your code never calls `flush`, nothing is ever processed; where processing happens, after a batch of conversations, in a worker or on a schedule, is your application's choice.
+* *Turning a step on processes the backlog.*
+A step's progress records start at the beginning, so the first `flush` after you turn it on sends the model every message already stored that the step reads.
+* *Flushing after every turn costs more than flushing in batches.*
+Each flush processes the last, partial window too, so flushing after every turn sends one model call per turn, each with the step's whole prompt.
+
+`learn`, which distils skills from completed traces, is a verb of its own and is not part of `flush`.
+
+`flush`, `forget`, `delete_message` and `learn` never overlap within one `Memory`: each waits for the one running.
+So a deletion asked for during a long flush waits for the flush to finish.
+
+== Reading: what `search` and `context` do
+
+`search` turns the query into a vector, if `Memory` has an embedding model, and then for each kind of memory asked for (messages, facts, preferences, entities, traces) runs its *legs*, the separate lookups that find candidates: a vector leg through the vector index and a fulltext leg through the fulltext index.
+It merges each kind's legs into one list, and returns the hits with a report of every leg: whether it ran, and if not, why.
+xref:explanation/search-ranking.adoc[] explains the merge.
+
+`context` runs the message legs, merges them, fills its optional sections if any are on, takes as many messages as fit, and renders the result as text in a fixed order.
+xref:explanation/context-assembly.adoc[] explains the choices.
+
+Neither calls a language model; the only model they may call is the embedding model, once, for the query.
+Neither writes to the store.
+The one exception is bookkeeping kept in memory: with the optional retention step and its recording of retrievals both on, a writable `Memory` remembers which items `context` returned, and the next `flush` writes that down.
+
+A read sees what has been stored, not what a processing step would make of it.
+A message is findable as soon as `remember` returns; the facts a step would draw from it appear only after a `flush` that processed it.
+
+== Why the paths are split
+
+*Storing must not wait on a model.*
+A model call is slow, can fail, and costs money.
+If storing a message depended on one, a provider outage would lose what the agent heard, and every turn would pay for processing whether or not anything used it.
+Splitting the paths means storing costs only the embedding call, and processing can be retried, batched, run elsewhere, or not run at all.
+
+*Processing must be safe to repeat.*
+Because progress is kept in the graph with the results, there is no queue to lose and no separate state to keep in step.
+A second flush with nothing new does nothing, and a flush that crashed resumes where it stopped.
+It does not make a model answer the same way twice: a window retried after a failure can get a different answer.
+
+*Reading must be predictable.*
+What `search` and `context` return depends on what is stored, the query and the configuration, never on a language model's judgement at read time.
+
+The cost of the split is latency: a fact said in this turn is not distilled until the next `flush`.
+An agent that needs it at once can store it explicitly with `add_fact` in the same turn.
+
+== Known limits
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+include::partial$known-limits/blocking-embedders.adoc[]
+
+include::partial$known-limits/flush-whole-store.adoc[]
+
+include::partial$known-limits/lone-window.adoc[]
+
+== Related
+
+* xref:how-to/flush.adoc[]: calling `flush` and reading what it returns.
+* xref:how-to/enable-write-stage.adoc[]: turning on a processing step.
+* xref:how-to/store-messages.adoc[]: storing messages with their times and ids.
+* xref:reference/memory.adoc[]: every verb and its arguments.
+* xref:explanation/defaults.adoc[]: why every processing step is off by default.

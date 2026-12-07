@@ -1,0 +1,3 @@
+remember refused: the store has no schema record: call setup() before writing to it (for a store that NAMS provisioned, migrate() first). Nothing was written
+setup: created
+remember: stored

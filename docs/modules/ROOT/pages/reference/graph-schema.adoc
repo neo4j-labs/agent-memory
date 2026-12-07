@@ -1,0 +1,165 @@
+= Graph schema
+:description: Every node label, relationship type, property, index and constraint that neo4j-agent-memory writes, for the current schema version, on Neo4j and on embedded Relate.
+include::partial$generated/graph-schema.adoc[tag=count]
+
+include::partial$unreleased.adoc[]
+
+{product} stores its memory as a property graph: nodes with labels, relationships with types, and properties on both.
+This page lists the graph the library writes at schema version {schema-version} (draft {schema-draft}), the current one: the labels, the relationship types and the labels they connect, the properties of each, and the indexes and constraints that `setup()` creates.
+The same schema is used on Neo4j and on embedded Relate; <<engines>> says what differs.
+
+The tables are generated from the library's code: the labels, relationship types, indexes and constraints from the schema module that `setup()` runs, and what is written from the library's Cypher statements.
+The project's tests compare them with stores that the library has written on embedded Relate, and the indexes and constraints with those `setup()` creates on Neo4j.
+
+== How to read the tables
+
+* *Written* says when the library writes a node or relationship of that kind.
+Most kinds are written only by a feature that is off by default; the value that turns it on is named, and xref:reference/configuration.adoc[] describes it.
+With the default configuration the library writes pass:a,q[{schema-default-labels}] (a `Statement` is always also a `Fact`, a `Preference` or a `Decision`; `PipelineMeta` is the schema record), and the relationships between them.
+* *Present* says when a property is there.
+_always_ means on every node or relationship of that kind that the library writes.
+A property whose value would be `null` is not stored at all, so a missing property and a `null` one read the same in Cypher.
+* *Shared items* are those written with a scope whose user id is the empty string: they are stored with no `userId` property.
+* *Type* is the Cypher type of the stored value.
+Lists of floats are embeddings; their length is `embedding.dimensions`.
+Maps and other structured values are stored as JSON text in a `STRING` property.
+* Some labels, relationship types and indexes belong to the schema without being written by this library: they keep a store compatible with stores that the hosted Neo4j Agent Memory Service writes.
+They are listed and marked as never written.
+
+== The schema at a glance
+
+The labels and relationship types the library writes with its default configuration, drawn from the same description as the tables below.
+Click a label or a relationship type to see its properties; a property marked with a condition is written only when that condition holds, often by a feature that is off by default.
+The relationship types between two entities that `long_term.allowed_relations` names are drawn as one arrow.
+The features that are off by default write the other labels and types listed under <<labels>> and <<relationship-types>>.
+
+schema-diagram::[]
+
+== The graph in the sample store
+
+The sample store of these pages is what the trip-planning example writes with the default configuration: the memories of two users, Alice and Bob, each with conversations, the people, places and companies in them, facts, preferences, an agent run and the decision it led to, and one fact in the shared scope.
+These queries show its labels and how they connect.
+Edit a query and run it again to explore further.
+
+Every label, with the number of nodes that carry it.
+A statement carries two labels, `Statement` and one of `Fact`, `Preference` or `Decision`, so it is counted under both:
+
+live-cypher::example$cypher/graph-schema-labels.cypher[]
+
+Every relationship type, with the labels at its two ends:
+
+live-cypher::example$cypher/graph-schema-relationships.cypher[]
+
+[#labels]
+== Labels
+
+There are {schema-label-count} labels in the schema, of which this library writes {schema-written-label-count}.
+
+include::partial$generated/graph-schema.adoc[tag=labels]
+
+== Properties by label
+
+One table per label the library writes, with every property it can write there.
+A `Fact`, `Preference`, `Decision` or `Rule` node is also a `Statement` and has the properties of both tables.
+
+The properties found on the sample store's messages, and on how many of them each is; every message has every property marked _always_ under <<schema-label-message>>, and `embedding` is missing because the example gives no embedder:
+
+live-cypher::example$cypher/graph-schema-message-properties.cypher[]
+
+include::partial$generated/graph-schema.adoc[tag=properties]
+
+[#relationship-types]
+== Relationship types
+
+There are {schema-relationship-type-count} relationship types in the schema.
+The *From → to* column gives the labels at each end, in the relationship's direction.
+A relationship between two entities has the type the caller or the extract stage named when that type is on `long_term.allowed_relations`, and `RELATED_TO` otherwise, with the name in its `predicate` property.
+
+include::partial$generated/graph-schema.adoc[tag=relationships]
+
+== Relationship properties
+
+Relationships of the types not listed here have no properties.
+
+include::partial$generated/graph-schema.adoc[tag=relationship-properties]
+
+== Indexes
+
+`setup()` creates {schema-index-count} indexes and {schema-constraint-count} constraints on an empty store, {schema-statement-count} statements in all, each with `IF NOT EXISTS`.
+An index marked _not written by this library_ covers a property that only the hosted service writes.
+
+=== Range indexes
+
+include::partial$generated/graph-schema.adoc[tag=range-indexes]
+
+=== Fulltext indexes
+
+Fulltext search reads these.
+Each covers the nodes of every user in the store; the search filters by scope after the index answers.
+
+include::partial$generated/graph-schema.adoc[tag=fulltext-indexes]
+
+=== Vector indexes
+
+Vector search reads these.
+Each is created with `embedding.dimensions` dimensions; the table shows the default, {schema-embedding-dimensions}.
+The filterable properties are those a vector search can filter on inside the index, which is how a search is limited to one user or one conversation.
+`setup()` refuses a store whose vector indexes have another size than the configured one, with `EmbeddingMismatchError`, so the size is fixed when the store is first set up.
+
+include::partial$generated/graph-schema.adoc[tag=vector-indexes]
+
+== Constraints
+
+Each is a uniqueness constraint, which also creates an index of its own under the same name, and which refuses a second node of its label with the same value.
+Every label the library writes has one on its key.
+
+include::partial$generated/graph-schema.adoc[tag=constraints]
+
+== The schema record
+
+The store records its schema version, the draft of it while the version is in development, and the embedding configuration it was set up with, on one `PipelineMeta` node whose `id` is `schema` and whose `workspaceId` is the empty string.
+`setup()` reads it to decide whether to create the schema, check it, or refuse the store; xref:reference/schema-changelog.adoc[] says what it does in each case.
+`embeddingModel` is recorded only once `embedding.model` is set.
+
+live-cypher::example$cypher/graph-schema-record.cypher[]
+
+[#engines]
+== Neo4j and Relate
+
+`setup()` sends the same statements to both engines, and the library writes the same labels, relationship types and properties on both.
+What differs:
+
+* *When indexes are ready.*
+Neo4j builds a new index in the background; `setup()` waits until every index is online, for at most 300 seconds, and raises `SchemaError` if one fails or is still building.
+On embedded Relate an index is online as soon as it is created.
+* *Settings the statements leave to the engine.*
+The statements set only a vector index's dimensions and similarity function, and nothing of a fulltext index's settings.
+The rest are each engine's own defaults, and the two engines report the same values for every index `setup()` creates:
++
+include::partial$generated/graph-schema.adoc[tag=engine-settings]
++
+These are the versions the project's tests read them from; another version of either engine may apply other defaults.
+* *Lookup indexes.*
+Both engines keep two lookup indexes of their own, one of labels and one of relationship types; `setup()` does not create them and they are not listed here.
+
+The indexes and constraints listed on this page are compared with what `setup()` creates on both engines, by name, type, label or relationship type, and properties, with the settings above.
+
+[#machine-readable]
+== The schema as data
+
+The same description is published as JSON, for programs such as schema viewers: xref:attachment$graph-schema.json[graph-schema.json].
+It holds `labels` (each with its `properties`: `name`, `type`, `present`, `always` and `about`), `relationshipTypes` (each with `ends`, a list of `from` and `to` label lists, and its `properties`), `indexes` and `constraints`.
+
+[#known-limits]
+== Known limits
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$known-limits/search-crowding.adoc[]
+
+== Related
+
+* xref:reference/schema-changelog.adoc[] for the schema versions and what `setup()` does with a store at another version.
+* xref:how-to/query-with-cypher.adoc[] to read the graph with your own queries.
+* xref:reference/compatibility.adoc[] for which features need Neo4j, Graph Data Science or an embedder.
+* xref:reference/glossary.adoc[] for the terms used here.

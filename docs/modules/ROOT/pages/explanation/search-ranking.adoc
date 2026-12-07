@@ -1,0 +1,111 @@
+= How search ranks
+:description: The legs neo4j-agent-memory's search runs, how their results are merged, what a score means and does not mean, and how a result says that a leg did not run.
+
+include::partial$unreleased.adoc[]
+
+`search` finds the stored items that match a query.
+It does that with more than one lookup, and how it combines them decides what comes first, what a score in the result means, and what a missing result tells you.
+This page explains the design as built and the reasons for it.
+
+== Legs
+
+A *leg* is one way of finding candidates for one kind of memory.
+`search` has two:
+
+* The *vector leg* asks the vector index for the items whose embedding is closest to the query's.
+It finds text that means something similar in other words.
+It needs an embedding model; with none, it does not run.
+* The *fulltext leg* asks the fulltext index for the items that contain the query's words.
+It finds exact names, numbers and rare words that an embedding can blur.
+It needs nothing: it is what the library searches with when there is no model at all.
+
+Each kind of memory has its own legs over its own indexes: messages, facts, preferences, entities, and the tasks of traces.
+Traces have only a vector leg, because the schema has no fulltext index on a trace's task.
+By default `search` reads messages, facts, preferences and entities.
+
+The two legs fail differently, which is why there are two.
+In the sample store, which has no embedding model, the fulltext leg answers "Where are we staying in Lisbon?" with every one of Alice's messages that shares a word with it.
+First comes "Yes. We prefer TAP Air Portugal, and I always take a window seat.", for the word "we"; the message that answers the question, "I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.", comes seventh of eight, for the word "in".
+Words are matched, not meanings.
+A vector leg compares meanings, so it can rank such a paraphrase well; it can also rank a loosely related message above the one that contains the exact name asked for, which the fulltext leg finds at once.
+
+== How the legs are merged
+
+Each leg returns its own ranked list.
+`search` merges a kind's lists *rank by rank*: the vector leg's first hit, then the fulltext leg's first hit, then each leg's second hit, and so on, skipping an item already taken, until it has `k` hits.
+A hit that both legs found appears once and carries both legs' scores.
+
+The merge uses positions, never scores, because the two legs' scores are on different scales and cannot be compared (next section).
+Interleaving by position needs no assumption about how a vector similarity of 0.81 relates to the engine's relevance score for a fulltext match.
+It gives each leg an equal say at the top of the list, so a strong exact match is not buried under many weak semantic ones, or the reverse.
+
+`k` applies to each kind separately, and the result lists one kind's hits after another's, in the order the kinds were asked for.
+The library does not rank a fact against a message: they answer different questions, and your code decides how to use each.
+
+`context` uses the same legs but can merge them differently.
+By default it interleaves exactly as `search` does, over deeper legs (20 hits each).
+With `context.fusion` set to `rrf` it uses *reciprocal rank fusion*: each item scores the sum, over the legs that found it, of the leg's weight divided by 60 plus its rank, so an item ranked well by two legs rises above one ranked first by one leg alone.
+That is also positions, not scores, with a weight per leg.
+`context` can add further legs, each off by default: one through the entities a query names, and others that follow the graph from the first hits (xref:how-to/graph-legs.adoc[]).
+
+== What a score means
+
+A hit carries one score per leg that found it.
+A score means something only within its own leg, and only for ordering that leg's results.
+
+*A vector score* is (1 + cosine) / 2 for the two embeddings, a number between 0 and 1: 1 for the same direction, 0.5 for perpendicular embeddings, 0 for opposite ones.
+Both engines report it on this scale.
+It depends on the embedding model: scores from two models are not comparable, and what counts as a "good" score differs from model to model.
+
+*A fulltext score* is the hit's rank in its leg: 1 for the leg's first row, 1/2 for its second, and so on.
+The leg orders its rows by the engine's relevance score for the words matched, but `search` does not return that score: it has no fixed range, it differs between Neo4j and Relate for the same data, and it depends on how common each word is across the whole index, including other users' memory, so returning it would tell a user how often a word occurs in memories they cannot read (xref:explanation/scope-and-isolation.adoc[]).
+The rank tells only what the order tells, and the order still depends on the whole index (see the known limit below).
+
+Where a leg's rows tie on score, as identical texts do, it returns the older first, on both engines.
+The leg asks its index for more rows than it returns (`search.fulltext_overfetch` times as many) and orders them itself, so this holds unless more rows tie than the index was asked for; statements said at the same moment have no further order.
+
+So a score does not mean:
+
+* a probability that the hit is relevant;
+* anything when compared across legs, kinds, queries, engines or embedding models;
+* that the hit with the larger number comes first in the result, since the merge orders by rank.
+
+The `threshold` argument of `search` applies only to vector scores, where a fixed cut-off has some meaning for a given model.
+A hit the vector leg found and the threshold removed is dropped from the fulltext leg too, so a threshold never lets a hit back in by the other door; a hit only the fulltext leg found is not affected.
+
+== When a leg does not run
+
+A search that cannot run a leg says so instead of quietly returning less.
+Every result carries a report for each leg of each kind, with one of three statuses:
+
+* `ran`, with the number of hits it returned; a fulltext leg that ran is also marked `crowded` when it may have missed matches (see the known limit below), and `cut` when its query was shortened (below);
+* `skipped`, when the leg could not run, with the reason: no embedding model is configured, the query has no letters or digits left once punctuation is removed, or the kind has no fulltext index;
+* `off`, when the configuration turned it off: `search.vector` or `search.fulltext` set to false, or, in `context`, a fulltext weight of 0.
+
+`skipped` is the normal state of the vector leg in a store with no embedding model, and it explains why such a search can miss what a paraphrase would find.
+xref:reference/search-legs.adoc[] lists every leg and every reason.
+
+The fulltext leg removes everything but letters and digits from the query and lower-cases it, so words such as "AND" and "NOT" are matched as words rather than read as operators.
+A query with more terms than the leg's index accepts on the engine in use, or than `search.fulltext_max_terms`, whichever is fewer, is cut to that many, and the report marks the leg `cut`; without the cut, the engine would refuse the query.
+
+== What else can change a result
+
+Two filters, each off by default, leave items out after the legs have found them: `search.exclude_superseded` drops facts and preferences that a later statement replaced (xref:explanation/changing-facts.adoc[]), and `search.exclude_archived` drops messages, facts and preferences that the retention step set aside (xref:explanation/forgetting-and-retention.adoc[]).
+With the second on, the result reports how many items it removed.
+
+== Known limits
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+xref:explanation/scope-and-isolation.adoc[] describes how a store is shared between users.
+
+include::partial$known-limits/long-queries.adoc[]
+
+== Related
+
+* xref:how-to/search.adoc[]: searching with kinds, filters and legs.
+* xref:reference/search-legs.adoc[]: every leg, its status and its reasons.
+* xref:reference/results.adoc[]: the shape of a search result.
+* xref:explanation/context-assembly.adoc[]: how `context` uses the same legs.

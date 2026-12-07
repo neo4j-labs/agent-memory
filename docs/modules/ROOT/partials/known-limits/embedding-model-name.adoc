@@ -1,0 +1,8 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: the embedding model's name
+====
+`embedding.model` is `None` by default, and `setup()` compares the store's recorded model with it only when both name one; the library does not read the model name from the embedder object.
+With it unset, swapping one embedding model for another of the same size goes unnoticed: new vectors are stored beside old ones from a different model, and vector search compares them as if they were alike.
+Set `embedding.model` from the first `setup()`, and change it whenever you change the embedder.
+====

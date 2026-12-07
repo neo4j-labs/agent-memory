@@ -1,0 +1,21 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+distill: 2 windows, 2 model calls, wrote {'facts': 3, 'preferences': 2}
+  fact | The user said: How much can we spend on the trip?
+  fact | The user said: I'm planning a trip to Lisbon in May with my partner Bob.
+  fact | The user said: Our budget is $6,200, and we would like a hotel near the river.
+  preference | The user prefers: I always take a window seat when I fly.
+  preference | The user prefers: Our budget is $6,200, and we would like a hotel near the river.
+
+alice: How much can we spend on the trip?
+  memory | [2026-12-04] fact: The user said: I'm planning a trip to Lisbon in May with my partner Bob
+  memory | [2026-12-04] fact: The user said: Our budget is $6,200, and we would like a hotel near the
+  memory | [2026-12-04] fact: The user said: How much can we spend on the trip?
+  memory | [2026-12-04] user: I'm planning a trip to Lisbon in May with my partner Bob.
+  memory | [2026-12-04] assistant: (scripted reply)
+  memory | [2026-12-04] user: Our budget is $6,200, and we would like a hotel near the river.
+  memory | [2026-12-04] assistant: (scripted reply)
+  memory | [2026-12-04] user: I always take a window seat when I fly.
+  memory | [2026-12-04] assistant: (scripted reply)
+  memory | [2026-12-04] user: How much can we spend on the trip?
+  memory | [2026-12-04] assistant: (scripted reply)
+assistant: (scripted reply)

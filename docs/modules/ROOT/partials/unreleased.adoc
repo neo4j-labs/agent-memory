@@ -1,0 +1,7 @@
+[IMPORTANT]
+.Version 1.0 is not released
+====
+These pages describe {product} 1.0, which is in development and has no release yet.
+`pip install {product}` installs version {released-version}, whose API is different.
+1.0 is installed from {package-source}; xref:ROOT:install.adoc[] says how.
+====

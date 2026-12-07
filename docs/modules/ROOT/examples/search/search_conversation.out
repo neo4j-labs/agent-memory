@@ -1,0 +1,8 @@
+message | Bob loves custard tarts, so add a bakery in Belém. And good news: our budget is now $7,000.
+fact | Alice has budget $6,200 for the Lisbon trip
+fact | Alice has budget $7,000 for the Lisbon trip
+
+message vector skipped 0 no embedder is configured
+message fulltext ran 1 None
+fact vector skipped 0 no embedder is configured
+fact fulltext ran 2 None

@@ -1,0 +1,6 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them,
+# against Neo4j with Graph Data Science (the connection from NEO4J_URI and the other variables).
+# trip_planning.py is the trip-planning group's (`uses`), copied beside these scripts, whose build() the scripts import.
+run = ["gds_steps.py", "gds_legs.py"]
+backend = "neo4j"
+uses = ["trip-planning/trip_planning.py"]

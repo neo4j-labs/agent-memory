@@ -1,0 +1,9 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: `flush()` covers the whole store
+====
+`flush()` takes no scope.
+With every write stage and analysis step off, the default, it reads nothing; once one is on, each pass reads every message in the store to find what is pending, processes every user's pending work, and, when one user's window fails, raises `ProcessingError` for the whole call after finishing the rest.
+The lock that keeps `flush()`, `learn()` and `forget()` from overlapping belongs to one `Memory`: two `Memory` objects or two processes flushing the same store are not coordinated and send the same windows to the model, so run one flushing process per store.
+A store per user, such as one Relate file each, keeps all of this to that user.
+====

@@ -1,0 +1,8 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: `Scope("")` is a valid scope
+====
+The empty string is a valid user id that means the shared scope, so nothing distinguishes a deliberate shared scope from a missing user id.
+Code such as `Scope(user.id or "")` silently puts every request without a user into the one shared partition, where all of them read, write and can `forget()` the same items, with no error; the memory tools accept it too.
+Check that the user id is not empty before you build a scope for a user, and use `Scope("")` only for memory that belongs to no user.
+====

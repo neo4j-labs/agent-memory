@@ -1,0 +1,7 @@
+// One wording for every page that shows steps in Neo4j Browser. Change it here when they have been checked.
+[NOTE]
+.Not run by the tests
+====
+The steps in Neo4j Browser on this page have not been checked by the library's tests: the tests run the Cypher, not the Browser.
+The labels and buttons are described from Neo4j's documentation and may differ in your version.
+====

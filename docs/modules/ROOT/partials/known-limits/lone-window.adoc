@@ -1,0 +1,8 @@
+[NOTE]
+.Known limit: which windows that fail every time are given up on
+====
+A window whose content makes the provider time out or fail with a 5xx every time, such as a prompt too large to answer in time, is never counted as failing: a timeout or an outage never counts, so it is sent again at every `flush()`, and every `flush()` raises `ProcessingError`.
+A window that fails every time when the store has no record of the stage's model answering since its previous failure is not counted either: in a new store, or one whose model has never answered a call the cache did not serve, it is sent again at every `flush()` until some other window of the stage is answered.
+The evidence that lets a lone window be given up on has no age limit and is dated by the clock of the process that wrote it: a window that failed before the stage's model last answered counts on its first failure after a key is revoked or a model withdrawn under the same name (at `flush.max_failures` 1 it is then given up on at once), and a process whose clock is far ahead or behind makes failures count too readily, or never.
+The `failed` line names the conversation and the messages: delete the message that causes it with `memory.short_term.delete_message()`, or turn the stage off.
+====

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="ar-title ar-desc">
+  <title id="ar-title">How the library is layered over the two engines</title>
+  <desc id="ar-desc">Your application or agent calls Memory, which has the verbs (setup, remember, flush, search, context, forget, learn, close and others) and the namespaces short_term, long_term, reasoning and retention. Memory uses optional models, an embedder and an LLM given as neo4j-graphrag interfaces. Below Memory are three paths: explicit calls that write and read as called; the write stages that flush() runs (distill, extract, resolve, reconcile, summarize, outcome, then the analysis steps), all off by default; and the read path, where search() runs legs per kind and merges them and context() assembles sections within a budget, calling no LLM. All three reach the database only through the GraphStore protocol of four methods: read, write, write_batch and close. Two stores implement it: Neo4jStore, for a Neo4j 2026 server or Aura over the network, where an optional Graph Data Science plugin serves some off-by-default features; and RelateStore, for embedded Relate inside your process, one file with one connection at a time.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
+    .title { font-size: 16px; font-weight: 600; }
+    .h { font-weight: 600; font-size: 14px; }
+    .muted { fill: #57606a; font-size: 12px; }
+    .box { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
+    .mem { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .proto { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.5; }
+    .store { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.5; }
+    .opt { fill: none; stroke: #57606a; stroke-width: 1.3; stroke-dasharray: 6 4; }
+    .line { stroke: #424a53; stroke-width: 1.6; fill: none; }
+    .head { fill: #424a53; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #161b22; stroke: #30363d; }
+      text { fill: #e6edf3; }
+      .muted { fill: #9ba5b0; }
+      .box { fill: #1c2128; stroke: #8b949e; }
+      .mem { fill: #0c2d4a; stroke: #4493f8; }
+      .proto { fill: #33290a; stroke: #d29922; }
+      .store { fill: #0f2d1a; stroke: #3fb950; }
+      .opt { stroke: #8b949e; }
+      .line { stroke: #c9d1d9; }
+      .head { fill: #c9d1d9; }
+    }
+  </style>
+  <defs>
+    <marker id="ar-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="959" height="559" rx="8"/>
+  <text class="title" x="20" y="30">One library over two engines: the store is the only part that differs</text>
+
+  <!-- Application -->
+  <rect class="box" x="40" y="48" width="880" height="48" rx="6"/>
+  <text class="h" x="480" y="68" text-anchor="middle">Your application or agent</text>
+  <text class="muted" x="480" y="86" text-anchor="middle">your own code, an agent framework adapter, or a model calling the memory tools</text>
+  <line class="line" x1="360" y1="96" x2="360" y2="127" marker-end="url(#ar-a)"/>
+
+  <!-- Memory and models -->
+  <rect class="mem" x="40" y="130" width="640" height="88" rx="6"/>
+  <text class="h" x="56" y="154">Memory</text>
+  <text x="56" y="178">verbs: setup, remember, flush, search, context, forget, learn, close, …</text>
+  <text x="56" y="200">namespaces: short_term, long_term, reasoning, retention</text>
+
+  <rect class="opt" x="720" y="130" width="200" height="88" rx="6"/>
+  <text class="h" x="736" y="154">Models, optional</text>
+  <text x="736" y="178">an embedder and an LLM,</text>
+  <text x="736" y="198">as neo4j-graphrag interfaces</text>
+  <line class="line" x1="680" y1="174" x2="717" y2="174" marker-end="url(#ar-a)"/>
+
+  <!-- The three paths -->
+  <line class="line" x1="175" y1="218" x2="175" y2="247" marker-end="url(#ar-a)"/>
+  <line class="line" x1="470" y1="218" x2="470" y2="247" marker-end="url(#ar-a)"/>
+  <line class="line" x1="660" y1="218" x2="660" y2="247" marker-end="url(#ar-a)"/>
+
+  <rect class="box" x="40" y="250" width="270" height="92" rx="6"/>
+  <text class="h" x="56" y="274">Explicit calls</text>
+  <text x="56" y="296">remember(), add_…(), record_…(),</text>
+  <text x="56" y="314">get_…(), list_…(), forget()</text>
+  <text class="muted" x="56" y="332">write and read exactly as called</text>
+
+  <rect class="box" x="330" y="250" width="280" height="92" rx="6"/>
+  <text class="h" x="346" y="274">Write stages, run by flush()</text>
+  <text x="346" y="296">distill, extract, resolve, reconcile,</text>
+  <text x="346" y="314">summarize, outcome; analysis steps</text>
+  <text class="muted" x="346" y="332">all off by default</text>
+
+  <rect class="box" x="630" y="250" width="290" height="92" rx="6"/>
+  <text class="h" x="646" y="274">Read path</text>
+  <text x="646" y="296">search(): legs per kind, merged</text>
+  <text x="646" y="314">context(): sections within a budget</text>
+  <text class="muted" x="646" y="332">no LLM call</text>
+
+  <line class="line" x1="175" y1="342" x2="175" y2="373" marker-end="url(#ar-a)"/>
+  <line class="line" x1="470" y1="342" x2="470" y2="373" marker-end="url(#ar-a)"/>
+  <line class="line" x1="775" y1="342" x2="775" y2="373" marker-end="url(#ar-a)"/>
+
+  <!-- Store protocol -->
+  <rect class="proto" x="40" y="376" width="880" height="44" rx="6"/>
+  <text x="480" y="403" text-anchor="middle"><tspan class="h">GraphStore</tspan>: read, write, write_batch, close, the library's only way to a database</text>
+  <line class="line" x1="255" y1="420" x2="255" y2="447" marker-end="url(#ar-a)"/>
+  <line class="line" x1="705" y1="420" x2="705" y2="447" marker-end="url(#ar-a)"/>
+
+  <!-- Stores -->
+  <rect class="store" x="40" y="450" width="430" height="92" rx="6"/>
+  <text class="h" x="56" y="474">Neo4jStore</text>
+  <text x="56" y="494">a Neo4j 2026 server, or Aura, over the network</text>
+  <rect class="opt" x="52" y="504" width="406" height="28" rx="4"/>
+  <text class="muted" x="62" y="523">Graph Data Science plugin, for some off-by-default features</text>
+
+  <rect class="store" x="490" y="450" width="430" height="92" rx="6"/>
+  <text class="h" x="506" y="474">RelateStore</text>
+  <text x="506" y="494">embedded Relate, inside your process: one file</text>
+  <text x="506" y="514">open in one connection at a time</text>
+</svg>

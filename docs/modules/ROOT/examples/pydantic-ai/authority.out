@@ -1,0 +1,14 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+--- authority='user'
+instructions: You help Alice plan her trips.
+user-prompt: What is our budget?
+instruction-delta: [2026-12-05] user: Our budget is $6,200 for the whole trip.
+
+[2026-12-05] user: Which hotels in Lisbon fit our budget?
+--- authority='operator'
+instructions: You help Alice plan her trips.
+
+[2026-12-05] user: Our budget is $6,200 for the whole trip.
+
+[2026-12-05] user: Which hotels in Lisbon fit our budget?
+user-prompt: What is our budget?

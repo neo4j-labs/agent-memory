@@ -1,0 +1,6 @@
+Book two Pena Palace tickets for 12 May | Booked 13 May instead | True
+1 book_tickets error 12 May None Sold out on 12 May
+2 book_tickets success 13 May {'confirmation': 'PP-4410'} None
+book_tickets 2 1 0.5
+Chose Pena Palace on 13 May over Pena Palace on 12 May because 12 May was sold out.
+True day-trip

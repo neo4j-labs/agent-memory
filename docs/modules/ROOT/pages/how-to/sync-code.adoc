@@ -1,0 +1,176 @@
+= Use the memory from synchronous code
+:description: Call the memory from code with no event loop, such as a script, a Flask or Django view or a worker thread, with the synchronous wrapper SyncMemory: opening and closing it, timeouts, threads and running event loops.
+
+include::partial$unreleased.adoc[]
+
+Every method of `Memory` is a coroutine.
+Use this guide when the code that needs the memory is synchronous: a script, a command-line tool, a view of a synchronous web framework, a worker thread.
+`SyncMemory`, from `neo4j_agent_memory.sync`, wraps a `Memory` and gives you every call of it as a plain function, with the same parameters and the same results.
+The package's top level does not import it: import it from its module.
+
+include::partial$module-path.adoc[]
+
+The examples use the trip-planning memory: create `memory.rl` first with `trip_planning.py`, as xref:how-to/query-with-cypher.adoc[] describes.
+
+== Open it, use it and close it
+
+Wrap the memory, and use the wrapper as a context manager, so that leaving the block closes it:
+
+[source,python]
+----
+include::example$sync-code/basics.py[tags=open]
+----
+
+The constructor starts one event loop on one background thread, named `nam-sync-loop`, which lives as long as the wrapper does.
+Every call you make is run on that loop, and your thread waits for its result.
+`RelateStore(path)`, the constructor, opens the file without an event loop; from async code you would use `await RelateStore.open(path)` instead.
+
+Inside the block, call the memory as you would await it, without the `await`.
+The namespaces are wrapped too:
+
+[source,python]
+----
+include::example$sync-code/basics.py[tags=calls]
+----
+
+[source,text]
+----
+include::example$sync-code/basics.out[]
+----
+
+The last two lines are the wrapper's `repr`, inside the block and after it.
+After `close()`, every call raises `StoreError` ("SyncMemory is closed"); a second `close()` does nothing.
+An error a call raises reaches you with its own type, as it would from the async call: `NotFoundError`, `ScopeError`, `ValueError` and the others of xref:reference/errors.adoc[].
+
+== Know what it wraps
+
+The wrapper writes out the top-level calls of `Memory` with the same signatures: `setup()`, `remember()`, `flush()`, `search()`, `context()`, `learn()`, `recall_procedures()`, `recall_traces()` and `forget()`.
+Each of the four namespaces, `short_term`, `long_term`, `reasoning` and `retention`, is wrapped when the wrapper is made, with every coroutine method made synchronous.
+Any other attribute of the memory, such as `config`, `store` or `read_only`, is passed through as it is.
+This script prints what the wrapper wraps in your installed version:
+
+[source,python]
+----
+include::example$sync-code/wrapped.py[tags=wrapped]
+----
+
+[source,text]
+----
+include::example$sync-code/wrapped.out[]
+----
+
+xref:reference/namespaces.adoc[] describes each of these calls.
+
+== Decide who closes the memory
+
+By default the wrapper owns the memory: `close()`, or leaving the `with` block, closes the memory and its store, then stops the loop and waits for its thread to end.
+After `close()`, every call of the wrapper raises `StoreError`.
+Pass `owns_memory=False` when your program keeps the memory and closes it itself:
+
+[source,python]
+----
+include::example$sync-code/ownership.py[tags=not-owned]
+----
+
+[source,text]
+----
+include::example$sync-code/ownership.out[]
+----
+
+Close the wrapper on every path, with `with` or in a `finally` block, as the example does.
+It registers no exit handler, so a program that ends without closing it never closes the store; on Relate, relate-db can print a panic at exit when a store is left open.
+
+While the wrapper is open, use the memory only through it.
+`wrapper.memory` returns the wrapped `Memory`, but awaiting it from another event loop runs it there, beside the wrapper's loop: the memory then has a second lock for `flush()`, `learn()` and `forget()`, which keeps them from overlapping only within one loop.
+
+The example uses the memory from its own event loop after closing the wrapper, which works on Relate.
+On Neo4j, the driver's connections belong to the wrapper's loop, which used them first; using the memory from another loop afterwards, closing it included, is the case the Neo4j section below says is not supported.
+With a `Neo4jStore`, let the wrapper own the memory and close it.
+
+== Put a timeout on every call
+
+Pass `timeout`, in seconds, to bound how long your thread waits for any call; a call that takes longer raises `TimeoutError`.
+The example uses a store that answers slowly, standing in for a database under load:
+
+[source,python]
+----
+include::example$sync-code/timeout.py[tags=timeout]
+----
+
+[source,text]
+----
+include::example$sync-code/timeout.out[]
+----
+
+The timeout applies to every call, `setup()` and `close()` included, so leave room for the slowest one you make; it is a positive number of seconds or `None`, the default, which waits as long as the call takes.
+A timeout stops the waiting, not necessarily the work: the wrapper cancels the call on its loop, but a statement already handed to the store is not stopped.
+A `RelateStore` runs each statement on its own thread to the end, so a write that timed out may still commit.
+Before you retry a write that timed out, check whether it was written.
+The wrapper keeps working after a timeout, as the last line shows.
+A `TimeoutError` that the call itself raises, such as a model client's, reaches you as that error, not as the wrapper's.
+
+The timeout bounds the wait for a whole call; xref:how-to/timeouts-and-limits.adoc[] says how to bound the model and embedding calls inside it.
+
+== Call it from several threads
+
+Many threads may call one wrapper at once.
+Their calls run on its one loop, interleaved, so the memory's lock and its ordering of writes see a single loop:
+
+[source,python]
+----
+include::example$sync-code/threads.py[tags=threads]
+----
+
+[source,text]
+----
+include::example$sync-code/threads.out[]
+----
+
+Make one wrapper per store and share it between the threads; do not make one per thread or per request.
+On embedded Relate a store file has one writer, and a second `RelateStore` on the same file, in the same process or another, is refused (xref:how-to/use-relate.adoc[]).
+A child process made with `fork()` must open its own store and its own wrapper.
+
+== Call it from code that runs an event loop
+
+A call from a thread that is running an event loop of its own, such as a notebook cell or an `async def` handler, works, but it blocks that loop until the result is ready, so no other task of that loop runs in the meantime:
+
+[source,python]
+----
+include::example$sync-code/in_a_loop.py[tags=in-a-loop,indent=0]
+----
+
+[source,text]
+----
+include::example$sync-code/in_a_loop.out[]
+----
+
+In async code, await the `Memory` itself instead.
+
+A call from the wrapper's own loop thread raises `RuntimeError`, because it would wait forever for a result that the same thread has to produce.
+Code reaches that thread only when the memory runs it, such as an embedder or a model client that calls the wrapper back; so does `close()` called from there.
+
+== Use it with Neo4j
+
+Build the store with `Neo4jStore.connect(...)`, as xref:how-to/connect-neo4j.adoc[] shows, and wrap the memory before anything else uses it.
+The Neo4j driver's asynchronous connections belong to the event loop that first used them, and the wrapper runs every call on its own loop, so a store whose driver has already been used on another loop, for example by an `asyncio.run(memory.setup())` before wrapping, is not supported.
+Calling `asyncio.run()` once per call over the same `Neo4jStore` can fail for the same reason; the wrapper's single loop avoids it.
+
+[NOTE]
+.Not run on Neo4j
+====
+The examples on this page run on embedded Relate.
+What this section says about Neo4j comes from the code and from the library's own tests, which run against a Neo4j server only in a separate CI job; it was not run for this page.
+====
+
+== Pitfalls
+
+* *No types for the results.* The wrapper's methods are annotated as returning `Any`, so a type checker or an editor does not know that `search()` returns a `SearchResult`; the objects are the ones the async calls return.
+* *A wrapper per request.* Each wrapper starts a thread and an event loop, and on Relate each needs a store of its own, which the file's single writer refuses; share one wrapper instead.
+
+== Related
+
+* xref:how-to/memory-tools.adoc[]: `memory_tools()` and `call_tool_sync()` take this wrapper.
+* xref:how-to/neo4j-graphrag.adoc[]: neo4j-graphrag's retrievers and message history run over this wrapper.
+* xref:how-to/tracing.adoc[]: record a plain function's calls over this wrapper.
+* xref:reference/memory.adoc[]: the calls of `Memory`.
+* xref:how-to/use-relate.adoc[]: open, share and close a Relate store file.

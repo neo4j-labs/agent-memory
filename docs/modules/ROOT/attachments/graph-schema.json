@@ -1,0 +1,4857 @@
+{
+  "schemaVersion": 2,
+  "schemaDraft": 1,
+  "embeddingDimensions": 1536,
+  "labels": [
+    {
+      "name": "Conversation",
+      "about": "A conversation: the messages and agent runs of one `conversation_id`, owned by one user.",
+      "written": "On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The scope's `conversation_id`."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The owning user, the scope's `user_id`."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "when the scope has a `workspace_id`",
+          "always": false,
+          "about": "The scope's `workspace_id`."
+        },
+        {
+          "name": "sessionId",
+          "type": "STRING",
+          "present": "when a `session_id` is given",
+          "always": false,
+          "about": "A lookup key given with `add_messages()` or `start_trace()`; the first one given is kept."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the conversation was first written, by the library's clock."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When a message or trace was last written to it."
+        },
+        {
+          "name": "judgedVerdict",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The outcome stage's judgement of the conversation: `succeeded`, `failed` or `cannot_tell`."
+        },
+        {
+          "name": "judgedScore",
+          "type": "FLOAT",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The judgement's score, from 0 to 1."
+        },
+        {
+          "name": "judgedReason",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The model's one-sentence reason."
+        },
+        {
+          "name": "judgedBy",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "Who judged: `model`."
+        },
+        {
+          "name": "judgedModel",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The model that judged."
+        },
+        {
+          "name": "judgedPrompt",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "judgedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "When it was judged."
+        },
+        {
+          "name": "judgedFailures",
+          "type": "INTEGER",
+          "present": "after a failed judgement",
+          "always": false,
+          "about": "Failed attempts to judge it."
+        },
+        {
+          "name": "judgedError",
+          "type": "STRING",
+          "present": "after a failed judgement",
+          "always": false,
+          "about": "The last error."
+        },
+        {
+          "name": "judgedSkipped",
+          "type": "BOOLEAN",
+          "present": "when the stage skipped it",
+          "always": false,
+          "about": "Set when the stage gave up on the conversation."
+        },
+        {
+          "name": "judgedMessageCount",
+          "type": "INTEGER",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "How many messages of `outcome.roles` the judgement saw."
+        },
+        {
+          "name": "judgedLastMessageId",
+          "type": "STRING",
+          "present": "while `outcome.conversations` is on",
+          "always": false,
+          "about": "The last of those messages; the judgement is current while it and the count are unchanged."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "about": "One message of a conversation.",
+      "written": "By `remember()` and `short_term.add_messages()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The message id: the one given, or a random UUID."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The conversation it belongs to."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The conversation's user, copied onto the message for scoped search."
+        },
+        {
+          "name": "role",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`user`, `assistant`, `system` or `tool`."
+        },
+        {
+          "name": "content",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The text, as given."
+        },
+        {
+          "name": "metadata",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The caller's metadata as a JSON object; `{}` when none was given."
+        },
+        {
+          "name": "index",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Its place in the conversation, from 0, fixed when first written."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was said: the `created_at` given, else the time it was stored."
+        },
+        {
+          "name": "ingestedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first stored."
+        },
+        {
+          "name": "extractionStatus",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Set to `pending` when first stored and never changed by this library."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of `content`, cut to `embedding.max_input_bytes`."
+        },
+        {
+          "name": "salience",
+          "type": "FLOAT",
+          "present": "while `salience.enabled` is on",
+          "always": false,
+          "about": "The salience step's score of the message within its user's graph."
+        },
+        {
+          "name": "structEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "while `structural.enabled` is on",
+          "always": false,
+          "about": "An embedding of the node's place in its user's graph, from the structural step."
+        },
+        {
+          "name": "retention",
+          "type": "STRING",
+          "present": "when retention has set the message aside",
+          "always": false,
+          "about": "`demoted`, `archived` or `kept`; absent while the message is active."
+        },
+        {
+          "name": "retentionReason",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "Why: the rule that decided the state, such as `age` or `covered:statements`, or `kept:caller`."
+        },
+        {
+          "name": "retentionPolicy",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "The policy the reason belongs to, or `caller` for a kept item."
+        },
+        {
+          "name": "retentionSince",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When the item entered its current state."
+        },
+        {
+          "name": "retentionDecidedAt",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When the state was last written."
+        },
+        {
+          "name": "retentionTouchedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.enabled` is on, when later than its own time",
+          "always": false,
+          "about": "The latest touch (a restatement, a retrieval) that the retention step counted."
+        },
+        {
+          "name": "retentionRetrievedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "When `context()` last returned it."
+        },
+        {
+          "name": "retentionRetrievals",
+          "type": "INTEGER",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "How many times `context()` returned it."
+        }
+      ]
+    },
+    {
+      "name": "Entity",
+      "about": "A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name.",
+      "written": "By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The entity id, derived from its key."
+        },
+        {
+          "name": "key",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`<user>|<type>|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The first surface form written."
+        },
+        {
+          "name": "canonicalName",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The preferred name: the first name, or the one a merge gave."
+        },
+        {
+          "name": "normName",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The name normalised for matching."
+        },
+        {
+          "name": "type",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The entity type, as given, such as `person` or `location`."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The owning user."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "when the scope has a `workspace_id`",
+          "always": false,
+          "about": "The scope's `workspace_id`."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "when one is given",
+          "always": false,
+          "about": "A description; `add_entity()` replaces it, the extract stage keeps the first."
+        },
+        {
+          "name": "aliases",
+          "type": "LIST<STRING>",
+          "present": "when it has other names",
+          "always": false,
+          "about": "Other surface forms written for it, and the names of entities merged into it."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of the name and description."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written."
+        },
+        {
+          "name": "origin",
+          "type": "STRING",
+          "present": "on entities the extract stage created",
+          "always": false,
+          "about": "`extract`. An entity without it was stored explicitly; storing it with `add_entity()` while a write stage is on clears it."
+        },
+        {
+          "name": "mentionCount",
+          "type": "INTEGER",
+          "present": "while `extract.enabled` is on",
+          "always": false,
+          "about": "The distinct messages that mention it or an entity merged into it."
+        },
+        {
+          "name": "mergedInto",
+          "type": "STRING",
+          "present": "on a merged entity",
+          "always": false,
+          "about": "The id of the entity it was merged into. A node with this set is a tombstone, not a live entity."
+        },
+        {
+          "name": "mergedAt",
+          "type": "ZONED DATETIME",
+          "present": "on a merged entity",
+          "always": false,
+          "about": "When it was merged."
+        },
+        {
+          "name": "nameEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "while `resolve.enabled` is on, with an embedder",
+          "always": false,
+          "about": "The embedding of the name alone, used to find duplicates."
+        },
+        {
+          "name": "salience",
+          "type": "FLOAT",
+          "present": "while `salience.enabled` is on",
+          "always": false,
+          "about": "The salience step's score, on live entities."
+        },
+        {
+          "name": "structEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "while `structural.enabled` is on",
+          "always": false,
+          "about": "An embedding of the entity's place in its user's graph."
+        },
+        {
+          "name": "betweenness",
+          "type": "FLOAT",
+          "present": "while `betweenness.enabled` is on",
+          "always": false,
+          "about": "The betweenness centrality of the live entity in its user's graph."
+        },
+        {
+          "name": "neighbourhoodEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "while `resolve.structure` is on",
+          "always": false,
+          "about": "An embedding of the entity's neighbourhood, used as evidence when resolving duplicates."
+        }
+      ]
+    },
+    {
+      "name": "Alias",
+      "about": "A normalised surface form of an entity, written when entity resolution merges two entities.",
+      "written": "By the resolve stage while `resolve.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "norm",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The normalised name."
+        },
+        {
+          "name": "entityId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The id of the entity it names."
+        },
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The alias's key: the same for one entity and normalised name. Unique."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "unless its entity is shared, or was gone, holding no userId, when the alias was given its id",
+          "always": false,
+          "about": "The user of the entity it names. Forgetting the user removes the alias by it, as well as through its entity."
+        }
+      ]
+    },
+    {
+      "name": "PipelineMeta",
+      "about": "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
+      "written": "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Which record: `schema`, `stage:...`, `analysis:...` or `evidence:...`."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Always the empty string."
+        },
+        {
+          "name": "schemaVersion",
+          "type": "INTEGER",
+          "present": "on the schema record",
+          "always": false,
+          "about": "The store's schema version."
+        },
+        {
+          "name": "schemaDraft",
+          "type": "INTEGER",
+          "present": "on the schema record, at schema version 2",
+          "always": false,
+          "about": "The draft of schema version 2 the store was made with; a store of another draft is rebuilt."
+        },
+        {
+          "name": "embeddingModel",
+          "type": "STRING",
+          "present": "on the schema record, once a model is configured",
+          "always": false,
+          "about": "The embedding model the store was set up with (`embedding.model`)."
+        },
+        {
+          "name": "embeddingDimensions",
+          "type": "INTEGER",
+          "present": "on the schema record",
+          "always": false,
+          "about": "The embedding size the vector indexes were created with."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "on cursors",
+          "always": false,
+          "about": "The write stage."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "on cursors",
+          "always": false,
+          "about": "The conversation."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "on cursors and analysis records, except shared ones",
+          "always": false,
+          "about": "The user."
+        },
+        {
+          "name": "conversationCreatedAt",
+          "type": "ZONED DATETIME",
+          "present": "on cursors",
+          "always": false,
+          "about": "The conversation's `createdAt`."
+        },
+        {
+          "name": "throughIndex",
+          "type": "INTEGER",
+          "present": "on cursors, once a message is processed",
+          "always": false,
+          "about": "The `index` of the last message processed."
+        },
+        {
+          "name": "throughId",
+          "type": "STRING",
+          "present": "on cursors, once a message is processed",
+          "always": false,
+          "about": "Its id."
+        },
+        {
+          "name": "throughCount",
+          "type": "INTEGER",
+          "present": "on cursors",
+          "always": false,
+          "about": "How many messages are at or before the cursor."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on cursors",
+          "always": false,
+          "about": "The prompt the stage processed them with."
+        },
+        {
+          "name": "failures",
+          "type": "INTEGER",
+          "present": "on cursors",
+          "always": false,
+          "about": "Consecutive failures on the next window."
+        },
+        {
+          "name": "lastError",
+          "type": "STRING",
+          "present": "on cursors, after a failure",
+          "always": false,
+          "about": "The last error."
+        },
+        {
+          "name": "skipped",
+          "type": "LIST<STRING>",
+          "present": "on cursors, after skipping",
+          "always": false,
+          "about": "The ranges of messages given up on, with the reason."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "on cursors, analysis and evidence records",
+          "always": false,
+          "about": "When it was last written."
+        },
+        {
+          "name": "answeredAt",
+          "type": "ZONED DATETIME",
+          "present": "on evidence records",
+          "always": false,
+          "about": "When the stage's model, or its embedder, last answered a call not served from a call cache: a failure after it may count towards giving a window up."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on evidence records; on an embedder's, only while `embedding.model` is set",
+          "always": false,
+          "about": "The model that answered: the stage's model, or for its embedder `embedding.model`."
+        },
+        {
+          "name": "step",
+          "type": "STRING",
+          "present": "on analysis records",
+          "always": false,
+          "about": "The analysis step."
+        },
+        {
+          "name": "runConfig",
+          "type": "STRING",
+          "present": "on analysis records",
+          "always": false,
+          "about": "A fingerprint of the step's settings at its last run."
+        },
+        {
+          "name": "runSize",
+          "type": "INTEGER",
+          "present": "on analysis records",
+          "always": false,
+          "about": "The size of the user's graph at the last run."
+        },
+        {
+          "name": "runHash",
+          "type": "STRING",
+          "present": "on analysis records, after a run",
+          "always": false,
+          "about": "A digest of the last run's result."
+        },
+        {
+          "name": "lockedAt",
+          "type": "ZONED DATETIME",
+          "present": "on analysis records",
+          "always": false,
+          "about": "When the record was last taken as the user's write lock."
+        },
+        {
+          "name": "retentionReference",
+          "type": "ZONED DATETIME",
+          "present": "on the retention record",
+          "always": false,
+          "about": "The reference time of the last retention run."
+        },
+        {
+          "name": "retentionReads",
+          "type": "INTEGER",
+          "present": "on the retention record",
+          "always": false,
+          "about": "Retrievals recorded so far."
+        }
+      ]
+    },
+    {
+      "name": "ReasoningTrace",
+      "about": "A trace: one run of an agent on one task, in a conversation.",
+      "written": "By `reasoning.start_trace()`, and updated by `add_step()` and `complete_trace()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A random UUID."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The conversation it ran in."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The conversation's user."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "when the scope has a `workspace_id`",
+          "always": false,
+          "about": "The scope's `workspace_id`."
+        },
+        {
+          "name": "task",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The task, as given."
+        },
+        {
+          "name": "taskEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of the task."
+        },
+        {
+          "name": "startedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was started."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it or one of its steps was last written."
+        },
+        {
+          "name": "completedAt",
+          "type": "ZONED DATETIME",
+          "present": "once completed",
+          "always": false,
+          "about": "When `complete_trace()` was called."
+        },
+        {
+          "name": "outcome",
+          "type": "STRING",
+          "present": "once completed, when given",
+          "always": false,
+          "about": "The outcome given to `complete_trace()`."
+        },
+        {
+          "name": "success",
+          "type": "BOOLEAN",
+          "present": "once completed, when given",
+          "always": false,
+          "about": "Whether it succeeded, as the caller said."
+        },
+        {
+          "name": "judgedVerdict",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The outcome stage's judgement: `succeeded`, `failed` or `cannot_tell`. Never written into `success` or `outcome`."
+        },
+        {
+          "name": "judgedScore",
+          "type": "FLOAT",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The judgement's score, from 0 to 1."
+        },
+        {
+          "name": "judgedReason",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The model's one-sentence reason."
+        },
+        {
+          "name": "judgedBy",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "Who judged: `model`."
+        },
+        {
+          "name": "judgedModel",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The model that judged."
+        },
+        {
+          "name": "judgedPrompt",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "judgedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "When it was judged."
+        },
+        {
+          "name": "judgedFailures",
+          "type": "INTEGER",
+          "present": "after a failed judgement",
+          "always": false,
+          "about": "Failed attempts to judge it."
+        },
+        {
+          "name": "judgedError",
+          "type": "STRING",
+          "present": "after a failed judgement",
+          "always": false,
+          "about": "The last error."
+        },
+        {
+          "name": "judgedSkipped",
+          "type": "BOOLEAN",
+          "present": "when the stage skipped it",
+          "always": false,
+          "about": "Set when the stage gave up on the trace."
+        },
+        {
+          "name": "judgedTraceUpdatedAt",
+          "type": "STRING",
+          "present": "while `outcome.enabled` is on",
+          "always": false,
+          "about": "The trace's `updatedAt` (else `completedAt`) as text, when it was judged; the judgement is current while it is unchanged."
+        }
+      ]
+    },
+    {
+      "name": "AgentStep",
+      "about": "One step of a trace.",
+      "written": "By `reasoning.add_step()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A random UUID."
+        },
+        {
+          "name": "traceId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The trace it belongs to."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The trace's conversation."
+        },
+        {
+          "name": "stepNumber",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Its number in the trace, from 1."
+        },
+        {
+          "name": "reasoning",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "The `thought` given to `add_step()`."
+        },
+        {
+          "name": "actionTaken",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "The `action` given."
+        },
+        {
+          "name": "result",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "The `observation` given."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was written."
+        }
+      ]
+    },
+    {
+      "name": "ToolCall",
+      "about": "One call of a tool, made in a step.",
+      "written": "By `reasoning.record_tool_call()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A random UUID."
+        },
+        {
+          "name": "stepId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The step it was made in."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The step's conversation."
+        },
+        {
+          "name": "toolName",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The tool's name."
+        },
+        {
+          "name": "input",
+          "type": "STRING",
+          "present": "unless the arguments are `None`",
+          "always": false,
+          "about": "The arguments, as JSON."
+        },
+        {
+          "name": "output",
+          "type": "STRING",
+          "present": "when a result is given",
+          "always": false,
+          "about": "The result, as JSON."
+        },
+        {
+          "name": "payloadFormat",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`json`: `input` and `output` are JSON text."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The call's status, `success` by default."
+        },
+        {
+          "name": "durationMs",
+          "type": "INTEGER",
+          "present": "when given",
+          "always": false,
+          "about": "How long the call took, in milliseconds."
+        },
+        {
+          "name": "error",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "The error the call returned."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was recorded."
+        }
+      ]
+    },
+    {
+      "name": "Tool",
+      "about": "A tool, shared by every user of the store; tool calls point to it.",
+      "written": "By `reasoning.record_tool_call()`, the first time a tool name is used.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "toolName",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The tool's name."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The same name."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first used."
+        },
+        {
+          "name": "lastUsedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last used, by any user."
+        }
+      ]
+    },
+    {
+      "name": "Observation",
+      "about": "A summary of a stretch of a conversation's messages.",
+      "written": "By the summarize stage while `summarize.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The observation id."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The conversation summarised."
+        },
+        {
+          "name": "content",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The summary."
+        },
+        {
+          "name": "sourceMsgIds",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "The messages it summarises, in order."
+        },
+        {
+          "name": "startIndex",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The `index` of the first of them."
+        },
+        {
+          "name": "endIndex",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The `index` of the last."
+        },
+        {
+          "name": "startTime",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "The first message's `createdAt`."
+        },
+        {
+          "name": "endTime",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "The last message's `createdAt`."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of the summary."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "retention",
+          "type": "STRING",
+          "present": "when retention has set it aside",
+          "always": false,
+          "about": "`demoted`, `archived` or `kept`; absent while active."
+        },
+        {
+          "name": "retentionReason",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "The rule that decided the state."
+        },
+        {
+          "name": "retentionPolicy",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "The policy the reason belongs to, or `caller`."
+        },
+        {
+          "name": "retentionSince",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When it entered its current state."
+        },
+        {
+          "name": "retentionDecidedAt",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When the state was last written."
+        },
+        {
+          "name": "retentionTouchedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.enabled` is on, when later than its own time",
+          "always": false,
+          "about": "The latest touch the retention step counted."
+        },
+        {
+          "name": "retentionRetrievedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "When `context()` last returned it."
+        },
+        {
+          "name": "retentionRetrievals",
+          "type": "INTEGER",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "How many times `context()` returned it."
+        }
+      ]
+    },
+    {
+      "name": "Reflection",
+      "about": "A summary of summaries: of a conversation's observations, or, at user level, of a period or a recurring theme across conversations.",
+      "written": "By the summarize stage while `summarize.enabled` is on; user-level reflections only with `period` in `summarize.levels`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The reflection id."
+        },
+        {
+          "name": "content",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The summary."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of the summary."
+        },
+        {
+          "name": "inputKey",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the prompt and the inputs, so the same inputs are not summarised twice."
+        },
+        {
+          "name": "startTime",
+          "type": "ZONED DATETIME",
+          "present": "when its inputs have times",
+          "always": false,
+          "about": "The earliest time it covers."
+        },
+        {
+          "name": "endTime",
+          "type": "ZONED DATETIME",
+          "present": "when its inputs have times",
+          "always": false,
+          "about": "The latest time it covers."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "on conversation reflections",
+          "always": false,
+          "about": "The conversation it reflects on."
+        },
+        {
+          "name": "sourceObsIds",
+          "type": "LIST<STRING>",
+          "present": "on conversation reflections",
+          "always": false,
+          "about": "The observations it was drawn from."
+        },
+        {
+          "name": "supersededById",
+          "type": "STRING",
+          "present": "on a conversation reflection replaced by a newer one",
+          "always": false,
+          "about": "The newer reflection. The old one is kept."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "on user-level reflections, except shared ones",
+          "always": false,
+          "about": "The user it reflects on."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "on user-level reflections",
+          "always": false,
+          "about": "`period` or `recurring`."
+        },
+        {
+          "name": "sourceIds",
+          "type": "LIST<STRING>",
+          "present": "on user-level reflections",
+          "always": false,
+          "about": "The observations and reflections it was drawn from."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "on user-level reflections",
+          "always": false,
+          "about": "When it was last rewritten; a user-level reflection is rewritten in place."
+        }
+      ]
+    },
+    {
+      "name": "Skill",
+      "about": "A procedure an agent can follow, learned from the agent's past runs.",
+      "written": "By `learn()` while `learn.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The skill id."
+        },
+        {
+          "name": "origin",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`learn`."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The user whose runs it was learned from."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "when the scope has a `workspace_id`",
+          "always": false,
+          "about": "The scope's `workspace_id`."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A short name."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What the skill does and when to use it."
+        },
+        {
+          "name": "intent",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What the person who wants the task done is trying to achieve."
+        },
+        {
+          "name": "topics",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "Labels for the rules and conditions that decide how such a task goes."
+        },
+        {
+          "name": "toolChain",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "The tools its runs called, in order."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`published`, or `archived` once retired."
+        },
+        {
+          "name": "latestVersionId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Its newest `SkillVersion`."
+        },
+        {
+          "name": "publishedVersionId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The version that is served."
+        },
+        {
+          "name": "leaderTraceId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The run the family of runs it was learned from is grouped around."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder, while published",
+          "always": false,
+          "about": "The embedding used to find it."
+        },
+        {
+          "name": "retiredAt",
+          "type": "ZONED DATETIME",
+          "present": "once archived",
+          "always": false,
+          "about": "When it was archived."
+        },
+        {
+          "name": "retiredReason",
+          "type": "STRING",
+          "present": "once archived",
+          "always": false,
+          "about": "Why."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written."
+        },
+        {
+          "name": "namespace",
+          "type": "STRING",
+          "present": "never: reserved",
+          "always": false,
+          "about": "Not written today; the skill vector index can filter on it."
+        }
+      ]
+    },
+    {
+      "name": "SkillVersion",
+      "about": "One version of a skill.",
+      "written": "By `learn()` while `learn.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The version id."
+        },
+        {
+          "name": "skillId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The skill it is a version of."
+        },
+        {
+          "name": "version",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A version number such as `1.0.0`."
+        },
+        {
+          "name": "skillMd",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The procedure as Markdown."
+        },
+        {
+          "name": "procedureFormat",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`graph`: the steps are `SkillStep` nodes."
+        },
+        {
+          "name": "distilledAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was learned."
+        },
+        {
+          "name": "publishedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was published."
+        },
+        {
+          "name": "settingsDigest",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the settings and model it was learned with; a change makes `learn()` learn it again."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The model used."
+        },
+        {
+          "name": "memberCount",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "How many runs it was learned from."
+        },
+        {
+          "name": "laterSuccesses",
+          "type": "INTEGER",
+          "present": "while `learn.grounding` is on",
+          "always": false,
+          "about": "Later runs of the same kind that succeeded."
+        },
+        {
+          "name": "laterFailures",
+          "type": "INTEGER",
+          "present": "while `learn.grounding` is on",
+          "always": false,
+          "about": "Later runs of the same kind that failed."
+        },
+        {
+          "name": "checkedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `learn.grounding` is on, once checked",
+          "always": false,
+          "about": "When later runs were last counted."
+        },
+        {
+          "name": "groundingScore",
+          "type": "FLOAT",
+          "present": "while `learn.grounding` is on",
+          "always": false,
+          "about": "The share of its steps and components the records support."
+        },
+        {
+          "name": "provenanceJson",
+          "type": "STRING",
+          "present": "while `learn.grounding` is on",
+          "always": false,
+          "about": "JSON: the node ids each step and component rests on, the runs, the prompt and the model."
+        }
+      ]
+    },
+    {
+      "name": "SkillStep",
+      "about": "One step of a skill version.",
+      "written": "By `learn()` while `learn.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The step id."
+        },
+        {
+          "name": "skillVersionId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The version it belongs to."
+        },
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Its place in the procedure."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`script` when it calls a tool, `description` otherwise."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A short name."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What to do and what to check."
+        },
+        {
+          "name": "why",
+          "type": "STRING",
+          "present": "when the model gave one",
+          "always": false,
+          "about": "Why the step is there."
+        },
+        {
+          "name": "tool",
+          "type": "STRING",
+          "present": "when it calls a tool",
+          "always": false,
+          "about": "The tool's name."
+        },
+        {
+          "name": "expectStatus",
+          "type": "STRING",
+          "present": "when it calls a tool",
+          "always": false,
+          "about": "`success`."
+        },
+        {
+          "name": "completionCriterion",
+          "type": "STRING",
+          "present": "when the model gave one",
+          "always": false,
+          "about": "How to tell the step is done."
+        }
+      ]
+    },
+    {
+      "name": "SkillComponent",
+      "about": "A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model.",
+      "written": "By `learn()` while `learn.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The component id."
+        },
+        {
+          "name": "skillVersionId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The version it belongs to."
+        },
+        {
+          "name": "claimId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The model's id for the claim."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`success_criteria`, `anti_pattern` or `domain_model`."
+        },
+        {
+          "name": "title",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A heading for the kind."
+        },
+        {
+          "name": "content",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The text."
+        }
+      ]
+    },
+    {
+      "name": "DistillationRun",
+      "about": "A record of the hosted service's skill distillation.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": []
+    },
+    {
+      "name": "Statement",
+      "about": "A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`.",
+      "written": "With one of its other labels; see each.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The statement id, unique."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "except on shared items",
+          "always": false,
+          "about": "The owning user."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "when written in a conversation",
+          "always": false,
+          "about": "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none."
+        },
+        {
+          "name": "text",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The statement as one sentence; what fulltext search and the embedding read."
+        },
+        {
+          "name": "saidAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was said: the time it was stored, or, for a statement a stage derived, its message's time."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "with an embedder",
+          "always": false,
+          "about": "The embedding of `text`."
+        },
+        {
+          "name": "validUntil",
+          "type": "ZONED DATETIME",
+          "present": "while `reconcile.enabled` is on, once superseded",
+          "always": false,
+          "about": "The earliest `saidAt` of the statements that closed it with a `SUPERSEDED_BY` link."
+        },
+        {
+          "name": "salience",
+          "type": "FLOAT",
+          "present": "while `salience.enabled` is on",
+          "always": false,
+          "about": "The salience step's score."
+        },
+        {
+          "name": "structEmbedding",
+          "type": "LIST<FLOAT>",
+          "present": "while `structural.enabled` is on",
+          "always": false,
+          "about": "An embedding of the statement's place in its user's graph."
+        },
+        {
+          "name": "retention",
+          "type": "STRING",
+          "present": "when retention has set the statement aside",
+          "always": false,
+          "about": "`demoted`, `archived` or `kept`; absent while it is active."
+        },
+        {
+          "name": "retentionReason",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "The rule that decided the state."
+        },
+        {
+          "name": "retentionPolicy",
+          "type": "STRING",
+          "present": "with `retention`",
+          "always": false,
+          "about": "The policy the reason belongs to, or `caller`."
+        },
+        {
+          "name": "retentionSince",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When it entered its current state."
+        },
+        {
+          "name": "retentionDecidedAt",
+          "type": "ZONED DATETIME",
+          "present": "with `retention`",
+          "always": false,
+          "about": "When the state was last written."
+        },
+        {
+          "name": "retentionTouchedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.enabled` is on, when later than its own time",
+          "always": false,
+          "about": "The latest touch the retention step counted."
+        },
+        {
+          "name": "retentionRetrievedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "When `context()` last returned it."
+        },
+        {
+          "name": "retentionRetrievals",
+          "type": "INTEGER",
+          "present": "while `retention.record_retrievals` is on",
+          "always": false,
+          "about": "How many times `context()` returned it."
+        }
+      ]
+    },
+    {
+      "name": "Fact",
+      "about": "A fact: subject, predicate and object.",
+      "written": "By `long_term.add_fact()`; by the distill stage while `distill.enabled` is on; and, from entity properties, by the extract stage while `extract.properties` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": "Statement",
+      "properties": [
+        {
+          "name": "subject",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Who or what it is about."
+        },
+        {
+          "name": "predicate",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The relation, as given (`add_fact()`) or as a few lowercase words (a stage)."
+        },
+        {
+          "name": "object",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The value."
+        },
+        {
+          "name": "denial",
+          "type": "BOOLEAN",
+          "present": "on facts a stage derived",
+          "always": false,
+          "about": "True when the message said it is not, or no longer, so."
+        },
+        {
+          "name": "eventDate",
+          "type": "STRING",
+          "present": "when the distill stage found a date",
+          "always": false,
+          "about": "The date the fact is about, as an ISO date."
+        },
+        {
+          "name": "messageIndex",
+          "type": "INTEGER",
+          "present": "on facts a stage derived",
+          "always": false,
+          "about": "The `index` of the message it was derived from."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "on facts made from entity properties",
+          "always": false,
+          "about": "`property`."
+        }
+      ]
+    },
+    {
+      "name": "Preference",
+      "about": "A preference or a standing instruction of the user.",
+      "written": "By `long_term.add_preference()`, and by the distill stage while `distill.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": "Statement",
+      "properties": [
+        {
+          "name": "category",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Its area, such as `food` or `travel`."
+        },
+        {
+          "name": "preference",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The preference itself (the same as `text`)."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`preference`, or `instruction` for a standing instruction the distill stage found."
+        },
+        {
+          "name": "context",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "When it applies, as given to `add_preference()`."
+        }
+      ]
+    },
+    {
+      "name": "Decision",
+      "about": "A decision: what was chosen, over what, and why.",
+      "written": "By `reasoning.record_decision()`; by the distill stage while `distill.enabled` is on; and by `learn()` while `learn.decisions` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": "Statement",
+      "properties": [
+        {
+          "name": "chosen",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What was chosen."
+        },
+        {
+          "name": "alternatives",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "What was not chosen; may be empty."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "Why."
+        },
+        {
+          "name": "outcome",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "What came of it."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`decided`."
+        },
+        {
+          "name": "traceId",
+          "type": "STRING",
+          "present": "when tied to an agent run",
+          "always": false,
+          "about": "The trace the decision was made in."
+        },
+        {
+          "name": "effectiveDate",
+          "type": "STRING",
+          "present": "when the distill stage found a date",
+          "always": false,
+          "about": "The date it takes effect, as an ISO date."
+        },
+        {
+          "name": "origin",
+          "type": "STRING",
+          "present": "on decisions `learn()` wrote",
+          "always": false,
+          "about": "`learn`."
+        },
+        {
+          "name": "precedentCheckedAt",
+          "type": "ZONED DATETIME",
+          "present": "when a precedent was looked for",
+          "always": false,
+          "about": "When its precedent was last recorded or looked for."
+        }
+      ]
+    },
+    {
+      "name": "Rule",
+      "about": "A policy rule copied word for word from a system message of an agent's conversation.",
+      "written": "By `learn()` while `learn.rules` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": "Statement",
+      "properties": [
+        {
+          "name": "category",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The rule's area."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written."
+        }
+      ]
+    },
+    {
+      "name": "Community",
+      "about": "A community: a group of one user's entities that are closely connected.",
+      "written": "While `communities.enabled` or `communities.summaries` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the user and the members."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The user."
+        },
+        {
+          "name": "size",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The number of members."
+        },
+        {
+          "name": "algorithm",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The algorithm that found it."
+        },
+        {
+          "name": "runSize",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The size of the user's graph at the run."
+        },
+        {
+          "name": "runConfig",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A fingerprint of the settings of the run."
+        },
+        {
+          "name": "runHash",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the run's result."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "A name the model gave it."
+        },
+        {
+          "name": "summary",
+          "type": "STRING",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "A summary the model wrote."
+        },
+        {
+          "name": "summaryInputHash",
+          "type": "STRING",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "A digest of what the summary was written from."
+        },
+        {
+          "name": "summaryPrompt",
+          "type": "STRING",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "summaryModel",
+          "type": "STRING",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "The model used."
+        },
+        {
+          "name": "summarizedAt",
+          "type": "ZONED DATETIME",
+          "present": "while `communities.summaries` is on",
+          "always": false,
+          "about": "When it was summarised."
+        },
+        {
+          "name": "summaryFailures",
+          "type": "INTEGER",
+          "present": "after a failed summary",
+          "always": false,
+          "about": "Failed attempts."
+        },
+        {
+          "name": "summaryError",
+          "type": "STRING",
+          "present": "after a failed summary",
+          "always": false,
+          "about": "The last error."
+        }
+      ]
+    },
+    {
+      "name": "EntityPath",
+      "about": "A chain of a user's entities, with a sentence and an embedding of it, found by the path step.",
+      "written": "While `path_embeddings.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the user, the method and the entities."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The user."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How the path was found."
+        },
+        {
+          "name": "text",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The path as text."
+        },
+        {
+          "name": "textHash",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the text."
+        },
+        {
+          "name": "embedding",
+          "type": "LIST<FLOAT>",
+          "present": "always",
+          "always": true,
+          "about": "The embedding of the text."
+        },
+        {
+          "name": "length",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The number of entities."
+        },
+        {
+          "name": "entityIds",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "The entities, in order."
+        },
+        {
+          "name": "weight",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "The path's weight."
+        },
+        {
+          "name": "runHash",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the run."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written."
+        }
+      ]
+    }
+  ],
+  "relationshipTypes": [
+    {
+      "name": "HAS_MESSAGE",
+      "about": "A conversation holds a message.",
+      "written": "With each message.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "Message"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_STEP",
+      "about": "A trace has a step; the conversation is linked to the step too. A skill version has its steps.",
+      "written": "By `reasoning.add_step()`; by `learn()` for skill steps.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "AgentStep"
+          ]
+        },
+        {
+          "from": [
+            "ReasoningTrace"
+          ],
+          "to": [
+            "AgentStep"
+          ]
+        },
+        {
+          "from": [
+            "SkillVersion"
+          ],
+          "to": [
+            "SkillStep"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "order",
+          "type": "INTEGER",
+          "present": "from a trace",
+          "always": false,
+          "about": "The step's number."
+        }
+      ]
+    },
+    {
+      "name": "HAS_TRACE",
+      "about": "A conversation holds a trace.",
+      "written": "By `reasoning.start_trace()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "ReasoningTrace"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "USED_TOOL",
+      "about": "A step made a tool call.",
+      "written": "By `reasoning.record_tool_call()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "AgentStep"
+          ],
+          "to": [
+            "ToolCall"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "INSTANCE_OF",
+      "about": "A tool call is a call of a tool.",
+      "written": "By `reasoning.record_tool_call()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "ToolCall"
+          ],
+          "to": [
+            "Tool"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "INITIATED_BY",
+      "about": "Part of the hosted service's trace model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "TRIGGERED_BY",
+      "about": "Part of the hosted service's trace model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "TOUCHED",
+      "about": "Part of the hosted service's trace model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "INFLUENCED",
+      "about": "Part of the hosted service's trace model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "MENTIONS",
+      "about": "A message names an entity.",
+      "written": "By the extract stage while `extract.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Message"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "EXTRACTED_FROM",
+      "about": "An entity or statement was derived from a message. A statement without it was stored explicitly.",
+      "written": "By the extract and distill stages.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Message"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Message"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "SAME_AS",
+      "about": "Entity resolution's decision on two entities: confirmed the same, rejected, or pending.",
+      "written": "By the resolve stage while `resolve.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`confirmed`, `rejected` or `pending`."
+        },
+        {
+          "name": "confidence",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "How sure the decision is, from 0 to 1."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What decided it, such as `exact`, `fuzzy`, `semantic` or `llm`."
+        },
+        {
+          "name": "evidence",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The evidence, as JSON."
+        },
+        {
+          "name": "mergedAt",
+          "type": "ZONED DATETIME",
+          "present": "when the pair was merged",
+          "always": false,
+          "about": "When."
+        },
+        {
+          "name": "reviewedAt",
+          "type": "ZONED DATETIME",
+          "present": "when reviewed",
+          "always": false,
+          "about": "When it was reviewed."
+        },
+        {
+          "name": "reviewedBy",
+          "type": "STRING",
+          "present": "when reviewed",
+          "always": false,
+          "about": "Who or what reviewed it."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the link was first written."
+        }
+      ]
+    },
+    {
+      "name": "MERGED_REL",
+      "about": "Part of the hosted service's merge model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "ALIAS_OF",
+      "about": "An alias names an entity.",
+      "written": "By the resolve stage when it merges two entities.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Alias"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_OBSERVATION",
+      "about": "A conversation has an observation.",
+      "written": "By the summarize stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "Observation"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_REFLECTION",
+      "about": "A conversation has a reflection.",
+      "written": "By the summarize stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "Reflection"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "GROUNDED_IN",
+      "about": "What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them.",
+      "written": "By the summarize stage, `reasoning.record_decision()` (with `based_on`) and `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Reflection"
+          ],
+          "to": [
+            "Observation"
+          ]
+        },
+        {
+          "from": [
+            "Reflection"
+          ],
+          "to": [
+            "Reflection"
+          ]
+        },
+        {
+          "from": [
+            "SkillComponent"
+          ],
+          "to": [
+            "AgentStep"
+          ]
+        },
+        {
+          "from": [
+            "SkillComponent"
+          ],
+          "to": [
+            "ToolCall"
+          ]
+        },
+        {
+          "from": [
+            "SkillStep"
+          ],
+          "to": [
+            "AgentStep"
+          ]
+        },
+        {
+          "from": [
+            "SkillStep"
+          ],
+          "to": [
+            "ToolCall"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "AgentStep"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Message"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "ToolCall"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "sourceType",
+          "type": "STRING",
+          "present": "from statements and skill parts",
+          "always": false,
+          "about": "The label of the node it points to."
+        },
+        {
+          "name": "role",
+          "type": "STRING",
+          "present": "from decisions",
+          "always": false,
+          "about": "`based_on`, or `made_at` for the step a learned decision was made in."
+        },
+        {
+          "name": "claimId",
+          "type": "STRING",
+          "present": "from skill components",
+          "always": false,
+          "about": "The component's claim id."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "to tool calls, from skill parts and rules",
+          "always": false,
+          "about": "The call's status."
+        }
+      ]
+    },
+    {
+      "name": "HAS_VERSION",
+      "about": "A skill has a version.",
+      "written": "By `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Skill"
+          ],
+          "to": [
+            "SkillVersion"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "DERIVED_BY",
+      "about": "Part of the hosted service's skill model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "HAS_COMPONENT",
+      "about": "A skill version has a component.",
+      "written": "By `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "SkillVersion"
+          ],
+          "to": [
+            "SkillComponent"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "DISTILLED_FROM",
+      "about": "A skill version was learned from a trace.",
+      "written": "By `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "SkillVersion"
+          ],
+          "to": [
+            "ReasoningTrace"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "SUPERSEDES",
+      "about": "A skill version replaces an earlier one.",
+      "written": "By `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "SkillVersion"
+          ],
+          "to": [
+            "SkillVersion"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "CALLS",
+      "about": "Part of the hosted service's skill model.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "RELATED_TO",
+      "about": "A relationship between two entities whose type is not on `long_term.allowed_relations`. The type the caller gave is kept in lower case in `predicate`.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "predicate",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The relationship type given, in lower case."
+        },
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends, the type and the predicate."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "WORKS_AT",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "FOUNDED_BY",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "LIVES_IN",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "LOCATED_IN",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "MEMBER_OF",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "SUBSIDIARY_OF",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "PARTICIPATED_IN",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "KNOWS",
+      "about": "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too.",
+      "written": "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": true,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the ends and the type."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How it was written: `explicit`, `merge`, or the extract stage's method."
+        },
+        {
+          "name": "firstSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was first written, or, from the extract stage, its first message's time."
+        },
+        {
+          "name": "lastSeenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was last written, or its latest message's time."
+        },
+        {
+          "name": "sourceMessages",
+          "type": "LIST<STRING>",
+          "present": "on relationships a stage derived",
+          "always": false,
+          "about": "The messages it was derived from."
+        }
+      ]
+    },
+    {
+      "name": "ABOUT",
+      "about": "A statement is about an entity.",
+      "written": "By `record_decision()` (with `entities`), the distill stage and `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "SUPERSEDED_BY",
+      "about": "An earlier statement is replaced by a later one.",
+      "written": "By the reconcile stage while `reconcile.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the type and the two statements."
+        },
+        {
+          "name": "probability",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "How likely the decision is right."
+        },
+        {
+          "name": "closed",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "Whether the later statement ends the earlier one (and sets its `validUntil`)."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What decided it: a rule, or `judge`."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "A short reason."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "when a model judged",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "when a model judged",
+          "always": false,
+          "about": "The model used."
+        },
+        {
+          "name": "lane",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "How the pair was found."
+        },
+        {
+          "name": "similarity",
+          "type": "FLOAT",
+          "present": "when found by similarity",
+          "always": false,
+          "about": "The pair's similarity."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`reconcile`."
+        },
+        {
+          "name": "decidedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was decided."
+        }
+      ]
+    },
+    {
+      "name": "RESTATES",
+      "about": "Listed in the schema and read by the salience and retention steps; no code writes it.",
+      "written": "",
+      "writtenByLibrary": false,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [],
+      "properties": []
+    },
+    {
+      "name": "CONTRADICTS",
+      "about": "Two statements of one user disagree.",
+      "written": "By the reconcile stage while `reconcile.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the type and the two statements."
+        },
+        {
+          "name": "probability",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "How likely the decision is right."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "What decided it: a rule, or `judge`."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "A short reason."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "when a model judged",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "when a model judged",
+          "always": false,
+          "about": "The model used."
+        },
+        {
+          "name": "lane",
+          "type": "STRING",
+          "present": "when found by a lane",
+          "always": false,
+          "about": "How the pair was found."
+        },
+        {
+          "name": "similarity",
+          "type": "FLOAT",
+          "present": "when found by similarity",
+          "always": false,
+          "about": "The pair's similarity."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`reconcile`."
+        },
+        {
+          "name": "decidedAt",
+          "type": "ZONED DATETIME",
+          "present": "when decided by the stage",
+          "always": false,
+          "about": "When it was decided."
+        }
+      ]
+    },
+    {
+      "name": "CHOSE",
+      "about": "A decision chose an entity.",
+      "written": "By `learn()` while `learn.decisions` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "REJECTED",
+      "about": "A decision passed over an entity.",
+      "written": "By `learn()` while `learn.decisions` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "GOVERNED_BY",
+      "about": "A decision or a skill version follows a policy rule.",
+      "written": "By `record_decision()` (with `rules`) and `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "SkillVersion"
+          ],
+          "to": [
+            "Statement"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_PRECEDENT",
+      "about": "A decision follows an earlier decision.",
+      "written": "By `record_decision()` (with `precedent`) and `learn()`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "`explicit` when the caller named it, `similar` when found by similarity."
+        },
+        {
+          "name": "score",
+          "type": "FLOAT",
+          "present": "when found by similarity",
+          "always": false,
+          "about": "The similarity."
+        }
+      ]
+    },
+    {
+      "name": "IN_COMMUNITY",
+      "about": "A live entity belongs to a community.",
+      "written": "While `communities.enabled` or `communities.summaries` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Community"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "STRUCT_SIMILAR",
+      "about": "A message, statement or entity and its nearest neighbour of the same user by structural embedding.",
+      "written": "While `structural.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Message"
+          ]
+        },
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Statement"
+          ]
+        },
+        {
+          "from": [
+            "Message"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
+        {
+          "from": [
+            "Message"
+          ],
+          "to": [
+            "Message"
+          ]
+        },
+        {
+          "from": [
+            "Message"
+          ],
+          "to": [
+            "Statement"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Entity"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Message"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "score",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "The similarity."
+        },
+        {
+          "name": "runHash",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the run that wrote it."
+        }
+      ]
+    },
+    {
+      "name": "THROUGH",
+      "about": "An entity path goes through an entity.",
+      "written": "While `path_embeddings.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "EntityPath"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The entity's place in the path."
+        }
+      ]
+    },
+    {
+      "name": "SUGGESTED_RELATION",
+      "about": "Two live entities of one user that link prediction suggests are related, from the smaller id to the larger. Never treated as a fact.",
+      "written": "While `link_prediction.enabled` is on.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the two entities."
+        },
+        {
+          "name": "score",
+          "type": "FLOAT",
+          "present": "always",
+          "always": true,
+          "about": "The prediction's score."
+        },
+        {
+          "name": "method",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The method."
+        },
+        {
+          "name": "commonNeighbours",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "The neighbours the two entities share."
+        },
+        {
+          "name": "runHash",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "A digest of the run."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When it was written."
+        }
+      ]
+    }
+  ],
+  "indexes": [
+    {
+      "name": "idx_conversation_workspace",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "workspaceId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_updated_at",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "updatedAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_workspace",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "workspaceId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_id",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "id"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_name",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "name"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_type",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "type"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_canonical_name",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "canonicalName"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_updated_at",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "updatedAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_confidence",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "confidence"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": false
+    },
+    {
+      "name": "idx_toolcall_step",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "stepId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_user",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_success",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "success"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_error_kind",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "errorKind"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": false
+    },
+    {
+      "name": "idx_agentstep_trace",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "traceId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_toolcall_status",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "status"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_observation_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reflection_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_created_at",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "createdAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_created_at",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "createdAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_created_at",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "createdAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_toolcall_created_at",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "createdAt"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_toolcall_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_extraction_status",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "extractionStatus"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_extraction_status",
+      "type": "range",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "extractionStatus"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": false
+    },
+    {
+      "name": "idx_toolcall_extraction_status",
+      "type": "range",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "extractionStatus"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": false
+    },
+    {
+      "name": "idx_entity_norm_name",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "normName"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_alias_norm",
+      "type": "range",
+      "entity": "node",
+      "on": "Alias",
+      "properties": [
+        "norm"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_user_id",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_workspace",
+      "type": "range",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "workspaceId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_status",
+      "type": "range",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "status"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skillversion_skill",
+      "type": "range",
+      "entity": "node",
+      "on": "SkillVersion",
+      "properties": [
+        "skillId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skillcomponent_version",
+      "type": "range",
+      "entity": "node",
+      "on": "SkillComponent",
+      "properties": [
+        "skillVersionId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_distillationrun_workspace",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "workspaceId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": false
+    },
+    {
+      "name": "idx_distillationrun_status",
+      "type": "range",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "status"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_sameas_status",
+      "type": "range",
+      "entity": "relationship",
+      "on": "SAME_AS",
+      "properties": [
+        "status"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_fulltext",
+      "type": "fulltext",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "name",
+        "description"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "userId",
+        "conversationId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "userId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_name_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "nameEmbedding"
+      ],
+      "filters": [
+        "userId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_observation_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "conversationId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reflection_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "conversationId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_task_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "taskEmbedding"
+      ],
+      "filters": [
+        "userId",
+        "conversationId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_agentstep_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "conversationId",
+        "traceId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "userId",
+        "conversationId"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_embedding",
+      "type": "vector",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "embedding"
+      ],
+      "filters": [
+        "namespace"
+      ],
+      "options": {
+        "vector.dimensions": 1536,
+        "vector.similarity_function": "cosine"
+      },
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_conversation",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "conversationId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_session",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "sessionId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_fulltext",
+      "type": "fulltext",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "content"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_fulltext",
+      "type": "fulltext",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "text"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_fulltext",
+      "type": "fulltext",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "name",
+        "description"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_community_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Community",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entitypath_user",
+      "type": "range",
+      "entity": "node",
+      "on": "EntityPath",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reflection_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_skill_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_merged_into",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "mergedInto"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_alias_user",
+      "type": "range",
+      "entity": "node",
+      "on": "Alias",
+      "properties": [
+        "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    }
+  ],
+  "constraints": [
+    {
+      "name": "pipeline_meta_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "PipelineMeta",
+      "properties": [
+        "id",
+        "workspaceId"
+      ]
+    },
+    {
+      "name": "entity_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "key"
+      ]
+    },
+    {
+      "name": "statement_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "conversation_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "message_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "reasoningtrace_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "agentstep_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "AgentStep",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "toolcall_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "ToolCall",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "observation_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "reflection_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "skill_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "skillversion_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "SkillVersion",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "skillstep_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "SkillStep",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "skillcomponent_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "SkillComponent",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "distillationrun_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "DistillationRun",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "community_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Community",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "entitypath_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "EntityPath",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "tool_toolname",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Tool",
+      "properties": [
+        "toolName"
+      ]
+    },
+    {
+      "name": "alias_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Alias",
+      "properties": [
+        "id"
+      ]
+    }
+  ],
+  "entityRelationTypes": [
+    "WORKS_AT",
+    "FOUNDED_BY",
+    "LIVES_IN",
+    "LOCATED_IN",
+    "MEMBER_OF",
+    "SUBSIDIARY_OF",
+    "PARTICIPATED_IN",
+    "KNOWS"
+  ],
+  "engines": {
+    "relate": {
+      "name": "Embedded Relate 1.2.0",
+      "vector": {
+        "vector.quantization.type": "BINARY",
+        "vector.hnsw.m": 16,
+        "vector.hnsw.ef_construction": 100,
+        "vector.default_search_expansion_factor": 3.0
+      },
+      "fulltext": {
+        "fulltext.analyzer": "standard-no-stop-words",
+        "fulltext.eventually_consistent": false
+      }
+    },
+    "neo4j": {
+      "name": "Neo4j 2026.10",
+      "vector": {
+        "vector.quantization.type": "BINARY",
+        "vector.hnsw.m": 16,
+        "vector.hnsw.ef_construction": 100,
+        "vector.default_search_expansion_factor": 3.0
+      },
+      "fulltext": {
+        "fulltext.analyzer": "standard-no-stop-words",
+        "fulltext.eventually_consistent": false
+      }
+    }
+  }
+}

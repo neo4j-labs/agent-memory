@@ -1,0 +1,7 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+{'node_count': 5, 'relationship_count': 3, 'nodes_per_label': {'person': 1, 'location': 2, 'organization': 2}, 'rel_per_type': {'LOCATED_IN': 2, 'RELATED_TO': 1}, 'input_files_count': 0, 'input_files_total_size_bytes': 0}
+skipped: {}
+Alice's entities: 7 before, 10 after
+number_of_nodes_to_resolve=5 number_of_created_nodes=5
+written: {'reviews': 1}
+TAP Portugal SAME_AS TAP Air Portugal: pending

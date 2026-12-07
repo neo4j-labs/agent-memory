@@ -1,0 +1,134 @@
+= Process pending messages with flush()
+:description: Run the write stages that are on over everything pending, read what flush() did, see what is still pending, and handle a failed window.
+
+include::partial$unreleased.adoc[]
+
+`flush()` runs every write stage that is on over the work pending for it, and returns when nothing is left.
+Call it after storing messages when you want them processed: at the end of a conversation, on a schedule, or before reading what the stages write.
+With every stage off, as by default, it returns an empty result at once.
+To turn a stage on, see xref:how-to/enable-write-stage.adoc[].
+
+== What is pending, and when it runs
+
+Each stage keeps, for each conversation, a cursor in the graph: the last message it processed or gave up on.
+A message is pending for a stage when it comes after that stage's cursor.
+The outcome stage instead keeps its progress on the traces and conversations it judges.
+
+Stages run only in `flush()`: `remember()` stores messages and returns, and nothing runs in the background.
+`learn()` is separate, and `flush()` never runs it.
+
+== Run flush()
+
+The example stores messages for two users with the distill stage on, then lists what is pending, flushes, and flushes again.
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$flush/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$flush/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+There is no call that lists pending work; this query reads the stages' cursors in the graph. They are the library's own bookkeeping (`PipelineMeta` nodes), not a public interface: their layout may change, and `forget()` and snapshots remove or copy them with the rest of a memory.
+It counts every message after a stage's cursor, whatever its role, though the stage reads only the roles its configuration names as messages to process:
+
+[source,python]
+----
+include::example$flush/flush.py[tags=pending-query]
+----
+
+[source,python]
+----
+include::example$flush/flush.py[tags=pending]
+----
+
+`flush()` returns a `FlushResult`: one `StageReport` per stage that is on, the number of passes that found work, and `complete`.
+A report counts the windows the stage wrote, its model calls (calls answered from a call cache included), the items it wrote and dropped by kind, the windows that failed or were given up on in this call, and notes:
+
+[source,python]
+----
+include::example$flush/flush.py[tags=flush]
+----
+
+Running it again with nothing new changes nothing:
+
+[source,python]
+----
+include::example$flush/flush.py[tags=again]
+----
+
+The output below comes from scripted stand-ins for the models, which the library's tests use; real models give other counts and statements.
+
+[source,text]
+----
+include::example$flush/flush.out[]
+----
+
+One `flush()` works in passes: each stage that is on, in order, goes over every conversation with pending messages, for every user in the database, and passes repeat until one finds nothing to do or `flush.max_passes` is reached.
+A stage works in windows of messages; with `flush.concurrency` model calls at most in flight, `flush.batch_windows` windows at a time, and writes each window with its cursor in one transaction, so a `flush()` stopped part way loses nothing and the next one resumes.
+The values are in xref:reference/configuration.adoc#config-flush[the `flush` section].
+
+== When a window fails
+
+A window fails when its model call raises, after the LLM's own retries, when the reply cannot be read as the stage's output, or when the embedder raises on a text the stage embeds, such as a statement it refuses.
+
+. It is tried again, `flush.attempts` times in all within one `flush()` (2 by default).
+. When every try fails, the failure is recorded on the cursor, the rest of that conversation waits for the next `flush()`, and the other conversations go on.
+. At the end, `flush()` raises `ProcessingError`, after doing everything else. Its `result` is the `FlushResult`, whose reports hold one `failed` line per failed window, naming the conversation and the messages.
+. The next `flush()` tries the window again. After failing in `flush.max_failures` calls (3 by default), it is given up on: the cursor moves past it and the report lists it under `skipped`.
+
+A failure counts towards `flush.max_failures` only when something shows that the model works, so that the fault is the window's own:
+
+* the reply was unreadable, or the LLM said it was cut, refused or filtered; or
+* the model answered some other call of the stage in the same `flush()`; for an embedding failure, the embedder returned some other embedding of the stage in the same `flush()`; or
+* since the window last failed, the stage's model answered a call in any `flush()`, in any process, under the model name it has now, as the store records it; for an embedding failure, the embedder did, under the embedding model it has now.
+
+The store keeps that record per stage, one for its model and one for its embedder: one small bookkeeping node each, written at the end of a `flush()` in which the model (or the embedder) answered a call the call cache did not serve, and read only when a window fails.
+An answer served from the cache, or a window that needed no call, is no evidence.
+The record has no age limit: a window that failed before the stage's model last answered counts on its first failure after that, even when the failure is a key revoked or a model withdrawn under the same name, and with `flush.max_failures` at 1 it is then given up on at once.
+The record's times come from the clock of the process that ran `flush()` (the `clock` given to `Memory`, as for the library's other times), so a process whose clock is far ahead or behind the others makes failures count too readily, or never.
+A store restored from a graph snapshot has no such record; a copied Relate file keeps it (xref:how-to/snapshot-restore.adoc[]).
+The outcome stage and the community summaries use only answers in the same `flush()`.
+
+A rate limit, an outage or a timeout never counts, whatever else answered: the error, or one it was raised from, has the HTTP status 408, 409, 429 or 5xx in an integer `status_code`, as the clients of OpenAI, Azure OpenAI, Anthropic, Mistral, Cohere and Ollama give it, or is a timeout or a connection error.
+The clients of Bedrock, Vertex AI and Gemini put their status elsewhere, so an error response from them counts like any other failure, when other calls answer; their timeouts and connection errors do not count.
+A failure that does not count says so at the end of its `failed` line: `not counted towards flush.max_failures` when nothing showed that the model works, and `never counted towards flush.max_failures` for a rate limit, an outage or a timeout while other calls of the stage were answered, each with the reason.
+So a mistyped model name, a rejected key, an exhausted quota or an outage never makes a window be given up on, even when the store recorded answers from before it began, and once it is fixed, the windows are processed as if nothing had happened.
+A window whose content the provider refuses every time is given up on after `flush.max_failures` counted failures: its first failure counts only when other windows of the stage are answered in the same `flush()`, and each later one when the stage's model has answered any call since the previous one, in that `flush()` or another.
+A window whose content makes the provider time out or fail with a 5xx every time, such as a prompt too large to answer in time, is never given up on: it is sent again at every `flush()`, and every `flush()` raises `ProcessingError`, until you delete the message that causes it or turn the stage off.
+
+An embedding failure is isolated like a failed model call: the other conversations' windows are written in the same `flush()`, and the failure line names the conversation and the messages.
+An embedding of the wrong length is different: it means `embedding.dimensions` does not match the embedder, and `flush()` raises `EmbeddingLengthError` at once, writing nothing more.
+
+== Pitfalls
+
+* *One flusher per database.* The lock that keeps `flush()`, `learn()`, `forget()` and `delete_message()` from overlapping covers one `Memory`. Two processes, or two `Memory` objects, flushing the same database both send the model calls for the same windows. Run `flush()` from one place.
+* *Deletion waits.* In the same `Memory`, `forget()` and `delete_message()` wait until a running `flush()` ends.
+* *Read-only memory.* On a `Memory` opened with `read_only=True`, or over a store opened read-only, `flush()` raises `ReadOnlyError`, even with every stage off.
+* *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError`; call `migrate()` first.
+* *Flushing after every turn* costs about one model call per conversation per `flush()`, and gives different results from flushing many messages at once. See xref:how-to/enable-write-stage.adoc[].
+
+include::partial$known-limits/flush-whole-store.adoc[]
+
+include::partial$known-limits/lone-window.adoc[]
+
+== Related
+
+* xref:how-to/enable-write-stage.adoc[]: the stages and what they need.
+* xref:how-to/timeouts-and-limits.adoc[]: bound how long a `flush()` takes and what it spends.
+* xref:reference/results.adoc[]: `FlushResult` and `StageReport` field by field.
+* xref:reference/errors.adoc[]: `ProcessingError` and the other errors.
+* xref:explanation/write-and-read-paths.adoc[]: why processing is a separate step.

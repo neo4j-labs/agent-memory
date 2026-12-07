@@ -1,0 +1,209 @@
+= Use the memory from LangChain
+:description: Use the LangChain adapter: a conversation as a chat message history, the memory as a retriever, and the memory tools as LangChain tools, over a synchronous memory; and what the adapter does not provide.
+
+include::partial$unreleased.adoc[]
+
+Use the LangChain adapter when your application is built with https://python.langchain.com[LangChain] components.
+It gives you three pieces, each over a synchronous memory:
+
+* `MemoryChatMessageHistory`: one conversation as a LangChain chat message history;
+* `MemoryRetriever`: the memory as a LangChain retriever, returning the assembled context or search hits as documents;
+* `memory_tools()`: the memory tools as LangChain tools, to bind to a chat model.
+
+It does not record traces, does not provide a LangGraph checkpointer or store, and does not put the memory into your prompts by itself: your code calls each piece where it needs it.
+For an agent framework that the library supports more fully, see xref:how-to/pydantic-ai.adoc[].
+
+This page assumes you have built the agent of xref:tutorials/chat-agent.adoc[] and know LangChain's messages, chat models and tools.
+
+include::partial$not-run/framework-models.adoc[]
+
+[IMPORTANT]
+.The output on this page comes from a scripted stand-in
+====
+The examples are tested with LangChain's fake chat model, `GenericFakeChatModel`, in place of yours.
+It replies `(scripted reply)` to every message, except that, with the memory tools bound, it asks for `memory_remember` when the message starts with "Remember" and `memory_search` when it starts with "Look up".
+What the library stores and returns is the same with a real model; the replies, and when the model asks for a tool, are not.
+====
+
+== Install the adapter
+
+The adapter is a separate package, `neo4j-agent-memory-langchain`, in the folder `integrations/langchain` of the source repository, and is not on PyPI.
+Install it from your checkout into the environment where you installed {product} 1.0, together with the LangChain package of your model provider:
+
+[source,shell,subs="attributes+"]
+----
+include::example$langchain/install.sh[]
+----
+
+The adapter needs `langchain-core` 1.0 or later, below 2, and has been tested with 1.8.5.
+
+include::partial$known-limits/adapter-requirement.adoc[]
+
+== Choose the chat model
+
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$langchain/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$langchain/models_ollama.py[]
+----
+======
+====
+
+The adapter never calls the model; any LangChain chat model works the same way.
+
+== Open a synchronous memory
+
+The adapter calls the memory synchronously, as LangChain's components do, so give it the library's synchronous wrapper, `SyncMemory`, around a `Memory`:
+
+[source,python]
+----
+include::example$langchain/history.py[tags=open]
+----
+
+Every piece raises `TypeError` when given the async `Memory` itself.
+Leaving the `with` block closes the memory and its store.
+LangChain's async methods, such as `ainvoke()`, run these synchronous calls in a thread pool.
+xref:how-to/sync-code.adoc[] covers `SyncMemory`.
+
+== Keep a conversation's history
+
+`MemoryChatMessageHistory` reads and writes one conversation: give it a scope that names one.
+Read `messages` to build the prompt, and add each turn with `add_messages()`:
+
+[source,python]
+----
+include::example$langchain/history.py[tags=turns]
+----
+
+[source,python]
+----
+include::example$langchain/history.py[tags=read]
+----
+
+[source,text]
+----
+include::example$langchain/history.out[]
+----
+
+Human, AI and system messages are stored with the roles `user`, `assistant` and `system`, and read back as `HumanMessage`, `AIMessage` and `SystemMessage`, each with its stored id.
+The system message in the prompt above is built at each turn and not stored, since it is not added.
+`window=` reads only the last messages of the conversation.
+Each read of `messages` reads the conversation from the store.
+
+What is not stored, because it could not be read back as what it was:
+
+* tool messages;
+* AI messages with no text, holding only tool calls; for an AI message with both, only the text is kept;
+* the parts of a message's content that are not text: a list of content blocks is stored as its text blocks joined by line breaks.
+
+A message of any other type, such as a function message, makes `add_messages()` raise `ValueError`, and nothing of that call is stored.
+
+=== With RunnableWithMessageHistory
+
+The class is a `BaseChatMessageHistory`, the interface LangChain's `RunnableWithMessageHistory` takes, and it works there: the adapter's own tests run it.
+But `langchain-core` marks both `RunnableWithMessageHistory` (since 1.3.3) and `BaseChatMessageHistory` (since 1.6.4) as deprecated, for removal in 2.0, in favour of LangGraph's persistence; constructing a `RunnableWithMessageHistory` prints a `LangChainDeprecationWarning`.
+The adapter requires `langchain-core` below 2, so it keeps working with the 1.x releases.
+The adapter provides no LangGraph checkpointer or store.
+In a LangGraph application, call the memory from your own nodes, or use the retriever and the tools below, which do not depend on the deprecated interfaces.
+
+== Retrieve memory as documents
+
+`MemoryRetriever` returns the memory as LangChain documents.
+By default (`mode="context"`) it assembles a context for the query and returns one document for each of its lines:
+
+[source,python]
+----
+include::example$langchain/retriever.py[tags=context]
+----
+
+Each document's metadata holds the context section the line comes from, the kind of item, and `sources`, the ids of the stored items behind the line.
+`token_budget=` bounds the context as `context()` does; without it, the configuration's `context.token_budget` applies.
+
+With `mode="search"`, it returns one document for each search hit, with the hit's id as the document's id and its kind and the legs that found it in the metadata:
+
+[source,python]
+----
+include::example$langchain/retriever.py[tags=search]
+----
+
+[source,text]
+----
+include::example$langchain/retriever.out[]
+----
+
+[NOTE]
+.Known limit: `k` counts each kind
+====
+The retriever passes `k` (5 by default) to `search()`, which returns up to `k` hits of each kind it searches: with the default kinds, messages, facts, preferences and entities, up to four times `k` documents in all.
+The example returns two only because its memory holds nothing but messages.
+The retriever takes no `kinds`; if the number of documents matters, cut the list in your code.
+====
+
+The retriever reads with the scope you give it: `Scope("alice")` reads all of Alice's conversations, and a scope that names a conversation reads only that conversation's messages, but all of the user's facts, preferences and entities (xref:explanation/scope-and-isolation.adoc[]).
+A document's text is the stored text as it was stored:
+
+include::partial$known-limits/stored-text.adoc[]
+
+xref:how-to/security-hardening.adoc[] covers this risk, and xref:explanation/security-model.adoc[] what the library does and does not protect.
+
+== Give a chat model the memory tools
+
+`memory_tools()` returns the memory tools as LangChain `StructuredTool` objects, bound to a scope.
+Bind them to the chat model, and run each tool call the model asks for:
+
+[source,python]
+----
+include::example$langchain/tools.py[tags=tools]
+----
+
+[source,python]
+----
+include::example$langchain/tools.py[tags=loop]
+----
+
+[source,text]
+----
+include::example$langchain/tools.out[]
+----
+
+By default you get `memory_remember`, `memory_search`, `memory_context` and, when the memory has an embedder, `memory_recall_traces`: the memory here has none, so the model is offered three; `include=` names the tools you want, including the four trace tools, and a named `memory_recall_traces` over a memory with no embedder returns an `unavailable` entry.
+Over a memory that lacks `recall_traces` itself, `memory_tools()` raises `TypeError`, naming the missing call: leave the tool out of `include`. `include` is checked as the core checks it, so a tool named twice is refused.
+Each tool returns its result as JSON text, and a mistake the model can correct as `{"error": ...}`; invoked with a tool call, as here, it returns a `ToolMessage` holding that text.
+`memory_remember` writes into the scope's conversation, so bind the tools to a scope that names one; the reads run over all the user's conversations unless you pass `read="conversation"`.
+Unlike the core's `memory_tools()`, the adapter checks the scope and `read` only when a tool is called: `memory_remember` bound to a scope with no conversation, or any tool given a `read` other than the two, raises `ValueError` when the model calls it.
+xref:reference/tools.adoc[] gives each tool's arguments and result, and xref:how-to/memory-tools.adoc[] covers choosing them.
+Two of that guide's known limits apply here too: `memory_search` returns up to `limit` hits of each kind it searches, so up to four times `limit` in all, and errors of the library raised while a tool runs, a closed store among them, come back to the model as `{"error": ...}` results instead of raising in your program.
+
+The adapter does not record the tool calls: to record an agent's runs as traces, see xref:how-to/tracing.adoc[].
+
+== Pitfalls
+
+* *`clear()` forgets the whole conversation.* It calls `forget()` on the conversation's scope, which deletes the conversation with its messages and everything recorded in it, its traces and the statements written in it, not only the messages the history shows (xref:how-to/forget-and-delete.adoc[]).
+* *System messages are stored with the role `system`.* They are read back as `SystemMessage`, and `learn()`, with `learn.rules` on, reads `system` messages as trusted policy text.
+Add your application's own instructions to the prompt at each turn, as above, rather than storing them, and never store text a user or a tool wrote as a system message.
+* *The adapter holds nothing.* It opens and closes nothing and keeps no state beyond its arguments: your code owns the `SyncMemory` and closes it.
+
+include::partial$known-limits/long-queries.adoc[]
+
+The retriever passes the whole query to `context()` or `search()`, so the same limit applies to what you give it.
+
+== Related
+
+* xref:how-to/pydantic-ai.adoc[]: the Pydantic AI adapter, which also gives each run its context and records traces.
+* xref:how-to/sync-code.adoc[]: the synchronous wrapper the adapter needs.
+* xref:reference/tools.adoc[]: each memory tool's arguments and result.
+* xref:how-to/memory-tools.adoc[]: give the memory tools to a model, with or without a framework.
+* xref:how-to/tracing.adoc[]: record an agent's runs as traces.
+* xref:how-to/store-messages.adoc[]: what `remember()` does with the messages the history stores.

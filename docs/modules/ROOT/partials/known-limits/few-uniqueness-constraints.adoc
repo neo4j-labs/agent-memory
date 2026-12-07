@@ -1,0 +1,11 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: several writers on Neo4j
+====
+Every label the library writes has a uniqueness constraint on its key, `id` (`toolName` for `Tool`, `key` for `Entity`), so on Neo4j two `Memory` objects or two processes writing the same new conversation, message, trace, tool or entity alias at the same moment make one node for it, with no error.
+The library numbers a trace's steps and a conversation's messages by reading the last one, though, and serialises those writes within one `Memory` object only: two writers adding to one trace or one conversation at the same moment can give two steps the same number or two messages the same `index`.
+A call given its own id for a new trace, step, tool call, fact or preference writes it only if the id is new, so two writers giving one id with different values at the same moment store one writer's values and the other gets `IdConflictError`.
+Completing a trace with `completed_at` is a change to a trace that exists, not a creation, and no constraint guards it: two writers completing one trace with different values at the same moment both write, the later write is what is stored, and the earlier writer gets `IdConflictError` only when it reads the trace back after the other wrote.
+Embedded Relate has one writer per store file, so this does not happen there.
+On Neo4j, write each conversation and each trace from one `Memory` at a time.
+====

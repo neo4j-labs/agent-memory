@@ -1,0 +1,3 @@
+reads work: ['restaurants', 'trip-planning']
+remember refused: this Memory is read-only
+flush refused: this Memory is read-only

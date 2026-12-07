@@ -1,0 +1,196 @@
+= Schema versions
+:description: The schema versions of neo4j-agent-memory, what changed in each, and what setup() and migrate() do with a store written at another version.
+include::partial$generated/graph-schema.adoc[tag=count]
+
+include::partial$unreleased.adoc[]
+
+A store records the version of the graph schema it was set up with.
+Each release of {product} supports one schema version, and `setup()` checks the store's version before the library uses it.
+This page lists the versions, says what changed in each, and what `setup()` and `migrate()` do when they meet a store at a version other than the library's.
+
+The current schema version is {schema-version}, which is in development: until it is finished, a store records the draft of it that it was made with, draft {schema-draft} in this release, and a store of another draft is rebuilt rather than migrated.
+Its labels, relationship types, properties, indexes and constraints are listed in xref:reference/graph-schema.adoc[].
+
+== Where the version is recorded
+
+On one `PipelineMeta` node with `id` `schema` and `workspaceId` the empty string, in these properties:
+
+[cols="2,2,6",options="header"]
+|===
+|Property |Type |What it holds
+
+|`schemaVersion`
+|INTEGER
+|The schema version of the store.
+
+|`schemaDraft`
+|INTEGER
+|At version 2, the draft of it the store was made with.
+
+|`embeddingDimensions`
+|INTEGER
+|The size of the vector indexes, from `embedding.dimensions` when the store was set up.
+
+|`embeddingModel`
+|STRING
+|The embedding model's name, from `embedding.model`; absent while none has been configured.
+|===
+
+== What `setup()` does with a store
+
+`setup()` (also `Memory.setup()`) changes a store only when the store is empty, and, in one case, to record the embedding model.
+It never alters a store at another version: it raises an exception and leaves the store as it was.
+It returns a `SchemaStatus`, whose `action` is `created` or `verified`.
+
+[cols="4,6",options="header"]
+|===
+|The store |What `setup()` does
+
+|Empty: no nodes but bookkeeping, and no schema record
+|Creates the schema of the current version: {schema-statement-count} indexes and constraints, sized with `embedding.dimensions`; waits until every index is online; writes the schema record.
+Action `created`.
+
+|At the library's version and draft
+|Checks the embedding configuration against the store, and that every index and constraint of the version exists and none failed to build, raising `SchemaError` naming any that does not; it changes nothing.
+Action `verified`.
+If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
+
+|At the library's version, with another draft, older or newer, or none
+|Raises `UpgradeRequiredError`, saying the store's draft and the library's, and that the store is to be rebuilt: a draft is not migrated to another.
+
+|At a newer version than the library's
+|Raises `UpgradeRequiredError`, saying the store's version and that a release supporting it is needed.
+
+|At an older version
+|Raises `UpgradeRequiredError`, saying the store's version and that `migrate()` brings it to the current one.
+A store at version 1, the version before, is in this case.
+
+|Written by the hosted Neo4j Agent Memory Service: vector indexes without filterable properties, or its data with no schema record
+|Raises `UpgradeRequiredError` naming the indexes, and saying that `migrate()` brings the store to the current version.
+
+|Holding data but no schema record, and not written by the hosted service
+|Raises `SchemaError`: the store was not created by this library, and neither `setup()` nor `migrate()` will change it.
+
+|A schema record whose version is not a positive integer
+|Raises `SchemaError`.
+|===
+
+Before it creates or verifies anything, `setup()` also checks the embedding configuration against what the store records:
+
+[cols="4,6",options="header"]
+|===
+|The difference |What `setup()` does
+
+|A vector index has another size than `embedding.dimensions`, or the record holds another `embeddingDimensions`
+|Raises `EmbeddingMismatchError`, naming the indexes and their size.
+
+|`embedding.model` is set, the record holds a model, and the two differ
+|Raises `EmbeddingMismatchError`, naming both models.
+
+|The record holds no model, or `embedding.model` is not set
+|Nothing is compared.
+|===
+
+With `Memory(..., read_only=True)`, or on a store opened read-only, `setup()` writes nothing: on an empty store it raises `ReadOnlyError`, and on a store at the current version it verifies without recording the model.
+It refuses a store at another version or draft as above.
+
+A write through a `Memory` into a store the library cannot use as it stands is refused before anything is written: with `SchemaError` on a store with no schema record, and with the `UpgradeRequiredError` `setup()` would raise on a store at another version or draft (for an older store, it names `migrate()`). Reads still work.
+
+== What `migrate()` does
+
+`migrate(store, config)`, exported from `neo4j_agent_memory`, is the one call that changes a store's schema.
+It moves the store forward one version at a time, to the library's version, and writes the schema record after each step, so a run that is interrupted is finished by running it again.
+It returns a `SchemaStatus` whose `action` is `migrated`, with the steps it ran in `applied`, or `current` when there was nothing to do.
+
+* On an empty store it does what `setup()` does.
+* On a store at the library's version it changes nothing, except that it records the embedding model as `setup()` does.
+* On a store at a newer version, or at the library's version with another draft, it raises `UpgradeRequiredError`, as `setup()` does.
+* On a store opened read-only it raises `ReadOnlyError` before it writes anything, when there is a step to run.
+* It checks the embedding configuration as `setup()` does before running any step.
+
+Two steps exist.
+
+The first brings a store written by the hosted Neo4j Agent Memory Service to version 1.
+It removes the empty `userId` the service gives shared items, copies each conversation's `userId` onto its messages, drops and re-creates the service's seven vector indexes with the filterable properties version 1 needs, and adds this library's constraints and indexes.
+On Neo4j, vector search over a label is incomplete until its re-created index has finished building; `migrate()` waits for every index to be online.
+
+The second brings a store at version 1 to version 2, draft {schema-draft}.
+A uniqueness constraint cannot be created while two nodes of its label share a value, on either engine, so it first looks, reading only, for what would make one fail: for every key version 2 adds, the values held by more than one node; an `Alias` whose `entityId` or `norm` is not a string; and an `Alias` id, as the step would derive it from `entityId` and `norm`, that more than one alias would then hold (a repeated pair, two pairs whose parts join to the same text, or an alias already holding that id).
+When there are any it raises `SchemaError` naming each with its counts, and changes nothing; the store stays at version 1 until they are removed or corrected and `migrate()` runs again.
+Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names, in batches (an alias whose entity is shared gets an `id` and no `userId`; one whose entity is gone keeps the `userId` it holds, if any; one missing `entityId` or `norm` gets neither); drops each range index version 1 keeps on a key and creates the key's constraint in its place; and creates the indexes version 2 adds.
+A store written by the hosted service goes through both steps in one call; when its ids repeat, it is left at version 1 with the report.
+How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
+
+== Version 2 (draft {schema-draft})
+
+The schema version of this release, in development.
+An empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
+It is version 1 with these changes:
+
+* a uniqueness constraint on the key of every label the library writes that had none: `id` on `Conversation`, `Message`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Observation`, `Reflection`, `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `DistillationRun`, `Community`, `EntityPath` and `Alias`, and `toolName` on `Tool`. On Neo4j, two writers creating the same node at the same moment make one node. Where version 1 has a range index on the key, the constraint's own index takes its place, under the constraint's name;
+* range indexes on `Community.userId`, `EntityPath.userId`, `Reflection.userId`, `Skill.userId`, `Alias.userId` and `Entity.mergedInto`, which reading or forgetting a user's communities, paths, reflections, skills and aliases, and a merged entity's tombstones, use;
+* `Alias.id`, made from the alias's entity and normalised name, and `Alias.userId`, the user of that entity, on every alias the library writes; forgetting a user removes the aliases of the user's entities, whatever their own `userId`, and the aliases holding the user's `userId`, even when their entity is gone; aliases are still looked up through their entity;
+* `schemaDraft` in the schema record.
+
+== Version 1
+
+The first schema version of {product} 1.0.
+An empty store got 67 indexes and 3 constraints.
+
+It holds:
+
+* conversations and messages, entities and the relationships between them, statements (facts, preferences and decisions), and the records of agent runs, their steps and tool calls;
+* the summaries, statements, entity resolution decisions, policy rules, learned skills, communities, graph analysis results, retention states and outcome judgements that optional features write;
+* vector indexes with filterable properties on the user and conversation, so that a vector search can be limited to one scope inside the index;
+* fulltext indexes on message content, statement text, entity names and descriptions, and skill names and descriptions;
+* uniqueness constraints on `Entity.key`, `Statement.id`, and the `id` and `workspaceId` of `PipelineMeta` together.
+
+While 1.0 has been in development, version 1 has gained labels, relationship types and properties without a change of version.
+Each is written only when a feature that is off by default is on, or, for recorded decisions, only when the caller asks for it; none adds an index or a constraint, and code that does not use one ignores it. A version 1 store written before an addition needs nothing done to it:
+
+[cols="4,6",options="header"]
+|===
+|Added |Written while
+
+|Stage cursors: `PipelineMeta` nodes with `id` `stage:<stage>:<conversation id>`
+|a write stage is on
+
+|`Entity.origin`, marking an entity the extract stage created
+|`extract.enabled` is on
+
+|Facts made from entity properties (`kind` `property`), and entity keys with a fourth part for a conflicting identifying property
+|`extract.properties` is on
+
+|Entity keys with a conversation part (`@c=<conversation id>`)
+|`extract.key_scope` is `conversation`
+
+|Properties on `SUPERSEDED_BY` and `CONTRADICTS`, and `Statement.validUntil`
+|`reconcile.enabled` is on
+
+|`Observation` and `Reflection` nodes, user-level reflections, and `GROUNDED_IN` from a reflection to what it was drawn from
+|`summarize.enabled` is on
+
+|`Community` nodes and `IN_COMMUNITY`
+|`communities.enabled` or `communities.summaries` is on
+
+|`Rule` statements, learned `Skill` nodes and their versions, steps and components, learned decisions, `GOVERNED_BY` and `HAS_PRECEDENT`
+|`learn.enabled` is on (and, for rules and decisions, `learn.rules` and `learn.decisions`)
+
+|`HAS_PRECEDENT` and `GROUNDED_IN` from decisions recorded with `reasoning.record_decision()`
+|`record_decision()` is given a precedent or what the decision was based on
+
+|`salience`, `structEmbedding`, `betweenness` and `neighbourhoodEmbedding`; `EntityPath` and `THROUGH`; `STRUCT_SIMILAR` and `SUGGESTED_RELATION`; analysis records on `PipelineMeta`
+|the corresponding graph analysis step is on
+
+|The `retention` properties on messages, statements and observations
+|`retention.enabled` is on
+
+|The `judged` properties on traces and conversations
+|`outcome.enabled` is on (and, for conversations, `outcome.conversations`)
+|===
+
+== Related
+
+* xref:reference/graph-schema.adoc[] for everything version {schema-version} holds.
+* xref:reference/errors.adoc[] for `UpgradeRequiredError`, `EmbeddingMismatchError`, `SchemaError` and `ReadOnlyError`.
+* xref:how-to/setup-and-checks.adoc[] for running `setup()` in a program.

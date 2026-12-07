@@ -1,0 +1,4 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+ConfigError: distill calls a model, and this Memory has none: pass Memory(..., llm=...)
+{'facts': 1, 'preferences': 1}
+{'facts': 1, 'preferences': 1}

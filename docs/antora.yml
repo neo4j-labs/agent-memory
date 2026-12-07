@@ -1,15 +1,24 @@
-name: agent-memory
-version: master
+# The Antora component descriptor of the public developer documentation.
+# How to build and write it: docs/README.md.
+name: neo4j-agent-memory
 title: Neo4j Agent Memory
+version: '1.0'
+# 1.0 is not released: every page opens with the notice in partials/unreleased.adoc.
+prerelease: -dev
+start_page: ROOT:index.adoc
 nav:
-  - modules/ROOT/nav.adoc
+- modules/ROOT/nav.adoc
 asciidoc:
   attributes:
-    page-theme: labs
-    page-product: agent-memory
-    page-pagination: ''
-    # The docs are served at https://neo4j.com/labs/agent-memory/ but generated
-    # under /agent-memory/. The UI template prepends canonical-root to page.url
-    # when emitting <link rel="canonical"> and og:url, so keep this aligned with
-    # the public base path. No trailing slash (page.url already starts with /).
-    page-canonical-root: /labs
+    product: neo4j-agent-memory
+    # What PyPI serves today.
+    released-version: '0.8'
+    python-versions: 3.11 to 3.14
+    # Where 1.0 comes from: the public repository and the branch that holds 1.0. The install page
+    # shows a clone command from repository-url and repository-branch (repository-url: false hides it).
+    # Set these and package-source here and nowhere else.
+    repository-url: https://github.com/neo4j-labs/agent-memory.git
+    repository-branch: v1.0-graphrag-gds
+    package-source: a checkout of the v1.0-graphrag-gds branch of https://github.com/neo4j-labs/agent-memory
+    # The placeholder the install commands use for the reader's checkout.
+    checkout-dir: path/to/your-checkout

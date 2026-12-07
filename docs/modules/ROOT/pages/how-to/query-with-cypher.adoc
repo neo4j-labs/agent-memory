@@ -1,0 +1,116 @@
+= Query the memory graph with Cypher
+:description: Find out what an agent's memory holds about a user, and what the agent did, by reading the graph with your own Cypher queries.
+
+include::partial$unreleased.adoc[]
+
+This guide answers one question: what does the memory hold about a user, and what did the agent do?
+You answer it by reading the graph directly with Cypher, the graph query language of Neo4j and Relate, which is useful when you inspect, debug or report on a memory beyond what `search()` and `context()` return.
+
+== Get a store to query
+
+Use your own store, or create the sample store the examples below use: the memory of a trip-planning assistant helping Alice and her partner Bob plan a trip to Lisbon.
+Each of them has a separate memory: their conversations, the people, places and companies in them, their facts and preferences, and the traces of what the assistant did for them, one that booked Alice's hotel and one that failed to book Bob's day trip.
+It is written with the library's own methods, with no model.
+Save this as `trip_planning.py` in an empty folder:
+
+[source,python]
+----
+include::example$trip-planning/trip_planning.py[tags=**]
+----
+
+Run it there, in the environment where you installed the library.
+It writes the store `memory.rl` and prints each user's conversations:
+
+[source,shell]
+----
+include::example$trip-planning/run-trip-planning.sh[]
+----
+
+[source,text]
+----
+include::example$trip-planning/trip_planning.out[]
+----
+
+== Run a query on the store
+
+The store you give to `Memory` runs Cypher with `read(cypher, params)`, which returns a list of dictionaries, one per row.
+Pass values as parameters rather than writing them into the query text.
+Save this as `read_with_cypher.py` in the folder holding the sample store:
+
+[source,python]
+----
+include::example$trip-planning/read_with_cypher.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$trip-planning/run-read-with-cypher.sh[]
+----
+
+It prints the conversation's messages in order:
+
+[source,text]
+----
+include::example$trip-planning/read_with_cypher.out[]
+----
+
+The same call works on a `Neo4jStore`.
+On Neo4j you can also run queries in any Neo4j tool, such as Neo4j Browser or `cypher-shell`, connected to the store's database.
+
+A Relate store file can be open in only one process at a time.
+Close the `Memory` that holds it before you open the file anywhere else.
+
+== Queries for the common questions
+
+Each block below runs in your browser, on a copy of the sample store loaded into the page.
+You can edit a query and run it again; nothing is sent anywhere.
+If your browser cannot run the blocks, each shows the result recorded when this page was built.
+The copy has the data only, without the library's indexes, so procedures that read the fulltext and vector indexes are not available in it.
+
+=== What kinds of memory are stored?
+
+live-cypher::example$cypher/what-is-stored.cypher[]
+
+=== What was said in a conversation?
+
+live-cypher::example$cypher/one-conversation.cypher[]
+
+=== Which people, places and things are known, and how are they related?
+
+live-cypher::example$cypher/entity-graph.cypher[]
+
+A relationship of one of the allowed types, such as `LOCATED_IN` or `KNOWS`, is stored as that type.
+Any other is stored as `RELATED_TO`, with the name it was given, in lower case, in the `predicate` property: the example's `TRAVELS_TO` became `RELATED_TO {predicate: "travels_to"}`.
+The allowed types are the configuration value xref:reference/configuration.adoc#config-long-term[`long_term.allowed_relations`].
+
+=== Which facts, preferences and decisions are recorded?
+
+live-cypher::example$cypher/statements.cypher[]
+
+=== What did the agent do, step by step?
+
+live-cypher::example$cypher/trace.cypher[]
+
+=== What did the agent decide, and about what?
+
+live-cypher::example$cypher/decision.cypher[]
+
+== Write queries that match how the memory is stored
+
+* *Filter on the user.*
+Every node the library scopes to a user carries `userId`.
+Match on it with an equality, `{userId: $userId}` or `WHERE n.userId = $userId`, so the query reads only that user's memory. Conversations, messages, entities, statements and traces have an index on `userId` that such a match can use.
+Agent steps and tool calls carry no `userId`: reach them from the user's trace.
+`Tool` nodes are shared by all users of the database.
+* *Use the stored names.* Property names in the graph are in camelCase, such as `conversationId` and `createdAt`; the Python results use snake_case for the same fields.
+* *Read, do not write.* Change memory through the library's methods.
+They keep counts, positions and links consistent, which a hand-written write can break.
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+== Related
+
+* xref:reference/configuration.adoc[]: every configuration value, including the relationship types stored as their own type.
+* xref:tutorials/first-memory.adoc[]: store, search and read a memory with the library's verbs.

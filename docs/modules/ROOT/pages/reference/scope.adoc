@@ -1,0 +1,63 @@
+= Scope
+:description: The Scope that every read and write of neo4j-agent-memory takes: its fields, the shared scope, and what each call does with a conversation.
+
+include::partial$unreleased.adoc[]
+
+Every call that reads or writes memory takes a `Scope`, and every query such a call sends filters on its user, so the call never reads or changes another user's items.
+The exceptions are what takes no scope: `flush()`, which processes every user's pending messages, and the `Tool` nodes, one per tool name, shared by every user.
+It is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
+xref:explanation/scope-and-isolation.adoc[] explains the design.
+
+include::partial$generated/api-scope.adoc[tag=Scope.head]
+
+Pass a `Scope` object: a plain string where a scope is expected raises `AttributeError`.
+
+include::partial$generated/api-scope.adoc[tag=Scope.shared]
+
+include::partial$generated/api-scope.adoc[tag=Scope.params]
+
+== What each call does with `conversation_id`
+
+What belongs to a conversation (messages, traces and their steps, decisions recorded in it) and what belongs to the user (entities, relationships, facts, preferences, skills) decides how a call uses the scope.
+Each entry on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] states it; in summary:
+
+* *Required* by the calls that write into a conversation or read one: `remember()`, `short_term.add_message()`, `add_messages()`, `get_conversation()`, `clear_session()` and `reasoning.start_trace()`. Without it they raise `ValueError`.
+* *Refused* by `learn()`, which reads a user's traces across conversations.
+* *Narrows* the call to the conversation: message search in `search()` and `context()`, `short_term.delete_message()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()`, `forget()` and `retention.archived()`.
+* *Recorded* but not a filter: `long_term.add_fact()` and `add_preference()` record where the statement was said; `reasoning.record_decision()` records the conversation the decision was made in, the trace's when it is given a `trace_id`.
+* *Not used* by the rest, which read or write the user's items: `short_term.list_sessions()`, the entity, fact and preference methods, `reasoning.get_similar_traces()`, `get_precedents()`, `recall_procedures()` and `recall_traces()`.
+
+Every call that writes into a conversation or records one creates it on first use and raises `ScopeError`, before anything is written, for a conversation of another user.
+
+The trace and step methods that take an id (`add_step()`, `record_tool_call()`, `complete_trace()`, `get_trace_with_steps()`) find it among the user's items, whatever the scope's conversation.
+So do the calls that take an id of your own for what they write (`trace_id`, `step_id`, `tool_call_id`, `statement_id`): an id the scope's user holds with the same values returns the stored record, the same id with other values (another conversation among them) raises `IdConflictError`, and an id another user holds raises `ScopeError`.
+An id that names a record to act on rather than one to write (`add_step()`'s trace, `record_tool_call()`'s step, `complete_trace()`'s trace) is found among the user's items or not at all: another user's raises `NotFoundError`, as an unknown one does.
+
+== Ids you give
+
+An id you give for what a call writes is used exactly as given, spaces included: it must be a string that is not empty or blank, of at most 1,024 characters, holding no lone surrogate (text that is not valid Unicode).
+Anything else raises `ValueError` (`TypeError` for a value that is not a string) before anything is written, on both databases: Neo4j cannot index an id much longer than 8,000 bytes, and 1,024 characters of any text are at most 4,096.
+Message ids and `decision_id`, which callers gave before these rules, are held to the same length and text; an empty one still means "make a new id", and a message id that is a number is still stored as given; one that is bytes, a list, a tuple, a set or a mapping raises `TypeError` before anything is written.
+`record_decision()` is the exception to "exactly as given": it strips the spaces around `decision_id`, and makes a new id for a blank one.
+`set_decision_outcome()` takes its id exactly as given, so a decision recorded under `" d1 "` is stored as `d1` and is found by `set_decision_outcome(scope, "d1", ...)`, not by `" d1 "`.
+
+== The shared scope
+
+`Scope("")`, with an empty `user_id`, is the shared scope.
+Items written in it are stored with no user at all, and only a shared scope reads them: a search in `Scope("alice")` does not find them, and a search in `Scope("")` finds nothing of Alice's.
+`forget(Scope(""))` deletes every item stored with no user.
+Retention never applies to the shared scope, and `memory.retention` refuses it.
+
+The trip-planning memory holds one fact in the shared scope. A search in `Scope("")` finds it; the same search in Alice's scope does not:
+
+[source,python]
+----
+include::example$trip-planning/reference_shared.py[tags=shared]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_shared.out[]
+----
+
+include::partial$known-limits/shared-scope.adoc[]

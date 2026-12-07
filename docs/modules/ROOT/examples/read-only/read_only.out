@@ -1,0 +1,10 @@
+read-only: True
+schema: verified
+search: 3 hits
+context: 179 characters
+remember: refused (this Memory is read-only)
+add_fact: refused (this Memory is read-only)
+forget: refused (this Memory is read-only)
+flush: refused (this Memory is read-only)
+store.write: refused (RelateStore ./memory.rl is open read-only)
+store.read: refused by the engine (OperationalError: semantic error: WriteOnReadOnlyAccessDatabase: No write operations are allowed on this database. The database is in read-only mode on this Neo4j instance.)

@@ -1,0 +1,20 @@
+default sections: ['excerpts']
+sections now: ['instructions', 'statements', 'entities', 'excerpts']
+
+[2026-12-04] preference (travel): Prefers window seats
+
+[2026-12-04] preference (travel): Prefers TAP Air Portugal
+
+[2026-12-04] fact: Alice has budget $6,200 for the Lisbon trip
+
+Lisbon (location): Capital of Portugal. Relations: Alice TRAVELS_TO Lisbon; Casa do Rio LOCATED_IN Lisbon; Lisbon LOCATED_IN Portugal.
+
+[2026-12-04] user: I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.
+
+[2026-12-04] assistant: Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?
+
+[2026-12-04] user: Yes. We prefer TAP Air Portugal, and I always take a window seat.
+
+[2026-12-04] assistant: Noted: TAP Air Portugal, window seats. Do you have a neighbourhood in mind?
+
+[2026-12-04] assistant: I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.

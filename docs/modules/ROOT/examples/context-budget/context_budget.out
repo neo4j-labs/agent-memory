@@ -1,0 +1,12 @@
+[2026-04-02] user: I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.
+
+[2026-04-02] assistant: I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+
+[2026-04-05] user: Bob loves custard tarts, so add a bakery in Belém. And good news: our budget is now $7,000.
+
+sections: ['excerpts']
+estimated tokens: 76 of 80
+
+message True ('53499b5f-00d1-4303-8e0b-2977851cf6c8',)
+message True ('22025f1a-93bb-4337-9466-5b9f6d67abaf',)
+message True ('a9d3b2bb-fb25-47ba-969a-6ae42ec7afb3',)

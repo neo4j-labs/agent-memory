@@ -1,0 +1,69 @@
+= Playground
+:description: Explore the memory graph of a trip-planning assistant and query it with Cypher, in your browser.
+
+include::partial$unreleased.adoc[]
+
+This page holds the memory of a trip-planning assistant: the graph that {product} writes when the assistant helps Alice plan a trip to Lisbon and her partner Bob book a day trip to Sintra.
+Each has a memory of their own, with their conversations, the people, places and companies in them, their facts and preferences, and a record of what the assistant did for them; one fact belongs to no user, in the shared scope.
+The graph is written by the library itself, from the example in xref:how-to/query-with-cypher.adoc[].
+
+Everything runs in your browser, on Relate, the graph database {product} can embed, compiled to WebAssembly.
+Nothing you do here is sent anywhere.
+A query that writes changes only this page's copy of the graph, and *Reset sample graph* puts it back.
+
+include::partial$not-run/browsers.adoc[]
+
+== The memory graph
+
+Each node is coloured by its kind; the legend names the kinds, and pressing one hides or shows it.
+*View* shows the graph as one user's scope sees it, by the `userId` the library writes on what it stores, or everything.
+Click a node or a relationship to see its labels and properties.
+Run Cypher below the drawing: the nodes and relationships in the result are highlighted.
+
+memory-explorer::[]
+
+== Starter queries
+
+Each query below runs in the explorer when you press its button.
+
+.Every conversation and its messages
+[source,cypher,role=explorer-query]
+----
+include::example$cypher/playground-conversations.cypher[]
+----
+
+.The people, places and companies, and how they are related
+[source,cypher,role=explorer-query]
+----
+include::example$cypher/playground-entities.cypher[]
+----
+
+.Facts, preferences and decisions, and what they are about
+[source,cypher,role=explorer-query]
+----
+include::example$cypher/playground-statements.cypher[]
+----
+
+.What the assistant did: a trace, its steps and the tools they called
+[source,cypher,role=explorer-query]
+----
+include::example$cypher/playground-traces.cypher[]
+----
+
+.How many nodes of each kind each user's memory holds
+[source,cypher,role=explorer-query]
+----
+include::example$cypher/playground-scope.cypher[]
+----
+
+== The graph's schema
+
+The labels and relationship types the library writes with its default configuration, as the xref:reference/graph-schema.adoc[graph schema reference] describes them.
+Click a label or a relationship type to see the properties the library can write on it, and when.
+
+schema-diagram::[]
+
+== Related
+
+* Query your own store with Cypher: xref:how-to/query-with-cypher.adoc[].
+* Store a first conversation and see what it writes: xref:tutorials/first-memory.adoc[].

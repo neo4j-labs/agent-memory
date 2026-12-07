@@ -1,0 +1,123 @@
+= Use an embedded Relate store
+:description: Keep a memory in a Relate store file inside your program: open it, close it, keep it in memory only, and know what one file allows.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when the memory should live inside your Python program, with no server: on a laptop, in a test, in a command-line tool or a single-process service.
+Relate is an embedded graph database that keeps a store in one file; the memory talks to it through a `RelateStore`.
+You need the library installed with the `relate` extra (xref:install.adoc[]).
+
+== Open, use and close a store file
+
+From async code, open the file with `await RelateStore.open(path)`, which creates it if it does not exist and does the opening work without blocking the event loop (where `sys.platform` is `"emscripten"`, it blocks the loop until the file is open).
+Close the memory when you are done: that closes the store and releases the file.
+Save this as `open_store.py`:
+
+[source,python]
+----
+include::example$use-relate/open_store.py[tags=open]
+----
+
+Opening it again later finds everything that was written, and `setup()` only checks the store's schema version, its indexes and constraints, and the embedding settings the first run recorded:
+
+[source,python]
+----
+include::example$use-relate/open_store.py[tags=reopen]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$use-relate/run-open-store.sh[]
+----
+
+[source,text]
+----
+include::example$use-relate/open_store.out[]
+----
+
+Outside an event loop, `RelateStore(path)` opens the file in the same way, synchronously.
+
+== Know where the file lives
+
+The store is the one file at the path you give, resolved against the working directory of the process when it is relative, as `./memory.rl` is above.
+`store.path` returns the path as given.
+The file name and its extension are yours to choose.
+On the system these pages were checked on, Relate created the file readable and writable by its owner only; the snapshot functions write their copies, and a store file `restore_relate` writes, the same way (xref:how-to/snapshot-restore.adoc[]).
+
+Back the file up, copy it or move it only while no process has it open: xref:how-to/snapshot-restore.adoc[] has a function that copies it safely.
+
+== Keep a store in memory only
+
+Pass `":memory:"` as the path for a store that is never written to disk and is gone when it is closed, which suits tests and throwaway sessions:
+
+[source,python]
+----
+include::example$use-relate/in_memory.py[tags=in-memory]
+----
+
+[source,text]
+----
+include::example$use-relate/in_memory.out[]
+----
+
+== Open a file from one process at a time
+
+A store file has one writer, and Relate locks it while it is open.
+A second open of the same file is refused, from another process or from the same one, with relate-db's own exception:
+
+[source,python]
+----
+include::example$use-relate/second_open.py[tags=second]
+----
+
+After `close()`, the store refuses every call with a `StoreError`:
+
+[source,python]
+----
+include::example$use-relate/second_open.py[tags=closed]
+----
+
+[source,text]
+----
+include::example$use-relate/second_open.out[]
+----
+
+So:
+
+* Open one `RelateStore` per file in a process, and share the `Memory` among its tasks; every call runs on the store's own thread (on the calling thread where `sys.platform` is `"emscripten"`), one at a time.
+* Close the memory before another program, such as a script that reads the file with Cypher or a backup, opens the file.
+* A store opened read-only, `RelateStore.open(path, read_only=True)`, does not write to the file, but it cannot open a file that a writable store holds either, and a writable open fails while it holds the file; several read-only stores can hold one file at the same time (xref:how-to/read-only.adoc[]). `Memory(store, read_only=True)` over a writable store holds the file for writing like any other.
+* When several processes need the same memory at once, use Neo4j instead (xref:how-to/connect-neo4j.adoc[]), and mind its limit on several writers: two processes adding to one conversation or trace at the same moment can number two of its messages or steps alike (the known limit on that page).
+
+== Close the store on every path
+
+Close the memory in a `finally` block, as the examples do, so that an exception does not leave the store open.
+When a program ends on an exception with a store still open, relate-db can print a panic message as the process shuts down.
+Opening a file runs any recovery Relate needs first, for example after a process was killed with the store open.
+
+A store can also stop serving calls without being closed.
+When a batch of writes fails and its rollback fails too, or when the connection cannot be returned to its normal one-statement-per-transaction mode after a batch, the store refuses every later call with a `StoreError` that says which happened and to open the store again.
+At the store, a batch that had committed before the connection could not be returned to that mode returns as done.
+A batch that failed raises its own error, with a note saying the store is now unusable, when it is the return to that mode that failed; when the rollback itself failed, the rollback's error is raised, with no note.
+Through a `Memory`, a call can raise `StoreError` although its write was stored: `remember()`, for example, reads back what it wrote, and that read is refused.
+Close the memory, which still closes such a store, and open the file with a new store.
+Sending the call again there is safe where it takes your ids: a message sent again with its id replaces itself, and a trace, step, tool call, fact or preference given its id and the same values returns what is stored.
+
+== What Relate does not have
+
+The verbs, search, `context()`, the write stages and retention work the same on Relate as on Neo4j.
+These do not:
+
+* *Graph Data Science.* The features that need it (xref:how-to/connect-neo4j.adoc#needs-gds[listed on the Neo4j page]) raise a `ConfigError` on a Relate store when the call that would use them starts.
+* *More than one process.* See above.
+* *Neo4j's tools.* Neo4j Browser, `cypher-shell`, `neo4j-admin` and Neo4j's backup do not open a Relate file. Read it from Python with the store's `read()`, as xref:how-to/query-with-cypher.adoc[] shows, or copy it with the snapshot functions.
+* *Read transactions.* On a store opened for writing, `RelateStore.read()` runs any statement it is given, including one that writes; a store opened read-only refuses it (xref:how-to/read-only.adoc[]).
+
+== Related
+
+* xref:tutorials/first-memory.adoc[]: a first memory on Relate, step by step.
+* xref:tutorials/relate-to-neo4j.adoc[]: move the same program to Neo4j.
+* xref:explanation/two-engines.adoc[]: why one library runs on two engines, and what differs.
+* xref:reference/stores.adoc[]: `RelateStore` in full.

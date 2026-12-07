@@ -1,0 +1,6 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+human: I'm planning a trip to Lisbon in May with my partner Bob.
+ai: (scripted reply)
+human: Our budget is $6,200.
+ai: (scripted reply)
+window=2: ['Our budget is $6,200.', '(scripted reply)']

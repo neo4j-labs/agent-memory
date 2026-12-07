@@ -1,0 +1,65 @@
+= Errors
+:description: The errors neo4j-agent-memory raises, their hierarchy, and which calls raise each.
+
+include::partial$unreleased.adoc[]
+
+Every error the library raises itself is a subclass of `AgentMemoryError`, so one `except AgentMemoryError` catches them all.
+Some are also standard Python errors: `ConfigError` and `EmbeddingLengthError` are `ValueError` subclasses, and `NotFoundError` is a `LookupError`, so code that catches those keeps working.
+
+The hierarchy, and under each error the calls that raise it, are generated from the code: an error is listed for a call when the call's source, or a function of the library it calls, raises it.
+Each call's own entry, on xref:reference/memory.adoc[], xref:reference/namespaces.adoc[], xref:reference/stores.adoc[] and xref:reference/tools.adoc[], says when.
+
+== Errors the library does not raise itself
+
+Besides these errors, a call can raise:
+
+* *Python's own errors for a bad argument.* The library checks most arguments and raises `ValueError` or `TypeError`, listed in each call's entry. A few are not checked: a message mapping without `role` or `content` raises `KeyError`, and a plain string passed as a scope raises `AttributeError`.
+Every `limit`, `k` and `top_k` is checked by one rule before anything is read: it must be an integer, not a bool or a float, of at least 1, or the call raises `ValueError` with a message naming the argument, such as `limit must be a positive integer, got 0`. Three calls also accept 0, which asks for nothing: `get_conversation()` (the conversation with no messages), `list_sessions()` and `list_traces()`; for them the message says `non-negative`.
+* *Database errors, unchanged.* Errors from the Neo4j driver (such as `neo4j.exceptions.ServiceUnavailable`) or from the Relate engine are not wrapped: they reach you with the engine's own type, code and retryability. `Neo4jStore` writes run in managed transactions, which the driver retries on errors the server marks as transient; `RelateStore` retries an error the engine marks as retryable a few times before passing it on.
+* *Model errors, unchanged.* An error raised by the embedder or the LLM you passed to `Memory` reaches you as it is. An embedder that fails makes `remember()`, `search()` and `context()` fail, even though the fulltext leg could have served the read. Inside `flush()` both fail the window they were made for: the window is tried again, up to `flush.attempts` times, then it fails, the other conversations go on, and `flush()` raises `ProcessingError` after finishing the rest, with the error's type and text in the window's `failed` line.
+* *`StoreError` from any call after `close()`*, because every call that reaches the store goes through it; and, on a `RelateStore`, from every call after a batch left its connection unusable, until the store is closed and opened again.
+
+include::partial$generated/api-errors.adoc[tag=hierarchy]
+
+include::partial$generated/api-errors.adoc[tag=AgentMemoryError]
+
+include::partial$generated/api-errors.adoc[tag=ConfigError]
+
+include::partial$generated/api-errors.adoc[tag=EmbeddingLengthError]
+
+include::partial$generated/api-errors.adoc[tag=StoreError]
+
+Every call that reaches a closed store raises it too.
+
+include::partial$generated/api-errors.adoc[tag=SchemaError]
+
+include::partial$generated/api-errors.adoc[tag=UpgradeRequiredError]
+
+include::partial$generated/api-errors.adoc[tag=EmbeddingMismatchError]
+
+include::partial$generated/api-errors.adoc[tag=ReadOnlyError]
+
+xref:reference/memory.adoc#read-only[What `read_only` covers] shows `remember()` and `flush()` refused on a read-only `Memory`, and which writes it does not stop.
+
+include::partial$generated/api-errors.adoc[tag=NotFoundError]
+
+include::partial$generated/api-errors.adoc[tag=ScopeError]
+
+include::partial$generated/api-errors.adoc[tag=IdConflictError]
+
+An id given again means one of three things, by what it names.
+A message sent again with its id, in its conversation, has its content and metadata replaced.
+A decision recorded again with its `decision_id` is replaced, every field and link.
+A trace, step, tool call, fact or preference given again with its id is the same record, which is returned and changes nothing, or, with other values, an `IdConflictError`.
+Completing a trace again with `completed_at` works the same way: the same outcome, success and time return the stored trace, and others raise `IdConflictError`.
+
+include::partial$generated/api-errors.adoc[tag=AnalyticsUnavailableError]
+
+include::partial$generated/api-errors.adoc[tag=SnapshotError]
+
+include::partial$generated/api-errors.adoc[tag=ProcessingError]
+
+It is raised at the end of the call, after everything that could be written has been, and its `result` holds the call's result, failed windows included.
+A later `flush()` tries a failed window again, until the same window has failed in `flush.max_failures` calls by failures that count, which a rate limit, an outage, a timeout or a misconfiguration never does (xref:how-to/flush.adoc[]); then it is given up on: the stage's progress moves past it, and that stage never processes those messages.
+xref:how-to/flush.adoc[] shows how to handle it.
+It never comes from the default configuration, in which `flush()` has no stage to run and `learn()` is off.

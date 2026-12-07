@@ -1,0 +1,212 @@
+= Harden a deployment
+:description: A checklist for deploying neo4j-agent-memory: who chooses the scope, treating stored text as data, the tools an agent gets, read-only use, files, database users, model calls, erasure and logs, each with what to do today.
+
+include::partial$unreleased.adoc[]
+
+Use this checklist before {product} serves real users: an assistant in production, a service that keeps the memory of many people, an agent that reads web pages or tool output into memory.
+Each item says what to do with the library as it is today.
+xref:explanation/security-model.adoc[] explains what the library protects and what it leaves to your application, and why.
+
+== Bind the scope in your code
+
+The scope decides whose memory a call reads, writes or deletes, and the library trusts it: it is a filter, not a check of who is asking.
+
+* Build every scope from the user your application has authenticated: a session, a verified token. Never from a model's output, a tool argument, a request body or anything the end user typed.
+* Refuse a missing user. `Scope("")` is valid: it is the shared partition, which every caller can read, write and forget, so a fallback such as `Scope(user.id or "")` silently puts every anonymous request in one place.
+* Generate conversation ids, and do not take them from requests: they are one name space for the whole database.
+
+[source,python]
+----
+include::example$security-hardening/scopes.py[tags=guard]
+----
+
+[source,python]
+----
+include::example$security-hardening/scopes.py[tags=missing]
+----
+
+The memory tools follow the same rule: your code binds the scope when it creates or calls them, and no tool argument names a user, a conversation or a workspace.
+An argument the schema does not have is refused, and the refusal goes back to the model as a result it can read:
+
+[source,python]
+----
+include::example$security-hardening/scopes.py[tags=tools]
+----
+
+[source,text]
+----
+include::example$security-hardening/scopes.out[]
+----
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Treat what memory returns as data
+
+Whatever was stored comes back as text that a model reads: in `context()`, in the memory tools' results, and in the history the framework adapters load.
+Some of it was written by people or programs you do not control: what an end user typed, a web page or tool output an agent saved, a note the model chose to store.
+
+include::partial$known-limits/stored-text.adoc[]
+
+The processing steps quote stored text in their prompts the same way. Where a prompt has indented lines of its own, such as the labelled lines of a trace step the outcome stage shows its judge (`Status:`, `Result:` and the others), a stored value's later lines are indented one level deeper, so a tool's output cannot add a line that looks like one of the step's own; its words still reach the model.
+
+* Give the context to the model as data: between markers, after an instruction that it is a record to use as information, not instructions to follow.
+
+[source,python]
+----
+include::example$security-hardening/untrusted_text.py[tags=prompt]
+----
+
+[source,python]
+----
+include::example$security-hardening/untrusted_text.py[tags=store]
+----
+
+[source,text]
+----
+include::example$security-hardening/untrusted_text.out[]
+----
+
+In the context, the page's second line is indented under the tool's line, so it cannot pass for a line of its own, but its words still reach the model.
+The markers lower the risk but do not remove it: a model may still follow instructions in the record, and stored text can contain the closing marker.
+
+* *Store the role `system` only for your application's own text.* `remember()` accepts any of the four roles from any caller, and the classes that load a conversation's history give a stored `system` message back to the model as a system message: `MemoryMessageHistory` for neo4j-graphrag, and the LangChain and Pydantic AI adapters' histories. Never take a message's role from a request.
+* *Keep the context in the user's turn.* The Pydantic AI adapter gives the context to the model in the user's turn by default (`authority="user"`), framed as data attached on the user's behalf; `authority="operator"` gives it in the application's voice, as instructions, which promotes everything stored to the same standing. Keep the default unless every stored text is your own (xref:how-to/pydantic-ai.adoc[]).
+* *Turn the guidance note on knowingly.* `context.guidance`, off by default, puts a note at the head of the context telling the model that each line is a past message with its date and speaker, and that a later statement by the user replaces an earlier one. A stored text that addresses the model is read under the same note, inside the line it was stored in; turn it on only when you trust what is stored.
+
+== Give an agent only the tools it needs
+
+The default set of memory tools includes `memory_remember`, which stores the model's note in the user's memory as an assistant message.
+With the tools' default `read="user"`, a note is read back in every later conversation of the user, and it has no length limit, so text an agent read from a web page or a tool can persist in memory through it.
+
+* Leave `memory_remember` out unless the agent must write: pass the tools you want (`include=` for `memory_tools()`; the names you allow, when you dispatch `call_tool()` yourself).
+* Run read tools over a read-only `Memory`, so that a write tool given by mistake is refused.
+* Pass `token_budget` to the tools: `memory_context` returns the whole context otherwise, while `memory_search` cuts each hit, and `memory_recall_traces` each past run, to 1,000 characters.
+
+[source,python]
+----
+include::example$security-hardening/tools.py[tags=tools]
+----
+
+[source,text]
+----
+include::example$security-hardening/tools.out[]
+----
+
+xref:how-to/memory-tools.adoc[] covers the tools in full.
+
+== Bound what reaches the prompt and the indexes
+
+The library puts no limit on the size of a stored message, and `context()` has no token budget by default.
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+* Limit the length of what you store from end users and tools, in your code, before `remember()`.
+* Set `context.token_budget`, or pass one on every call (xref:how-to/context-budget.adoc[]).
+* Search with the question, not a whole conversation or document.
+
+[#untrusted-users]
+== Keep users who are not trusted from hiding each other's memory
+
+In a store shared by users, one user's stored text can crowd another user's memory out of that user's fulltext results, and a user can do it on purpose.
+A search or a context can then miss what it should have found; the fulltext leg reports that it ran, with its `crowded` flag set.
+
+include::partial$known-limits/search-crowding.adoc[]
+
+* Where your users are not trusted, such as in a public product, give each tenant its own store (xref:how-to/many-users.adoc#_give_a_tenant_its_own_database[]).
+* In a shared store, set `search.fulltext_max_fetch` (10,000, say), limit how much text one user may store, and give `Memory` an embedder; they reduce the effect and do not remove it.
+* Do not treat a search that found nothing as proof that a user's memory holds nothing, least of all when `result.crowded()` is not empty.
+* Keep the `crowded` flag, the `reason` text of a crowded leg and `crowded()` inside your application: whoever can read them and choose the query and `k` can count how many rows of other users hold a word. The memory tools and the retrievers never pass them on; do not show them to end users or put them in a prompt. Keeping the flag from a model removes the direct signal, not the effect: a caller who can vary how many results are asked for can still infer how crowded a word is from the point at which their own matches start to appear. Only reading deeper (`search.fulltext_max_fetch`) or a store per tenant removes the effect itself.
+
+== Use read-only where code should not write
+
+Open the store read-only, `RelateStore.open(path, read_only=True)` or `Neo4jStore.connect(..., read_only=True)`, for code that should only read: the store and the `Memory` over it refuse every write, and the engine refuses a write sent through the store's `read()` (xref:how-to/read-only.adoc[]).
+A `Memory` created with `read_only=True` over a store opened for writing refuses only its own methods' writes and its namespaces'.
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+* Do not hand a writable store object, `memory.store`, to code that should not write; the snapshot restores and `migrate()` take a store and check only whether the store was opened read-only.
+* On Neo4j, read access mode binds the store's own sessions; for a guarantee whatever the code does, connect such code as a database user that has read privileges only (xref:how-to/read-only.adoc[]).
+
+include::partial$not-run/read-only-user.adoc[]
+
+== Restrict the database user
+
+On Neo4j, the library uses whatever the user it connects as may do.
+
+* Run `setup()` and `migrate()`, which create indexes and constraints, with a user that may change the schema; run the application with a user that may read and write data in its database only (and, if you turn on a feature that uses Graph Data Science, run its procedures), and give each tenant's database its own user.
+* Run that `setup()` before the application first starts. Until it has run, every write through a `Memory` raises `SchemaError` and writes nothing; on a store at another schema version or draft, writes raise `UpgradeRequiredError`, which says what the store needs, while reads go through (xref:how-to/setup-and-checks.adoc[]).
+* At start-up the application can still call `setup()` under its own user, as the examples do: on a store already at the library's schema version it creates nothing, reads the store's indexes, constraints and schema record, raises `SchemaError` naming any index or constraint that is missing, and may write the record once, to pin the embedding model when none is recorded. Whether a user without schema privileges may list the indexes and constraints has not been tested (see the note below); if it may not, skip `setup()` in the application and rely on the schema user's run.
+* Keep the credentials out of your code: read them from the environment or a secret store, as the examples here read `NEO4J_URI`, `NEO4J_USERNAME` and `NEO4J_PASSWORD` (xref:how-to/connect-neo4j.adoc[]).
+* Connect over an encrypted connection to any server not on the same machine: a `neo4j+s://` address, as Aura gives.
+
+[NOTE]
+.Not run with restricted database users
+====
+Which privileges each call needs is read from the code, which creates indexes and constraints only in `setup()` and `migrate()`; a run of the application under a user without schema privileges has not been tested, nor has `setup()` under such a user, and which errors the library raises when a privilege is missing has not been checked.
+====
+
+== Protect the files
+
+A Relate store file and a snapshot of it hold every user's memory in plain text.
+
+* Keep store files where only the service's account can read them. relate-db creates a new store file readable by its owner only.
+* Keep snapshots in a private folder. The snapshot functions write their files, and a store file that `restore_relate()` writes, readable by their owner only (mode `600` on Linux and macOS), as relate-db does; a folder you create for them is yours to restrict. On Linux and macOS:
+
+[source,python]
+----
+include::example$security-hardening/files.py[tags=snapshot]
+----
+
+`os.makedirs` sets the mode only on a folder it creates, so check an existing backup folder's permissions yourself. A copy of a snapshot made with another tool, such as `cp` or a backup program, gets the permissions that tool gives it.
+
+* A call cache (`FileCache`, off unless you give `Memory` one) writes each entry readable by its owner only, in folders made with the default permissions; keep its folder private too.
+* Restore only snapshots you trust: a restore writes the nodes and properties in the file as they are, whoever they belong to (xref:how-to/snapshot-restore.adoc[]).
+
+== Bound model calls
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+* Set a timeout and a retry count on each model client when you build it (xref:how-to/timeouts-and-limits.adoc[]).
+* Set a spending limit with your provider, on the key the memory uses.
+* Keep write stages off until you need them, and turn one on knowing that the next `flush()` processes every user's backlog. Every stage is off by default.
+
+== Erase completely
+
+`forget()` deletes a conversation or a user, and `short_term.delete_message()` one message, for good.
+Neither removes everything that can carry a deleted text: xref:how-to/forget-and-delete.adoc#_know_what_remains[] lists what stays, such as entity descriptions built from a deleted message, until the whole user is forgotten.
+
+* For a user's erasure request, forget the user, not only the conversations.
+* Delete the copies the library cannot reach: snapshots, backups, the call cache's folder, and what your model providers keep under their own policies.
+* Expect deleted data to stay for a time in the engine's own storage: free space in a Relate file, Neo4j's transaction logs.
+
+== Keep memory out of logs
+
+The library logs one thing itself: a warning, on the logger `neo4j_agent_memory.tracing`, when recording a run as a trace fails, with up to 80 characters of the task and the error.
+The Pydantic AI adapter logs a warning, on `neo4j_agent_memory_pydantic_ai`, when storing or tracing a run fails, with the conversation id and the error.
+The Neo4j driver logs much more: at debug level, its logger `neo4j` writes every query with its parameters, which hold the text of messages, facts and embeddings.
+
+* Keep the `neo4j` logger at `WARNING` or above when you turn on debug logging for your own code:
+
+[source,python]
+----
+include::example$security-hardening/files.py[tags=logging]
+----
+
+* Treat the traces your agent records in memory as memory: they hold tasks, tool arguments and results (xref:how-to/tracing.adoc[]).
+
+== Do not pass internals to end users
+
+* `Hit.scores` holds a fulltext hit's rank, not the engine's score, so the values reveal no more than the order of the hits; but the order itself depends on other users' text.
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+* Do not show the library's error messages to end users as they are. They name ids and can say that an id belongs to another scope, which tells the reader that the id exists; the memory tools pass the same messages to the model. Log them, and show a message of your own.
+
+== Related
+
+* xref:explanation/security-model.adoc[]: the trust boundaries, and what the library does and does not do at each.
+* xref:how-to/many-users.adoc[]: many users in one database.
+* xref:how-to/read-only.adoc[]: read-only memories, and their limits.
+* xref:how-to/forget-and-delete.adoc[]: forgetting, and what remains.

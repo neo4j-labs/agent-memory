@@ -1,0 +1,4 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+no embedder, default: ['memory_remember', 'memory_search', 'memory_context']
+no embedder, named:   ['memory_remember', 'memory_search', 'memory_context', 'memory_recall_traces']
+embedder, default:    ['memory_remember', 'memory_search', 'memory_context', 'memory_recall_traces']

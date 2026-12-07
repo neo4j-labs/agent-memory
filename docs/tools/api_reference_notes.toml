@@ -1,0 +1,1477 @@
+# Hand-written descriptions for the generated API reference
+# (docs/modules/ROOT/partials/generated/api-*.adoc).
+#
+# The generator, tools/generate_api_reference.py, takes every name, signature, default, type,
+# return type, field, the error hierarchy, each tool's schema, and the exceptions each callable's
+# source raises, from the code. The words come from here, keyed by the object's qualified name:
+# the class name for what `neo4j_agent_memory` exports (and for the namespace classes),
+# `stores.`, `snapshot.`, `tools.` or `errors.` before the name for the other modules, and
+# `tool:<name>` for a tool's schema.
+#
+# Each entry has `text` (what it is or does, in one or two sentences), and, as they apply:
+# `params.<name>` for every parameter, `fields.<name>` for every field, `attributes.<name>`,
+# `returns`, `scope` (what it does with the Scope; the generator adds the requirements it finds in
+# the code), `needs` (anything off by default it depends on), and `raises.<Error>` for every
+# exception the source raises, saying when. An exception the source raises that cannot reach a
+# caller goes in `ignore.<Error>`, with the reason; it is not shown. The generator stops, and
+# tests/test_docs_api_reference.py fails, when any of these is missing or names something the
+# code does not have. Write for a reader of the public site: no ADR numbers, dates or history.
+
+# --- Memory ----------------------------------------------------------------------------------
+
+[Memory]
+text = "The memory of an agent, over one graph store. Every read and write goes through it, and every call that reads or writes takes a `Scope` that says whose memory it is about."
+[Memory.attributes]
+store = "The store given to the constructor."
+embedder = "The embedder given to the constructor, or `None`."
+config = "The configuration in use: the one given, or `MemoryConfig()`."
+read_only = "Whether writes are refused: `True` when the constructor was given `read_only=True` or a store opened read-only."
+calls = "The model caller given to the constructor, or `None`."
+llm = "The LLM given to the constructor, or `None`. A mapping is kept as a read-only copy."
+short_term = "Conversations and their messages: xref:reference/namespaces.adoc#api-short-term[`memory.short_term`]."
+long_term = "Entities, relationships, facts and preferences: xref:reference/namespaces.adoc#api-long-term[`memory.long_term`]."
+reasoning = "Traces, steps, tool calls and decisions: xref:reference/namespaces.adoc#api-reasoning[`memory.reasoning`]."
+retention = "What retention archived or demoted, and its undo: xref:reference/namespaces.adoc#api-retention[`memory.retention`]."
+
+["Memory.__init__"]
+text = "Creates the memory. Nothing is read or written until the first call; call `setup()` before any other."
+["Memory.__init__".params]
+store = "The graph store: a `Neo4jStore`, a `RelateStore`, or any object with the `GraphStore` methods."
+embedder = "An embedding model with the neo4j-graphrag `Embedder` shape: an `embed_query` method, or an `async_embed_query` coroutine. With one, writes store an embedding of each message, entity, fact, preference, trace task and decision, and searches add a vector leg. `None`: no embeddings, and fulltext search only."
+config = "The configuration. `None`: `MemoryConfig()`, the defaults."
+read_only = "`True` refuses every write through this object with `ReadOnlyError`, before it reaches the store; the store itself still writes, through `memory.store`, unless it was opened read-only. A store opened read-only makes the `Memory` read-only whatever this says. Positional as well as keyword."
+llm = "A chat model with the neo4j-graphrag LLM shape (an `ainvoke` coroutine), or a mapping from model names to such models. Only the write stages (`flush()`) and `learn()` call it; with a mapping, each stage uses the entry its `<stage>.model` value names."
+calls = "A `ModelCaller` from `neo4j_agent_memory.model_calls`, which sends every embedding and LLM call through a cache and records its usage in a ledger. `None`: no cache and no ledger."
+clock = "A function that returns the current time as a timezone-aware `datetime`, used for every time the library writes. `None`: the system clock, in UTC."
+["Memory.__init__".raises]
+StoreError = "The store declares a `read_only` that is not a bool."
+TypeError = "`store` does not have the `GraphStore` methods."
+ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
+
+["Memory.setup"]
+text = "Creates the schema (constraints and indexes) on an empty store, or checks that the store's schema is the one this version uses. Call it once after creating the `Memory`, before any other call."
+returns = "What the store holds: its schema version, its embedding model and dimensions, and whether the schema was `created` or `verified`."
+["Memory.setup".raises]
+StoreError = "The store declares a `read_only` that is not a bool."
+ReadOnlyError = "The `Memory` is read-only and the store is empty, so the schema would have to be written."
+UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at another draft of this version, which is rebuilt rather than migrated."
+SchemaError = "The store holds data but no schema record; an index or constraint of the store's schema version is missing or failed to build (nothing is re-created); or an index failed to come online within the time allowed."
+EmbeddingMismatchError = "`embedding.dimensions` differs from the store's vector indexes, or `embedding.model` differs from the model the store recorded."
+
+["Memory.remember"]
+text = "Stores messages in the scope's conversation, in order, in one write, and creates the conversation on first use. Nothing is extracted or summarised; that is the work of `flush()`, when a write stage is on."
+scope = "The messages go to the scope's conversation, owned by its user (or by no user, for the shared scope). `workspace_id` is written on a new conversation."
+returns = "The stored messages, in the order given, each with its id and its place in the conversation (`index`)."
+["Memory.remember".params]
+scope = "Whose conversation the messages go to."
+messages = "A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored."
+["Memory.remember".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock given to `Memory` returned a naive `datetime`. Nothing is written."
+TypeError = "A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written."
+ScopeError = "The conversation belongs to another user, or a message id to a message of another conversation. Raised before anything is written: nothing of the batch is stored, and the message names the ids in use elsewhere."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["Memory.remember".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
+
+["Memory.flush"]
+text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once and calls no model."
+needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
+returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages no stage can reach."
+["Memory.flush".raises]
+ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
+ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
+ProcessingError = "After doing everything it could: a window of messages failed, or some messages have no `index`. The error's `result` holds the `FlushResult`."
+
+["Memory.search"]
+text = "Searches the memory for items that match a query: each kind is searched by a fulltext leg and, with an embedder, a vector leg, and the legs' hits are merged rank by rank."
+scope = "Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs. Traces have no fulltext leg, so `trace` needs an embedder."
+returns = "The hits, kind by kind in the order of `kinds`, at most `k` of each kind, and a report for every leg, saying whether it ran."
+["Memory.search".params]
+query = "The text to look for."
+scope = "Whose memory to search."
+kinds = "The kinds of item to search: any of `message`, `fact`, `preference`, `entity` and `trace`."
+k = "Hits returned at most for each kind."
+threshold = "The lowest vector score a hit may have. A vector score is (1 + cosine) / 2 of the two embeddings: 1 for identical, about 0.5 for unrelated, 0 for opposite, so a threshold of 0.6 asks for a cosine of 0.2. A hit that only the fulltext leg found is not filtered; a hit the vector leg found below the threshold is removed from both legs. `None`: no threshold."
+["Memory.search".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+TypeError = "`kinds` is a string rather than a sequence of strings."
+ValueError = "`kinds` names an unknown kind, or `k` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+
+["Memory.context"]
+text = "Assembles the memory relevant to a query into named sections of text, ready to put in a prompt. With the default configuration it is one section, `excerpts`: the messages `search()` finds, whole, oldest first. Calls no model beyond the embedder."
+scope = "As `search()`: messages in the scope's conversation when it has one, otherwise in all the user's conversations; every other section reads the user's items."
+needs = "Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science."
+returns = "The rendered text, its sections with the ids of the items behind each line, a report for every search leg it ran, and the estimated tokens."
+["Memory.context".params]
+query = "The question or task the context is for."
+scope = "Whose memory to read."
+token_budget = "Estimated tokens of the rendered context at most, at about four characters a token. `None`: `context.token_budget`, which is `None` (no budget) by default."
+["Memory.context".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+TypeError = "`query` is not a string."
+ValueError = "`token_budget` is not a positive integer or `None`."
+ConfigError = "`context.pagerank_leg` is on and the store has no Graph Data Science, or a model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+
+["Memory.learn"]
+text = "Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per family of similar tasks that needs one. `flush()` does not run it."
+scope = "Reads the traces of the scope's user (or of the shared scope) across all their conversations."
+needs = "xref:reference/configuration.adoc#config-learn[`learn.enabled`], off by default: while it is off, `learn()` returns an empty result without touching the store. An `llm`. With `learn.grouping` set to `gds`, an embedder and Graph Data Science."
+returns = "One report, for the stage named `learn`."
+["Memory.learn".params]
+scope = "Whose traces to learn from."
+["Memory.learn".raises]
+ValueError = "The scope has a `conversation_id`."
+ReadOnlyError = "The `Memory` is read-only, even when `learn.enabled` is off."
+ConfigError = "Before any trace is read: there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science."
+ProcessingError = "After doing everything else: a family of traces failed. The error's `result` holds the `FlushResult`."
+StoreError = "With `learn.decisions` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+["Memory.learn".ignore]
+OutputError = "an unusable model reply is caught inside learn() and counted as a failed family, which raises ProcessingError"
+ModelCallError = "a failed model call is caught inside learn() (`write.llm.gather_calls`) and counted as a failed family, which raises ProcessingError"
+
+["Memory.recall_procedures"]
+text = "Recalls the learned skills and policy rules that fit a task, each cut to a character budget, as a context with one section, `procedures`. Calls no model beyond the embedder."
+scope = "Reads the skills and rules of the scope's user (or of the shared scope); the conversation is not used."
+needs = "Something `learn()` wrote: with nothing learned, the result is empty. An embedder for the vector legs; the fulltext legs run without one."
+returns = "A context with one section, `procedures`, or no section when nothing fits."
+["Memory.recall_procedures".params]
+task = "The task to find procedures for."
+scope = "Whose skills and rules to read."
+k = "Items returned at most."
+char_budget = "Characters of each item at most. `None`: `procedures.char_budget`."
+["Memory.recall_procedures".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+TypeError = "`task` is not a string."
+ValueError = "`k` is not a positive integer, or `char_budget` is not a positive integer or `None`."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+
+["Memory.recall_traces"]
+text = "Recalls the scope user's past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder."
+scope = "Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation."
+needs = "An embedder: traces are matched by their task's embedding only, so without one the result is empty and its vector leg is reported as skipped."
+returns = "A context with one section, `traces`, or no section when nothing is found. Failed traces are added as warnings, up to `context.traces_warnings`, and not counted in `k`."
+["Memory.recall_traces".params]
+task = "The task to find similar runs for."
+scope = "Whose traces to read."
+k = "Traces returned at most, not counting the warnings."
+char_budget = "Characters of each line at most. `None`: `context.traces_chars`."
+["Memory.recall_traces".raises]
+TypeError = "`task` is not a string."
+ValueError = "`k` is not a positive integer, or `char_budget` is not a positive integer or `None`."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+
+["Memory.forget"]
+text = "Deletes the scope's memory, in one transaction: with a `conversation_id`, that conversation and everything recorded in it; without one, all of the user's memory. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now."
+scope = "With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope (`user_id` `''`) deletes every item stored with no user."
+returns = "When it finishes, the scope's items are deleted. Tool names, which are shared by every user, are kept."
+["Memory.forget".params]
+scope = "Whose memory to delete."
+["Memory.forget".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+["Memory.forget".ignore]
+EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
+
+["Memory.close"]
+text = "Closes the store. After it, every call that reaches the store raises `StoreError`. Closing twice does nothing."
+
+# --- The namespaces --------------------------------------------------------------------------
+
+[ShortTermMemory]
+text = "Conversations and their messages."
+
+["ShortTermMemory.add_message"]
+text = "Adds one message to the scope's conversation, creating the conversation on first use. The same as `add_messages()` with one message."
+scope = "As `remember()`."
+returns = "The stored message."
+["ShortTermMemory.add_message".params]
+scope = "Whose conversation the message goes to."
+role = "`user`, `assistant`, `system` or `tool`."
+content = "The message's text."
+metadata = "Any mapping, stored as JSON."
+created_at = "When it was said, timezone-aware. `None`: now."
+message_id = "The message's id, at most 1,024 characters. `None`: a new UUID. Adding a message again with the same id updates it in place."
+session_id = "A lookup key recorded on the conversation, if it has none yet."
+["ShortTermMemory.add_message".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The scope has no `conversation_id`, `role` is not one of the four, `created_at` is not timezone-aware, `message_id` is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`."
+TypeError = "`content` is not a string, or `message_id` is bytes, a list, a tuple, a set or a mapping. Nothing is written."
+ScopeError = "The conversation belongs to another user, or the message id to a message of another conversation. Raised before anything is written."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ShortTermMemory.add_message".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ShortTermMemory.add_messages"]
+text = "Adds messages to the scope's conversation, in order, in one write, creating the conversation on first use. `remember()` calls it."
+scope = "As `remember()`."
+returns = "The stored messages, in the order given."
+["ShortTermMemory.add_messages".params]
+scope = "Whose conversation the messages go to."
+messages = "Mappings with `role` and `content`, and optionally `metadata`, `created_at` and `id`, as for `remember()`."
+session_id = "A lookup key recorded on the conversation, if it has none yet."
+["ShortTermMemory.add_messages".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`. Nothing is written."
+TypeError = "A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written."
+ScopeError = "The conversation belongs to another user, or a message id to a message of another conversation. Raised before anything is written: nothing of the batch is stored, and the message names the ids in use elsewhere."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ShortTermMemory.add_messages".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript"
+
+["ShortTermMemory.get_conversation"]
+text = "Reads the scope's conversation with its messages, in the order they were said."
+scope = "Only a conversation of the scope's user is returned."
+returns = "The conversation with its messages, or `None` when the user has no conversation with that id."
+["ShortTermMemory.get_conversation".params]
+scope = "The conversation to read."
+limit = "Return only the most recent this many messages; 0 returns the conversation with no messages. `None`: all of them."
+["ShortTermMemory.get_conversation".raises]
+ValueError = "The scope has no `conversation_id`, or `limit` is not `None` or a non-negative integer. Nothing is read."
+["ShortTermMemory.get_conversation".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ShortTermMemory.list_sessions"]
+text = "Lists the user's conversations, the most recently created first, with their message counts and without their messages."
+scope = "Lists every conversation of the scope's user; a `conversation_id` in the scope is ignored."
+returns = "Up to `limit` conversations, each with an empty `messages`."
+["ShortTermMemory.list_sessions".params]
+scope = "Whose conversations to list."
+limit = "Conversations returned at most; 0 returns none."
+["ShortTermMemory.list_sessions".raises]
+ValueError = "`limit` is not a non-negative integer. Nothing is read."
+["ShortTermMemory.list_sessions".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ShortTermMemory.search_messages"]
+text = "Searches messages: `search()` with the one kind `message`."
+scope = "Messages in the scope's conversation when it has one, otherwise in all the user's conversations."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
+returns = "The message hits and a report for each leg."
+["ShortTermMemory.search_messages".params]
+scope = "Whose messages to search."
+query = "The text to look for."
+limit = "Hits returned at most."
+threshold = "The lowest vector score a hit may have, as for `search()`."
+["ShortTermMemory.search_messages".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+ValueError = "`limit` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ShortTermMemory.search_messages".ignore]
+TypeError = "raised by search() for a `kinds` string, which this method never passes"
+
+["ShortTermMemory.delete_message"]
+text = "Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it."
+scope = "Only a message of the scope's user is deleted, and, when the scope has a `conversation_id`, only one in that conversation."
+returns = "`True` when the message existed in the scope and is deleted; `False`, with nothing written, otherwise."
+["ShortTermMemory.delete_message".params]
+scope = "Whose message it is."
+message_id = "The message's id."
+["ShortTermMemory.delete_message".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+["ShortTermMemory.delete_message".ignore]
+EmbeddingLengthError = "the length check runs on every write's parameters, and these statements carry no embedding"
+
+["ShortTermMemory.clear_session"]
+text = "Deletes the scope's conversation and everything recorded in it: `forget()` for a scope with a conversation."
+scope = "As `forget()` with a `conversation_id`."
+["ShortTermMemory.clear_session".params]
+scope = "The conversation to delete."
+["ShortTermMemory.clear_session".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The scope has no `conversation_id`."
+ReadOnlyError = "The `Memory` is read-only."
+["ShortTermMemory.clear_session".ignore]
+EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
+
+[LongTermMemory]
+text = "Entities, the relationships between them, facts and preferences. Everything here belongs to the scope's user, not to one conversation."
+
+["LongTermMemory.add_entity"]
+text = "Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias; a new description replaces the old one."
+scope = "The entity belongs to the scope's user; a `conversation_id` is not recorded on it."
+needs = "Nothing. With an embedder, the entity's name and description are embedded."
+returns = "The stored entity. When the entity was merged into another, the entity it was merged into."
+["LongTermMemory.add_entity".params]
+scope = "Whose entity it is."
+name = "The entity's name."
+entity_type = "Its type, such as `person` or `location`, stored as first given; entities of the same user match on the type whatever its case (the key uses the lower-case form), and a match keeps the type already stored."
+description = "A short description. `None`: the stored description, if any, is kept."
+["LongTermMemory.add_entity".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`."
+ScopeError = "The entity was not written, because its key belongs to another scope."
+AgentMemoryError = "The entity was merged into an entity that was itself merged again, so the update would reach an entity that is no longer live. Nothing is written."
+NotFoundError = "The entity it was merged into is not in the scope. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.add_entity".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.get_entity"]
+text = "Reads one entity by id, live or merged."
+scope = "Only an entity of the scope's user is returned."
+returns = "The entity. A merged entity has `merged_into` set."
+["LongTermMemory.get_entity".params]
+scope = "Whose entity it is."
+entity_id = "The entity's id."
+["LongTermMemory.get_entity".raises]
+NotFoundError = "The scope's user has no entity with that id. (`get_entity_by_name()` returns `None` instead.)"
+["LongTermMemory.get_entity".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.get_entity_by_name"]
+text = "Finds the live entity whose name, or one of whose aliases, is exactly this text, case included: `lisbon` does not find `Lisbon`."
+scope = "Only an entity of the scope's user is returned."
+returns = "The entity, the one whose own name matches first, or `None`."
+["LongTermMemory.get_entity_by_name".params]
+scope = "Whose entity it is."
+name = "The exact name or alias, case included."
+["LongTermMemory.get_entity_by_name".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.search_entities"]
+text = "Searches entities: `search()` with the one kind `entity`."
+scope = "The user's entities."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
+returns = "The entity hits and a report for each leg."
+["LongTermMemory.search_entities".params]
+scope = "Whose entities to search."
+query = "The text to look for."
+limit = "Hits returned at most."
+["LongTermMemory.search_entities".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+ValueError = "`limit` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.search_entities".ignore]
+TypeError = "raised by search() for a `kinds` string, which this method never passes"
+
+["LongTermMemory.add_relationship"]
+text = "Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given."
+scope = "Both entities must be live entities of the scope's user."
+returns = "The stored relationship."
+["LongTermMemory.add_relationship".params]
+scope = "Whose entities they are."
+source_id = "The id of the entity the relationship starts from."
+target_id = "The id of the entity it points to."
+relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
+properties = "Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here."
+["LongTermMemory.add_relationship".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`."
+NotFoundError = "An entity is not in the scope."
+ReadOnlyError = "The `Memory` is read-only."
+["LongTermMemory.add_relationship".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+EmbeddingLengthError = "the length check runs on every write's parameters, and relationships carry no embedding"
+
+["LongTermMemory.get_related_entities"]
+text = "Finds the live entities within a number of hops of an entity, over relationships in either direction."
+scope = "Only the scope user's entities, over relationships between them."
+returns = "The related entities, ordered by name; an empty list for an unknown entity."
+["LongTermMemory.get_related_entities".params]
+scope = "Whose entities they are."
+entity_id = "The entity to start from."
+relationship_type = "Follow only relationships of this name, allowed type or `RELATED_TO` predicate. `None`: every relationship between entities."
+depth = "Hops at most, from 1 to 3."
+["LongTermMemory.get_related_entities".raises]
+ValueError = "`depth` is not an integer from 1 to 3, or `relationship_type` is empty."
+["LongTermMemory.get_related_entities".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.merge_duplicate_entities"]
+text = "Merges one entity into another: the target gains the source's relationships, and its names as aliases, and the source is kept as a record pointing at the target (`merged_into`)."
+scope = "Both entities must be live entities of the scope's user."
+returns = "The target entity after the merge."
+["LongTermMemory.merge_duplicate_entities".params]
+scope = "Whose entities they are."
+source_id = "The entity to merge away."
+target_id = "The entity that remains."
+canonical_name = "A new canonical name for the target. `None`: the target's is kept."
+["LongTermMemory.merge_duplicate_entities".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`."
+NotFoundError = "An entity is not in the scope."
+ReadOnlyError = "The `Memory` is read-only."
+["LongTermMemory.merge_duplicate_entities".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+EmbeddingLengthError = "the length check runs on every write's parameters, and these statements carry no embedding"
+
+["LongTermMemory.add_fact"]
+text = "Stores a fact as a subject, a predicate and an object, with a sentence made of the three (the predicate in lower case, underscores as spaces) that search and context read. Without `statement_id`, every call writes a new statement with a new id: storing the same fact twice stores it twice, and a changed fact is stored beside the earlier one, which stays current. With an id the scope's user already holds for a fact with the same values, the stored fact is returned and nothing is written."
+scope = "The fact belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist."
+returns = "The stored fact."
+["LongTermMemory.add_fact".params]
+scope = "Whose fact it is."
+subject = "What the fact is about."
+predicate = "The relation, such as `HAS_BUDGET`."
+obj = "The value."
+statement_id = "The fact's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same subject, predicate, object and conversation, the stored fact is returned unchanged."
+["LongTermMemory.add_fact".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`."
+ScopeError = "The scope's conversation belongs to another user, or `statement_id` is held by another user. Nothing is written."
+IdConflictError = "`statement_id` names a statement of the scope's user with other values: another fact, a statement of another kind, or this fact said in another conversation. Nothing is written."
+TypeError = "`statement_id` is not a string."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.add_fact".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.add_preference"]
+text = "Stores a preference of the user, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written."
+scope = "The preference belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist."
+returns = "The stored preference."
+["LongTermMemory.add_preference".params]
+scope = "Whose preference it is."
+category = "A category, such as `travel` or `food`."
+preference = "The preference, in words."
+context = "When or where it applies."
+statement_id = "The preference's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same category, preference, context and conversation, the stored preference is returned unchanged."
+["LongTermMemory.add_preference".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`."
+ScopeError = "The scope's conversation belongs to another user, or `statement_id` is held by another user. Nothing is written."
+IdConflictError = "`statement_id` names a statement of the scope's user with other values: another preference, a statement of another kind, or this preference said in another conversation. Nothing is written."
+TypeError = "`statement_id` is not a string."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.add_preference".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["LongTermMemory.search_preferences"]
+text = "Searches preferences: `search()` with the one kind `preference`, optionally in one category."
+scope = "The user's preferences, across conversations."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
+returns = "The preference hits and a report for each leg."
+["LongTermMemory.search_preferences".params]
+scope = "Whose preferences to search."
+query = "The text to look for."
+category = "Only preferences in this category. `None`: every category."
+limit = "Hits returned at most."
+["LongTermMemory.search_preferences".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+ValueError = "`limit` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.search_preferences".ignore]
+TypeError = "raised by search() for a `kinds` string, which this method never passes"
+
+["LongTermMemory.search_facts"]
+text = "Searches facts: `search()` with the one kind `fact`."
+scope = "The user's facts, across conversations."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
+returns = "The fact hits and a report for each leg."
+["LongTermMemory.search_facts".params]
+scope = "Whose facts to search."
+query = "The text to look for."
+limit = "Hits returned at most."
+["LongTermMemory.search_facts".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+ValueError = "`limit` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["LongTermMemory.search_facts".ignore]
+TypeError = "raised by search() for a `kinds` string, which this method never passes"
+
+[ReasoningMemory]
+text = "What an agent did: reasoning traces, their numbered steps, the tool calls made in each step, and the decisions an agent records."
+
+["ReasoningMemory.start_trace"]
+text = "Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task and conversation (and start time, when given), the stored trace is returned as it is now and nothing is written."
+scope = "The trace belongs to the scope's conversation and user. `workspace_id` is written on it."
+needs = "Nothing. With an embedder, the task is embedded, which `get_similar_traces()` and `recall_traces()` need."
+returns = "The new trace, with no steps."
+["ReasoningMemory.start_trace".params]
+scope = "The conversation the trace belongs to."
+task = "The task, in words."
+session_id = "A lookup key recorded on the conversation, if it has none yet. It belongs to the conversation, not to the trace, so a replay does not compare it."
+trace_id = "The trace's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID."
+started_at = "When the trace started, timezone-aware. `None`: now. Compared, when given, with the stored start of a trace of the same id."
+["ReasoningMemory.start_trace".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "The scope has no `conversation_id`, `started_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
+TypeError = "`trace_id` is not a string."
+ScopeError = "The conversation belongs to another user, or `trace_id` is held by another user. Nothing is written."
+IdConflictError = "`trace_id` names a trace of the scope's user with another task, start time or conversation. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ReasoningMemory.start_trace".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ReasoningMemory.add_step"]
+text = "Adds the next step to a trace. Steps are numbered from 1 in the order they are added."
+scope = "The trace must belong to the scope's user."
+returns = "The new step, with its number."
+["ReasoningMemory.add_step".params]
+scope = "Whose trace it is."
+trace_id = "The trace's id."
+thought = "What the agent reasoned."
+action = "What it did."
+observation = "What it observed."
+step_id = "The step's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same trace, `thought`, `action` and `observation` (and time, when given), the stored step is returned unchanged."
+created_at = "When the step was taken, timezone-aware. `None`: now."
+["ReasoningMemory.add_step".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+NotFoundError = "The scope's user has no trace with that id."
+ValueError = "`created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
+TypeError = "`step_id` is not a string."
+ScopeError = "`step_id` is held by another user. Nothing is written."
+IdConflictError = "`step_id` names a step of the scope's user with other values. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+["ReasoningMemory.add_step".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+EmbeddingLengthError = "the length check runs on every write's parameters, and steps carry no embedding"
+
+["ReasoningMemory.record_tool_call"]
+text = "Records a tool call made in a step, with its arguments and result stored as JSON. The tool's name is recorded on a tool node that every user shares."
+scope = "The step must belong to the scope's user."
+returns = "The recorded call."
+["ReasoningMemory.record_tool_call".params]
+scope = "Whose step it is."
+step_id = "The step's id."
+tool_name = "The tool's name."
+arguments = "The arguments the tool was called with; anything JSON can hold."
+result = "What it returned; anything JSON can hold."
+status = "How the call ended: a `ToolCallStatus`, or its value as a string (`success`, `failure`, `error`, `timeout`, `pending` or `cancelled`). The member of another enumeration whose value is one of these is accepted. The value is what is stored."
+duration_ms = "How long it took, in milliseconds."
+error = "The error it gave, in words."
+tool_call_id = "The call's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same step, tool, arguments, result, status, duration and error (and time, when given), the stored call is returned unchanged."
+created_at = "When the call was made, timezone-aware. `None`: now."
+["ReasoningMemory.record_tool_call".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`status` is not one of the six, `created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
+NotFoundError = "The scope's user has no step with that id."
+TypeError = "`tool_call_id` is not a string."
+ScopeError = "`tool_call_id` is held by another user. Nothing is written."
+IdConflictError = "`tool_call_id` names a tool call of the scope's user with other values. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+["ReasoningMemory.record_tool_call".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+EmbeddingLengthError = "the length check runs on every write's parameters, and tool calls carry no embedding"
+
+["ReasoningMemory.complete_trace"]
+text = "Records that a trace has ended, with its outcome and whether it succeeded. Without `completed_at`, a trace completed before is completed again with these values. With it, a trace already completed with the same outcome, success and time is returned as stored and nothing is written."
+scope = "The trace must belong to the scope's user."
+returns = "The completed trace, without its steps."
+["ReasoningMemory.complete_trace".params]
+scope = "Whose trace it is."
+trace_id = "The trace's id."
+outcome = "How it ended, in words."
+success = "Whether the task was accomplished. `None`: not recorded."
+completed_at = "When the trace ended, timezone-aware. `None`: now. Given, it makes the completion replayable: see the text above."
+["ReasoningMemory.complete_trace".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+NotFoundError = "The scope's user has no trace with that id."
+ValueError = "`completed_at` is not timezone-aware, or the clock returned a naive `datetime`."
+IdConflictError = "With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+["ReasoningMemory.complete_trace".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"
+
+["ReasoningMemory.get_trace_with_steps"]
+text = "Reads a trace with its steps, in order, and each step's tool calls."
+scope = "Only a trace of the scope's user is returned."
+returns = "The trace with its steps, or `None` when the scope's user has no trace with that id."
+["ReasoningMemory.get_trace_with_steps".params]
+scope = "Whose trace it is."
+trace_id = "The trace's id."
+["ReasoningMemory.get_trace_with_steps".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ReasoningMemory.list_traces"]
+text = "Lists traces, the most recently started first, without their steps."
+scope = "The scope's conversation's traces when it has one, otherwise all the user's."
+returns = "Up to `limit` traces."
+["ReasoningMemory.list_traces".params]
+scope = "Whose traces to list."
+limit = "Traces returned at most; 0 returns none."
+["ReasoningMemory.list_traces".raises]
+ValueError = "`limit` is not a non-negative integer. Nothing is read."
+["ReasoningMemory.list_traces".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ReasoningMemory.get_tool_stats"]
+text = "Counts the tool calls recorded in the scope's traces, per tool: calls, successes, failures and average duration."
+scope = "Counts the calls of the user's traces, or only of the conversation's traces when the scope has a `conversation_id`."
+returns = "One record per tool, the most called first."
+["ReasoningMemory.get_tool_stats".params]
+scope = "Whose tool calls to count."
+tool_name = "Count only this tool. `None`: every tool."
+["ReasoningMemory.get_tool_stats".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ReasoningMemory.get_similar_traces"]
+text = "Searches traces whose task is near this one: `search()` with the one kind `trace`."
+scope = "The user's traces, across conversations."
+needs = "An embedder. Traces have no fulltext leg, so without one the result has no hits and both legs are reported as skipped."
+returns = "The trace hits and a report for each leg."
+["ReasoningMemory.get_similar_traces".params]
+scope = "Whose traces to search."
+task = "The task to compare with."
+limit = "Hits returned at most."
+success_only = "Only traces recorded as successful."
+["ReasoningMemory.get_similar_traces".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+ValueError = "`limit` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ReasoningMemory.get_similar_traces".ignore]
+TypeError = "raised by search() for a `kinds` string, which this method never passes"
+
+["ReasoningMemory.record_decision"]
+text = "Records a decision of the user: what was chosen, over what, why, and what it rested on, with its links, in one transaction, after checking that every id given belongs to the scope's user. Recording again with the same `decision_id` replaces the decision: a field left out is cleared and its links are replaced, so pass every field again; `set_decision_outcome()` changes the outcome alone."
+scope = "The decision belongs to the scope's user; it is recorded in the trace's conversation when `trace_id` is given, otherwise in the scope's, which is created if it does not exist."
+needs = "Nothing. With an embedder, the decision's text is embedded."
+returns = "The recorded decision."
+["ReasoningMemory.record_decision".params]
+scope = "Whose decision it is."
+chosen = "What was chosen, stored with surrounding spaces removed."
+alternatives = "What it was chosen over. Repeats are dropped, whatever their case: the first spelling is kept."
+reason = "Why."
+text = "The decision in one sentence. `None`: made from the others, as `Chose <chosen> over <alternatives> because <reason>.`"
+outcome = "What came of it."
+based_on = "Ids of the user's messages, statements, steps or tool calls the decision rested on."
+entities = "Ids of the user's entities the decision is about."
+rules = "Ids of the user's policy rules that governed it."
+precedent = "The id of an earlier decision of the user it followed."
+trace_id = "The id of the trace it was made in."
+decision_id = "The decision's id, with the spaces around it stripped. `None`, or a blank string: a new UUID."
+["ReasoningMemory.record_decision".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+ValueError = "`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`."
+TypeError = "A text argument is not a string, or a list argument is a string or holds something other than strings."
+ScopeError = "An id given is not the scope user's, the trace is not in the scope's conversation, `decision_id` belongs to another user, or, without `trace_id`, the scope's conversation belongs to another user. Nothing is written."
+ReadOnlyError = "The `Memory` is read-only."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+["ReasoningMemory.record_decision".ignore]
+KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
+
+["ReasoningMemory.set_decision_outcome"]
+text = "Sets the outcome of a decision recorded with `record_decision()`, which is often known only later, and changes nothing else of it: its text, alternatives, reason and links stay as they are."
+scope = "The decision must be one the scope's user recorded."
+returns = "The decision, with its new outcome."
+["ReasoningMemory.set_decision_outcome".params]
+scope = "Whose decision it is."
+decision_id = "The decision's id, used exactly as given, not stripped as `record_decision()` strips it: a decision recorded under `\" d1 \"` is found as `\"d1\"`."
+outcome = "What came of it. `None` clears it."
+["ReasoningMemory.set_decision_outcome".raises]
+SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
+UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
+NotFoundError = "The scope's user has no statement with that id."
+ScopeError = "`decision_id` belongs to another user."
+ValueError = "`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`."
+TypeError = "`decision_id` or `outcome` is not a string."
+ReadOnlyError = "The `Memory` is read-only."
+["ReasoningMemory.set_decision_outcome".ignore]
+EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"
+
+["ReasoningMemory.get_precedents"]
+text = "Searches the user's past decisions near a situation, merged as `search()` merges its legs. Decisions that a later one superseded are included."
+scope = "The user's decisions, across conversations."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
+returns = "Hits of kind `decision` whose items are `Decision` records, and a report for each leg."
+["ReasoningMemory.get_precedents".params]
+scope = "Whose decisions to search."
+situation = "The situation to compare with."
+k = "Hits returned at most."
+["ReasoningMemory.get_precedents".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+TypeError = "`situation` is not a string."
+ValueError = "`k` is not a positive integer."
+ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
+EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
+
+[RetentionMemory]
+text = "What retention decided, and its undo. Retention is not deletion: when it is switched on, the retention step of `flush()` demotes and archives old or unused messages, statements and summaries, and keeps them in the graph. These calls list those states, keep items out of retention's reach, and clear the states. They work whatever the configuration says now."
+
+["RetentionMemory.archived"]
+text = "Lists the user's messages, statements and summaries in the given retention states, the most recent state first."
+scope = "With a `conversation_id`, only that conversation's items; otherwise all the user's."
+needs = "Nothing to call it; it finds items only after a `flush()` with xref:reference/configuration.adoc#config-retention[`retention.enabled`] on, which is off by default. A read: allowed on a read-only `Memory`."
+returns = "Up to `limit` items of each kind, each with its state, the policy and reason behind it, and its dates."
+["RetentionMemory.archived".params]
+scope = "Whose items to list."
+states = "Any of `archived`, `demoted` and `kept`."
+kinds = "Any of `message`, `statement` and `observation` (a summary)."
+limit = "Items returned at most of each kind."
+["RetentionMemory.archived".raises]
+ValueError = "`states` or `kinds` is empty or names an unknown value, `limit` is not a positive integer, or the scope is the shared scope."
+TypeError = "`states` or `kinds` is a string, or holds something other than strings."
+
+["RetentionMemory.reinstate"]
+text = "Marks the given items of the user `kept`: no retention policy changes them until `release()`. Ids that are not the user's messages, statements or summaries are ignored."
+returns = "How many items were marked."
+scope = "Only the scope user's items are changed."
+["RetentionMemory.reinstate".params]
+scope = "Whose items they are."
+ids = "The items' ids."
+["RetentionMemory.reinstate".raises]
+ReadOnlyError = "The `Memory` is read-only."
+ValueError = "The scope is the shared scope."
+TypeError = "`ids` is a string, or holds something other than strings."
+
+["RetentionMemory.release"]
+text = "Gives the given `kept` items of the user back to the retention policies; the next `flush()` with retention on decides them."
+returns = "How many items were released."
+scope = "Only the scope user's items are changed."
+["RetentionMemory.release".params]
+scope = "Whose items they are."
+ids = "The items' ids."
+["RetentionMemory.release".raises]
+ReadOnlyError = "The `Memory` is read-only."
+ValueError = "The scope is the shared scope."
+TypeError = "`ids` is a string, or holds something other than strings."
+
+["RetentionMemory.clear"]
+text = "Removes every retention state but `kept` from the user's items, for example after switching retention off, when the step no longer runs and leaves its states in place."
+returns = "How many items were cleared."
+scope = "Only the scope user's items are changed."
+["RetentionMemory.clear".params]
+scope = "Whose items to clear."
+["RetentionMemory.clear".raises]
+ReadOnlyError = "The `Memory` is read-only."
+ValueError = "The scope is the shared scope."
+
+# --- Scope -----------------------------------------------------------------------------------
+
+[Scope]
+text = "Whose memory a call is about: a user, and optionally one of the user's conversations. Every call that reads or writes memory takes one, and every query the library sends filters on it."
+[Scope.fields]
+user_id = "The user. The empty string `''` is the shared scope: items stored in it have no user, and only a shared scope reads them."
+conversation_id = "One of the user's conversations. Required by the calls that write into a conversation; narrows message search, `delete_message()`, `list_traces()`, `get_tool_stats()`, `retention.archived()` and `forget()` to it."
+workspace_id = "Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store."
+namespace = "Reserved. Any value but `None` is refused."
+[Scope.raises]
+TypeError = "`user_id` is not a string."
+ValueError = "`conversation_id` or `workspace_id` is given and is not a non-empty string, or `namespace` is not `None`."
+
+["Scope.shared"]
+text = "`True` for the shared scope, whose `user_id` is `''`."
+
+["Scope.params"]
+text = "The scope as query parameters, under the property names the graph stores: `userId` (`None` for the shared scope), `conversationId` and `workspaceId`. Useful for your own Cypher queries."
+returns = "A new dictionary."
+
+# --- Results ---------------------------------------------------------------------------------
+
+[Message]
+text = "One stored message."
+[Message.fields]
+id = "The message's id."
+conversation_id = "The conversation it belongs to."
+role = "`user`, `assistant`, `system` or `tool`."
+content = "Its text, as stored."
+created_at = "When it was said."
+metadata = "The metadata given when it was stored; empty when none was."
+index = "Its place in the conversation, from 0."
+user_id = "Its user; `None` in the shared scope."
+
+[Conversation]
+text = "One conversation, with its messages when it was read with `get_conversation()`. The `judged_` fields hold the outcome stage's judgement of how the conversation went, and are read only with `outcome.conversations` on; otherwise they are `None`."
+[Conversation.fields]
+id = "The conversation's id: the scope's `conversation_id`."
+created_at = "When it was first written."
+session_id = "The lookup key it was given, or `None`."
+user_id = "Its user; `None` in the shared scope."
+title = "A title, when one was stored; the library itself writes none."
+updated_at = "When a message or a trace was last added to it."
+message_count = "How many messages it holds."
+messages = "Its messages, in order; empty when it was listed by `list_sessions()`."
+judged_verdict = "`succeeded`, `failed` or `cannot_tell`, as a model judged the conversation, or `None`."
+judged_score = "The judged score, from 0 to 1, or `None`."
+judged_reason = "The judgement's one-sentence reason, or `None`."
+judged_at = "When it was judged, or `None`. Messages added since then do not clear the judgement."
+judged_model = "The model that judged it, or `None`."
+judged_prompt = "The prompt it was judged with, or `None`."
+judged_message_count = "How many messages the judgement read, or `None`; compare it with `message_count`."
+
+[Entity]
+text = "A person, place, organisation or other thing in the user's memory."
+[Entity.fields]
+id = "The entity's id."
+name = "Its name as first stored."
+type = "Its type, as first given; entities of the same user match on it whatever its case."
+created_at = "When it was first stored."
+description = "Its description, or `None`."
+canonical_name = "Its canonical name: the first name stored, or the one a merge gave it."
+aliases = "Other spellings it was stored or merged under."
+key = "The key that identifies it among the user's entities: the user, the type and the normalised name."
+user_id = "Its user; `None` in the shared scope."
+updated_at = "When it was last updated, or `None`."
+merged_into = "The id of the entity it was merged into, or `None` for a live entity."
+
+[Relationship]
+text = "A relationship between two entities."
+[Relationship.fields]
+id = "The relationship's id."
+source_id = "The entity it starts from."
+target_id = "The entity it points to."
+type = "Its type in the graph: an allowed type, or `RELATED_TO`."
+predicate = "The name given, in lower case, when it is stored as `RELATED_TO`; otherwise `None`."
+properties = "The properties given when it was stored."
+
+["Relationship.name"]
+text = "The relationship's name as given: the predicate in upper case for `RELATED_TO`, otherwise the type."
+
+[Fact]
+text = "A fact: a subject, a predicate and an object."
+[Fact.fields]
+id = "The fact's id."
+subject = "What it is about."
+predicate = "The relation."
+object = "The value."
+text = "The sentence made of the three, which search and context read."
+said_at = "When it was stored."
+user_id = "Its user; `None` in the shared scope."
+conversation_id = "The conversation it was stored in, or `None`."
+
+[Preference]
+text = "A preference of the user."
+[Preference.fields]
+id = "The preference's id."
+category = "Its category."
+preference = "The preference, in words."
+said_at = "When it was stored."
+context = "When or where it applies, or `None`."
+kind = "`preference`, or `instruction` for a standing instruction that the distill stage wrote."
+user_id = "Its user; `None` in the shared scope."
+conversation_id = "The conversation it was stored in, or `None`."
+
+[Decision]
+text = "A decision: what was chosen over what, why, and what it rested on. Read the same way whether `record_decision()` or a write stage wrote it; a value that was not stored is `None`."
+[Decision.fields]
+id = "The decision's id."
+text = "The decision in one sentence."
+chosen = "What was chosen."
+alternatives = "What it was chosen over."
+said_at = "When it was recorded."
+reason = "Why, or `None`."
+outcome = "What came of it, or `None`."
+status = "`decided` for a decision `record_decision()` wrote."
+conversation_id = "The conversation it was recorded in, or `None`."
+user_id = "Its user; `None` in the shared scope."
+trace_id = "The trace it was made in, or `None`."
+origin = "Which write stage wrote it; `None` for a decision `record_decision()` wrote."
+precedent_ids = "Earlier decisions it followed: the one given as `precedent` first, then similar ones a stage found, best first."
+rule_ids = "The policy rules that governed it."
+
+[ToolCall]
+text = "One tool call recorded in a step."
+[ToolCall.fields]
+id = "The call's id."
+step_id = "The step it was made in."
+tool_name = "The tool's name."
+status = "How it ended, as recorded."
+created_at = "When it was recorded."
+arguments = "The arguments, decoded from JSON."
+result = "The result, decoded from JSON."
+duration_ms = "How long it took, in milliseconds, or `None`."
+error = "The error it gave, or `None`."
+
+[ToolCallStatus]
+text = "How a recorded tool call ended, for `reasoning.record_tool_call()`: `PENDING`, `SUCCESS`, `FAILURE`, `ERROR`, `TIMEOUT` or `CANCELLED`, whose values are the lower-case names. A string enumeration: each member equals its value, and the value is what is stored and what `ToolCall.status` reads back. `get_tool_stats()` counts `failure`, `error` and `timeout` as failed."
+
+[Step]
+text = "One step of a reasoning trace."
+[Step.fields]
+id = "The step's id."
+trace_id = "The trace it belongs to."
+step_number = "Its number in the trace, from 1."
+created_at = "When it was recorded."
+thought = "What the agent reasoned, or `None`."
+action = "What it did, or `None`."
+observation = "What it observed, or `None`."
+tool_calls = "The tool calls made in it."
+
+[Trace]
+text = "A reasoning trace: an agent's run at one task."
+[Trace.fields]
+id = "The trace's id."
+conversation_id = "The conversation it belongs to."
+task = "The task."
+started_at = "When it was started."
+session_id = "The conversation's lookup key, or `None`."
+user_id = "Its user; `None` in the shared scope."
+outcome = "How it ended, or `None`."
+success = "Whether it succeeded, or `None` when not recorded."
+completed_at = "When it was completed, or `None`."
+steps = "Its steps, in order; filled only by `get_trace_with_steps()`."
+
+[ToolStats]
+text = "Usage of one tool, counted from recorded tool calls."
+[ToolStats.fields]
+name = "The tool's name."
+total_calls = "Calls recorded."
+successful_calls = "Calls with status `success`."
+failed_calls = "Calls with status `failure`, `error` or `timeout`."
+success_rate = "`successful_calls` divided by `total_calls`; 0 when there are none."
+avg_duration_ms = "The average recorded duration, or `None` when none was recorded."
+
+[Hit]
+text = "One search result."
+[Hit.fields]
+kind = "The kind of item: `message`, `fact`, `preference`, `entity`, `trace` or `decision`."
+id = "The item's id."
+item = "The item: a `Message`, `Fact`, `Preference`, `Entity`, `Trace` or `Decision`."
+scores = "The score each leg that found it gave, keyed by leg name. A vector score is (1 + cosine) / 2 of the two embeddings, from 0 (opposite) through about 0.5 (unrelated) to 1 (identical). A fulltext score is the hit's reciprocal rank in its fulltext leg for that kind: 1 for the leg's first row, 1/2 for its second, and so on, counted after the `threshold` and retention filters and before the legs are merged and cut to `k`. It cannot be compared with a vector score or across searches."
+
+["Hit.legs"]
+text = "The names of the legs that found the item."
+
+[LegReport]
+text = "What one search leg did for one kind of item."
+[LegReport.fields]
+kind = "The kind of item."
+leg = "The leg: `vector`, `fulltext`, or another leg a configuration value switches on."
+status = "`ran`; `skipped`, when it could not run (see `reason`); or `off`, when the configuration switches it off."
+hits = "Hits it returned."
+reason = "Why it did not run; for a leg that ran, that its query was cut or that it may have been crowded; or `None`."
+thresholded = "Vector hits that the `threshold` removed."
+crowded = "`True` for a fulltext leg, or the vector leg over skills in `recall_procedures()`, that may have missed matches: it kept fewer than `k` hits although the index returned every row asked for, so other rows (another user's, or another conversation's) may have filled the page. Its `status` stays `ran`, and `reason` says so. For the application only: with the query and `k` in a caller's hands it tells how many rows of other users match the query, so the memory tools and the retrievers never pass it on, and neither should your code."
+cut = "`True` for a fulltext leg whose query was cut to the most terms its index accepts on the store's engine: repeated terms dropped, then the rest cut to that many. Its `status` stays `ran`, and `reason` says to how many terms. For the application only, like `crowded`: the memory tools and the retrievers never pass it on."
+
+[SearchResult]
+text = "What a search returns."
+[SearchResult.fields]
+hits = "The hits, kind by kind; within a kind, the legs' hits merged rank by rank and without repeats."
+legs = "A report for each leg of each kind."
+
+["SearchResult.items"]
+text = "The hits' items, in order."
+returns = "A new list."
+
+["SearchResult.skipped"]
+text = "The reports of the legs that did not run."
+returns = "The reports whose status is not `ran`."
+
+["SearchResult.crowded"]
+text = "The reports of the legs that ran but may have missed matches. `skipped()` does not include them."
+returns = "The reports whose `crowded` is `True`."
+
+[ContextLine]
+text = "One rendered line of a context section, and the stored items behind it."
+[ContextLine.fields]
+text = "The line's text."
+sources = "The ids of the stored items behind it."
+kind = "The kind of item it renders."
+whole = "`False` when the line holds only an excerpt of its item."
+
+[ContextSection]
+text = "A named section of a context."
+[ContextSection.fields]
+name = "The section's name, such as `excerpts`."
+lines = "Its lines, in reading order."
+
+["ContextSection.text"]
+text = "The section's lines joined by blank lines."
+
+["ContextSection.sources"]
+text = "The ids of the items behind the section's lines, in order, without repeats."
+
+[Context]
+text = "What `context()`, `recall_procedures()` and `recall_traces()` return: the sections that have lines, and their text."
+[Context.fields]
+text = "The sections joined by blank lines: what to put in a prompt. Stored text appears in it as it was stored."
+sections = "The sections that have lines, in rendering order."
+legs = "A report for every search leg that was run."
+tokens = "The estimated tokens of `text`, at about four characters a token."
+token_budget = "The budget it was assembled within, or `None`."
+
+["Context.sources"]
+text = "The ids of every item in the context, in reading order, without repeats."
+
+["Context.section"]
+text = "The section with this name."
+returns = "The section, or `None` when the context has none of that name."
+["Context.section".params]
+name = "The section's name, such as `excerpts`."
+
+[StageReport]
+text = "What one write stage, after-pass step or `learn()` did in one `flush()` or `learn()` call."
+[StageReport.fields]
+stage = "The stage's name."
+windows = "Windows of messages (or other units of work) it wrote."
+model_calls = "Chat model calls it made, answers from a cache included."
+written = "Items written, by kind."
+dropped = "Items it refused to write, by the reason."
+failed = "One line per window that failed in this call."
+skipped = "One line per window it gave up on in this call."
+notes = "Other remarks of the stage."
+
+[FlushResult]
+text = "What `flush()` or `learn()` did."
+[FlushResult.fields]
+stages = "One report per stage that ran, in run order."
+passes = "How many passes found work."
+unindexed = "Messages with no `index`, which no stage can process."
+
+["FlushResult.failed"]
+text = "`True` when a window of some stage failed."
+
+["FlushResult.complete"]
+text = "`True` when nothing failed and every message could be processed. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
+
+["FlushResult.stage"]
+text = "The report of the stage with this name."
+returns = "The report, or `None` when that stage did not run."
+["FlushResult.stage".params]
+name = "The stage's name, such as `extract`."
+
+[Retained]
+text = "One item's retention state, as `retention.archived()` lists it."
+[Retained.fields]
+id = "The item's id."
+kind = "`message`, `statement` or `observation`."
+state = "`archived`, `demoted` or `kept`."
+reason = "Why, in words, or `None`."
+policy = "What set the state: `age`, `relevance` or `caller`."
+since = "When the state began, or `None`."
+decided_at = "When it was decided, or `None`."
+touched_at = "The time of last use the decision rested on, or `None`."
+retrievals = "How many retrievals were recorded for it."
+retrieved_at = "When it was last retrieved, or `None`."
+conversation_id = "The conversation it belongs to, or `None`."
+
+[SchemaStatus]
+text = "What `setup()` or `migrate()` found and did."
+[SchemaStatus.fields]
+version = "The store's schema version afterwards."
+embedding_model = "The embedding model the store records, or `None`."
+embedding_dimensions = "The embedding dimensions the store is set up for."
+action = "`created`, `verified`, `migrated` or `current`."
+applied = "The migrations applied, by description; empty when none was."
+
+# --- Errors ----------------------------------------------------------------------------------
+
+[AgentMemoryError]
+text = "The base class of every error the library raises itself. Errors from the database driver, the embedder or the LLM are not wrapped: they reach the caller unchanged."
+
+[ConfigError]
+text = "A configuration value, or something given to `Memory`, is invalid or cannot work with the rest. Also a `ValueError`."
+
+[EmbeddingLengthError]
+text = "An embedding does not have `embedding.dimensions` values. Neither database refuses such a vector, which would then never be found by vector search, so the library refuses it first. Also a `ValueError`."
+
+[StoreError]
+text = "The store cannot be used: it is closed; for a `RelateStore`, a batch left its connection unusable (its rollback failed, or the connection could not be returned to autocommit) and the store must be closed and opened again; or a store declares a `GraphStore` member wrongly (a `read_only` that is not a bool, or a `fulltext_limits()` that raises or returns anything but a pair of positive integers), and the message names the store's class and what the member gave."
+
+[SchemaError]
+text = "The store's schema is not one the library can use as it stands."
+
+[UpgradeRequiredError]
+text = "The store is at another schema version or draft, or holds data of the hosted service's schema. `setup()` raises it and never changes such a store, and a write through a `Memory` into a store at another version or draft raises it before anything is written."
+[UpgradeRequiredError.attributes]
+found = "What the store is."
+required = "What has to happen before the library can use it."
+
+[EmbeddingMismatchError]
+text = "The configured embedding model or dimensions differ from the store's."
+
+[ReadOnlyError]
+text = "A write was attempted through a `Memory` opened with `read_only=True`, or on a store opened read-only."
+
+[NotFoundError]
+text = "A call refers to something that does not exist in the caller's scope: a trace, a step or an entity. Also a `LookupError`."
+
+[ScopeError]
+text = "A write targets something that belongs to another scope, such as a conversation id already used by another user."
+
+[IdConflictError]
+text = "A write gives its own id (a trace, step, tool call, fact or preference id), and the scope's user already holds a record of that id with other values. Ids are not reused: nothing is written. Given again with the same values, the call returns the stored record instead and writes nothing. A `ScopeError`, so code that catches `ScopeError` catches it too."
+
+[AnalyticsUnavailableError]
+text = "A Graph Data Science job cannot run on the store's database. Calls documented here do not raise it: when an after-pass step, a write stage or `learn()` needs Graph Data Science and the store has none, they raise `ConfigError`, with this error as its cause."
+
+[SnapshotError]
+text = "A snapshot cannot be taken or restored: the store file is in use, the target is not empty or has another schema, or the file is not a snapshot."
+
+[ProcessingError]
+text = "`flush()` or `learn()` finished what it could, and the store is still not fully processed."
+[ProcessingError.attributes]
+result = "The `FlushResult` of the call, with the failed windows in its stage reports."
+
+# --- Stores ----------------------------------------------------------------------------------
+
+["stores.GraphStore"]
+text = "What `Memory` needs from a store: four coroutines. `Neo4jStore` and `RelateStore` implement it, and so can any object with the same methods. Rows come back as plain dictionaries, with times as `datetime` values, whichever engine is underneath. A store may also declare two members, as the two shipped stores do. `read_only`, `True` when it refuses writes: a `Memory` over such a store is read-only, and `setup()`, `migrate()` and `restore_graph()` write nothing to it; a store that does not declare it is writable. `fulltext_limits(properties)`: the most terms and the most distinct terms one fulltext query over an index of that many properties may hold; a store that does not declare it is held to 1,024 of each on every index. A declared member that raises or gives anything else (a `read_only` that is not a bool, `fulltext_limits()` that is not a pair of positive integers) raises `StoreError`, naming the store's class and what it gave."
+
+["stores.GraphStore.read"]
+text = "Runs a read query."
+returns = "One dictionary per row."
+["stores.GraphStore.read".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+
+["stores.GraphStore.write"]
+text = "Runs a write query."
+["stores.GraphStore.write".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+
+["stores.GraphStore.write_batch"]
+text = "Runs several write queries in one transaction: all of them take effect, or none."
+["stores.GraphStore.write_batch".params]
+ops = "Pairs of a Cypher query and its parameters, run in order."
+
+["stores.GraphStore.close"]
+text = "Releases the store's connection."
+
+["stores.Neo4jStore"]
+text = "One database on a Neo4j server, over the async Neo4j driver. Writes run in managed transactions, which the driver retries on errors the server marks as transient; every session shares one bookmark manager, so on a cluster a read sees the store's earlier writes."
+
+["stores.Neo4jStore.__init__"]
+text = "Wraps a driver you created. Creating the store does not connect."
+["stores.Neo4jStore.__init__".params]
+driver = "An `AsyncDriver` from the `neo4j` package."
+database = "The database to use."
+owns_driver = "`True`: `close()` also closes the driver."
+read_only = "`True`: refuse `write()` and `write_batch()` with `ReadOnlyError` before anything is sent, and open every session in read access mode (`read()` is a read transaction either way). A `Memory` over the store is read-only. Other sessions of the same driver, and other drivers with the same credentials, can still write."
+
+["stores.Neo4jStore.connect"]
+text = "Creates a driver and a store that owns it, so that `close()` closes the driver too. A plain method, not a coroutine; it does not connect until the first query."
+returns = "The store."
+["stores.Neo4jStore.connect".params]
+uri = "The server's URI, such as `neo4j://localhost:7687` or `neo4j+s://<id>.databases.neo4j.io`."
+auth = "The user name and password."
+database = "The database to use."
+read_only = "`True`: a read-only store, as for the constructor."
+driver_options = "Passed to the driver. `notifications_min_severity` is `OFF` unless you set it."
+
+["stores.Neo4jStore.database"]
+text = "The database the store uses."
+
+["stores.Neo4jStore.read_only"]
+text = "Whether the store was created with `read_only=True`."
+
+["stores.Neo4jStore.fulltext_limits"]
+text = "The most terms, repeats included, and the most distinct terms, that one fulltext query over an index of `properties` properties may hold on Neo4j: 1,024 terms, and 1,024 distinct terms divided by the number of properties, since Neo4j counts each distinct term once per property (measured on Neo4j 2026.10 with its default settings). The library cuts a longer query to them. The optional `GraphStore` member."
+returns = "A pair: the most terms, the most distinct terms."
+["stores.Neo4jStore.fulltext_limits".params]
+properties = "How many properties the index covers."
+
+["stores.Neo4jStore.read"]
+text = "Runs a read query in a managed read transaction, in which the server refuses a write."
+returns = "One dictionary per row, with Neo4j's time types converted to `datetime`."
+["stores.Neo4jStore.read".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+["stores.Neo4jStore.read".raises]
+StoreError = "The store is closed."
+
+["stores.Neo4jStore.write"]
+text = "Runs a write query in a managed write transaction."
+["stores.Neo4jStore.write".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+["stores.Neo4jStore.write".raises]
+StoreError = "The store is closed."
+ReadOnlyError = "The store was created with `read_only=True`. Nothing is sent."
+
+["stores.Neo4jStore.write_batch"]
+text = "Runs several write queries in one managed write transaction."
+["stores.Neo4jStore.write_batch".params]
+ops = "Pairs of a Cypher query and its parameters, run in order."
+["stores.Neo4jStore.write_batch".raises]
+StoreError = "The store is closed."
+ReadOnlyError = "The store was created with `read_only=True`. Nothing is sent."
+
+["stores.Neo4jStore.close"]
+text = "Closes the store, and the driver when the store owns it. Closing twice does nothing."
+
+["stores.RelateStore"]
+text = "An embedded Relate store: one file, opened in the same process, with no server. The connection is used from one thread of its own, so calls are awaited without blocking the event loop; where `sys.platform` is `\"emscripten\"`, each call runs on the calling thread instead and blocks the event loop until it returns. Each write is its own short transaction, retried when the engine marks an error as retryable."
+
+["stores.RelateStore.__init__"]
+text = "Opens the store file, creating it when it does not exist (unless `read_only`), and blocks until it is open. Use it outside an event loop; inside one, use `open()`. Opening a file that another open store holds fails with relate-db's `storage locked` error, read-only or not."
+["stores.RelateStore.__init__".params]
+path = "The store file."
+read_only = "`True`: open the file with relate-db's read-only open. The file must exist, or relate-db raises its `database not found` error, and nothing is created; the engine refuses any write sent through `read()`; `write()` and `write_batch()` raise `ReadOnlyError` before anything is sent; and a `Memory` over the store is read-only. Several read-only opens of one file can be held at once, but not beside a writable one."
+
+["stores.RelateStore.open"]
+text = "Opens the store file, creating it when it does not exist (unless `read_only`), without blocking the event loop (where `sys.platform` is `\"emscripten\"`, it blocks the loop until the file is open)."
+returns = "The open store."
+["stores.RelateStore.open".params]
+path = "The store file."
+read_only = "`True`: open the file read-only, as for the constructor."
+
+["stores.RelateStore.path"]
+text = "The store file's path."
+
+["stores.RelateStore.read_only"]
+text = "Whether the file was opened with `read_only=True`."
+
+["stores.RelateStore.fulltext_limits"]
+text = "The most terms, repeats included, and the most distinct terms, that one fulltext query over an index of `properties` properties may hold on embedded Relate: 1,024 of each, on every index. The library cuts a longer query to them. The optional `GraphStore` member."
+returns = "A pair: the most terms, the most distinct terms."
+["stores.RelateStore.fulltext_limits".params]
+properties = "How many properties the index covers."
+
+["stores.RelateStore.read"]
+text = "Runs a query. On a store opened read-only the engine refuses a query that writes; otherwise it runs whatever it is given."
+returns = "One dictionary per row."
+["stores.RelateStore.read".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+["stores.RelateStore.read".raises]
+StoreError = "The store is closed, or a batch left its connection unusable: its rollback failed, or the connection could not be returned to autocommit."
+
+["stores.RelateStore.write"]
+text = "Runs a write query."
+["stores.RelateStore.write".params]
+cypher = "The Cypher query."
+params = "Its parameters."
+["stores.RelateStore.write".raises]
+StoreError = "The store is closed, or a batch left its connection unusable: its rollback failed, or the connection could not be returned to autocommit."
+ReadOnlyError = "The file was opened with `read_only=True`. Nothing is sent."
+
+["stores.RelateStore.write_batch"]
+text = "Runs several write queries in one transaction. If the rollback after a failure fails too, the connection is closed and every later call raises `StoreError`. If the connection cannot be returned to autocommit after the batch, every later call raises `StoreError` too: a committed batch still returns as done, and is not sent again; a failed one raises its own error, with a note saying so."
+["stores.RelateStore.write_batch".params]
+ops = "Pairs of a Cypher query and its parameters, run in order."
+["stores.RelateStore.write_batch".raises]
+StoreError = "The store is closed, or a batch left its connection unusable: its rollback failed, or the connection could not be returned to autocommit."
+ReadOnlyError = "The file was opened with `read_only=True`. Nothing is sent."
+
+["stores.RelateStore.close"]
+text = "Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed."
+
+["stores.to_native"]
+text = "Converts the Neo4j driver's time values in a row (and in the dictionaries and lists it holds) to the standard library's. The stores call it on every row they return."
+returns = "The value with its times converted."
+["stores.to_native".params]
+value = "A row, or any value in one."
+
+[setup]
+text = "Creates the schema on an empty store, or checks the store's schema: what `Memory.setup()` does, for a store and configuration without a `Memory`."
+returns = "What the store holds, and whether the schema was `created` or `verified`."
+[setup.params]
+store = "The store."
+config = "The configuration whose embedding settings the store is checked against."
+migrations = "The migrations that define the current schema version. Leave the default."
+index_timeout = "Seconds to wait for indexes to come online: new ones, or on a current store ones Neo4j is still building."
+read_only = "`True`: write nothing; an empty store raises `ReadOnlyError`. A store opened read-only is treated so whatever this says."
+[setup.raises]
+StoreError = "The store declares a `read_only` that is not a bool."
+ReadOnlyError = "`read_only` is `True` and the store is empty."
+UpgradeRequiredError = "The store is at another schema version or draft, or holds data of the hosted service's schema."
+SchemaError = "The store holds data but no schema record; an index or constraint of the store's schema version is missing (nothing is re-created); an index failed or did not come online within `index_timeout`; or `migrations` is inconsistent."
+EmbeddingMismatchError = "The configuration's embedding dimensions or model differ from the store's."
+
+[migrate]
+text = "Moves a store forward to the current schema version, one recorded step at a time, so an interrupted run resumes where it stopped. On an empty store it does what `setup()` does; on a current store it changes nothing. It has no read-only mode: on a store opened read-only, it raises `ReadOnlyError` wherever it would write."
+returns = "The store's version and embedding settings, and whether it was `migrated`, `current` or `created`."
+[migrate.params]
+store = "The store."
+config = "The configuration whose embedding settings the store is checked against."
+migrations = "The migrations to apply. Leave the default."
+index_timeout = "Seconds to wait for each step's indexes to come online."
+[migrate.raises]
+StoreError = "The store declares a `read_only` that is not a bool."
+UpgradeRequiredError = "The store is at a newer schema version than this library supports, or at another draft of this library's version."
+SchemaError = "The store holds data but no schema record and no data of the hosted service's schema; its schema record holds an invalid version; a version 1 store holds duplicate values of a key that version 2 makes unique, or aliases whose `entityId` or `norm` is not a string (the message names each label, key and count, and the store is left at version 1, unchanged); an index failed or did not come online within `index_timeout`; or no migration leads from the store's version."
+EmbeddingMismatchError = "The configuration's embedding dimensions or model differ from the store's."
+ReadOnlyError = "The store was opened read-only and would have to be written: it is at an older schema version, or it is empty. Nothing is written."
+
+["snapshot.SnapshotInfo"]
+text = "What a snapshot holds."
+["snapshot.SnapshotInfo".fields]
+nodes = "Nodes written or restored."
+relationships = "Relationships written or restored."
+schema_version = "The store's schema version."
+embedding_model = "The store's embedding model, or `None`."
+embedding_dimensions = "The store's embedding dimensions."
+
+["snapshot.snapshot_relate"]
+text = "Copies a Relate store file. The store must be closed: the copy is refused while any connection holds it. The copy is readable and writable by its owner only (mode 600 on Linux and macOS)."
+returns = "The snapshot's path."
+["snapshot.snapshot_relate".params]
+store_path = "The store file."
+snapshot_path = "Where to write the copy."
+overwrite = "Replace an existing file at `snapshot_path`."
+["snapshot.snapshot_relate".raises]
+SnapshotError = "The store file does not exist, a connection holds it or it is not a store, or `snapshot_path` exists and `overwrite` is false."
+
+["snapshot.restore_relate"]
+text = "Copies a snapshot back to a Relate store file, which must be closed if it exists. The store file it writes is readable and writable by its owner only (mode 600 on Linux and macOS)."
+returns = "The store's path."
+["snapshot.restore_relate".params]
+snapshot_path = "The snapshot file."
+store_path = "The store file to write."
+overwrite = "Replace an existing store file."
+["snapshot.restore_relate".raises]
+SnapshotError = "The snapshot does not exist or is not a store, `store_path` exists and `overwrite` is false, or a connection holds it."
+
+["snapshot.snapshot_graph"]
+text = "Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and draft and its embedding settings. Do not write to the store meanwhile. A store holding a node with a label the snapshot format does not know, such as a policy rule, is refused."
+returns = "The counts and the schema settings written."
+["snapshot.snapshot_graph".params]
+store = "The store to read."
+path = "The file to write."
+["snapshot.snapshot_graph".raises]
+SnapshotError = "The store has no schema record; holds a node with a label a snapshot cannot hold; holds a node without the id a snapshot identifies it by, such as an alias written before schema version 2, or a relationship to such a node; holds a value a snapshot cannot hold; or changed during the export."
+ValueError = "A node has none of the labels the snapshot format knows."
+
+["snapshot.restore_graph"]
+text = "Loads a snapshot into a store that has been through `setup()` with the same schema version and draft and the same embedding settings, and holds no data. A snapshot whose header records no draft, written before drafts, matches only a store with none. It is not one transaction: if it fails part way, wipe the target before trying again."
+returns = "The counts restored and the schema settings."
+["snapshot.restore_graph".params]
+store = "The store to load into."
+path = "The snapshot file."
+["snapshot.restore_graph".raises]
+StoreError = "The store declares a `read_only` that is not a bool."
+SnapshotError = "The file is not a snapshot; the target has no schema record, another schema version or draft, other embedding settings, or data already; the file holds a label it cannot write; or the restore failed part way or restored other counts."
+ValueError = "A node in the file has none of the labels the snapshot format knows."
+ReadOnlyError = "The target store was opened read-only. Nothing is read from the file and nothing is written."
+
+# --- Tools -----------------------------------------------------------------------------------
+
+["tools.MEMORY_TOOLS"]
+text = "The names of the default set of tools, which read and write the bound user's memory. The default list `memory_tools()` and the adapters offer (`include=None`) is this set less `memory_recall_traces` when the memory's `embedder` is `None`; a memory that cannot say gets all four. Passed as `include`, this set is taken as written."
+
+["tools.REASONING_TOOLS"]
+text = "The names of the tools that record a trace of what the agent did. Opt in by naming them in `include`."
+
+["tools.TOOL_SPECS"]
+text = "Every tool's specification, framework-neutral: its `name`, its `description` for the model, and its `parameters` as a JSON Schema object. Read-only. Use it to register the tools with a framework that takes JSON Schema."
+
+["tools.TOOL_TEXT_CHARS"]
+text = "Characters of each hit's text that `memory_search` returns at most, and of each past run's line that `memory_recall_traces` returns, so that one long item cannot fill a tool result."
+
+["tools.call_tool"]
+text = "Runs one memory tool for a model's call, over an asynchronous memory such as `Memory`, in the scope your program binds. No tool argument names a user, a conversation or a workspace, so a model cannot choose whose memory it reads or writes."
+scope = "Bound by your program. The write tools write into the scope's conversation. The read tools (`memory_search`, `memory_context`, `memory_recall_traces`) read the scope's user across conversations when `read` is `user`, or the scope as given when it is `conversation`; `memory_recall_traces` reads the user's traces across conversations either way."
+returns = "The tool's result as a dictionary, or `{\"error\": \"<ErrorName>: <message>\"}` for a mistake the model can correct: an unknown or missing argument, a wrong type, an id outside the scope, or a read-only memory. Every error the library raises itself, and every `ValueError` and `TypeError`, comes back this way; an error of the database engine (such as a lost connection) or of the embedder is not turned into a result and reaches your code."
+["tools.call_tool".params]
+memory = "An asynchronous memory: a `Memory`, or another object with the same coroutines."
+scope = "Whose memory the tool works on."
+name = "The tool's name, as the model gave it."
+arguments = "The tool's arguments, as the model gave them. An optional argument given as `null` counts as not given."
+read = "`user` or `conversation`: what the read tools read."
+token_budget = "The token budget of `memory_context`. `None`: the configuration's."
+["tools.call_tool".raises]
+ValueError = "Your program's mistake, not the model's: no tool has that name, `read` is not `user` or `conversation`, or a write tool is called with a scope that has no `conversation_id`. Errors the model can correct come back as a result instead."
+TypeError = "`memory` is not an asynchronous memory, or lacks the call the tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+
+["tools.call_tool_sync"]
+text = "Runs one memory tool over a synchronous memory, such as the one `neo4j_agent_memory.sync.SyncMemory` gives. Otherwise as `call_tool()`."
+scope = "As `call_tool()`."
+returns = "As `call_tool()`."
+["tools.call_tool_sync".params]
+memory = "A synchronous memory, whose methods return results rather than coroutines."
+scope = "Whose memory the tool works on."
+name = "The tool's name, as the model gave it."
+arguments = "The tool's arguments, as the model gave them."
+read = "`user` or `conversation`: what the read tools read."
+token_budget = "The token budget of `memory_context`. `None`: the configuration's."
+["tools.call_tool_sync".raises]
+ValueError = "As `call_tool()`."
+TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+
+["tools.default_tools"]
+text = "The names of the memory tools to offer over a memory, checked. `memory_tools()` and the framework adapters choose their tools with it."
+returns = "The names, in order: with `include` `None`, the default list for this memory; otherwise `include` as written."
+["tools.default_tools".params]
+memory = "The memory the tools will run over, synchronous or asynchronous. Its `embedder` attribute is read: `None` says it has no embedder; an object without the attribute is treated as having one."
+include = "`None`: `MEMORY_TOOLS`, less `memory_recall_traces`, which needs an embedder, when the memory's `embedder` is `None`. A sequence of tool names, `MEMORY_TOOLS` itself included, is taken as written."
+["tools.default_tools".raises]
+ValueError = "`include` is empty, is a string, names a tool twice or names no tool."
+TypeError = "The memory lacks the call one of the chosen tools makes, such as `recall_traces` on an implementation of an older protocol."
+
+["tools.memory_tools"]
+text = "The chosen memory tools as neo4j-graphrag `Tool` objects over a synchronous memory, bound to one scope. Each tool's `execute(**arguments)` runs `call_tool_sync()`."
+scope = "As `call_tool()`."
+returns = "One `Tool` per name in `include`, in that order."
+["tools.memory_tools".params]
+memory = "A synchronous memory, such as the one `neo4j_agent_memory.sync.SyncMemory` gives."
+scope = "Whose memory the tools work on."
+include = "The tools to make, by name; any of the eight. `None`: the default list for this memory, `MEMORY_TOOLS` less `memory_recall_traces` when the memory's `embedder` is `None`. A sequence, `MEMORY_TOOLS` itself included, is taken as written."
+read = "`user` or `conversation`: what the read tools read."
+token_budget = "The token budget of `memory_context`. `None`: the configuration's."
+["tools.memory_tools".raises]
+ValueError = "`include` is empty, is a string, names a tool twice or names no tool; `read` is not `user` or `conversation`; or a write tool is included with a scope that has no `conversation_id`."
+TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+
+["tools.render_hit"]
+text = "The text `memory_search` returns for one search hit, with white space collapsed: a message as `[YYYY-MM-DD, role] content` (the date in UTC), a fact as its sentence, a preference as `preference (category)`, an entity as `name (type): description`, a trace as `task -> outcome`."
+returns = "The text, cut to `max_chars` characters."
+["tools.render_hit".params]
+hit = "A search hit."
+max_chars = "Characters at most."
+
+["tool:memory_remember"]
+text = "Stores a note the model writes as an `assistant` message in the bound conversation, with `metadata` `{\"source\": \"memory_remember\"}`. The note's length is not limited."
+result = "`stored` (`true`) and `id`, the stored message's id."
+result_keys = ["stored", "id"]
+
+["tool:memory_search"]
+text = "Runs `search()` on the default kinds with the model's query."
+result = "`results`, a list of `kind`, `id` and `text` (rendered by `render_hit()`), and `unavailable`, always present: one line per leg that was skipped, such as the vector leg with no embedder, and empty when every leg ran. Legs switched off in the configuration are not listed."
+result_keys = ["results", "unavailable"]
+
+["tool:memory_context"]
+text = "Runs `context()` with the model's question."
+result = "`context`, the context's text, and `tokens`, its estimated tokens."
+result_keys = ["context", "tokens"]
+
+["tool:memory_recall_traces"]
+text = "Runs `recall_traces()` with the model's task, `limit` as `k`: the user's past runs most like the task, successful ones first, then any warning of a failed one. It reads the user's traces across conversations, with either `read`. The task is matched only by its embedding, so the memory needs an embedder."
+result = "`context`, one line per past run, each cut to 1,000 characters, separated by blank lines; empty when none was found. `unavailable`, always present: empty when the search ran, and otherwise one line saying why past runs cannot be searched: no embedder is configured, or `search.vector` is off. An empty `context` with an empty `unavailable` means the search ran and found nothing."
+result_keys = ["context", "unavailable"]
+
+["tool:memory_start_trace"]
+text = "Runs `reasoning.start_trace()` in the bound conversation."
+result = "`trace_id`."
+result_keys = ["trace_id"]
+
+["tool:memory_add_step"]
+text = "Runs `reasoning.add_step()`."
+result = "`step_id` and `step_number`."
+result_keys = ["step_id", "step_number"]
+
+["tool:memory_record_tool_call"]
+text = "Runs `reasoning.record_tool_call()`. The model's `result` is stored as text; `status` defaults to `success`."
+result = "`tool_call_id`."
+result_keys = ["tool_call_id"]
+
+["tool:memory_complete_trace"]
+text = "Runs `reasoning.complete_trace()`."
+result = "`trace_id` and `completed` (`true`)."
+result_keys = ["trace_id", "completed"]

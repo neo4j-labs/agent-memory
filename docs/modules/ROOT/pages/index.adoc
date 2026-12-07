@@ -1,141 +1,62 @@
 = Neo4j Agent Memory
-:description: Give your AI agents persistent, graph-native memory. Neo4j Agent Memory stores conversations, entities, and reasoning traces in Neo4j, with Python and TypeScript SDKs, MCP support, and a hosted NAMS backend.
-:page-product: agent-memory
-:page-pagination:
-:toclevels: 3
-:sectanchors:
-:icons: font
-:source-highlighter: highlight.js
-:experimental:
-:page-ad-icon: mortarboard
-:page-ad-title: Context Graphs: Agent Memory with Neo4j
-:page-ad-description: Build an AI agent that records its reasoning into Neo4j and query the trace to understand what it did and why.
-:page-ad-link: https://graphacademy.neo4j.com/courses/genai-context-graphs/?ref=docs-ad-genai-context-graphs
-:page-ad-underline-role: button
-:page-ad-underline: Enroll now
+:description: Graph-native memory for AI agents, on Neo4j or on embedded Relate.
 
-icon:flask[] *Neo4j Labs* · Graph memory for AI agents
+include::partial$unreleased.adoc[]
 
-Store conversations, entities, and application-recorded reasoning in Neo4j. Python and TypeScript clients can share a NAMS workspace; the Python SDK also connects directly to a Neo4j database through Bolt.
+{product} gives an AI agent a memory that lives in a graph database.
+An agent stores what it hears and does: conversations, the people and things they mention, facts and preferences, and a record of the steps it took and the decisions it made.
+It reads them back as search results, or as a block of text sized to fit a model's prompt.
 
-include::partial$labs-disclaimer.adoc[]
+The memory runs on Neo4j, or on Relate, a graph database that runs inside your Python process and keeps its data in one file.
+Both run the same queries over the same data model, so you can start on Relate with no server and run the same code on Neo4j later.
 
-// Retain former section URLs at the current related topic.
-== Choose your starting path
+It works with no model at all.
+Add an embedder and search also finds memories by meaning; add a large language model (LLM) and optional write stages turn raw messages into facts, entities and summaries.
 
-anchor:_pick_your_install[]anchor:_quick_start[]anchor:_requirements[]
+== New here?
 
-[cols="1,2,3",options="header"]
+. xref:install.adoc[Install the library] from a checkout of its source repository, with pip or uv; no server needed.
+. Follow xref:tutorials/first-memory.adoc[]: store a conversation, search it and build a context, with no model and no server.
+. Open the xref:playground.adoc[Playground]: the memory graph of a fuller example, drawn in your browser, with Cypher you can edit and run.
+
+Then the other tutorials take you further, one result at a time: xref:tutorials/knowledge-graph.adoc[a knowledge graph from messages], xref:tutorials/chat-agent.adoc[a chat agent that remembers], xref:tutorials/agent-traces.adoc[a record of what an agent did] and xref:tutorials/relate-to-neo4j.adoc[the same program on Neo4j].
+
+== Coming back?
+
+The pages are of four kinds, and each answers a different need.
+
+[cols="1,3"]
 |===
-|Language |Backend |Start here
-|Python
-|NAMS hosted workspace
-|xref:tutorials/nams-quickstart.adoc[Store and retrieve hosted memory]
-|TypeScript
-|NAMS hosted workspace
-|xref:tutorials/hosted-quickstart-typescript.adoc[Use the hosted TypeScript SDK]
-|Python
-|Your Neo4j database through Bolt
-|xref:tutorials/first-agent-memory.adoc[Build your first memory context]
-|===
+|If you want to... |Go to
 
-NAMS is the recommended starting point when you want a managed workspace. Choose Bolt when you need client-side extraction configuration, preferences, facts, custom write Cypher or other database-specific operations. Review xref:reference/backend-capabilities.adoc[backend capabilities and data scope] before moving an example between them.
+|get one task done
+|the *how-to guides*: stores (xref:how-to/connect-neo4j.adoc[Neo4j], xref:how-to/use-relate.adoc[Relate]), xref:how-to/store-messages.adoc[writing] and xref:how-to/search.adoc[reading] memory, xref:how-to/scope-memory.adoc[scope], xref:how-to/add-embedder.adoc[models], frameworks (xref:how-to/pydantic-ai.adoc[Pydantic AI], xref:how-to/langchain.adoc[LangChain], xref:how-to/neo4j-graphrag.adoc[neo4j-graphrag]), xref:how-to/many-users.adoc[serving many users], xref:how-to/security-hardening.adoc[hardening a deployment], and xref:how-to/migrate-from-0-8.adoc[moving from version 0.8].
 
-[source,python]
-----
-async with MemoryClient(settings) as client:
-    await client.short_term.add_message("session-1", "user", "Hi!")
-    entity, _ = await client.long_term.add_entity("Acme Corp", "ORGANIZATION")
-    context = await client.get_context("what does the user need?")
-----
-Abridged; see xref:tutorials/first-agent-memory.adoc[Build your first memory context] for the full program.
+|look up a method, a value or a label
+|the *reference*: xref:reference/memory.adoc[`Memory`], xref:reference/configuration.adoc[the configuration values], xref:reference/graph-schema.adoc[the graph schema] and xref:reference/glossary.adoc[the glossary].
 
-xref:getting-started.adoc[Setup and learning paths] · xref:sdks/python.adoc[Python SDK] · xref:sdks/typescript.adoc[TypeScript SDK] · https://github.com/neo4j-labs/agent-memory[GitHub]
+|understand why it works the way it does
+|the *explanations*, starting with xref:explanation/graph-native-memory.adoc[] and xref:explanation/memory-model.adoc[].
 
-[#_three_memory_types_one_graph]
-// Retain former section URLs at the current related topic.
-== Three memory types, one graph
-
-anchor:_architecture[]
-
-An agent that uses this library works with three kinds of memory on every turn of a conversation. All three live in one Neo4j graph: in your own database when you connect through Bolt, or in a NAMS workspace, which stores them in Neo4j for you.
-
-.Three memory types in a chat request
-image::diagrams/memory-chat-request-flow.png["A user message goes to an AI agent. The agent reads and writes short-term memory, the conversation messages, through store_message() and get_context(). It queries long-term memory, a POLE+O knowledge graph, with Cypher tool queries. It records reasoning memory as decision traces of thought, action and observation. All three are stored in Neo4j, and the agent returns its response to the user",width=100%,link=self]
-
-On each turn the agent stores the incoming message and loads recent context, looks up the entities and relationships it needs, and records what it did and which tools it called. `store_message()` and `get_context()` are `MemoryIntegration` helpers, which the MCP server also uses. With the client directly, the same steps are `client.short_term.add_message()` and `client.get_context()`.
-
-[cols="1,2,3",options="header"]
-|===
-|Memory layer |Stored information |How applications use it
-|Short-term
-|Conversation messages and metadata
-|Read a selected conversation or search messages; review the operation's scope before combining results into a prompt
-|Long-term
-|Entities and graph relationships; preferences and facts on Bolt
-|Retrieve relevant entities and, where supported, explicitly manage structured preferences and facts
-|Reasoning
-|Application-supplied traces, steps and tool calls
-|Inspect recorded actions and results; this does not expose a model's hidden reasoning
+|learn by building
+|the *tutorials* above.
 |===
 
-Because the three types share one graph, you can follow an answer back to its sources. A message links to the entities it mentions, a reasoning trace links to the message that started it, and each step links to its tool calls and to the entities it used.
+== The running example
 
-.How the three memory types connect in the graph
-image::diagrams/memory-graph-model.png["Short-term memory: a Conversation node links to its first Message, and each Message links to the next. Long-term memory: an Entity:Person works at an Entity:Organization and is mentioned in a Message. Reasoning memory: a Message triggers a ReasoningTrace, which has a ReasoningStep that uses a ToolCall; the ToolCall is a call of a Tool and retrieved the Entity:Organization",width=100%,link=self]
+The pages share one story: a trip-planning assistant helping a user, Alice, plan a trip to Lisbon with her partner Bob.
+The first tutorial starts it with a few messages.
+The fuller version, with Alice's two conversations and one of Bob's, the people, places and companies they mention, their facts and preferences (Alice's budget among them, stated twice), how the assistant booked a hotel for Alice, and how it failed to book Bob's first choice of day trip, is the sample store that xref:how-to/query-with-cypher.adoc[] shows how to create.
+The xref:playground.adoc[Playground] and the live Cypher blocks on these pages query a copy of it, written by the library itself and loaded into your browser.
 
-[NOTE]
-====
-The diagram simplifies some relationship names. In the stored graph:
+== About this documentation
 
-* a `Message` points to each entity it mentions with `MENTIONS`;
-* a `ReasoningTrace` points to the message that started it with `INITIATED_BY`;
-* a `ReasoningStep` reaches its tool calls through `USES_TOOL`, and each `ToolCall` points to its `Tool` with `INSTANCE_OF`;
-* a step links the entities it used with `TOUCHED`;
-* relationships between entities are `RELATED_TO` edges whose `type` holds a name such as `WORKS_AT`.
+This is the documentation of version 1.0, which is in development.
+How the samples on these pages are checked:
 
-Conversations also link every message with `HAS_MESSAGE`. See xref:explanation/graph-architecture.adoc[graph architecture] for the full schema.
-====
-
-See xref:explanation/memory-types.adoc[memory types] for the conceptual model and xref:reference/index.adoc[reference] for exact APIs. Persistence stores data; retrieval and a model call must be wired into the application for that data to influence a later answer.
-
-[#_multi_agent_ready]
-// Retain former section URLs at the current related topic.
-== Sharing memory between agents
-
-Several agents can use the same workspace or database. Shared entities can connect their work, while conversation IDs identify individual conversations rather than enforce access control — see xref:reference/backend-capabilities.adoc#scope[identity and retrieval scope] for exactly what each identifier does and does not guarantee. See xref:how-to/multi-tenancy.adoc[associate users and select scoped reads] and xref:explanation/multi-agent-sharing.adoc[sharing tradeoffs].
-
-[#_what_makes_this_different]
-// Retain former section URLs at the current related topic.
-== Graph and extraction capabilities
-
-anchor:_entity_extraction_pipeline[]anchor:_framework_integrations[]anchor:_python_neo4j_agent_memory[]anchor:_typescript_neo4j_labsagent_memory[]
-
-* Connect conversation messages to entities and recorded actions in a graph.
-* Combine semantic retrieval with graph queries supported by the chosen backend.
-* Configure local or remote extraction/embedding providers on Bolt; NAMS manages its processing pipeline.
-* On Bolt, describe your domain once in an ontology document: it drives GLiNER2.5 entity and relation extraction, drops relations the ontology does not permit, and resolves new mentions against existing entities on ingest. See xref:how-to/ontology-driven-extraction.adoc[ontology-driven extraction] and xref:how-to/tune-entity-resolution.adoc[entity resolution].
-* Add geocoding or enrichment on Bolt when explicitly enabled and configured. See xref:how-to/entities.adoc[entity tasks].
-* Integrate with supported agent frameworks through xref:how-to/integrations/index.adoc[Python integrations] or xref:how-to/typescript/integrations-overview.adoc[TypeScript integrations].
-
-Choose batch sizes and extraction limits for your model and workload; no universal large-document cutoff or throughput guarantee applies.
-
-// Retain former section URLs at the current related topic.
-== Find the documentation you need
-
-anchor:_documentation[]
-
-* xref:tutorials/index.adoc[Tutorials] — learn through a complete example.
-* xref:how-to/index.adoc[How-to guides] — complete a specific task.
-* xref:reference/index.adoc[Reference] — look up API contracts, settings and limits.
-* xref:explanation/index.adoc[Concepts] — understand architecture and tradeoffs.
-* xref:faq.adoc[FAQ] and xref:glossary.adoc[glossary].
-
-// Retain former section URLs at the current related topic.
-== Community and examples
-
-anchor:_demos[]anchor:_lennys_podcast_memory_explorer_flagship[]anchor:_full_stack_chat_agent[]anchor:_domain_schema_examples[]anchor:_quick_links[]
-
-Run the Python lessons with the published `neo4j-agent-memory==0.8.0` package and the complete programs shown on each tutorial page. The xref:sdks/python.adoc[Python SDK guide] links the setup paths. Explore https://github.com/neo4j-labs/agent-memory/tree/main/examples[larger Python applications] and https://github.com/neo4j-labs/agent-memory/tree/main/typescript/examples[TypeScript source examples] using their own dependency and build instructions.
-
-Ask questions in the https://community.neo4j.com[community forum], report reproducible problems through https://github.com/neo4j-labs/agent-memory/issues[GitHub issues], and see https://github.com/neo4j-labs/agent-memory/blob/main/CONTRIBUTING.md[contributing] for development and documentation workflows.
+* the Python examples that need no server and no model run on embedded Relate in the project's tests, and the output shown is what they printed;
+* the examples that need a Neo4j server run against one in a separate test job that has a server;
+* the examples that use a framework adapter run in that adapter's own test job, in an environment with the adapter installed;
+* the examples that need a model run with scripted stand-ins in place of the model, and their output begins with a line saying so; the provider files in the OpenAI and Ollama tabs are only constructed, with the client packages replaced by stubs, and are not run against a real model;
+* every Cypher query in a live block runs on the sample graph when the site is built;
+* shell commands, such as installing the library or starting a server, are not run.

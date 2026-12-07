@@ -1,0 +1,98 @@
+= Context sections
+:description: Every section context() can produce: its name, what its lines hold, its place in the text, the values that switch it on and size it, what it needs, and how the token budget is divided.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+`Memory.context()` assembles the memory relevant to a query into *sections*, each a list of lines, and renders them as one text.
+This page lists every section.
+With the default configuration only `excerpts` is on; each other section is switched on by its own value.
+
+The tables are generated from the code; the descriptions are checked against it.
+Every configuration value is shown with its default and described in xref:reference/configuration.adoc#config-context[The `context` values].
+
+== The result
+
+`context()` returns a `Context`:
+
+`text`:: The sections' lines, each section's lines joined by blank lines, and the sections joined by blank lines, in the order below.
+`sections`:: The sections that have at least one line, in that order: `ContextSection` objects, each with `name`, `lines`, `text` (its lines joined by blank lines) and `sources`. `section(name)` returns one, or `None`.
+`legs`:: One `LegReport` per kind and leg the call ran, skipped or found off: xref:reference/search-legs.adoc[].
+`tokens`:: The estimated tokens of `text` (below).
+`token_budget`:: The budget the call used, or `None`.
+`sources`:: The ids of every stored item in the context, in reading order, each once.
+
+Each line is a `ContextLine`:
+
+`text`:: The line as rendered. Stored text in it is quoted, so only the line's own start is at the left margin. A message, a statement, an entity's description or a community summary that holds line breaks (any that Python's `str.splitlines()` splits on) has every line after its first indented by four spaces; a name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces; a trace line or an outline line collapses its stored values onto one line. A text with no line break is shown as it was stored.
+`kind`:: What the line shows, one of the line kinds below.
+`sources`:: The ids of the stored items behind the line, the item the line is about first.
+`whole`:: `False` when the line holds an excerpt or a shortened rendering of its item.
+
+== Sections in order
+
+include::partial$generated/context-sections.adoc[tag=order]
+
+A section with no line is left out of `sections` and of `text`.
+Nothing marks the sections in the text: no headings, only the lines.
+
+== How the budget is divided
+
+The budget is `token_budget`, or `context.token_budget` when the call passes none.
+It counts *estimated* tokens of the whole text: its number of characters, blank lines included, divided by {chars-per-token} and rounded up.
+No tokenizer is used.
+
+With no budget, there are no shares: each section takes every line it selects, up to its own counts (`context.max_items`, `context.statements_max` and so on).
+
+With a budget:
+
+. The sections are filled in the order above, guidance first and excerpts last.
+. The guidance note is taken first, when it fits. With `context.guidance_compose` on, the longest note the configuration can need is held, then replaced by the note for the sections present, which is never longer. The note is dropped when no other section has a line.
+. Each section from `instructions` to `outline` takes its lines in its own order of priority, while each line fits both what is left of the budget and the section's *share*: its value `context.<section>_share` times the budget, in tokens, counting only that section's lines. The share is of the whole budget, not of what is left, and each is checked on its own, so the shares can add up to more than the budget (the defaults add up to {context-share-sum}). For the Outline section the share is `context.outline_share` for a query judged broad and `context.outline_detail_share` (0, so no section) otherwise.
+. While those sections fill, `context.excerpts_share` times the budget is held back for the excerpts (0 by default: nothing is held back).
+. The excerpts take what is left, in rank order, at most `context.max_items` messages, leaving out the messages the Timeline section shows (and, with `context.statements_replace_excerpts` on, the source messages of the statements the Statements section shows).
+
+A section stops at the first line that does not fit: a shorter line ranked after it is not tried, and a section whose first line does not fit its share has no line.
+What is cut first is therefore the excerpts, which fill last, and within each section its lowest-ranked lines.
+Lines are shortened only where a section's values say so: excerpts to `context.user_excerpt_chars` and `context.assistant_excerpt_chars` characters, timeline turns to `context.timeline_chars`, trace lines to `context.traces_chars`.
+
+`Context.tokens` is never above the budget.
+A budget too small for any line gives an empty `text` and no section.
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+include::partial$known-limits/excerpt-window.adoc[]
+
+== Sections
+
+include::partial$generated/context-sections.adoc[tag=sections]
+
+include::partial$known-limits/entity-line-statements.adoc[]
+
+include::partial$known-limits/stored-text.adoc[]
+
+The message and statement legs behind the sections read a limited number of rows from their indexes, which other rows can crowd, and cut a query too long for the fulltext index:
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+== Values of the whole context
+
+include::partial$generated/context-sections.adoc[tag=general]
+
+`context.fusion`, `context.rrf_k` and `context.leg_depth` set how the message legs are merged and how deep they search: xref:reference/search-legs.adoc#_in_context[In `context()`].
+`context.token_budget` is the budget above, and `context.excerpts_share` the share held back for the excerpts.
+`context.assemble` is not read by `context()`: it is a switch for applications that build their own prompt from `search()` hits, telling them to call `context()` instead.
+
+== Line kinds
+
+`ContextLine.kind` is one of: `guidance`, `statement`, `trace`, `message`, `contradiction`, `entity`, `path`, `community`, `summary`.
+`statement` lines come from the Instructions and Statements sections, `message` lines from the Timeline and Excerpts sections; each other kind belongs to one section, as the table above gives.
+
+== Related
+
+* xref:how-to/context-budget.adoc[]: assemble a context within a budget.
+* xref:how-to/context-sections.adoc[]: switch on the sections that are off by default.
+* xref:reference/search-legs.adoc[]: the legs that find what the sections show.

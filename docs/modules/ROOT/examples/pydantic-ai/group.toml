@@ -1,0 +1,9 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them,
+# and the provider files a reader saves as models.py. The scripts import the Pydantic AI adapter,
+# which the library's environment does not install (`requires`): the library suite skips the
+# group, and the `relate / pydantic-ai` CI job runs it in the adapter's environment, with
+# tests/docs_models/pydantic_ai_agent.py (Pydantic AI's FunctionModel) in place of the model.
+run = ["agent.py", "history.py", "authority.py", "tools.py", "trace.py", "by_hand.py"]
+models = ["models_openai.py", "models_ollama.py"]
+stand_in = "pydantic_ai_agent"
+requires = ["neo4j_agent_memory_pydantic_ai"]

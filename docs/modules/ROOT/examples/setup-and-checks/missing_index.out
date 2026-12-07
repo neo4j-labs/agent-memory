@@ -1,0 +1,2 @@
+setup refused: The store is at schema version 2, but not every index and constraint that version declares is usable (missing indexes: idx_entity_fulltext). setup() does not re-create them: create each one as the graph schema reference describes (or drop a failed index first), then call setup() again
+setup: verified

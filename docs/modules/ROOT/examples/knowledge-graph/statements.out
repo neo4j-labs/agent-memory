@@ -1,0 +1,4 @@
+fact | Alice has budget $6,200 for the Lisbon trip | said in trip-planning
+fact | Alice travels with Bob | said in trip-planning
+preference | travel | Prefers window seats
+preference | travel | Prefers TAP Air Portugal

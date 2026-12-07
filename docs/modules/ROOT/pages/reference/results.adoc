@@ -1,0 +1,105 @@
+= Result types
+:description: The records neo4j-agent-memory returns: messages, conversations, entities, statements, traces, search results, contexts, processing reports and schema status, field by field.
+
+include::partial$unreleased.adoc[]
+
+Every call that returns stored memory returns one of these records.
+Each is a frozen dataclass, exported from `neo4j_agent_memory`: read its fields as attributes.
+Python names are in snake case, where the graph stores the same values under camel-case property names (`conversation_id` is stored as `conversationId`); xref:reference/graph-schema.adoc[] lists the stored names.
+
+Times are timezone-aware `datetime` values, on Neo4j and on Relate alike.
+A field that the store did not hold is `None`.
+Frozen means a field cannot be reassigned, but a field that holds a dictionary, such as `Message.metadata` or `Hit.scores`, can still be changed in place, and a record that holds one cannot be hashed.
+
+The tables are generated from the code.
+
+== Stored items
+
+include::partial$generated/api-results.adoc[tag=Message]
+
+include::partial$generated/api-results.adoc[tag=Conversation]
+
+include::partial$generated/api-results.adoc[tag=Entity]
+
+include::partial$generated/api-results.adoc[tag=Relationship]
+
+include::partial$generated/api-results.adoc[tag=Fact]
+
+include::partial$generated/api-results.adoc[tag=Preference]
+
+include::partial$generated/api-results.adoc[tag=Decision]
+
+include::partial$generated/api-results.adoc[tag=ToolCall]
+
+include::partial$generated/api-results.adoc[tag=ToolCallStatus]
+
+include::partial$generated/api-results.adoc[tag=Step]
+
+include::partial$generated/api-results.adoc[tag=Trace]
+
+include::partial$generated/api-results.adoc[tag=ToolStats]
+
+== Search results
+
+`search()` and the `search_` methods return a `SearchResult`: a list of hits and a report for every leg, so that you can tell "nothing matched" from "the leg did not run".
+
+[source,python]
+----
+include::example$first-memory/search.py[tags=search;legs]
+----
+
+[source,text]
+----
+include::example$first-memory/search.out[]
+----
+
+include::partial$generated/api-results.adoc[tag=Hit]
+
+A vector score is (1 + cosine) / 2 of the two embeddings, from 0 (opposite) through about 0.5 (unrelated) to 1 (identical), on the same scale for every query.
+A fulltext score is the hit's reciprocal rank in its fulltext leg: 1, 1/2, 1/3 and so on, in the leg's order, counted after the `threshold` and retention filters and before the legs are merged and cut to `k`; it is not the engine's relevance score, and it cannot be compared with a vector score or across searches.
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+include::partial$generated/api-results.adoc[tag=LegReport]
+
+A leg that reports `ran` may have lost matches to rows its filters removed after the index; a fulltext leg, or the vector leg over skills in `recall_procedures()`, then has `crowded` set:
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$generated/api-results.adoc[tag=SearchResult]
+
+== Contexts
+
+`context()`, `recall_procedures()` and `recall_traces()` return a `Context`: the text to put in a prompt, its sections, and the ids of the stored items behind every line.
+
+[source,python]
+----
+include::example$first-memory/context.py[tags=context;sections]
+----
+
+[source,text]
+----
+include::example$first-memory/context.out[]
+----
+
+include::partial$generated/api-results.adoc[tag=ContextLine]
+
+include::partial$generated/api-results.adoc[tag=ContextSection]
+
+include::partial$generated/api-results.adoc[tag=Context]
+
+xref:reference/context-sections.adoc[] lists the sections a context can have.
+
+include::partial$known-limits/stored-text.adoc[]
+
+== Processing reports
+
+include::partial$generated/api-results.adoc[tag=StageReport]
+
+include::partial$generated/api-results.adoc[tag=FlushResult]
+
+include::partial$generated/api-results.adoc[tag=Retained]
+
+== Schema status
+
+include::partial$generated/api-results.adoc[tag=SchemaStatus]

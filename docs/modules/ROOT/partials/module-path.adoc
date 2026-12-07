@@ -1,0 +1,6 @@
+[NOTE]
+.Imported by module path
+====
+The names used here come from a module of the library, such as `neo4j_agent_memory.sync` or `neo4j_agent_memory.tracing`, and are imported by that module's path.
+They are not among the names `neo4j_agent_memory` itself exports, and they may change before 1.0 is released.
+====

@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 645" width="980" height="645" role="img" aria-labelledby="mm-title mm-desc">
+  <title id="mm-title">The kinds of memory and how they relate</title>
+  <desc id="mm-desc">Three areas. Belonging to a conversation: a Conversation has messages (HAS_MESSAGE) and traces (HAS_TRACE); a ReasoningTrace has steps (HAS_STEP); an AgentStep made tool calls (USED_TOOL). Shared by every user: one Tool node per tool name, which each ToolCall points to (INSTANCE_OF). Belonging to a user across conversations: entities, joined by typed relationships or RELATED_TO, and statements, each a Fact, a Preference or a Decision. A decision your code records can be ABOUT the entities it names (record_decision with entities); facts and preferences your code writes are linked to no entity. Under each name is the namespace of Memory whose methods write it: short_term, long_term or reasoning. Dashed links are written only by processing steps that are off by default and need a language model: MENTIONS from a message to an entity (extraction), EXTRACTED_FROM from a statement to a message and ABOUT from a statement to an entity (distillation), and SUPERSEDED_BY or CONTRADICTS between statements (reconciliation).</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
+    .title { font-size: 16px; font-weight: 600; }
+    .h { font-weight: 600; font-size: 14px; }
+    .muted { fill: #57606a; font-size: 12px; }
+    .rel { font-size: 12px; fill: #424a53; }
+    .der-t { font-size: 12px; fill: #8250df; }
+    .conv { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .user { fill: #fff8c5; stroke: #9a6700; stroke-width: 1.5; }
+    .shared { fill: #f6f8fa; stroke: #6e7781; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .node { fill: #ffffff; stroke: #57606a; stroke-width: 1.5; }
+    .group { fill: #f6f8fa; stroke: #57606a; stroke-width: 1.5; }
+    .line { stroke: #424a53; stroke-width: 1.6; fill: none; }
+    .der { stroke: #8250df; stroke-width: 1.8; fill: none; stroke-dasharray: 7 4; }
+    .head { fill: #424a53; }
+    .der-head { fill: #8250df; }
+    .halo { paint-order: stroke; stroke: #ffffff; stroke-width: 4px; stroke-linejoin: round; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #161b22; stroke: #30363d; }
+      text { fill: #e6edf3; }
+      .muted { fill: #9ba5b0; }
+      .rel { fill: #c9d1d9; }
+      .der-t { fill: #c297ff; }
+      .conv { fill: #0c2d4a; stroke: #4493f8; }
+      .user { fill: #33290a; stroke: #d29922; }
+      .shared { fill: #1c2128; stroke: #8b949e; }
+      .node { fill: #0d1117; stroke: #8b949e; }
+      .group { fill: #21262d; stroke: #8b949e; }
+      .line { stroke: #c9d1d9; }
+      .der { stroke: #c297ff; }
+      .head { fill: #c9d1d9; }
+      .der-head { fill: #c297ff; }
+      .halo { stroke: #161b22; }
+    }
+  </style>
+  <defs>
+    <marker id="mm-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+    <marker id="mm-d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="der-head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="979" height="644" rx="8"/>
+  <text class="title" x="20" y="32">The kinds of memory, who they belong to, and how they are linked</text>
+
+  <!-- Belongs to a conversation -->
+  <rect class="conv" x="20" y="50" width="630" height="250" rx="10"/>
+  <text class="h" x="36" y="74">Belongs to a conversation</text>
+  <text class="muted" x="36" y="92">Written with a scope that names the conversation</text>
+
+  <rect class="node" x="40" y="105" width="140" height="52" rx="6"/>
+  <text class="h" x="110" y="127" text-anchor="middle">Conversation</text>
+  <text class="muted" x="110" y="145" text-anchor="middle">short_term</text>
+
+  <rect class="node" x="260" y="105" width="150" height="52" rx="6"/>
+  <text class="h" x="335" y="127" text-anchor="middle">ReasoningTrace</text>
+  <text class="muted" x="335" y="145" text-anchor="middle">reasoning</text>
+
+  <rect class="node" x="40" y="220" width="140" height="52" rx="6"/>
+  <text class="h" x="110" y="242" text-anchor="middle">Message</text>
+  <text class="muted" x="110" y="260" text-anchor="middle">short_term</text>
+
+  <rect class="node" x="260" y="220" width="150" height="52" rx="6"/>
+  <text class="h" x="335" y="242" text-anchor="middle">AgentStep</text>
+  <text class="muted" x="335" y="260" text-anchor="middle">reasoning</text>
+
+  <rect class="node" x="490" y="220" width="140" height="52" rx="6"/>
+  <text class="h" x="560" y="242" text-anchor="middle">ToolCall</text>
+  <text class="muted" x="560" y="260" text-anchor="middle">reasoning</text>
+
+  <line class="line" x1="110" y1="157" x2="110" y2="217" marker-end="url(#mm-a)"/>
+  <text class="rel" x="118" y="193">HAS_MESSAGE</text>
+  <line class="line" x1="180" y1="131" x2="257" y2="131" marker-end="url(#mm-a)"/>
+  <text class="rel" x="219" y="123" text-anchor="middle">HAS_TRACE</text>
+  <line class="line" x1="335" y1="157" x2="335" y2="217" marker-end="url(#mm-a)"/>
+  <text class="rel" x="343" y="193">HAS_STEP</text>
+  <line class="line" x1="410" y1="246" x2="487" y2="246" marker-end="url(#mm-a)"/>
+  <text class="rel" x="449" y="238" text-anchor="middle">USED_TOOL</text>
+
+  <!-- Shared by every user -->
+  <rect class="shared" x="670" y="50" width="290" height="250" rx="10"/>
+  <text class="h" x="686" y="74">Shared by every user</text>
+  <text class="muted" x="686" y="92">One node per tool name,</text>
+  <text class="muted" x="686" y="108">for the whole database</text>
+
+  <rect class="node" x="740" y="220" width="160" height="52" rx="6"/>
+  <text class="h" x="820" y="242" text-anchor="middle">Tool</text>
+  <text class="muted" x="820" y="260" text-anchor="middle">reasoning</text>
+
+  <line class="line" x1="630" y1="246" x2="737" y2="246" marker-end="url(#mm-a)"/>
+  <text class="rel halo" x="684" y="238" text-anchor="middle">INSTANCE_OF</text>
+
+  <!-- Belongs to a user -->
+  <rect class="user" x="20" y="325" width="940" height="200" rx="10"/>
+  <text class="h" x="360" y="349">Belongs to a user, across all their conversations</text>
+  <text class="muted" x="360" y="367">Facts and preferences record where they were said; every conversation reads them</text>
+
+  <rect class="node" x="40" y="395" width="150" height="52" rx="6"/>
+  <text class="h" x="115" y="417" text-anchor="middle">Entity</text>
+  <text class="muted" x="115" y="435" text-anchor="middle">long_term</text>
+  <path class="line" d="M 85 447 C 85 488, 145 488, 145 450" marker-end="url(#mm-a)"/>
+  <text class="rel" x="40" y="500">a typed relationship,</text>
+  <text class="rel" x="40" y="515">or RELATED_TO</text>
+
+  <rect class="group" x="300" y="385" width="470" height="100" rx="8"/>
+  <text class="h" x="314" y="405">Statement</text>
+  <text class="muted" x="390" y="405">one label for all three, and one of:</text>
+  <rect class="node" x="315" y="418" width="135" height="52" rx="6"/>
+  <text class="h" x="382" y="440" text-anchor="middle">Fact</text>
+  <text class="muted" x="382" y="458" text-anchor="middle">long_term</text>
+  <rect class="node" x="465" y="418" width="145" height="52" rx="6"/>
+  <text class="h" x="537" y="440" text-anchor="middle">Preference</text>
+  <text class="muted" x="537" y="458" text-anchor="middle">long_term</text>
+  <rect class="node" x="625" y="418" width="130" height="52" rx="6"/>
+  <text class="h" x="690" y="440" text-anchor="middle">Decision</text>
+  <text class="muted" x="690" y="458" text-anchor="middle">reasoning</text>
+
+  <path class="line" d="M 690 470 L 690 510 L 260 510 L 260 440 L 193 440" marker-end="url(#mm-a)"/>
+  <text class="rel" x="480" y="504" text-anchor="middle">ABOUT, from a decision: record_decision(entities=...)</text>
+
+  <!-- Derived links, written only by processing steps -->
+  <line class="der" x1="110" y1="272" x2="110" y2="392" marker-end="url(#mm-d)"/>
+  <text class="der-t halo" x="118" y="316">MENTIONS</text>
+  <line class="der" x1="330" y1="385" x2="183" y2="264" marker-end="url(#mm-d)"/>
+  <text class="der-t halo" x="263" y="318">EXTRACTED_FROM</text>
+  <line class="der" x1="300" y1="421" x2="193" y2="421" marker-end="url(#mm-d)"/>
+  <text class="der-t" x="246" y="413" text-anchor="middle">ABOUT</text>
+  <path class="der" d="M 770 420 C 822 420, 822 462, 773 462" marker-end="url(#mm-d)"/>
+  <text class="der-t" x="828" y="437">SUPERSEDED_BY,</text>
+  <text class="der-t" x="828" y="453">CONTRADICTS</text>
+
+  <!-- Legend -->
+  <line class="line" x1="30" y1="555" x2="78" y2="555" marker-end="url(#mm-a)"/>
+  <text x="90" y="559">Written by your code's own calls, with the default configuration</text>
+  <line class="der" x1="30" y1="580" x2="78" y2="580" marker-end="url(#mm-d)"/>
+  <text x="90" y="584">Written only by a processing step that is off by default and needs a language model:</text>
+  <text x="90" y="601">extraction (MENTIONS), distillation (EXTRACTED_FROM; ABOUT from a statement), reconciliation (SUPERSEDED_BY, CONTRADICTS)</text>
+  <text class="muted" x="30" y="628">Under each name: the namespace of Memory whose methods write it; the remember() verb writes conversations and messages too.</text>
+</svg>

@@ -1,0 +1,4 @@
+alice before: {'Message': 3, 'Conversation': 2, 'Entity': 1, 'Statement:Fact': 1, 'Statement:Preference': 1}
+alice after forgetting 'restaurants': {'Message': 2, 'Conversation': 1, 'Entity': 1, 'Statement:Preference': 1}
+alice after forgetting the user: {}
+bob: {'Conversation': 1, 'Message': 1}

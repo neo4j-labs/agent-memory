@@ -1,0 +1,743 @@
+# Hand-written notes for the generated graph schema reference
+# (docs/modules/ROOT/partials/generated/graph-schema.adoc and attachments/graph-schema.json).
+#
+# The generator, tools/generate_schema_reference.py, takes the labels, relationship types,
+# indexes and constraints from the code (src/neo4j_agent_memory/schema/v1.py) and reads the
+# library's queries (src/neo4j_agent_memory/queries.py) for what it writes. What is here:
+#
+# [label.<Label>]            about: what a node with the label is; written: when the library
+#                            writes one; extends: the label a node with this one also has;
+#                            default = true when a method of the library writes it with the
+#                            default configuration (no write stage, analysis step or learn()).
+# [label.<Label>.properties] one entry per property: type (as Cypher names it), present
+#                            ("always", or when it is there), about (what it holds).
+# [relationship.<TYPE>]      the same for a relationship type, with its properties.
+#                            [relationship._entity_relation] covers every type on
+#                            long_term.allowed_relations. `default` as for labels; the
+#                            schema diagram draws only the labels and types marked default.
+# [engines.<engine>]         for relate and neo4j: `name`, the engine and the version the
+#                            settings were read from, and the index settings it reports for
+#                            what the statements leave to the engine. The tests read them back
+#                            on Relate, and on Neo4j in the job that has a Neo4j server.
+#
+# A property the code writes with no note, a note on a property the code never names, and a
+# label or type with no note are errors. "always" is checked against a real store by
+# tests/test_docs_schema_reference.py: every node of the label it writes must have it, and so
+# is `default`: the labels marked default are exactly those the default-configuration workload
+# writes, and the types marked default are those it writes plus the other allowed relations.
+# "Shared" items are those written with Scope(""), stored with no userId.
+
+# --- Conversations and messages ------------------------------------------------------------
+
+[label.Conversation]
+about = "A conversation: the messages and agent runs of one `conversation_id`, owned by one user."
+written = "On first use of a scope's conversation, by `remember()`, `short_term.add_messages()` or `reasoning.start_trace()`."
+default = true
+
+[label.Conversation.properties]
+id = { type = "STRING", present = "always", about = "The scope's `conversation_id`." }
+userId = { type = "STRING", present = "except on shared items", about = "The owning user, the scope's `user_id`." }
+workspaceId = { type = "STRING", present = "when the scope has a `workspace_id`", about = "The scope's `workspace_id`." }
+sessionId = { type = "STRING", present = "when a `session_id` is given", about = "A lookup key given with `add_messages()` or `start_trace()`; the first one given is kept." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When the conversation was first written, by the library's clock." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When a message or trace was last written to it." }
+judgedVerdict = { type = "STRING", present = "while `outcome.conversations` is on", about = "The outcome stage's judgement of the conversation: `succeeded`, `failed` or `cannot_tell`." }
+judgedScore = { type = "FLOAT", present = "while `outcome.conversations` is on", about = "The judgement's score, from 0 to 1." }
+judgedReason = { type = "STRING", present = "while `outcome.conversations` is on", about = "The model's one-sentence reason." }
+judgedBy = { type = "STRING", present = "while `outcome.conversations` is on", about = "Who judged: `model`." }
+judgedModel = { type = "STRING", present = "while `outcome.conversations` is on", about = "The model that judged." }
+judgedPrompt = { type = "STRING", present = "while `outcome.conversations` is on", about = "The name of the prompt used." }
+judgedAt = { type = "ZONED DATETIME", present = "while `outcome.conversations` is on", about = "When it was judged." }
+judgedFailures = { type = "INTEGER", present = "after a failed judgement", about = "Failed attempts to judge it." }
+judgedError = { type = "STRING", present = "after a failed judgement", about = "The last error." }
+judgedSkipped = { type = "BOOLEAN", present = "when the stage skipped it", about = "Set when the stage gave up on the conversation." }
+judgedMessageCount = { type = "INTEGER", present = "while `outcome.conversations` is on", about = "How many messages of `outcome.roles` the judgement saw." }
+judgedLastMessageId = { type = "STRING", present = "while `outcome.conversations` is on", about = "The last of those messages; the judgement is current while it and the count are unchanged." }
+
+[label.Message]
+about = "One message of a conversation."
+written = "By `remember()` and `short_term.add_messages()`."
+default = true
+
+[label.Message.properties]
+id = { type = "STRING", present = "always", about = "The message id: the one given, or a random UUID." }
+conversationId = { type = "STRING", present = "always", about = "The conversation it belongs to." }
+userId = { type = "STRING", present = "except on shared items", about = "The conversation's user, copied onto the message for scoped search." }
+role = { type = "STRING", present = "always", about = "`user`, `assistant`, `system` or `tool`." }
+content = { type = "STRING", present = "always", about = "The text, as given." }
+metadata = { type = "STRING", present = "always", about = "The caller's metadata as a JSON object; `{}` when none was given." }
+index = { type = "INTEGER", present = "always", about = "Its place in the conversation, from 0, fixed when first written." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was said: the `created_at` given, else the time it was stored." }
+ingestedAt = { type = "ZONED DATETIME", present = "always", about = "When it was first stored." }
+extractionStatus = { type = "STRING", present = "always", about = "Set to `pending` when first stored and never changed by this library." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of `content`, cut to `embedding.max_input_bytes`." }
+salience = { type = "FLOAT", present = "while `salience.enabled` is on", about = "The salience step's score of the message within its user's graph." }
+structEmbedding = { type = "LIST<FLOAT>", present = "while `structural.enabled` is on", about = "An embedding of the node's place in its user's graph, from the structural step." }
+retention = { type = "STRING", present = "when retention has set the message aside", about = "`demoted`, `archived` or `kept`; absent while the message is active." }
+retentionReason = { type = "STRING", present = "with `retention`", about = "Why: the rule that decided the state, such as `age` or `covered:statements`, or `kept:caller`." }
+retentionPolicy = { type = "STRING", present = "with `retention`", about = "The policy the reason belongs to, or `caller` for a kept item." }
+retentionSince = { type = "ZONED DATETIME", present = "with `retention`", about = "When the item entered its current state." }
+retentionDecidedAt = { type = "ZONED DATETIME", present = "with `retention`", about = "When the state was last written." }
+retentionTouchedAt = { type = "ZONED DATETIME", present = "while `retention.enabled` is on, when later than its own time", about = "The latest touch (a restatement, a retrieval) that the retention step counted." }
+retentionRetrievedAt = { type = "ZONED DATETIME", present = "while `retention.record_retrievals` is on", about = "When `context()` last returned it." }
+retentionRetrievals = { type = "INTEGER", present = "while `retention.record_retrievals` is on", about = "How many times `context()` returned it." }
+
+# --- Entities ----------------------------------------------------------------------------
+
+[label.Entity]
+about = "A person, place, organisation or other thing a user's memory is about. One node per user, type and normalised name."
+written = "By `long_term.add_entity()`, and by the extract stage while `extract.enabled` is on."
+default = true
+
+[label.Entity.properties]
+id = { type = "STRING", present = "always", about = "The entity id, derived from its key." }
+key = { type = "STRING", present = "always", about = "`<user>|<type>|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property." }
+name = { type = "STRING", present = "always", about = "The first surface form written." }
+canonicalName = { type = "STRING", present = "always", about = "The preferred name: the first name, or the one a merge gave." }
+normName = { type = "STRING", present = "always", about = "The name normalised for matching." }
+type = { type = "STRING", present = "always", about = "The entity type, as given, such as `person` or `location`." }
+userId = { type = "STRING", present = "except on shared items", about = "The owning user." }
+workspaceId = { type = "STRING", present = "when the scope has a `workspace_id`", about = "The scope's `workspace_id`." }
+description = { type = "STRING", present = "when one is given", about = "A description; `add_entity()` replaces it, the extract stage keeps the first." }
+aliases = { type = "LIST<STRING>", present = "when it has other names", about = "Other surface forms written for it, and the names of entities merged into it." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of the name and description." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
+origin = { type = "STRING", present = "on entities the extract stage created", about = "`extract`. An entity without it was stored explicitly; storing it with `add_entity()` while a write stage is on clears it." }
+mentionCount = { type = "INTEGER", present = "while `extract.enabled` is on", about = "The distinct messages that mention it or an entity merged into it." }
+mergedInto = { type = "STRING", present = "on a merged entity", about = "The id of the entity it was merged into. A node with this set is a tombstone, not a live entity." }
+mergedAt = { type = "ZONED DATETIME", present = "on a merged entity", about = "When it was merged." }
+nameEmbedding = { type = "LIST<FLOAT>", present = "while `resolve.enabled` is on, with an embedder", about = "The embedding of the name alone, used to find duplicates." }
+salience = { type = "FLOAT", present = "while `salience.enabled` is on", about = "The salience step's score, on live entities." }
+structEmbedding = { type = "LIST<FLOAT>", present = "while `structural.enabled` is on", about = "An embedding of the entity's place in its user's graph." }
+betweenness = { type = "FLOAT", present = "while `betweenness.enabled` is on", about = "The betweenness centrality of the live entity in its user's graph." }
+neighbourhoodEmbedding = { type = "LIST<FLOAT>", present = "while `resolve.structure` is on", about = "An embedding of the entity's neighbourhood, used as evidence when resolving duplicates." }
+
+[label.Alias]
+about = "A normalised surface form of an entity, written when entity resolution merges two entities."
+written = "By the resolve stage while `resolve.enabled` is on."
+
+[label.Alias.properties]
+norm = { type = "STRING", present = "always", about = "The normalised name." }
+entityId = { type = "STRING", present = "always", about = "The id of the entity it names." }
+id = { type = "STRING", present = "always", about = "The alias's key: the same for one entity and normalised name. Unique." }
+userId = { type = "STRING", present = "unless its entity is shared, or was gone, holding no userId, when the alias was given its id", about = "The user of the entity it names. Forgetting the user removes the alias by it, as well as through its entity." }
+
+# --- Statements -----------------------------------------------------------------------------
+
+[label.Statement]
+about = "A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`."
+written = "With one of its other labels; see each."
+default = true
+
+[label.Statement.properties]
+id = { type = "STRING", present = "always", about = "The statement id, unique." }
+userId = { type = "STRING", present = "except on shared items", about = "The owning user." }
+conversationId = { type = "STRING", present = "when written in a conversation", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
+text = { type = "STRING", present = "always", about = "The statement as one sentence; what fulltext search and the embedding read." }
+saidAt = { type = "ZONED DATETIME", present = "always", about = "When it was said: the time it was stored, or, for a statement a stage derived, its message's time." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of `text`." }
+validUntil = { type = "ZONED DATETIME", present = "while `reconcile.enabled` is on, once superseded", about = "The earliest `saidAt` of the statements that closed it with a `SUPERSEDED_BY` link." }
+salience = { type = "FLOAT", present = "while `salience.enabled` is on", about = "The salience step's score." }
+structEmbedding = { type = "LIST<FLOAT>", present = "while `structural.enabled` is on", about = "An embedding of the statement's place in its user's graph." }
+retention = { type = "STRING", present = "when retention has set the statement aside", about = "`demoted`, `archived` or `kept`; absent while it is active." }
+retentionReason = { type = "STRING", present = "with `retention`", about = "The rule that decided the state." }
+retentionPolicy = { type = "STRING", present = "with `retention`", about = "The policy the reason belongs to, or `caller`." }
+retentionSince = { type = "ZONED DATETIME", present = "with `retention`", about = "When it entered its current state." }
+retentionDecidedAt = { type = "ZONED DATETIME", present = "with `retention`", about = "When the state was last written." }
+retentionTouchedAt = { type = "ZONED DATETIME", present = "while `retention.enabled` is on, when later than its own time", about = "The latest touch the retention step counted." }
+retentionRetrievedAt = { type = "ZONED DATETIME", present = "while `retention.record_retrievals` is on", about = "When `context()` last returned it." }
+retentionRetrievals = { type = "INTEGER", present = "while `retention.record_retrievals` is on", about = "How many times `context()` returned it." }
+
+[label.Fact]
+about = "A fact: subject, predicate and object."
+written = "By `long_term.add_fact()`; by the distill stage while `distill.enabled` is on; and, from entity properties, by the extract stage while `extract.properties` is on."
+extends = "Statement"
+default = true
+
+[label.Fact.properties]
+subject = { type = "STRING", present = "always", about = "Who or what it is about." }
+predicate = { type = "STRING", present = "always", about = "The relation, as given (`add_fact()`) or as a few lowercase words (a stage)." }
+object = { type = "STRING", present = "always", about = "The value." }
+denial = { type = "BOOLEAN", present = "on facts a stage derived", about = "True when the message said it is not, or no longer, so." }
+eventDate = { type = "STRING", present = "when the distill stage found a date", about = "The date the fact is about, as an ISO date." }
+messageIndex = { type = "INTEGER", present = "on facts a stage derived", about = "The `index` of the message it was derived from." }
+kind = { type = "STRING", present = "on facts made from entity properties", about = "`property`." }
+
+[label.Preference]
+about = "A preference or a standing instruction of the user."
+written = "By `long_term.add_preference()`, and by the distill stage while `distill.enabled` is on."
+extends = "Statement"
+default = true
+
+[label.Preference.properties]
+category = { type = "STRING", present = "always", about = "Its area, such as `food` or `travel`." }
+preference = { type = "STRING", present = "always", about = "The preference itself (the same as `text`)." }
+kind = { type = "STRING", present = "always", about = "`preference`, or `instruction` for a standing instruction the distill stage found." }
+context = { type = "STRING", present = "when given", about = "When it applies, as given to `add_preference()`." }
+
+[label.Decision]
+about = "A decision: what was chosen, over what, and why."
+written = "By `reasoning.record_decision()`; by the distill stage while `distill.enabled` is on; and by `learn()` while `learn.decisions` is on."
+extends = "Statement"
+default = true
+
+[label.Decision.properties]
+chosen = { type = "STRING", present = "always", about = "What was chosen." }
+alternatives = { type = "LIST<STRING>", present = "always", about = "What was not chosen; may be empty." }
+reason = { type = "STRING", present = "when given", about = "Why." }
+outcome = { type = "STRING", present = "when given", about = "What came of it." }
+status = { type = "STRING", present = "always", about = "`decided`." }
+traceId = { type = "STRING", present = "when tied to an agent run", about = "The trace the decision was made in." }
+effectiveDate = { type = "STRING", present = "when the distill stage found a date", about = "The date it takes effect, as an ISO date." }
+origin = { type = "STRING", present = "on decisions `learn()` wrote", about = "`learn`." }
+precedentCheckedAt = { type = "ZONED DATETIME", present = "when a precedent was looked for", about = "When its precedent was last recorded or looked for." }
+
+[label.Rule]
+about = "A policy rule copied word for word from a system message of an agent's conversation."
+written = "By `learn()` while `learn.rules` is on."
+extends = "Statement"
+
+[label.Rule.properties]
+category = { type = "STRING", present = "always", about = "The rule's area." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
+
+# --- Agent runs -----------------------------------------------------------------------------
+
+[label.ReasoningTrace]
+about = "A trace: one run of an agent on one task, in a conversation."
+written = "By `reasoning.start_trace()`, and updated by `add_step()` and `complete_trace()`."
+default = true
+
+[label.ReasoningTrace.properties]
+id = { type = "STRING", present = "always", about = "A random UUID." }
+conversationId = { type = "STRING", present = "always", about = "The conversation it ran in." }
+userId = { type = "STRING", present = "except on shared items", about = "The conversation's user." }
+workspaceId = { type = "STRING", present = "when the scope has a `workspace_id`", about = "The scope's `workspace_id`." }
+task = { type = "STRING", present = "always", about = "The task, as given." }
+taskEmbedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of the task." }
+startedAt = { type = "ZONED DATETIME", present = "always", about = "When it was started." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it or one of its steps was last written." }
+completedAt = { type = "ZONED DATETIME", present = "once completed", about = "When `complete_trace()` was called." }
+outcome = { type = "STRING", present = "once completed, when given", about = "The outcome given to `complete_trace()`." }
+success = { type = "BOOLEAN", present = "once completed, when given", about = "Whether it succeeded, as the caller said." }
+judgedVerdict = { type = "STRING", present = "while `outcome.enabled` is on", about = "The outcome stage's judgement: `succeeded`, `failed` or `cannot_tell`. Never written into `success` or `outcome`." }
+judgedScore = { type = "FLOAT", present = "while `outcome.enabled` is on", about = "The judgement's score, from 0 to 1." }
+judgedReason = { type = "STRING", present = "while `outcome.enabled` is on", about = "The model's one-sentence reason." }
+judgedBy = { type = "STRING", present = "while `outcome.enabled` is on", about = "Who judged: `model`." }
+judgedModel = { type = "STRING", present = "while `outcome.enabled` is on", about = "The model that judged." }
+judgedPrompt = { type = "STRING", present = "while `outcome.enabled` is on", about = "The name of the prompt used." }
+judgedAt = { type = "ZONED DATETIME", present = "while `outcome.enabled` is on", about = "When it was judged." }
+judgedFailures = { type = "INTEGER", present = "after a failed judgement", about = "Failed attempts to judge it." }
+judgedError = { type = "STRING", present = "after a failed judgement", about = "The last error." }
+judgedSkipped = { type = "BOOLEAN", present = "when the stage skipped it", about = "Set when the stage gave up on the trace." }
+judgedTraceUpdatedAt = { type = "STRING", present = "while `outcome.enabled` is on", about = "The trace's `updatedAt` (else `completedAt`) as text, when it was judged; the judgement is current while it is unchanged." }
+
+[label.AgentStep]
+about = "One step of a trace."
+written = "By `reasoning.add_step()`."
+default = true
+
+[label.AgentStep.properties]
+id = { type = "STRING", present = "always", about = "A random UUID." }
+traceId = { type = "STRING", present = "always", about = "The trace it belongs to." }
+conversationId = { type = "STRING", present = "always", about = "The trace's conversation." }
+stepNumber = { type = "INTEGER", present = "always", about = "Its number in the trace, from 1." }
+reasoning = { type = "STRING", present = "when given", about = "The `thought` given to `add_step()`." }
+actionTaken = { type = "STRING", present = "when given", about = "The `action` given." }
+result = { type = "STRING", present = "when given", about = "The `observation` given." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was written." }
+
+[label.ToolCall]
+about = "One call of a tool, made in a step."
+written = "By `reasoning.record_tool_call()`."
+default = true
+
+[label.ToolCall.properties]
+id = { type = "STRING", present = "always", about = "A random UUID." }
+stepId = { type = "STRING", present = "always", about = "The step it was made in." }
+conversationId = { type = "STRING", present = "always", about = "The step's conversation." }
+toolName = { type = "STRING", present = "always", about = "The tool's name." }
+input = { type = "STRING", present = "unless the arguments are `None`", about = "The arguments, as JSON." }
+output = { type = "STRING", present = "when a result is given", about = "The result, as JSON." }
+payloadFormat = { type = "STRING", present = "always", about = "`json`: `input` and `output` are JSON text." }
+status = { type = "STRING", present = "always", about = "The call's status, `success` by default." }
+durationMs = { type = "INTEGER", present = "when given", about = "How long the call took, in milliseconds." }
+error = { type = "STRING", present = "when given", about = "The error the call returned." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was recorded." }
+
+[label.Tool]
+about = "A tool, shared by every user of the store; tool calls point to it."
+written = "By `reasoning.record_tool_call()`, the first time a tool name is used."
+default = true
+
+[label.Tool.properties]
+toolName = { type = "STRING", present = "always", about = "The tool's name." }
+name = { type = "STRING", present = "always", about = "The same name." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first used." }
+lastUsedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last used, by any user." }
+
+# --- Summaries ------------------------------------------------------------------------------
+
+[label.Observation]
+about = "A summary of a stretch of a conversation's messages."
+written = "By the summarize stage while `summarize.enabled` is on."
+
+[label.Observation.properties]
+id = { type = "STRING", present = "always", about = "The observation id." }
+conversationId = { type = "STRING", present = "always", about = "The conversation summarised." }
+content = { type = "STRING", present = "always", about = "The summary." }
+sourceMsgIds = { type = "LIST<STRING>", present = "always", about = "The messages it summarises, in order." }
+startIndex = { type = "INTEGER", present = "always", about = "The `index` of the first of them." }
+endIndex = { type = "INTEGER", present = "always", about = "The `index` of the last." }
+startTime = { type = "ZONED DATETIME", present = "always", about = "The first message's `createdAt`." }
+endTime = { type = "ZONED DATETIME", present = "always", about = "The last message's `createdAt`." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of the summary." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+retention = { type = "STRING", present = "when retention has set it aside", about = "`demoted`, `archived` or `kept`; absent while active." }
+retentionReason = { type = "STRING", present = "with `retention`", about = "The rule that decided the state." }
+retentionPolicy = { type = "STRING", present = "with `retention`", about = "The policy the reason belongs to, or `caller`." }
+retentionSince = { type = "ZONED DATETIME", present = "with `retention`", about = "When it entered its current state." }
+retentionDecidedAt = { type = "ZONED DATETIME", present = "with `retention`", about = "When the state was last written." }
+retentionTouchedAt = { type = "ZONED DATETIME", present = "while `retention.enabled` is on, when later than its own time", about = "The latest touch the retention step counted." }
+retentionRetrievedAt = { type = "ZONED DATETIME", present = "while `retention.record_retrievals` is on", about = "When `context()` last returned it." }
+retentionRetrievals = { type = "INTEGER", present = "while `retention.record_retrievals` is on", about = "How many times `context()` returned it." }
+
+[label.Reflection]
+about = "A summary of summaries: of a conversation's observations, or, at user level, of a period or a recurring theme across conversations."
+written = "By the summarize stage while `summarize.enabled` is on; user-level reflections only with `period` in `summarize.levels`."
+
+[label.Reflection.properties]
+id = { type = "STRING", present = "always", about = "The reflection id." }
+content = { type = "STRING", present = "always", about = "The summary." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of the summary." }
+inputKey = { type = "STRING", present = "always", about = "A digest of the prompt and the inputs, so the same inputs are not summarised twice." }
+startTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The earliest time it covers." }
+endTime = { type = "ZONED DATETIME", present = "when its inputs have times", about = "The latest time it covers." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+conversationId = { type = "STRING", present = "on conversation reflections", about = "The conversation it reflects on." }
+sourceObsIds = { type = "LIST<STRING>", present = "on conversation reflections", about = "The observations it was drawn from." }
+supersededById = { type = "STRING", present = "on a conversation reflection replaced by a newer one", about = "The newer reflection. The old one is kept." }
+userId = { type = "STRING", present = "on user-level reflections, except shared ones", about = "The user it reflects on." }
+kind = { type = "STRING", present = "on user-level reflections", about = "`period` or `recurring`." }
+sourceIds = { type = "LIST<STRING>", present = "on user-level reflections", about = "The observations and reflections it was drawn from." }
+updatedAt = { type = "ZONED DATETIME", present = "on user-level reflections", about = "When it was last rewritten; a user-level reflection is rewritten in place." }
+
+# --- Procedural memory ----------------------------------------------------------------------
+
+[label.Skill]
+about = "A procedure an agent can follow, learned from the agent's past runs."
+written = "By `learn()` while `learn.enabled` is on."
+
+[label.Skill.properties]
+id = { type = "STRING", present = "always", about = "The skill id." }
+origin = { type = "STRING", present = "always", about = "`learn`." }
+userId = { type = "STRING", present = "except on shared items", about = "The user whose runs it was learned from." }
+workspaceId = { type = "STRING", present = "when the scope has a `workspace_id`", about = "The scope's `workspace_id`." }
+name = { type = "STRING", present = "always", about = "A short name." }
+description = { type = "STRING", present = "always", about = "What the skill does and when to use it." }
+intent = { type = "STRING", present = "always", about = "What the person who wants the task done is trying to achieve." }
+topics = { type = "LIST<STRING>", present = "always", about = "Labels for the rules and conditions that decide how such a task goes." }
+toolChain = { type = "LIST<STRING>", present = "always", about = "The tools its runs called, in order." }
+status = { type = "STRING", present = "always", about = "`published`, or `archived` once retired." }
+latestVersionId = { type = "STRING", present = "always", about = "Its newest `SkillVersion`." }
+publishedVersionId = { type = "STRING", present = "always", about = "The version that is served." }
+leaderTraceId = { type = "STRING", present = "always", about = "The run the family of runs it was learned from is grouped around." }
+embedding = { type = "LIST<FLOAT>", present = "with an embedder, while published", about = "The embedding used to find it." }
+retiredAt = { type = "ZONED DATETIME", present = "once archived", about = "When it was archived." }
+retiredReason = { type = "STRING", present = "once archived", about = "Why." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
+namespace = { type = "STRING", present = "never: reserved", about = "Not written today; the skill vector index can filter on it." }
+
+[label.SkillVersion]
+about = "One version of a skill."
+written = "By `learn()` while `learn.enabled` is on."
+
+[label.SkillVersion.properties]
+id = { type = "STRING", present = "always", about = "The version id." }
+skillId = { type = "STRING", present = "always", about = "The skill it is a version of." }
+version = { type = "STRING", present = "always", about = "A version number such as `1.0.0`." }
+skillMd = { type = "STRING", present = "always", about = "The procedure as Markdown." }
+procedureFormat = { type = "STRING", present = "always", about = "`graph`: the steps are `SkillStep` nodes." }
+distilledAt = { type = "ZONED DATETIME", present = "always", about = "When it was learned." }
+publishedAt = { type = "ZONED DATETIME", present = "always", about = "When it was published." }
+settingsDigest = { type = "STRING", present = "always", about = "A digest of the settings and model it was learned with; a change makes `learn()` learn it again." }
+prompt = { type = "STRING", present = "always", about = "The name of the prompt used." }
+model = { type = "STRING", present = "always", about = "The model used." }
+memberCount = { type = "INTEGER", present = "always", about = "How many runs it was learned from." }
+laterSuccesses = { type = "INTEGER", present = "while `learn.grounding` is on", about = "Later runs of the same kind that succeeded." }
+laterFailures = { type = "INTEGER", present = "while `learn.grounding` is on", about = "Later runs of the same kind that failed." }
+checkedAt = { type = "ZONED DATETIME", present = "while `learn.grounding` is on, once checked", about = "When later runs were last counted." }
+groundingScore = { type = "FLOAT", present = "while `learn.grounding` is on", about = "The share of its steps and components the records support." }
+provenanceJson = { type = "STRING", present = "while `learn.grounding` is on", about = "JSON: the node ids each step and component rests on, the runs, the prompt and the model." }
+
+[label.SkillStep]
+about = "One step of a skill version."
+written = "By `learn()` while `learn.enabled` is on."
+
+[label.SkillStep.properties]
+id = { type = "STRING", present = "always", about = "The step id." }
+skillVersionId = { type = "STRING", present = "always", about = "The version it belongs to." }
+position = { type = "INTEGER", present = "always", about = "Its place in the procedure." }
+kind = { type = "STRING", present = "always", about = "`script` when it calls a tool, `description` otherwise." }
+name = { type = "STRING", present = "always", about = "A short name." }
+description = { type = "STRING", present = "always", about = "What to do and what to check." }
+why = { type = "STRING", present = "when the model gave one", about = "Why the step is there." }
+tool = { type = "STRING", present = "when it calls a tool", about = "The tool's name." }
+expectStatus = { type = "STRING", present = "when it calls a tool", about = "`success`." }
+completionCriterion = { type = "STRING", present = "when the model gave one", about = "How to tell the step is done." }
+
+[label.SkillComponent]
+about = "A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model."
+written = "By `learn()` while `learn.enabled` is on."
+
+[label.SkillComponent.properties]
+id = { type = "STRING", present = "always", about = "The component id." }
+skillVersionId = { type = "STRING", present = "always", about = "The version it belongs to." }
+claimId = { type = "STRING", present = "always", about = "The model's id for the claim." }
+kind = { type = "STRING", present = "always", about = "`success_criteria`, `anti_pattern` or `domain_model`." }
+title = { type = "STRING", present = "always", about = "A heading for the kind." }
+content = { type = "STRING", present = "always", about = "The text." }
+
+[label.DistillationRun]
+about = "A record of the hosted service's skill distillation."
+written = ""
+
+# --- Graph analysis results -----------------------------------------------------------------
+
+[label.Community]
+about = "A community: a group of one user's entities that are closely connected."
+written = "While `communities.enabled` or `communities.summaries` is on."
+
+[label.Community.properties]
+id = { type = "STRING", present = "always", about = "Derived from the user and the members." }
+userId = { type = "STRING", present = "always", about = "The user." }
+size = { type = "INTEGER", present = "always", about = "The number of members." }
+algorithm = { type = "STRING", present = "always", about = "The algorithm that found it." }
+runSize = { type = "INTEGER", present = "always", about = "The size of the user's graph at the run." }
+runConfig = { type = "STRING", present = "always", about = "A fingerprint of the settings of the run." }
+runHash = { type = "STRING", present = "always", about = "A digest of the run's result." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
+name = { type = "STRING", present = "while `communities.summaries` is on", about = "A name the model gave it." }
+summary = { type = "STRING", present = "while `communities.summaries` is on", about = "A summary the model wrote." }
+summaryInputHash = { type = "STRING", present = "while `communities.summaries` is on", about = "A digest of what the summary was written from." }
+summaryPrompt = { type = "STRING", present = "while `communities.summaries` is on", about = "The name of the prompt used." }
+summaryModel = { type = "STRING", present = "while `communities.summaries` is on", about = "The model used." }
+summarizedAt = { type = "ZONED DATETIME", present = "while `communities.summaries` is on", about = "When it was summarised." }
+summaryFailures = { type = "INTEGER", present = "after a failed summary", about = "Failed attempts." }
+summaryError = { type = "STRING", present = "after a failed summary", about = "The last error." }
+
+[label.EntityPath]
+about = "A chain of a user's entities, with a sentence and an embedding of it, found by the path step."
+written = "While `path_embeddings.enabled` is on."
+
+[label.EntityPath.properties]
+id = { type = "STRING", present = "always", about = "Derived from the user, the method and the entities." }
+userId = { type = "STRING", present = "always", about = "The user." }
+method = { type = "STRING", present = "always", about = "How the path was found." }
+text = { type = "STRING", present = "always", about = "The path as text." }
+textHash = { type = "STRING", present = "always", about = "A digest of the text." }
+embedding = { type = "LIST<FLOAT>", present = "always", about = "The embedding of the text." }
+length = { type = "INTEGER", present = "always", about = "The number of entities." }
+entityIds = { type = "LIST<STRING>", present = "always", about = "The entities, in order." }
+weight = { type = "FLOAT", present = "always", about = "The path's weight." }
+runHash = { type = "STRING", present = "always", about = "A digest of the run." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
+updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
+
+# --- Bookkeeping ----------------------------------------------------------------------------
+
+[label.PipelineMeta]
+about = "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
+written = "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on."
+default = true
+
+[label.PipelineMeta.properties]
+id = { type = "STRING", present = "always", about = "Which record: `schema`, `stage:...`, `analysis:...` or `evidence:...`." }
+workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
+schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
+schemaDraft = { type = "INTEGER", present = "on the schema record, at schema version 2", about = "The draft of schema version 2 the store was made with; a store of another draft is rebuilt." }
+embeddingModel = { type = "STRING", present = "on the schema record, once a model is configured", about = "The embedding model the store was set up with (`embedding.model`)." }
+embeddingDimensions = { type = "INTEGER", present = "on the schema record", about = "The embedding size the vector indexes were created with." }
+stage = { type = "STRING", present = "on cursors", about = "The write stage." }
+conversationId = { type = "STRING", present = "on cursors", about = "The conversation." }
+userId = { type = "STRING", present = "on cursors and analysis records, except shared ones", about = "The user." }
+conversationCreatedAt = { type = "ZONED DATETIME", present = "on cursors", about = "The conversation's `createdAt`." }
+throughIndex = { type = "INTEGER", present = "on cursors, once a message is processed", about = "The `index` of the last message processed." }
+throughId = { type = "STRING", present = "on cursors, once a message is processed", about = "Its id." }
+throughCount = { type = "INTEGER", present = "on cursors", about = "How many messages are at or before the cursor." }
+prompt = { type = "STRING", present = "on cursors", about = "The prompt the stage processed them with." }
+failures = { type = "INTEGER", present = "on cursors", about = "Consecutive failures on the next window." }
+lastError = { type = "STRING", present = "on cursors, after a failure", about = "The last error." }
+skipped = { type = "LIST<STRING>", present = "on cursors, after skipping", about = "The ranges of messages given up on, with the reason." }
+updatedAt = { type = "ZONED DATETIME", present = "on cursors, analysis and evidence records", about = "When it was last written." }
+answeredAt = { type = "ZONED DATETIME", present = "on evidence records", about = "When the stage's model, or its embedder, last answered a call not served from a call cache: a failure after it may count towards giving a window up." }
+model = { type = "STRING", present = "on evidence records; on an embedder's, only while `embedding.model` is set", about = "The model that answered: the stage's model, or for its embedder `embedding.model`." }
+step = { type = "STRING", present = "on analysis records", about = "The analysis step." }
+runConfig = { type = "STRING", present = "on analysis records", about = "A fingerprint of the step's settings at its last run." }
+runSize = { type = "INTEGER", present = "on analysis records", about = "The size of the user's graph at the last run." }
+runHash = { type = "STRING", present = "on analysis records, after a run", about = "A digest of the last run's result." }
+lockedAt = { type = "ZONED DATETIME", present = "on analysis records", about = "When the record was last taken as the user's write lock." }
+retentionReference = { type = "ZONED DATETIME", present = "on the retention record", about = "The reference time of the last retention run." }
+retentionReads = { type = "INTEGER", present = "on the retention record", about = "Retrievals recorded so far." }
+
+# --- Relationship types ---------------------------------------------------------------------
+
+[relationship.HAS_MESSAGE]
+about = "A conversation holds a message."
+written = "With each message."
+default = true
+
+[relationship.HAS_STEP]
+about = "A trace has a step; the conversation is linked to the step too. A skill version has its steps."
+written = "By `reasoning.add_step()`; by `learn()` for skill steps."
+default = true
+
+[relationship.HAS_STEP.properties]
+order = { type = "INTEGER", present = "from a trace", about = "The step's number." }
+
+[relationship.HAS_TRACE]
+about = "A conversation holds a trace."
+written = "By `reasoning.start_trace()`."
+default = true
+
+[relationship.USED_TOOL]
+about = "A step made a tool call."
+written = "By `reasoning.record_tool_call()`."
+default = true
+
+[relationship.INSTANCE_OF]
+about = "A tool call is a call of a tool."
+written = "By `reasoning.record_tool_call()`."
+default = true
+
+[relationship.INITIATED_BY]
+about = "Part of the hosted service's trace model."
+
+[relationship.TRIGGERED_BY]
+about = "Part of the hosted service's trace model."
+
+[relationship.TOUCHED]
+about = "Part of the hosted service's trace model."
+
+[relationship.INFLUENCED]
+about = "Part of the hosted service's trace model."
+
+[relationship.MENTIONS]
+about = "A message names an entity."
+written = "By the extract stage while `extract.enabled` is on."
+
+[relationship.EXTRACTED_FROM]
+about = "An entity or statement was derived from a message. A statement without it was stored explicitly."
+written = "By the extract and distill stages."
+
+[relationship.SAME_AS]
+about = "Entity resolution's decision on two entities: confirmed the same, rejected, or pending."
+written = "By the resolve stage while `resolve.enabled` is on."
+
+[relationship.SAME_AS.properties]
+status = { type = "STRING", present = "always", about = "`confirmed`, `rejected` or `pending`." }
+confidence = { type = "FLOAT", present = "always", about = "How sure the decision is, from 0 to 1." }
+method = { type = "STRING", present = "always", about = "What decided it, such as `exact`, `fuzzy`, `semantic` or `llm`." }
+evidence = { type = "STRING", present = "always", about = "The evidence, as JSON." }
+mergedAt = { type = "ZONED DATETIME", present = "when the pair was merged", about = "When." }
+reviewedAt = { type = "ZONED DATETIME", present = "when reviewed", about = "When it was reviewed." }
+reviewedBy = { type = "STRING", present = "when reviewed", about = "Who or what reviewed it." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When the link was first written." }
+
+[relationship.MERGED_REL]
+about = "Part of the hosted service's merge model."
+
+[relationship.ALIAS_OF]
+about = "An alias names an entity."
+written = "By the resolve stage when it merges two entities."
+
+[relationship.HAS_OBSERVATION]
+about = "A conversation has an observation."
+written = "By the summarize stage."
+
+[relationship.HAS_REFLECTION]
+about = "A conversation has a reflection."
+written = "By the summarize stage."
+
+[relationship.GROUNDED_IN]
+about = "What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them."
+written = "By the summarize stage, `reasoning.record_decision()` (with `based_on`) and `learn()`."
+default = true
+
+[relationship.GROUNDED_IN.properties]
+sourceType = { type = "STRING", present = "from statements and skill parts", about = "The label of the node it points to." }
+role = { type = "STRING", present = "from decisions", about = "`based_on`, or `made_at` for the step a learned decision was made in." }
+claimId = { type = "STRING", present = "from skill components", about = "The component's claim id." }
+status = { type = "STRING", present = "to tool calls, from skill parts and rules", about = "The call's status." }
+
+[relationship.HAS_VERSION]
+about = "A skill has a version."
+written = "By `learn()`."
+
+[relationship.DERIVED_BY]
+about = "Part of the hosted service's skill model."
+
+[relationship.HAS_COMPONENT]
+about = "A skill version has a component."
+written = "By `learn()`."
+
+[relationship.DISTILLED_FROM]
+about = "A skill version was learned from a trace."
+written = "By `learn()`."
+
+[relationship.SUPERSEDES]
+about = "A skill version replaces an earlier one."
+written = "By `learn()`."
+
+[relationship.CALLS]
+about = "Part of the hosted service's skill model."
+
+[relationship.RELATED_TO]
+about = "A relationship between two entities whose type is not on `long_term.allowed_relations`. The type the caller gave is kept in lower case in `predicate`."
+written = "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage."
+default = true
+
+[relationship.RELATED_TO.properties]
+predicate = { type = "STRING", present = "always", about = "The relationship type given, in lower case." }
+id = { type = "STRING", present = "always", about = "Derived from the ends, the type and the predicate." }
+method = { type = "STRING", present = "always", about = "How it was written: `explicit`, `merge`, or the extract stage's method." }
+firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
+lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
+sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+
+[relationship._entity_relation]
+about = "A relationship between two entities, with one of the types on `long_term.allowed_relations` (the defaults are listed). Properties given to `add_relationship()` are stored on it too."
+written = "By `long_term.add_relationship()`, by `merge_duplicate_entities()` and by the extract stage."
+default = true
+
+[relationship._entity_relation.properties]
+id = { type = "STRING", present = "always", about = "Derived from the ends and the type." }
+method = { type = "STRING", present = "always", about = "How it was written: `explicit`, `merge`, or the extract stage's method." }
+firstSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written, or, from the extract stage, its first message's time." }
+lastSeenAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written, or its latest message's time." }
+sourceMessages = { type = "LIST<STRING>", present = "on relationships a stage derived", about = "The messages it was derived from." }
+
+[relationship.ABOUT]
+about = "A statement is about an entity."
+written = "By `record_decision()` (with `entities`), the distill stage and `learn()`."
+default = true
+
+[relationship.SUPERSEDED_BY]
+about = "An earlier statement is replaced by a later one."
+written = "By the reconcile stage while `reconcile.enabled` is on."
+
+[relationship.SUPERSEDED_BY.properties]
+id = { type = "STRING", present = "always", about = "Derived from the type and the two statements." }
+probability = { type = "FLOAT", present = "always", about = "How likely the decision is right." }
+closed = { type = "BOOLEAN", present = "always", about = "Whether the later statement ends the earlier one (and sets its `validUntil`)." }
+method = { type = "STRING", present = "always", about = "What decided it: a rule, or `judge`." }
+reason = { type = "STRING", present = "when given", about = "A short reason." }
+prompt = { type = "STRING", present = "when a model judged", about = "The name of the prompt used." }
+model = { type = "STRING", present = "when a model judged", about = "The model used." }
+lane = { type = "STRING", present = "always", about = "How the pair was found." }
+similarity = { type = "FLOAT", present = "when found by similarity", about = "The pair's similarity." }
+stage = { type = "STRING", present = "always", about = "`reconcile`." }
+decidedAt = { type = "ZONED DATETIME", present = "always", about = "When it was decided." }
+
+[relationship.RESTATES]
+about = "Listed in the schema and read by the salience and retention steps; no code writes it."
+
+[relationship.CONTRADICTS]
+about = "Two statements of one user disagree."
+written = "By the reconcile stage while `reconcile.enabled` is on."
+
+[relationship.CONTRADICTS.properties]
+id = { type = "STRING", present = "always", about = "Derived from the type and the two statements." }
+probability = { type = "FLOAT", present = "always", about = "How likely the decision is right." }
+method = { type = "STRING", present = "always", about = "What decided it: a rule, or `judge`." }
+reason = { type = "STRING", present = "when given", about = "A short reason." }
+prompt = { type = "STRING", present = "when a model judged", about = "The name of the prompt used." }
+model = { type = "STRING", present = "when a model judged", about = "The model used." }
+lane = { type = "STRING", present = "when found by a lane", about = "How the pair was found." }
+similarity = { type = "FLOAT", present = "when found by similarity", about = "The pair's similarity." }
+stage = { type = "STRING", present = "always", about = "`reconcile`." }
+decidedAt = { type = "ZONED DATETIME", present = "when decided by the stage", about = "When it was decided." }
+
+[relationship.CHOSE]
+about = "A decision chose an entity."
+written = "By `learn()` while `learn.decisions` is on."
+
+[relationship.REJECTED]
+about = "A decision passed over an entity."
+written = "By `learn()` while `learn.decisions` is on."
+
+[relationship.GOVERNED_BY]
+about = "A decision or a skill version follows a policy rule."
+written = "By `record_decision()` (with `rules`) and `learn()`."
+
+[relationship.HAS_PRECEDENT]
+about = "A decision follows an earlier decision."
+written = "By `record_decision()` (with `precedent`) and `learn()`."
+default = true
+
+[relationship.HAS_PRECEDENT.properties]
+method = { type = "STRING", present = "always", about = "`explicit` when the caller named it, `similar` when found by similarity." }
+score = { type = "FLOAT", present = "when found by similarity", about = "The similarity." }
+
+[relationship.IN_COMMUNITY]
+about = "A live entity belongs to a community."
+written = "While `communities.enabled` or `communities.summaries` is on."
+
+[relationship.STRUCT_SIMILAR]
+about = "A message, statement or entity and its nearest neighbour of the same user by structural embedding."
+written = "While `structural.enabled` is on."
+
+[relationship.STRUCT_SIMILAR.properties]
+score = { type = "FLOAT", present = "always", about = "The similarity." }
+runHash = { type = "STRING", present = "always", about = "A digest of the run that wrote it." }
+
+[relationship.THROUGH]
+about = "An entity path goes through an entity."
+written = "While `path_embeddings.enabled` is on."
+
+[relationship.THROUGH.properties]
+position = { type = "INTEGER", present = "always", about = "The entity's place in the path." }
+
+[relationship.SUGGESTED_RELATION]
+about = "Two live entities of one user that link prediction suggests are related, from the smaller id to the larger. Never treated as a fact."
+written = "While `link_prediction.enabled` is on."
+
+[relationship.SUGGESTED_RELATION.properties]
+id = { type = "STRING", present = "always", about = "Derived from the two entities." }
+score = { type = "FLOAT", present = "always", about = "The prediction's score." }
+method = { type = "STRING", present = "always", about = "The method." }
+commonNeighbours = { type = "INTEGER", present = "always", about = "The neighbours the two entities share." }
+runHash = { type = "STRING", present = "always", about = "A digest of the run." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was written." }
+
+# --- What each engine reports for the settings the statements leave to it ------------------
+
+[engines.relate]
+name = "Embedded Relate 1.2.0"
+
+[engines.relate.vector]
+"vector.quantization.type" = "BINARY"
+"vector.hnsw.m" = 16
+"vector.hnsw.ef_construction" = 100
+"vector.default_search_expansion_factor" = 3.0
+
+[engines.relate.fulltext]
+"fulltext.analyzer" = "standard-no-stop-words"
+"fulltext.eventually_consistent" = false
+
+[engines.neo4j]
+name = "Neo4j 2026.10"
+
+[engines.neo4j.vector]
+"vector.quantization.type" = "BINARY"
+"vector.hnsw.m" = 16
+"vector.hnsw.ef_construction" = 100
+"vector.default_search_expansion_factor" = 3.0
+
+[engines.neo4j.fulltext]
+"fulltext.analyzer" = "standard-no-stop-words"
+"fulltext.eventually_consistent" = false

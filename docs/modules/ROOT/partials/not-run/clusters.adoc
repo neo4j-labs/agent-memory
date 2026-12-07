@@ -1,0 +1,7 @@
+// One wording for every page that mentions clusters or Enterprise Edition. Change it here when they have been tested.
+[NOTE]
+.Not run on a cluster
+====
+The library's tests run on a single Neo4j Community Edition server.
+Neo4j Enterprise Edition and clusters have not been tested: what is said here about them (for example, that a read sees the same `Memory`'s earlier writes through the driver's bookmarks) is read from the code and the driver's documentation, not from a run.
+====

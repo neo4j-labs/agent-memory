@@ -1,0 +1,8 @@
+[NOTE]
+.Known limit: names shared across users
+====
+Conversation ids and message ids are one name space for the whole database, not one per user.
+A write that names a conversation id another user already owns is refused with `ScopeError`, which tells the caller that the id exists; a message id that another conversation already holds raises `ScopeError` too, before anything of its batch is written, naming the ids in use elsewhere.
+Tool names are shared too: every user's tool calls point at one `Tool` node per name, which records when any user last used it.
+Use ids no one can guess, such as random UUIDs, or put the user's id in each conversation id.
+====

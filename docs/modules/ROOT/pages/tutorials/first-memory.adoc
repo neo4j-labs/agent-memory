@@ -1,0 +1,168 @@
+= Your first memory
+:description: Store a conversation, search it and turn it into context for a model, with no server and no model.
+
+include::partial$unreleased.adoc[]
+
+In this tutorial you give a trip-planning assistant a memory.
+You store the start of a conversation between the assistant and its user, Alice, then search what was said, and then ask the memory for a block of context you could put in a model's prompt.
+
+You need no server, no model and no network.
+The memory is kept by Relate, a graph database that runs inside your Python program and keeps its data in one file.
+
+It takes about ten minutes.
+
+== Before you start
+
+You need:
+
+* {product} 1.0 installed with the `relate` extra, as xref:install.adoc[] describes;
+* a terminal in which the Python environment you installed it into is active, so that `python` is that environment's Python. If you open a new terminal, activate it again.
+
+Make a folder for this tutorial in your home folder, outside the repository checkout, and work in it (on Windows, use any empty folder):
+
+[source,shell]
+----
+include::example$first-memory/make-folder.sh[]
+----
+
+== Step 1: Store a conversation
+
+Save this program as `remember.py`:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$first-memory/run-remember.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$first-memory/remember.out[]
+----
+
+The program did three things.
+
+It opened a *store*, the file `memory.rl` in this folder, and gave it to a `Memory`, the object you use for everything else:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=open]
+----
+
+`setup()` created the graph schema in the new store.
+That is what `schema: created` means.
+
+Then it stored four messages with `remember()`:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=remember]
+----
+
+Every read and write takes a *scope*.
+`Scope(user_id="alice", conversation_id="trip-planning")` says whose memory this is, Alice's, and which conversation the messages belong to.
+The conversation is created the first time you write to it.
+
+Each message has an `id`.
+If you run `remember.py` again, `setup()` finds the schema in place and prints `schema: verified`, and the four messages, which are already stored under those ids, are not stored a second time: the second line still says `stored 4 messages`, because `remember()` returns the messages it was given, whether they were new or already there.
+
+== Step 2: Search the memory
+
+The messages are now in `memory.rl`, and they stay there after the program ends.
+A second program can open the same file and find them.
+
+Save this as `search.py`:
+
+[source,python]
+----
+include::example$first-memory/search.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$first-memory/run-search.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$first-memory/search.out[]
+----
+
+`search()` found the two messages that contain the word "budget", best match first.
+This time the scope is `Scope("alice")`, with no conversation, so the search covers all of Alice's conversations.
+`kinds=["message"]` asks for messages only.
+
+Each hit names the *legs*, the ways of searching, that found it: here `fulltext`, which matches words.
+The last line says that the `vector` leg, which matches meaning, did not run because you gave the memory no embedder.
+
+== Step 3: Build context for a model
+
+An agent usually wants memory as text it can put in a model's prompt.
+`context()` gives it that: the memory relevant to a question, assembled and kept within a token budget.
+
+Save this as `context.py`:
+
+[source,python]
+----
+include::example$first-memory/context.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$first-memory/run-context.sh[]
+----
+
+You see the four messages, each with the date it was stored (in UTC; yours is the day you ran Step 1) and who said it, oldest first, and then the names of the context's sections and its estimated size:
+
+[source,text]
+----
+include::example$first-memory/context.out[]
+----
+
+The context has one section, `excerpts`: the messages that the search for the question found, in the order they were said.
+`token_budget=200` keeps the text within about 200 tokens.
+
+== What you built
+
+You have a memory that:
+
+* stores a conversation in a graph database file, under a user and a conversation;
+* finds what was said, with fulltext search, across a user's conversations;
+* turns it into a block of context sized for a prompt.
+
+All of it ran with no model and no server.
+To start again from nothing, delete `memory.rl` and run the three programs in order.
+
+Step through what each program leaves in `memory.rl`: the block replays a recording of the three programs run in an empty folder, made when this page was built, not your own file.
+Press *Next* to apply the programs' changes one at a time and see the nodes and relationships each one added; click a node to see its properties.
+
+step-through::example$first-memory/steps.cypher[]
+
+== Next steps
+
+The next tutorials build on this one:
+
+* Turn messages into a knowledge graph of people, places, facts and preferences, with no model: xref:tutorials/knowledge-graph.adoc[].
+* Build a chat agent that remembers, with an embedding model and a language model: xref:tutorials/chat-agent.adoc[].
+* Record what an agent did, its steps, tool calls and decisions: xref:tutorials/agent-traces.adoc[].
+* Move the same program from embedded Relate to a Neo4j server: xref:tutorials/relate-to-neo4j.adoc[].
+
+Or go further on your own:
+
+* See what a fuller memory looks like as a graph, and query it yourself: xref:how-to/query-with-cypher.adoc[].
+* Learn why only this much is on by default: xref:explanation/defaults.adoc[].
+* Look up every value you can configure: xref:reference/configuration.adoc[].

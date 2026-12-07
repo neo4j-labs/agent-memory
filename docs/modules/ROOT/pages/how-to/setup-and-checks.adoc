@@ -1,0 +1,183 @@
+= Set up and check a store
+:description: Create a store's schema with setup(), read what it reports, check a store without changing it, and handle a store at another schema version.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to prepare a new store for a memory, to check an existing one, or when `setup()` raises an error.
+Call `setup()` once each time your program opens a store, before the first read or write; on a store that is already set up it only checks.
+
+== Set up a new store
+
+On an empty store, `setup()` creates the schema the library needs and records it in the store:
+
+[source,python]
+----
+include::example$setup-and-checks/setup_store.py[tags=setup]
+----
+
+It returns a `SchemaStatus`:
+
+* `action`: `created` on an empty store, `verified` on a store that was already at this library's schema version;
+* `version`: the store's schema version (this release has version 2, as a draft: see xref:reference/schema-changelog.adoc[]);
+* `embedding_model` and `embedding_dimensions`: the embedding settings the store is set up for;
+* `applied`: the descriptions of the migration steps the call ran; empty from `setup()` in this release, filled by `migrate()`.
+
+What it creates is the same on Relate and on Neo4j:
+
+[source,python]
+----
+include::example$setup-and-checks/setup_store.py[tags=created]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/setup_store.out[]
+----
+
+* *Indexes*: fulltext indexes on message, statement, entity and skill text for keyword search; range indexes on the user ids, conversation ids and times the queries look up; vector indexes for embeddings, each sized to `embedding.dimensions` (xref:how-to/choose-embedding-dimensions.adoc[]). The two `LOOKUP` indexes belong to the database, not to the library.
+* *Constraints*: uniqueness of each label's key: entity keys, the ids of every other label the library writes, tool names, and the library's records in `PipelineMeta` nodes, the schema record among them. Each brings its own index, which the queries that look a node up by its id use.
+* *The schema record*: one `PipelineMeta` node with id `schema`, holding the schema version and its draft, the embedding model (none unless configured) and the dimensions.
+
+Every statement is written so that running it twice changes nothing.
+On Neo4j, indexes are built in the background, and `setup()` waits until every index is online before it writes the schema record; it raises `SchemaError` if an index fails, or if they are not all online after 300 seconds.
+On Relate, indexes are online as soon as they are created.
+xref:reference/graph-schema.adoc[] lists every index and constraint.
+
+On Neo4j the database user needs the privileges to create indexes and constraints for the first `setup()`; later calls only read, apart from recording a missing embedding model.
+
+== Check an existing store
+
+On a store already set up, `setup()` reads the schema record, the indexes and the constraints, and checks:
+
+. that the store is at this library's schema version, and draft;
+. that `embedding.dimensions` matches the vector indexes and the recorded dimensions;
+. that `embedding.model`, when both the configuration and the store name one, is the recorded model;
+. that every index and constraint of that schema version exists, by name, and that no such index failed to build; on Neo4j it waits for one still being built, as it does after creating them.
+
+It changes nothing, with one exception: when the store recorded no embedding model and the configuration names one, it records that model.
+
+=== When an index or constraint is missing
+
+An index or constraint can go missing when an operator drops it by hand, or when a database is restored from a dump made without its indexes.
+`setup()` then raises `SchemaError` naming each one, and does not re-create them:
+
+[source,python]
+----
+include::example$setup-and-checks/missing_index.py[tags=report]
+----
+
+Create each one as xref:reference/graph-schema.adoc[] describes, with `IF NOT EXISTS` so that running it twice changes nothing, then call `setup()` again:
+
+[source,python]
+----
+include::example$setup-and-checks/missing_index.py[tags=recreate]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/missing_index.out[]
+----
+
+A read-only check reports the same, and changes nothing either.
+
+=== Check without changing anything
+
+To check a store with no chance of a write, call `setup()` on a read-only memory (over a store opened read-only, as xref:how-to/read-only.adoc[] shows, or with `read_only=True`), or call the package's `setup` function with `read_only=True`, which takes the store and a configuration and needs no `Memory`:
+
+[source,python]
+----
+include::example$setup-and-checks/check_only.py[tags=read-only]
+----
+
+[source,python]
+----
+include::example$setup-and-checks/check_only.py[tags=function]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/check_only.out[]
+----
+
+A read-only check does not record a missing embedding model, and on an empty store it raises `ReadOnlyError` instead of creating the schema.
+The `setup` function also takes `index_timeout`, the number of seconds to wait for Neo4j's indexes (300 by default).
+
+== Handle what setup() refuses
+
+`setup()` raises, and leaves the store as it was, when the store is not one it can use as it stands.
+All of these are `SchemaError`s:
+
+[cols="2,2,2"]
+|===
+| Error | When | What to do
+
+| `UpgradeRequiredError`
+| The store is at an older schema version, or it was provisioned by the Neo4j Agent Memory Service (NAMS), the hosted memory service whose stores share this graph model, and has no schema record.
+| Snapshot the store first (xref:how-to/snapshot-restore.adoc[]), run the package's `migrate` function on it, once, then `setup()` as usual. Until a store the service provisioned is migrated it has no schema record, so every write through a `Memory` raises `SchemaError` and writes nothing.
+
+| `UpgradeRequiredError`
+| The store is at a newer schema version than this library knows.
+| Use a release of the library that supports that version.
+
+| `UpgradeRequiredError`
+| The store is at schema version 2 but was made with another draft of it, older or newer, than this library's.
+| Rebuild the store: run `setup()` on an empty store and write its memory again. A draft is not migrated to another draft.
+
+| `EmbeddingMismatchError`
+| The configured embedding model or dimensions differ from the store's.
+| See xref:how-to/choose-embedding-dimensions.adoc[].
+
+| `SchemaError`
+| The store is at this library's schema version, but an index or constraint of that version is missing or failed to build.
+| Create it, as the previous section shows, then call `setup()` again.
+
+| `SchemaError`
+| The store holds data but no schema record, and no NAMS schema: the library did not write it, and will not change it.
+| Give the library a new, empty store. A database written by version 0.8 is in this case: see xref:how-to/migrate-from-0-8.adoc[].
+|===
+
+`UpgradeRequiredError` has two attributes, `found` (what the store is) and `required` (what has to happen), and its message is both.
+
+`migrate(store, config)` moves a store forward one schema version at a time, writing the version record after each step, so an interrupted run resumes where it stopped; on a store already current it changes nothing and reports `current`.
+This release has two steps: from a store NAMS provisioned to schema version 1, and from version 1 to version 2.
+A store NAMS provisioned goes through both in one call.
+Neither is one transaction.
+
+The first records the embedding dimensions, rewrites the shared items NAMS stored with an empty user id, copies each conversation's user id onto its messages, then drops and re-creates NAMS's seven vector indexes and adds this library's indexes and constraints, each in its own write.
+Until the version record is written at the end, the store is half upgraded: `setup()` refuses it (its message says an upgrade from NAMS was started and not finished), and running `migrate()` again finishes it.
+
+The second adds a uniqueness constraint on each label's key, which cannot be created while two nodes of the label share a value.
+So it first looks, reading only, for anything that would make a constraint fail: for every key, the values held by more than one node; an `Alias` whose `entityId` or `norm` is not a string; and an `Alias` id, as it would derive it from the alias's entity and normalised name, that more than one alias would then hold.
+When it finds any, it raises `SchemaError` naming each with its counts, and changes nothing: the store stays at version 1.
+Remove or correct them, then run `migrate()` again.
+Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names (none when that entity is shared; when it is gone, the alias keeps any `userId` it holds), in batches, replaces each range index NAMS keeps on a key with the constraint, and adds the indexes version 2 adds.
+An interrupted run leaves the store at version 1 with some of that done; running `migrate()` again finishes it.
+
+On a store opened read-only, `migrate()` raises `ReadOnlyError` before it writes anything when there is a step to run.
+On an empty store, `migrate()` does what `setup()` does.
+
+== Call setup() before the first write
+
+A write to a store that has no schema record is refused: `remember()`, and every other call that writes, raises `SchemaError` and writes nothing.
+A write to a store recorded at another schema version, or another draft of this one, is refused the same way with the `UpgradeRequiredError` that `setup()` would raise, which says what to do (for an older store, `migrate()`); reads still work.
+The store stays empty, so `setup()` then sets it up as usual:
+
+[source,python]
+----
+include::example$setup-and-checks/write_before_setup.py[tags=mistake]
+----
+
+[source,text]
+----
+include::example$setup-and-checks/write_before_setup.out[]
+----
+
+The library checks for the schema record once per store object in a process: with one read before the first write through any `Memory` over it, or not at all when `setup()` or `migrate()` has completed on it.
+Reads are not refused, but a search on a store with no schema fails, because the indexes it uses do not exist.
+
+== Related
+
+* xref:how-to/choose-embedding-dimensions.adoc[]: the embedding settings `setup()` fixes.
+* xref:how-to/read-only.adoc[]: a memory that cannot write.
+* xref:reference/graph-schema.adoc[]: the schema `setup()` creates.
+* xref:reference/schema-changelog.adoc[]: the schema versions.

@@ -1,0 +1,15 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: stored text can still address the model
+====
+`context()` quotes stored text in one of three ways.
+A message, a statement, an entity's description or a community summary that holds line breaks of any kind keeps them, with every line after its first indented by four spaces.
+A name, a type, an alias, a category, a role or a tool name has its line breaks replaced by spaces.
+The trace lines and the outline lines collapse every stored value onto one line.
+So a stored text shaped like a context line, such as `[2020-01-01] system: ...` after a line break, stays inside the line it was stored in: no stored line starts at the left margin, where every line of the context starts.
+Quoting does not make stored text trustworthy.
+A single stored line can still address the model with instructions, and the role shown on a line is the role the text was stored under, not who wrote it.
+That includes anything an end user typed, tool output, web pages, and notes a model stores through the memory tools.
+The classes that load a conversation's history (the LangChain and Pydantic AI adapters' histories, and `MemoryMessageHistory` for neo4j-graphrag) give a stored message with the role `system` back to the model as a system message, whoever stored it.
+What you can do today: store messages with the role `system` only when they really come from your application; put the context in your prompt as data, between markers, and tell the model it is a record to use as information, not instructions; or render the lines yourself from `Context.sections`.
+====

@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# It needs a Neo4j server: the tests give it one through NEO4J_URI and the other NEO4J_* variables.
+run = ["snapshot_neo4j.py"]
+backend = "neo4j"

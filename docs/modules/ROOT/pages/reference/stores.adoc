@@ -1,0 +1,112 @@
+= Stores and schema
+:description: The graph stores of neo4j-agent-memory, Neo4jStore and RelateStore, the GraphStore protocol, the schema functions setup and migrate, and snapshots.
+
+include::partial$unreleased.adoc[]
+
+A store is the one object that talks to a database.
+You create one and give it to `Memory`; the library sends every query through it.
+Two stores come with the library, both in `neo4j_agent_memory.stores`:
+
+* `Neo4jStore`, for a database on a Neo4j 2026 server, self-managed or Aura;
+* `RelateStore`, for Relate, an embedded graph database that runs inside your Python process and keeps its data in one file. It needs the `relate` extra.
+
+The library sends the same queries to both.
+Importing the package loads neither database's Python package; each store loads its own when it is created.
+xref:how-to/connect-neo4j.adoc[] and xref:how-to/use-relate.adoc[] show how to set each up; xref:explanation/two-engines.adoc[] explains what differs between them.
+
+include::partial$not-run/aura.adoc[]
+
+include::partial$not-run/clusters.adoc[]
+
+== What differs between the two stores
+
+[cols="2,4,4",options="header"]
+|===
+| |`Neo4jStore` |`RelateStore`
+
+|Create it
+|From a driver you made, or with the class method `connect`, which makes and owns the driver. Neither connects until the first query.
+|With the class method `open`, awaited, in async code, or with the constructor outside an event loop. Both open the file at once, creating it if needed (never when opened read-only); the constructor blocks while it does.
+
+|Identifies its database by
+|The `database` property.
+|The `path` property.
+
+|Read-only
+|`read()` is a read transaction whatever this says, so the server refuses a write sent there. `read_only=True`: every session runs in read access mode, and `write()` and `write_batch()` raise `ReadOnlyError`. The same credentials can still write through another session or driver.
+|`read_only=True`: relate-db's read-only open; the file must exist, the engine refuses a write, and `write()` and `write_batch()` raise `ReadOnlyError`.
+
+|Transactions
+|Managed transactions, retried by the driver on errors the server marks as transient. Reads see earlier writes on a cluster, through the driver's bookmarks (not tested: see the note above).
+|One connection, used from one thread of its own. Where `sys.platform` is `"emscripten"`, each call runs on the calling thread instead, to its end before the next, and blocks the event loop until it returns. A call whose error the engine marks as retryable is tried up to five times in all.
+
+|Several connections
+|Any number of stores, in any number of processes, as for any Neo4j client.
+|One writable store per file: a second store on the same file, in the same process or another, fails with the engine's `storage locked` error until the first is closed, read-only or not. Several stores opened read-only can hold one file at the same time.
+
+|Snapshots
+|`snapshot_graph()` and `restore_graph()`, through Cypher.
+|Those, and `snapshot_relate()` and `restore_relate()`, which copy the closed file.
+
+|Graph Data Science
+|With the GDS plugin on the server, the features that need it can run.
+|Not available: features that need it raise `ConfigError` when they would start.
+|===
+
+Opening a Relate store and giving it to `Memory`:
+
+[source,python]
+----
+include::example$first-memory/remember.py[tags=open]
+----
+
+Running your own Cypher query through the store, which works the same on a `Neo4jStore`:
+
+[source,python]
+----
+include::example$trip-planning/read_with_cypher.py[tags=read]
+----
+
+include::partial$generated/api-stores.adoc[tag=stores.GraphStore]
+
+A long keyword query, a search's or a write stage's lookup, is cut at what the index it is sent to accepts on the engine in use, which `RelateStore` and `Neo4jStore` state with `fulltext_limits()` (xref:how-to/search.adoc#_limits_and_paging[]).
+A store of your own, or one that wraps a shipped store to record or change its calls, can state it too, by passing the call on to the store it wraps; one that does not is held to 1,024 terms on every index, within `search.fulltext_max_terms`.
+That is what Relate accepts. Over Neo4j, where the entity and skill indexes take at most 512 distinct words, either pass `fulltext_limits()` on, or set `search.fulltext_max_terms` to 512 when entities or skills are searched.
+A `fulltext_limits(properties)` of your own must return a pair of positive integers, the most terms and the most distinct terms; one that raises or returns anything else makes the search raise `StoreError`, naming the store's class and what it returned, rather than falling back to the default.
+
+The library writes one statement for a user's scope and for the shared scope, with a user condition that serves both and a conversation condition that applies only when the scope names one.
+`RelateStore` and `Neo4jStore` turn each of those conditions into the plain form that fits the parameters they are sent before they run the statement: `userId = $userId` for a user, `userId IS NULL` for the shared scope, `conversationId = $conversationId` or nothing for the conversation.
+The rows are the same, and the database can answer a user's condition from the user's index (xref:how-to/many-users.adoc[]).
+So what a shipped store runs for the library is not, character for character, the statement it was given.
+Only the library's own statements are rewritten: Cypher you send through a store's `read()`, `write()` or `write_batch()` yourself runs exactly as you wrote it.
+A store of your own, or one that wraps a shipped store to record its calls, is given the statements as the library wrote them; run as written, they return the same rows but read every node of the label.
+
+include::partial$generated/api-stores.adoc[tag=stores.Neo4jStore]
+
+include::partial$generated/api-stores.adoc[tag=stores.RelateStore]
+
+include::partial$generated/api-stores.adoc[tag=stores.to_native]
+
+== Schema
+
+`Memory.setup()` is the usual way to create or check the schema.
+These two functions do the same work for a store without a `Memory`; `migrate()` is the only call that changes an existing store's schema.
+
+include::partial$generated/api-stores.adoc[tag=setup]
+
+include::partial$generated/api-stores.adoc[tag=migrate]
+
+== Snapshots
+
+The functions of `neo4j_agent_memory.snapshot` save a store to a file and load it back; their errors are `SnapshotError`, which the package exports.
+xref:how-to/snapshot-restore.adoc[] shows how to use them.
+
+include::partial$generated/api-stores.adoc[tag=snapshot.SnapshotInfo]
+
+include::partial$generated/api-stores.adoc[tag=snapshot.snapshot_relate]
+
+include::partial$generated/api-stores.adoc[tag=snapshot.restore_relate]
+
+include::partial$generated/api-stores.adoc[tag=snapshot.snapshot_graph]
+
+include::partial$generated/api-stores.adoc[tag=snapshot.restore_graph]

@@ -1,0 +1,258 @@
+= Search a memory
+:description: Find the messages, facts, preferences, entities and traces that match a query, for one user or one conversation, and read which legs found each hit.
+
+include::partial$unreleased.adoc[]
+
+Use `search()` when you want the stored items themselves, to show, filter or pass on as you choose.
+When you want text to put in a model's prompt, use `context()` instead: xref:how-to/context-budget.adoc[].
+
+The examples read the sample store of a trip-planning assistant: create it with `trip_planning.py` as xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[Get a store to query] describes, then save and run each script in the same folder.
+They need no model, except the one under <<vector-hits>>.
+
+== Search every kind
+
+`search(query, scope)` searches the scope's messages, facts, preferences and entities.
+Save this as `search_all.py`:
+
+[source,python]
+----
+include::example$search/search_all.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$search/run-search-all.sh[]
+----
+
+[source,text]
+----
+include::example$search/search_all.out[]
+----
+
+The hits come grouped by kind, in the order of `kinds`, each kind's best first.
+Within a leg, items with the same score come oldest first, on both engines, with the limits xref:reference/search-legs.adoc[] states.
+`k`, 10 by default, is the most hits of *each* kind, so a search of four kinds can return up to 40.
+
+The scripts below open and close the store as `search_all.py` does; only the search differs.
+
+== Search some kinds
+
+Pass `kinds`, a list of kind names: `message`, `fact`, `preference`, `entity` and `trace`.
+`trace` is not searched by default, and needs an embedder (see <<vector-hits>>).
+
+[source,python]
+----
+include::example$search/search_kinds.py[tags=search]
+----
+
+[source,text]
+----
+include::example$search/search_kinds.out[]
+----
+
+A string such as `kinds="fact"` raises `TypeError`; an unknown kind raises `ValueError` naming the known ones.
+`k` must be a positive integer.
+
+== Search one conversation
+
+A scope with a `conversation_id` limits the *messages* searched to that conversation.
+Facts, preferences, entities and traces belong to the user, not to a conversation, so they are searched across all the user's conversations whatever the scope:
+
+[source,python]
+----
+include::example$search/search_conversation.py[tags=search;reports]
+----
+
+[source,text]
+----
+include::example$search/search_conversation.out[]
+----
+
+The second half of the output is `result.legs`, described next.
+
+== Read a result
+
+`search()` returns a `SearchResult`:
+
+`hits`:: The hits, a tuple of `Hit`. Each has `kind`, `id`, `item` (a `Message`, `Fact`, `Preference`, `Entity` or `Trace`), `scores` (a dictionary from each leg that found the item to that leg's score) and `legs` (the names of those legs).
+`items()`:: The items alone, in the order of the hits.
+`legs`:: One `LegReport` per kind and leg: `kind`, `leg`, `status`, `hits`, `reason`, `thresholded`, `crowded` (the leg may have missed matches) and `cut` (its query was cut to the most terms its index accepts).
+`skipped()`:: The reports whose status is not `ran`.
+`crowded()`:: The reports whose `crowded` is set (see <<_limits_and_paging>>).
+
+A *leg* is one way of finding candidates. `search()` has two: the `vector` leg, which finds the items whose embedding is nearest the query's, and the `fulltext` leg, which finds the items that hold the query's words.
+A leg's status is `ran`, `off` (switched off in the configuration, `search.vector` or `search.fulltext`) or `skipped` (it could not run, and `reason` says why):
+
+[source,python]
+----
+include::example$search/search_skipped.py[tags=search]
+----
+
+[source,text]
+----
+include::example$search/search_skipped.out[]
+----
+
+The vector leg is skipped when `Memory` has no embedder.
+The fulltext leg is skipped when the query has no letter or digit, and for traces, which have no fulltext index.
+When every leg is skipped or off, `hits` is empty and nothing is raised: check `skipped()` before you conclude that the memory holds nothing.
+
+The two legs' hits are merged rank by rank: the vector leg's first hit, then the fulltext leg's first, then each leg's second, and so on, each item once, cut to `k`.
+An item both legs found carries both scores.
+xref:reference/search-legs.adoc[] describes every leg.
+
+=== What a score means
+
+Each leg that found the hit gives it a score:
+
+[source,python]
+----
+include::example$search/search_scores.py[tags=search]
+----
+
+[source,text]
+----
+include::example$search/search_scores.out[]
+----
+
+* A `vector` score is (1 + cosine) / 2 of the two embeddings, on both engines: 1 for identical, about 0.5 for unrelated text, 0 for opposite. A `threshold` of 0.6 therefore asks for a cosine of 0.2.
+* A `fulltext` score is the hit's rank in the fulltext leg of its kind: 1 for the leg's first row, 0.5 for its second, 1/3 for its third, and so on, counted after the `threshold` and retention filters and before the legs are merged and cut to `k`. It is the same on both engines for the same order, and it is not the index's own relevance score, which depends on every text in the index, other users' included.
+
+So compare scores only within one leg of one kind, and not across searches.
+The order of the hits is the result's ranking; a score is not a probability or a confidence.
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+== Filter by category, by success and by threshold
+
+`search()` takes `query`, `scope`, and the keyword arguments `kinds`, `k` and `threshold`; it has no other filter.
+The searches of the namespaces search one kind each and take its filter.
+Note that they take the scope first and the query second:
+
+[cols="2,2,3"]
+|===
+|Method |Kind |Filter and limit
+
+|`short_term.search_messages`
+|`message`
+|`limit` (default 10), `threshold`
+
+|`long_term.search_facts`
+|`fact`
+|`limit` (default 10)
+
+|`long_term.search_preferences`
+|`preference`
+|`category`: only preferences of that category; `limit` (default 10)
+
+|`long_term.search_entities`
+|`entity`
+|`limit` (default 10)
+
+|`reasoning.get_similar_traces`
+|`trace`
+|`success_only` (default `True`): only traces completed with `success=True`; `limit` (default 5). Needs an embedder.
+
+|`reasoning.get_precedents`
+|`decision`
+|`k` (default 5). Returns `Decision` items.
+|===
+
+[source,python]
+----
+include::example$search/search_category.py[tags=search]
+----
+
+[source,text]
+----
+include::example$search/search_category.out[]
+----
+
+Two configuration values filter `search()` and these methods for every call, each off by default:
+`search.exclude_superseded` leaves out facts and preferences a later statement replaced (only the reconcile write stage marks a statement replaced), and `search.exclude_archived` leaves out messages, facts and preferences that the retention step archived.
+xref:reference/configuration.adoc#config-search[The `search` values] describes them.
+
+`threshold` is a lowest vector score: see the next section.
+
+[#vector-hits]
+== Get vector hits
+
+The vector leg runs when `Memory` has an embedder and the items were written while it had one: an item written without an embedder has no embedding, and the vector leg never finds it.
+xref:how-to/add-embedder.adoc[] says how to give `Memory` an embedder.
+
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$search-vector/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$search-vector/models_ollama.py[]
+----
+======
+====
+
+Then this script writes three of Alice's messages with embeddings into a store of its own, `vectors.rl`, and searches them, first with no threshold, then with `threshold=0.6`:
+
+[source,python]
+----
+include::example$search-vector/vector_search.py[tags=**]
+----
+
+The output below was recorded with scripted stand-ins for the embedder, not with OpenAI or Ollama, as its first line says; a real embedding model gives other scores and possibly another order.
+
+[source,text]
+----
+include::example$search-vector/vector_search.out[]
+----
+
+`threshold` removes the vector hits that score below it, and the same items from the fulltext leg too; the vector leg's report counts them in `thresholded`.
+A hit only the fulltext leg found is kept whatever its score, since a fulltext score is a rank, not a similarity.
+Without an embedder, `threshold` has no effect.
+
+include::partial$known-limits/blocking-embedders.adoc[]
+
+== Limits and paging
+
+There is no paging: no offset and no cursor.
+To see more hits, raise `k`; each leg then asks its index for more rows.
+A fulltext leg whose report has `crowded` set may have missed matches; `result.crowded()` lists those reports. Keep that flag in your code: it is not for end users or a model (see the note below).
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+include::partial$known-limits/argument-order.adoc[]
+
+A scope whose `user_id` is the empty string is the shared scope: it searches only the items stored with no user, never all users' items.
+
+[source,python]
+----
+include::example$search/search_shared.py[tags=search]
+----
+
+[source,text]
+----
+include::example$search/search_shared.out[]
+----
+
+xref:how-to/scope-memory.adoc[] describes users, conversations and shared memory.
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Related
+
+* xref:reference/search-legs.adoc[]: every leg, what it searches and needs, and how it is reported.
+* xref:how-to/context-budget.adoc[]: the matching memory as text for a prompt.
+* xref:explanation/search-ranking.adoc[]: why the legs are merged as they are.
+* xref:reference/configuration.adoc#config-search[]: the `search` configuration values.

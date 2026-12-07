@@ -1,0 +1,3 @@
+setup(): SchemaError - The store holds data but no schema record and no NAMS schema; it was not created by neo4j-agent-memory 1.x or NAMS, so neither setup() nor migrate() will change it
+migrate(): SchemaError
+left as it was: {'Conversation': 3, 'Message': 6}

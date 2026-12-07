@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# trip_planning.py is the trip-planning group's (`uses`), copied beside these scripts: the sample store the context reads.
+run = ["trip_planning.py", "entities_section.py"]
+uses = ["trip-planning/trip_planning.py"]

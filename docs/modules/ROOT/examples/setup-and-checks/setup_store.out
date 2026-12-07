@@ -1,0 +1,5 @@
+SchemaStatus(version=2, embedding_model=None, embedding_dimensions=1536, action='created', applied=())
+SchemaStatus(version=2, embedding_model=None, embedding_dimensions=1536, action='verified', applied=())
+indexes: {'FULLTEXT': 4, 'LOOKUP': 2, 'RANGE': 68, 'VECTOR': 9}
+constraints: ['agentstep_id', 'alias_id', 'community_id', 'conversation_id', 'distillationrun_id', 'entity_key', 'entitypath_id', 'message_id', 'observation_id', 'pipeline_meta_key', 'reasoningtrace_id', 'reflection_id', 'skill_id', 'skillcomponent_id', 'skillstep_id', 'skillversion_id', 'statement_id', 'tool_toolname', 'toolcall_id']
+schema record: {'version': 2, 'draft': 1, 'model': None, 'dimensions': 1536}

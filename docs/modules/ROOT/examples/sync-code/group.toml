@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# trip_planning.py writes the memory basics.py and wrapped.py read; the others open stores of their own.
+run = ["trip_planning.py", "basics.py", "wrapped.py", "ownership.py", "timeout.py", "threads.py", "in_a_loop.py"]
+uses = ["trip-planning/trip_planning.py"]

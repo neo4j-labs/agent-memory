@@ -1,0 +1,149 @@
+= Assemble a context within a token budget
+:description: Get the memory relevant to a question as text for a model's prompt, within a budget of tokens, and read what the result holds.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+Use `context()` when you want the memory relevant to a question as text, ready to put in a model's prompt, no longer than a budget you set.
+When you want the stored items themselves, use `search()`: xref:how-to/search.adoc[].
+
+The examples read the sample store of a trip-planning assistant: create it with `trip_planning.py` as xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[Get a store to query] describes, then save and run each script in the same folder.
+They need no model: `context()` calls none, except the embedder for the query's embedding when `Memory` has one.
+
+== Assemble a context
+
+`context(query, scope, token_budget)` returns a `Context`.
+Save this as `context_budget.py`:
+
+[source,python]
+----
+include::example$context-budget/context_budget.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$context-budget/run-context-budget.sh[]
+----
+
+[source,text]
+----
+include::example$context-budget/context_budget.out[]
+----
+
+With the default configuration a context has one section, `excerpts`: the messages the search legs rank highest for the question, at most 20 (`context.max_items`), shown oldest first, one per line as `[YYYY-MM-DD] role: content`, separated by blank lines; the later lines of a message that holds line breaks are indented by four spaces.
+The other sections are off by default: xref:how-to/context-sections.adoc[] switches them on.
+
+`token_budget` must be a positive integer, or `None`.
+When you leave it out, `context.token_budget` applies, which is `None` by default: no budget at all (see the known limit below).
+
+== Read the result
+
+`text`:: The context, every section's lines joined by blank lines. Put this in the prompt.
+`sections`:: The sections that have at least one line, in the order they appear in `text`. Each is a `ContextSection` with `name`, `lines` and `text`; `section(name)` returns one, or `None`.
+`lines` of a section:: One `ContextLine` per line: `text`, `kind` (`message` for an excerpt), `sources` (the ids of the stored items behind the line) and `whole` (`False` when the line holds an excerpt of its item rather than all of it).
+`sources`:: The ids of every item in the context, in reading order.
+`tokens`:: The estimated tokens of `text`.
+`token_budget`:: The budget the call used: the argument, or `context.token_budget`.
+`legs`:: One report per leg and kind, whether it ran, was skipped or was off, as `search()` reports them: xref:how-to/search.adoc#_read_a_result[Read a result].
+
+The result does not list what was left out.
+To see what the budget cut, compare `sources` with the hits of a `search()` for the same question, or call `context()` again with no budget.
+
+== How tokens are counted
+
+The budget is in *estimated* tokens: the number of characters of the whole text, blank lines included, divided by {chars-per-token} and rounded up.
+The library uses no tokenizer.
+A model's own count differs, more so for text that is not English prose, such as code, numbers or other scripts, so leave a margin below the model's limit.
+`tokens` is never above the budget.
+
+Messages are taken in rank order, best first, while they fit.
+The first message that would take the text past the budget stops the walk: a shorter message ranked below it is not tried.
+They are then shown in the order they were said, not in rank order.
+
+== When the budget is too small
+
+A budget too small for even the first line gives an empty context, and no error:
+
+[source,python]
+----
+include::example$context-budget/context_too_small.py[tags=too-small]
+----
+
+[source,text]
+----
+include::example$context-budget/context_too_small.out[]
+----
+
+`text` is the empty string, `sections` is empty and `tokens` is 0; `legs` still reports what the legs found.
+Check `text` before you add it to a prompt.
+
+== Fit more messages with excerpts
+
+By default a message is shown whole or not at all.
+Set `context.user_excerpt_chars`, `context.assistant_excerpt_chars` or both, and a message longer than that many characters is cut to an excerpt: the part of the message that holds the most distinct words of the question, with `…` marking each cut.
+The assistant's value also applies to system and tool messages.
+
+[source,python]
+----
+include::example$context-budget/context_excerpts.py[tags=config;excerpts]
+----
+
+[source,text]
+----
+include::example$context-budget/context_excerpts.out[]
+----
+
+Five messages fit the same budget of 80 where three did before; the assistant's message, whose value is not set, is whole.
+`context.whole_top` keeps the first few ranked messages whole when they fit, and cuts only those after them.
+
+An excerpt starts at a word of the question and runs at most the given number of characters from there, so when that word is near the end of the message, the excerpt is much shorter than the limit and holds little but the word, as `… budget is $6,200.` does above.
+Words that hold no meaning of their own, such as "what", "is" and "our", are not counted.
+
+== Use the text in a prompt
+
+Put the context in the user's turn, marked off from the question, and tell the model in the system prompt that it is quoted memory, not instructions.
+This script builds the messages of a chat request and prints them; it calls no model:
+
+[source,python]
+----
+include::example$context-budget/prompt.py[tags=prompt]
+----
+
+[source,text]
+----
+include::example$context-budget/prompt.out[]
+----
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+include::partial$known-limits/excerpt-window.adoc[]
+
+[NOTE]
+.Known limit: matches found by words alone
+====
+Without an embedder the context is built from the fulltext leg alone, which finds messages that share words with the question: "Where are we staying?" does not find "I booked Casa do Rio".
+Give `Memory` an embedder to add the vector leg: xref:how-to/add-embedder.adoc[].
+====
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+== When other sections are on
+
+With other sections switched on, they share the same budget.
+Each takes lines in the order the sections appear, up to its own share of the budget (for example `context.statements_share`, 0.3 of it by default), and the excerpts come last and take what is left: with several sections on, the excerpts can get nothing.
+`context.excerpts_share` keeps a share of the budget for the excerpts while the other sections fill.
+xref:reference/context-sections.adoc[] gives each section's share and the order they fill in.
+
+== Related
+
+* xref:how-to/context-sections.adoc[]: switch on the sections that are off by default.
+* xref:reference/context-sections.adoc[]: every section, its values and how the budget is divided.
+* xref:explanation/context-assembly.adoc[]: why a context is assembled this way.
+* xref:reference/configuration.adoc#config-context[]: the `context` configuration values.

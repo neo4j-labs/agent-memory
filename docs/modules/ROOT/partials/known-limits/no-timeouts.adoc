@@ -1,0 +1,8 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: no timeouts or spending limits of the library's own
+====
+The library sets no timeout on a model or embedding call and no limit on the calls, tokens, cost or time one `flush()` may spend; a call waits as long as the model client lets it.
+Turning a write stage on over a store that already holds many messages sends all of them to the model at the next `flush()`, every user's.
+Pass a timeout to your model client when you create it, and turn stages on deliberately; xref:how-to/timeouts-and-limits.adoc[] says how.
+====

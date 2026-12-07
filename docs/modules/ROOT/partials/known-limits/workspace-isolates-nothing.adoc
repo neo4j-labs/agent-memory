@@ -1,0 +1,6 @@
+[NOTE]
+.Known limit: `workspace_id` separates nothing
+====
+`workspace_id` is written on new conversations, entities, traces and learned skills, but no query filters on it: two workspaces in one database see each other's memory when their user ids meet.
+To keep workspaces apart, give each its own store, and so its own database.
+====

@@ -1,0 +1,3 @@
+accepted: verified
+refused: embedding.model is 'nomic-embed-text', but the store's embeddings were made with 'text-embedding-3-small'
+refused: embedding.dimensions is 768, but these vector indexes are sized differently: idx_agentstep_embedding (1536), idx_entity_embedding (1536), idx_entity_name_embedding (1536), idx_message_embedding (1536), idx_observation_embedding (1536), idx_reasoningtrace_task_embedding (1536), idx_reflection_embedding (1536), idx_skill_embedding (1536), idx_statement_embedding (1536)

@@ -1,0 +1,122 @@
+= Scope and isolation
+:description: What a Scope is and is not, what keeps users who share one database apart and what does not, and when each tenant should have a database of its own.
+
+include::partial$unreleased.adoc[]
+
+Every read and write in {product} takes a `Scope`, which says whose memory the call is about.
+It is the library's only notion of ownership, and it is easy to read more into it than it gives.
+This page explains what a scope does, what it leaves shared between the users of one database, and when the answer is a separate database.
+
+== What a scope is
+
+A `Scope` has two parts that the library acts on:
+
+* `user_id`, required: the user the memory belongs to.
+The empty string is not "no user" but the *shared scope*, a partition of its own for memory that belongs to nobody in particular.
+* `conversation_id`, optional: one of the user's conversations.
+
+Two more fields exist.
+`workspace_id` is written onto some nodes for other tools that read the same graph, and no query filters on it.
+`namespace` is reserved, and a scope that sets it is refused, because nothing would enforce it yet.
+
+include::partial$known-limits/workspace-isolates-nothing.adoc[]
+
+Every call that takes a scope filters on its user, and every write records it.
+`flush()` takes no scope: once a write stage is on, it reads every user's pending messages.
+A write that would touch another user's memory, such as adding a message to a conversation another user owns, raises `ScopeError` before anything is written: a batch of messages in which one id belongs to another conversation stores none of them.
+Every write that names a conversation follows one rule: messages, traces, facts, preferences and decisions create the conversation when it does not exist yet, and refuse one that belongs to another user.
+An id you give to a trace, step, tool call or statement that another user already holds is refused the same way.
+Entities are keyed by user, so the "Bob" in Alice's memory and the "Bob" in Bob's own are two nodes, and forgetting one user removes nothing of another's.
+
+== What the conversation narrows, and what it does not
+
+Some memory belongs to a conversation and some to the user (xref:explanation/memory-model.adoc[]), and the conversation in a scope narrows only the first:
+
+* messages and traces are read from the scope's conversation when it names one, and from all the user's conversations when it does not;
+* facts, preferences, decisions and entities are user-level: a scope with a conversation still reads them across all the user's conversations, and a fact written in one conversation is found from every other.
+
+One call that reads conversation-level memory ignores the conversation in the scope: `short_term.list_sessions()` lists all the user's conversations. `reasoning.get_tool_stats()`, like `reasoning.list_traces()`, narrows to the scope's conversation when it names one.
+
+This is deliberate.
+A preference stated while planning a trip should still hold when the same user asks about restaurants; a conversation is where something was said, not a wall around what is known.
+
+== The shared scope is a partition, not a layer
+
+Items written with the empty user id are stored with no user at all.
+A user's scope never reads them: nothing in the library merges shared memory into a user's results.
+To read shared memory, a call uses the shared scope itself, and gets only shared memory back.
+
+That makes the shared scope useful for memory that really belongs to no user, such as an agent's own procedures, and dangerous as a fallback.
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== What carries the scope in the graph
+
+The scope is stored as properties: `userId` on what belongs to a user, and `conversationId` on what belongs to a conversation.
+
+live-cypher::example$cypher/scope-and-isolation-scope-properties.cypher[]
+
+Four kinds of row in that result matter for isolation:
+
+* agent steps and tool calls carry no `userId`: they belong to a trace, which does, and the library's queries reach them through it;
+* `Tool` nodes carry neither: there is one per tool name for the whole database, shared by every user's tool calls;
+* the one fact with neither is the sample graph's shared memory, written with the empty user id, which only a read in the shared scope finds;
+* the schema's own record, `PipelineMeta`, belongs to the store.
+
+== What a scope is not
+
+*It is not authentication or authorisation.*
+The library trusts the scope your code passes.
+Whoever can call `Memory` with a user id can read and delete that user's memory, so deciding who may act for which user is your application's job, done before the call.
+
+*It is not a boundary around the database.*
+Anyone with the store, through the library's store object or a database client, can read every user's memory.
+A query you send to the store yourself is not filtered at all.
+
+*It is not a tenant boundary.*
+Users in one database share its indexes, its capacity and its name spaces, as the next section describes.
+
+== What users sharing one database share
+
+Within one database, every user's memory sits in the same indexes and is read by the same queries; a search's fulltext leg, and the reads below, keep a user's rows by a filter applied after the data is reached.
+Most of the time this is invisible.
+These are the cases where it is not.
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/fulltext-scores.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+`flush`, once a write stage is on, also works over every user's messages (xref:explanation/write-and-read-paths.adoc[]).
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
+== When each tenant needs its own database
+
+The library's answer to strong isolation is not a finer scope but a separate store.
+`Memory` works on whatever store it is given: a `Neo4jStore` points at one database on a Neo4j server, and a `RelateStore` at one file.
+Users in different databases share no index, no ids and no `Tool` nodes, and no bug in a scope can reach across.
+They can still share a machine: two databases on one Neo4j server share its memory and processors, and two Relate files opened by one process share that process.
+This is what the library means by a workspace: a database of its own.
+
+Give each tenant a store of its own when:
+
+* the tenants are separate customers, whose data must not affect each other's results or reveal anything about each other;
+* one tenant's volume must not make another's queries read more: in a database of its own, a listing, a search or a deletion reads only that tenant's data (tenants on one server still share its memory and processors);
+* deleting a tenant must be provably complete: dropping a database or deleting a file is simpler to verify than any query.
+
+Keep one database for many users when the users belong to one application whose code you control, there are not so many that the shared indexes crowd each other out, and you want to query across users, for example for analytics.
+
+The cost of separate stores is operational.
+Each needs `setup`; each Neo4j database is one more to create, back up and monitor, and Neo4j Community Edition holds only one user database per server, so many databases on one server need an edition that supports them.
+Embedded Relate makes one file per user cheap, but a file can be held by only one open store at a time (xref:explanation/two-engines.adoc[]).
+
+xref:how-to/many-users.adoc[] says how to run many users in one database, what to measure, and how to give a tenant its own store.
+
+== Related
+
+* xref:how-to/scope-memory.adoc[]: choosing scopes for users, conversations, agents and shared memory.
+* xref:reference/scope.adoc[]: the `Scope` class.
+* xref:how-to/connect-neo4j.adoc[]: connecting a store to a given Neo4j database.
+* xref:explanation/forgetting-and-retention.adoc[]: what deleting a scope removes.

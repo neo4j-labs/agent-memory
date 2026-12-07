@@ -1,0 +1,109 @@
+= Security model
+:description: What neo4j-agent-memory protects and what it leaves to the application: the trust boundaries around a memory, what a scope is and is not, why stored text is data, the limits of erasure, and what a hosted or multi-tenant deployment must add.
+
+include::partial$unreleased.adoc[]
+
+{product} is a library inside your application, not a service in front of a database.
+It has no users, accounts or permissions of its own, and it decides nothing about who may do what.
+This page explains where that leaves the lines of trust around a memory: what the library does at each, what it leaves to you, and why.
+The steps are in xref:how-to/security-hardening.adoc[].
+
+== The parties around a memory
+
+Five parties meet in a memory, and each is trusted to a different degree.
+
+*The application* is trusted completely.
+It creates the `Memory`, chooses the store and its credentials, picks the models, and passes the scope of every call.
+The library does what the application asks, for whichever user the application names.
+
+*The model* is not trusted with the scope.
+It chooses which memory tools to call and with what arguments, but no tool argument names a user, a conversation or a workspace: the application binds those when it creates the tools, so a model can read and write only the memory of the user the application gave it.
+Within that user's memory, the model is trusted as far as the tools you give it: with `memory_remember`, it can write a note that later conversations will read.
+A model that runs a write stage is trusted more than that, in a narrower way: what it returns becomes statements, entities and summaries in the graph, checked for shape but not for truth.
+
+*Stored text* is not trusted.
+Messages, notes, tool output, and what the models wrote from them come back later as text a model reads.
+Who wrote any one of them is not something the library can know, so it treats them all as data, as the next sections explain.
+
+*The database* is trusted, together with anyone who can reach it.
+The library's scope is applied by the library's queries; a client that connects to the database directly, with credentials or with the store file, reads every user's memory.
+The database's own access control, and the file system's permissions, are the boundary around the store.
+
+*Other users of the same database* are kept out of a user's results, not out of the database.
+They share its indexes, its capacity and its names, and that sharing has effects one user can sometimes see, as described below.
+
+== A scope is a filter, not access control
+
+A `Scope` names whose memory a call is about.
+Every read and write of a user's memory filters on the scope's user, and every write records it, so a call with Alice's scope returns Alice's memory and nothing of Bob's.
+Two things are not per user: `flush()`, which takes no scope and processes every user's pending messages, and the `Tool` nodes, one per tool name, shared by all users' tool calls (xref:how-to/many-users.adoc[] lists what is shared).
+
+What a scope is not:
+
+* *Authentication.* The library does not know who is calling. Any code that can call `Memory` can pass any user id, read that user's memory and forget it.
+* *Enforcement by the database.* The filter is a condition in the library's Cypher. The database knows nothing of it, so a query you send yourself, or any other client, sees everything.
+* *A tenant boundary.* Users in one database share every index. A user's search reads other users' rows before the filter discards them, so other users' data can crowd a user's own results out of a search, and the order of a user's fulltext hits, ranked over the whole index, changes with words other users have stored. Crowding needs no mistake on anyone's part, and a user who can store messages can cause it on purpose, hiding another user's memory from that user's searches; where users are not trusted, give each tenant its own store (xref:how-to/many-users.adoc[]). A search's report marks a fulltext leg that may have been crowded; whoever reads that flag and chooses the query and `k` can count how many rows of other users hold a word, so the flag is for the application, and the library keeps it out of the memory tools, the framework adapters, `context()` text and the retrievers; it does the same with the flag that says a query was cut at its term limit, and with the reason of a leg that carries either. Keeping the flag from a model removes the direct signal, not the effect: a caller who can vary how many results are asked for can still infer how crowded a word is from the point at which their own matches start to appear. Only reading deeper (`search.fulltext_max_fetch`) or a store per tenant removes the effect itself. Listing and forgetting cost more as the whole database grows. None of this lets one user read the text of another's memory; all of it means users of one database are not independent.
+
+The library's answer to strong isolation is a separate store, not a finer scope.
+A store is one database or one file, and two stores share nothing the library can mix up (xref:explanation/scope-and-isolation.adoc[]).
+`Scope.workspace_id` does not provide it: it is a label written on some nodes for other tools, and no query filters on it.
+
+An embedded library cannot authenticate anyone: it sees only the arguments of a call.
+With the scope an argument of every call, rather than a property of a connection or a session, the choice of user is in your code at each read and write, where it can be reviewed.
+
+== Stored text is data, not instructions
+
+Memory exists to bring earlier text back to a model.
+That text was written by many hands: users, the application, the model itself through a tool, a web page an agent read, the output of a tool.
+When it comes back, through `context()`, a tool result or a loaded conversation history, the model reads it next to its real instructions, and a model can be persuaded by text that addresses it.
+This is the memory form of prompt injection: a sentence stored today can try to steer an answer weeks later, in another conversation.
+
+What the library does about it today:
+
+* It renders each stored text with the role it was stored under, `user`, `assistant`, `tool` or `system`, and its date, so the model can tell a tool's output from the user's words.
+* It quotes stored text wherever it puts it into text a model reads: in `context()`, in `recall_procedures()` and `recall_traces()`, in the memory tools' results and in the prompts of its write stages, which send stored text to a model to distil, extract, summarize or judge it. Each line a renderer starts itself, such as a context line or a message's header in a write stage's prompt, starts at the left margin, and no stored line does. There are three ways: a text that may span lines, such as a message, a statement or a description, keeps its lines with every line after the first indented (in the summarize and outcome prompts and in `learn`'s policy texts, every line of it is indented under a header of its own); a field that is one line by nature, such as a name, a type, a role or a tool name, has its line breaks replaced by spaces; and the trace lines, the outline lines, `recall_procedures()`' lines, the search tool's results, the reconcile prompt and `learn`'s run records collapse every stored value onto one line. A line break is any of the characters Python's `str.splitlines()` splits on: line feed, carriage return, Unicode's line and paragraph separators, next line, form feed, vertical tab and the file, group and record separators. So a stored line cannot pass for a line of the context or for a header of a prompt. Where a prompt has indented lines of its own, such as the labelled lines of a trace step in the outcome stage's prompt (`Thought:`, `Action:`, `Tool call:`, `Status:`, `Result:`, `Then:`), a stored value's later lines are indented one level deeper than those labels, so they cannot pass for one of them either.
+* Its memory tools' write path stores a model's note as an assistant message, marked as coming from the tool, and the Pydantic AI adapter leaves such notes out of the history it loads.
+* The Pydantic AI adapter gives the context to the model in the user's turn by default, as data attached on the user's behalf, rather than as the application's instructions.
+
+What it does not do:
+
+* Quoting does not make stored text trustworthy: a single stored line can still address the model, in the line it belongs to.
+* Nothing marks a model's note or a tool's output as third-party text in the context: the line shows the role, not where the text came from.
+* The role `system` is a mark any caller can set when storing a message, and the classes that load a conversation's history give a stored `system` message back to the model as a system message.
+
+So the application decides what the model should trust.
+It knows which texts came from its own code and which from outside; the library, which stores a string and a role, does not.
+
+== Erasure and its limits
+
+`forget()` deletes a user, a conversation or the shared memory, and `delete_message()` one message, in one transaction each.
+After `forget()` of a user, nothing with that user's id is left in the store.
+
+Erasure is narrower than it may look in three ways:
+
+* *What was derived.* Deleting one message, or one conversation, deletes what was drawn from it alone, but not an entity's description or relationship that the library built from it and that belongs to the user. Those go when the user is forgotten.
+* *Copies.* The library cannot reach snapshots, backups, a call cache on disk, or what model providers keep.
+* *The engine's storage.* Deleted data can remain for a time in free space of a Relate file and in Neo4j's transaction logs.
+
+Forgetting a large user in a large database is also one long transaction, which a server with tight transaction limits can refuse.
+xref:explanation/forgetting-and-retention.adoc[] explains how forgetting differs from retention, and xref:how-to/forget-and-delete.adoc[] lists what remains.
+
+== What a hosted or multi-tenant deployment must add
+
+A deployment that serves many people, especially people who are customers of different organisations, has to add what an embedded library cannot provide:
+
+* *Identity.* Authentication of the caller, and a mapping from the authenticated identity to the scope, done by your code before every call.
+* *Isolation between tenants.* A store per tenant: a database, or a file. Users of one tenant can share a database; tenants should not.
+* *Database access control.* A database user per tenant's database, with no more privileges than the application needs, and a separate one for schema changes.
+* *Limits.* The library sets no timeout or spending limit on model calls, no limit on the size of stored text, and no budget on the context by default; quotas per user or tenant are the application's.
+* *Treatment of stored text.* Cleaning text from outside sources before storing it, presenting memory to the model as data, and choosing which tools an agent gets.
+* *Operations.* Protection of store files and snapshots, logs that keep memory text out, and an erasure process that covers copies.
+
+The hosted Neo4j Agent Memory Service is a separate product; xref:explanation/hosted-service-and-0-8.adoc[] describes how it relates to this library.
+
+== Related
+
+* xref:how-to/security-hardening.adoc[]: the checklist.
+* xref:explanation/scope-and-isolation.adoc[]: scopes, the shared scope, and when a tenant needs its own database.
+* xref:how-to/many-users.adoc[]: running many users in one database.
+* xref:explanation/two-engines.adoc[]: the two engines, and how read-only use differs between them.

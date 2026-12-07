@@ -1,0 +1,4 @@
+trace: 'Remember that Bob is vegetarian.' -> '(scripted reply)', success=None
+  step 1: memory_remember {'note': 'Bob is vegetarian.'} success
+trace: "Look up Bob's diet." -> '(scripted reply)', success=None
+  step 1: memory_search {'query': "Bob's diet."} success

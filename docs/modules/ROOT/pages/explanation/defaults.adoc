@@ -1,0 +1,61 @@
+= What is on by default, and why
+:description: Why neo4j-agent-memory turns on only a small core that calls no language model, and what has to be shown before more is turned on.
+
+include::partial$unreleased.adoc[]
+
+{product} can do much more than it does by default.
+It can have a language model read conversations and write down the facts and preferences in them, find the people, places and things mentioned and merge duplicates, write summaries, rank memories with graph algorithms, set old memories aside, and assemble the text it hands to a model from eleven kinds of section.
+With the default configuration none of that runs.
+This page explains why.
+
+== What runs by default
+
+By default the library does what your code asks and nothing more:
+
+* it stores what your code writes: messages, the people, places and things you add and the relationships between them, facts, preferences, records of what an agent did, and decisions;
+* it finds them by the words they contain, and also by meaning when you give it an embedding model, a model that turns text into vectors that can be compared;
+* it builds the text an agent puts in a prompt from the messages that search finds;
+* it deletes a conversation or a user's whole memory when asked, and can be opened read-only.
+
+What it returns depends only on what was written, what is asked and the configuration, never on a language model's judgement.
+The only model it calls is the embedding model, and only if you give it one.
+
+Every processing step that calls a language model is off, and so is every optional part of the text it assembles and every graph algorithm.
+Each has its own value in the configuration, listed in xref:reference/configuration.adoc[].
+A few of those values are on by default, but they are settings of a step that is itself off, or of a search that runs anyway.
+One class in the neo4j-graphrag integration, `MemoryEntityResolver`, merges duplicate entities whenever you use it, whatever the configuration says: using it is the choice.
+
+== Why so little
+
+*It has to work with no model.*
+A memory that cannot store or find anything without a model is useless where no model can be called, costs money on every write, and cannot be tested without a network.
+With no model at all, the library stores and finds memories by their words; a model adds to that but is never needed for it.
+
+*Storing must stay cheap and certain.*
+`remember()` writes what it is given and returns.
+Turning messages into facts, people and summaries is a separate step, `flush()`, which runs only the processing you have turned on.
+So saving what an agent heard never waits on a slow or failing model, and costs nothing beyond the embedding model.
+
+*What a model writes stays written.*
+The processing steps call a paid model for every few messages, and they add to the memory things nobody typed: facts a model inferred, people a model found, two names a model judged to be one person.
+Their mistakes stay in the memory and can shape later answers.
+Whether such a step helps is a question for measurement, not for how useful it sounds.
+
+== What it would take to change a default
+
+Nothing optional is on in the default configuration, `MemoryConfig()`.
+Each optional feature is built and tested, and you can turn it on; its value in xref:reference/configuration.adoc[] says what it needs.
+A feature is meant to become a default only after it has been measured to help, and the reasons above set the bar: it must still work with no model where it can, keep storing cheap and certain, and not write what nobody can check.
+A feature measured to help in one setting is not thereby on by default: the defaults stay as they are until a change to them is decided.
+
+== What this means when you use it
+
+The defaults are the part of the library whose behaviour does not depend on a model.
+Every feature behind a value is something you choose; for the write stages, that choice means a language model is called for the messages they process, including every message already stored when you first turn one on.
+
+Because 1.0 is not released, the defaults may still change before it is.
+
+== Related
+
+* xref:reference/configuration.adoc[]: every value, its default and what it needs.
+* xref:tutorials/first-memory.adoc[]: the default behaviour at work, with no model.

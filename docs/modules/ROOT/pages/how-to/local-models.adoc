@@ -1,0 +1,96 @@
+= Use local models with Ollama
+:description: Run the memory's embeddings and write stages on models served by Ollama on your own machine, with no hosted model provider.
+
+include::partial$unreleased.adoc[]
+
+Use Ollama when the memory must not send text to a hosted model provider: it serves embedding models and language models on your own machine.
+The library needs no model at all; add a local embedder, a local LLM, or both.
+
+== Install the clients and pull the models
+
+Install neo4j-graphrag's Ollama and OpenAI clients; the second is needed for the LLM, as the next section explains:
+
+[source,shell]
+----
+include::example$local-models/install-clients.sh[]
+----
+
+With Ollama installed and running, pull an embedding model and a language model:
+
+[source,shell]
+----
+include::example$local-models/pull-models.sh[]
+----
+
+== Build the models
+
+Save this as `models.py`:
+
+[source,python]
+----
+include::example$local-models/models_ollama.py[]
+----
+
+*Embeddings* go through neo4j-graphrag's `OllamaEmbeddings`.
+It has an asynchronous method of its own, so it does not block your event loop while it waits.
+
+*The LLM* goes through `OpenAILLM`, pointed at Ollama's OpenAI-compatible endpoint, not through `OllamaLLM`.
+In neo4j-graphrag 1.24, `OllamaLLM` does not report supporting structured output, and every write stage that needs it refuses it with `ConfigError` when `flush()` starts.
+`OpenAILLM` sends the same requests with structured output to the same local model.
+The OpenAI client needs an API key; Ollama ignores it.
+The output ceiling on this endpoint is `max_tokens`.
+
+== Set the embedding size from the model
+
+`embedding.dimensions` must be the length of the vectors your embedding model returns: 768 for nomic-embed-text, and another length for other models.
+Check it with one call before you create the store:
+
+[source,python]
+----
+include::example$local-models/local.py[tags=dimensions]
+----
+
+The store's vector indexes are sized when `setup()` creates it and cannot be resized, so a store made for one size cannot take an embedding model of another.
+See xref:how-to/choose-embedding-dimensions.adoc[].
+
+== Run the memory on them
+
+[source,python]
+----
+include::example$local-models/local.py[tags=memory]
+----
+
+Run the whole example:
+
+[source,shell]
+----
+include::example$local-models/run-local.sh[]
+----
+
+The output below comes from scripted stand-ins for the models, which the library's tests use; Ollama's models give other statements and other matches.
+
+[source,text]
+----
+include::example$local-models/local.out[]
+----
+
+== What has and has not been run
+
+include::partial$not-run/real-models.adoc[]
+
+In the library's tests, `models.py` above is constructed against the installed neo4j-graphrag, with the Ollama and OpenAI client packages replaced by stubs, and the example runs with scripted stand-ins in place of both models.
+Neither `OllamaEmbeddings` nor `OpenAILLM` with Ollama's endpoint has been run against a real Ollama server in these tests.
+Whether a given local model returns replies that the stages can read is not something the library checks in advance: run `flush()` on a few messages and read its report, as xref:how-to/flush.adoc[] shows, before you rely on it.
+
+== Pitfalls
+
+* *Ollama not running, or the model not pulled.* The first embedding or model call raises the client's error. In `remember()` and `search()` it reaches you as it is; in `flush()` a failed model call fails its window.
+* *A local server is slower than a hosted one.* `flush()` keeps up to `flush.concurrency` model calls in flight at once (8 by default); lower it if your machine cannot serve that many.
+* *Smaller models.* A small model is more likely to return a reply that does not fit the stage's shape; each such reply fails its window. Read the `failed` lines of the report.
+* *No timeout of the library's own.* The library does not bound how long a model or embedding call may take; pass a timeout to each client, as xref:how-to/timeouts-and-limits.adoc[] shows.
+
+== Related
+
+* xref:how-to/add-embedder.adoc[]: the embedder and what it is used for.
+* xref:how-to/add-llm.adoc[]: the LLM, structured output and the settings to give it.
+* xref:how-to/enable-write-stage.adoc[]: the stages that call the LLM.

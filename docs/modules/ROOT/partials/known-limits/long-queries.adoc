@@ -1,0 +1,21 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+include::partial$generated/search-context-numbers.adoc[]
+
+[NOTE]
+.Known limit: long queries are cut
+====
+The fulltext leg turns the query into one search term per word (a run of letters or digits, so `$6,200` and `don't` are two each).
+Each engine's fulltext index refuses a query past a number of terms, and the two engines count differently:
+
+* Embedded Relate refuses more than {fulltext-engine-terms} terms, repeated terms included, in every index.
+* Neo4j refuses more than {fulltext-engine-terms} terms, repeated terms included, and also counts each distinct term once for every property the index covers against the same {fulltext-engine-terms}. The message and statement indexes cover one property and take {fulltext-engine-terms} distinct terms; the entity and skill indexes cover a name and a description and take 512. This was measured on Neo4j 2026.10 with its default settings; a server configured differently may differ.
+
+So each leg cuts its query to what its index accepts on the engine in use, and never past `search.fulltext_max_terms` ({fulltext-max-terms} by default, at most {fulltext-engine-terms}): a query within the limits is sent as it is; any other has its repeated terms dropped, the first occurrence of each kept in order, and is cut to the limit.
+No query an engine would run is cut, but one search can cut its entity leg and not its message leg on Neo4j.
+The two shipped stores tell the library how their engine counts (`fulltext_limits()`); a store of your own, or one that wraps a shipped store without passing that call on, is held to {fulltext-engine-terms} terms on every index, as on Relate. Over Neo4j, pass the call on or set `search.fulltext_max_terms` to 512 when such a store searches entities or recalls skills, or a query of more than 512 distinct words raises the engine's error there.
+The leg still runs, its report has `cut` set to `True`, and its `reason` says `query cut to N of M terms`; `search()`, `context()` and the memory tools return results as for a shorter query.
+The flag and the note are for your application: the memory tools' results, `context()` text and the neo4j-graphrag retrievers leave them out.
+The write stages' keyword lookups are cut the same way: entity resolution's search for candidates by an entity's name, the search for the entities a learned decision is about, and reconciliation's search for earlier statements when there is no embedder. So a stored name or text of any length does not stop `flush()` or `learn()`; nothing reports that a lookup was cut.
+A cut query finds hits by its first terms only, and losing the repeats changes how the remaining terms are weighted, so the results of a long query differ from what its full text would have found.
+Pass the question rather than a whole conversation or document when you can.
+====

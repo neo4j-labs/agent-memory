@@ -1,0 +1,3 @@
+Scope('') is accepted, as the shared scope: True
+refused: no signed-in user: refusing to build a scope
+{'error': "ValueError: memory_search: unknown argument 'user_id'; the arguments are ['query', 'limit']"}

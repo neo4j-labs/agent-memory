@@ -1,0 +1,664 @@
+# Hand-written notes for the generated configuration reference
+# (docs/modules/ROOT/partials/generated/configuration-values.adoc).
+#
+# The generator, tools/generate_config_reference.py, takes every value's name, default and
+# first check from the code (src/neo4j_agent_memory/config.py), and its description, and any
+# further rule on what it accepts (the [accepts] tables at the end), from here. Every value in
+# the code must have a description here and every entry here must name a value in the code,
+# or the generator stops and tests/test_docs_site.py fails. One table per configuration section:
+# `_about` introduces the section, `_needs` says what the section's work needs (optional), and
+# every other key is one value's description, in plain words for a reader of the public site.
+
+[embedding]
+_about = "The embedding model, as the store records it. Read whenever an embedder is given to `Memory`."
+model = "The embedding model's name. `setup()` records it in the store and refuses a store recorded with another model. `None`: no name is recorded or compared."
+dimensions = "The size of the embedding vectors. `setup()` sizes every vector index with it and refuses a store built with another size, so choose it before the first `setup()`."
+max_input_bytes = "UTF-8 bytes of a text passed to the embedder at most; the rest is not embedded, but is stored and found by fulltext search. `None`: no cut."
+
+[search]
+_about = "`Memory.search()` and the namespace search methods: which legs run, and how many hits each asks for."
+vector = "Runs the vector leg. It runs only when an embedder is given to `Memory`."
+fulltext = "Runs the fulltext leg."
+fulltext_overfetch = "The fulltext leg asks its index for `k` times this many hits, because the filter on the scope can run only after the index. Every vector leg also asks for `k` times this many and keeps the best `k`, for the filters some kinds apply after the index and so that rows tied on score are returned oldest first rather than in the index's own order; a tie wider than this is still the index's choice."
+exclude_superseded = "Fact and preference search leave out statements that a later statement superseded. Supersession is written by the reconcile stage."
+exclude_archived = "Message, fact and preference search leave out items that retention archived."
+archived_overfetch = "With `exclude_archived` on, each leg asks for `k` times this many rows before the archived ones are removed."
+fulltext_max_fetch = "The most rows a fulltext leg asks its index for when it is crowded: when it kept fewer than `k` hits although the index returned every row asked for, it asks again for ten times as many, up to this many, and reports `crowded` if it is still short at the last. `None`: one fetch, and a crowded leg is only reported. No second fetch happens when `k` times `fulltext_overfetch` already reaches this value. `recall_procedures()` widens its skill legs on its own, up to 10,000 rows, whatever this value is."
+fulltext_max_terms = "The most search terms a fulltext query keeps, a search's or a write stage's lookup. A longer query (counted after the words are split at every character that is not a letter or digit) has its repeated terms dropped and is then cut to this many, and a search leg's report says `query cut to N of M terms` (a write stage's lookup reports nothing). The default is the most terms either engine's fulltext index accepts. An index may cut lower on the engine in use, where it accepts fewer: on Neo4j an index over several properties counts each distinct term once per property, so the entity and skill indexes, over two, take at most 512 distinct terms. No query an engine would run is cut."
+
+[long_term]
+_about = "Entities and their relationships, written by `memory.long_term`."
+allowed_relations = "Relationship types written as real relationship types. Any other type is written as `RELATED_TO`, with the name the caller gave, in lower case, in its `predicate` property. An allowed type is matched after the name is put in upper case with underscores."
+
+[context]
+_about = """`Memory.context()`: how the context is assembled. With the defaults it is one section, `excerpts`: the top 20 messages that `search()` finds, whole, oldest first. Every other section is off. A section's `*_share` is the share of the token budget it may use, and its `*_max` the most lines it shows."""
+assemble = "Not read by the library. It tells a caller that renders `search()` hits itself to call `context()` instead, so that the choice is a configuration value."
+fusion = "How the message legs are combined: `interleave` merges them rank by rank, as `search()` does; `rrf` is reciprocal rank fusion, the sum over legs of weight / (`rrf_k` + rank)."
+rrf_k = "The constant of reciprocal rank fusion."
+leg_depth = "Hits asked of each leg. The fulltext and vector legs ask their index for this times `search.fulltext_overfetch`."
+fulltext_weight = "The fulltext leg's weight in reciprocal rank fusion; the vector leg's is 1. At 0 the fulltext leg does not run, whatever the fusion."
+max_items = "Messages taken from the combined list at most. `None`: as many as the token budget allows."
+token_budget = "Estimated tokens of the rendered context at most, at about four characters a token. `None`: no budget. The `token_budget` argument of `context()` overrides it."
+whole_top = "The first this many hits are kept whole when they fit, while excerpts are cut."
+user_excerpt_chars = "Characters an excerpt keeps of a longer user message: the window holding the most distinct query words. `None`: never cut."
+assistant_excerpt_chars = "As `user_excerpt_chars`, for assistant, system and tool messages."
+timeline = "Turns on the Timeline section: the user's most relevant turns from each conversation, in conversation order. An embedder adds vector scores a turn can enter by; without one the turns come from the fulltext leg."
+timeline_pool = "Depth of the vector leg the timeline's turns are drawn from; the excerpts still use its first `leg_depth` rows."
+timeline_per_session = "Turns the timeline shows from one conversation at most."
+timeline_chars = "Characters a timeline turn keeps of its message, from its start."
+timeline_share = "Share of the token budget the timeline may use; the excerpts get the rest."
+timeline_floor = "A user turn ranked within the first `leg_depth` of the fused pool enters the timeline whatever its score; one ranked below that enters only when its vector score is at least this share of the best vector score in the pool."
+timeline_outcomes = "The first timeline line from another conversation ends with that conversation's outcome, as the outcome stage judged it. Read only with `timeline` on."
+session_labels = "Labels each excerpt with its conversation's number and its place in it: `[YYYY-MM-DD, session N, turn M] role: content`."
+guidance = "Turns on the Guidance section: a fixed note at the head of the context on how to read it."
+guidance_disagreement = "With the guidance on, the note keeps its sentence on memories that disagree. Read only with `guidance` on."
+guidance_compose = "With the guidance on, the note is made of one fixed sentence for each kind of section present. Read only with `guidance` on."
+instructions = "Turns on the Instructions section: the user's standing instructions and preferences, whatever the query: preferences written with `long_term.add_preference()`, and the statements the distill stage writes."
+instructions_kinds = "The kinds of statement the Instructions section shows, in priority order."
+instructions_max = "Lines the Instructions section shows at most."
+instructions_share = "Share of the token budget the Instructions section may use."
+statements = "Turns on the Statements section: stored facts, preferences and decisions that match the query, found by statement legs and combined as the excerpts are."
+statements_depth = "Hits asked of each statement leg."
+statements_max = "Lines the Statements section shows at most."
+statements_share = "Share of the token budget the Statements section may use."
+statements_replace_excerpts = "Leaves out of the excerpts a message whose statement the Statements section shows."
+entities = "Turns on the Entities section: the entities the query and the top hits name, with their relations and facts."
+entities_max = "Entities the section shows at most."
+entities_from_hits = "The first this many combined message hits contribute the entities they mention."
+entity_relations = "Relations shown for each entity at most."
+entity_facts = "Facts shown for each entity at most."
+entities_share = "Share of the token budget the Entities section may use."
+entity_leg = "Adds a leg of messages and statements linked to the entities the query names."
+entity_leg_weight = "The entity leg's weight in reciprocal rank fusion."
+statements_superseded = "What the Statements section does with a statement a later one superseded: `show` it as it is, `mark` it and add its replacement after it, `flag` it without adding the replacement, or `hide` it for its replacement."
+instructions_superseded = "As `statements_superseded`, for the Instructions section, where `flag` is the same as `mark`."
+contradictions = "Turns on the Contradictions section: both sides of each recorded contradiction, dated. Contradictions are written by the reconcile stage."
+contradictions_max = "Contradictions the section shows at most."
+contradictions_share = "Share of the token budget the Contradictions section may use."
+outline = "Turns on the Outline section: stored summaries, for a query judged broad (`outline_when`). Summaries are written by the summarize stage."
+outline_when = "When the Outline section is filled: `spread`, for a query whose hits are spread over several conversations; `always`, for every query."
+outline_share = "Share of the token budget the Outline section may use."
+outline_detail_share = "Share of the token budget the Outline section may use for a query not judged broad. 0: the section is left out for such a query."
+outline_max = "Summaries the Outline section shows at most."
+outline_kinds = "The kinds of summary the Outline section reads, in the order it shows them."
+outline_probe = "Hits looked at to judge whether a query is broad."
+outline_spread = "A query is broad when its probed hits come from at least this many conversations, or from all of the user's conversations when there are fewer."
+outline_leg = "Adds a leg of summaries to the combined list."
+outline_leg_weight = "The summary leg's weight in reciprocal rank fusion."
+community_leg = "Adds a leg that brings in the other members of the hits' entity communities. Communities are written by the `communities` step."
+community_leg_weight = "The community leg's weight in reciprocal rank fusion."
+community_from_hits = "The first this many hits contribute their communities."
+community_members = "Members taken from each community at most."
+communities = "Turns on the Communities section: community summaries, for a query judged broad (`communities_route`)."
+communities_route = "When the Communities section is filled: `dispersion`, for a query whose hits are spread over several communities; `always`, for every query."
+communities_max = "Community summaries the section shows at most."
+communities_share = "Share of the token budget the Communities section may use."
+communities_pool = "Hits looked at to judge whether a query is broad."
+communities_broad_min = "A query is broad when its hits fall in at least this many communities."
+communities_broad_share = "A query is broad when the largest community holds at most this share of the hits that are in a community."
+expansion_min_entities = "The graph-expansion legs (`spread_leg`, `pagerank_leg`) run only for a query that names or reaches at least this many entities."
+expansion_from_hits = "The first this many hits contribute the entities the expansion starts from."
+spread_leg = "Adds a leg that spreads activation from the query's entities over their relationships and ranks the messages and statements reached."
+spread_leg_weight = "The spreading leg's weight in reciprocal rank fusion."
+spread_decay = "The activation a neighbour receives from one of the query's entities, divided among that entity's neighbours; the spreading takes one step."
+spread_neighbours = "Neighbours kept at most, the most activated over all the query's entities together."
+spread_max_links = "An entity linked to more messages (or statements) than this is a hub and spreads nothing."
+pagerank_leg = "Adds a leg ranked by personalized PageRank from the query's entities. Needs Neo4j with the Graph Data Science (GDS) plugin."
+pagerank_leg_weight = "The PageRank leg's weight in reciprocal rank fusion."
+pagerank_damping = "PageRank's damping factor."
+pagerank_iterations = "PageRank's iterations at most."
+traces = "Turns on the Traces section: the user's most similar completed reasoning traces, successful ones first, a failed one only as a warning. Needs an embedder."
+traces_max = "Trace lines shown at most, warnings not counted."
+traces_pool = "Hits asked of the trace vector leg."
+traces_share = "Share of the token budget the Traces section may use."
+traces_steps = "Steps shown for each trace at most."
+traces_chars = "Characters of each trace line at most."
+traces_failed = "What the Traces section does with a failed trace: `warn` may show it as a one-line warning; `omit` never shows it."
+traces_warnings = "Warning lines shown at most. Read only with `traces_failed` set to `warn`."
+traces_dedupe = "Leaves out a trace whose sequence of tools equals one already shown."
+entities_superseded = "What the Entities section does with an entity property a later value replaced: `show` it, `mark` it, or `hide` it."
+anchor_names = "Finds the entities a query names by exact name and alias as well, as anchors for the entity sections and legs."
+instructions_complete = "The Instructions section reads past its first rows, and includes standing statements with no recorded time."
+salience = "Adds a feature leg that reorders the candidates the other legs found by the salience score the `salience` step writes. Needs `fusion` set to `rrf`."
+salience_weight = "The salience leg's weight in reciprocal rank fusion."
+paths = "Turns on the Paths section: the shortest typed paths between the entities a query names."
+paths_max_anchors = "Entities named by the query that paths are looked for between, at most."
+paths_max_hops = "Relationships in one path at most."
+paths_per_pair = "Paths shown for each pair of entities at most."
+paths_pool = "Paths found before ranking, at most."
+paths_max = "Paths the section shows at most."
+paths_share = "Share of the token budget the Paths section may use."
+structural_leg = "Adds a leg of the stored structural nearest neighbours of the hits. They are written by the `structural` step."
+structural_leg_weight = "The structural leg's weight in reciprocal rank fusion."
+structural_from_hits = "The first this many hits contribute their structural neighbours."
+structural_feature = "Adds a feature leg that reorders candidates by structural similarity. Needs `fusion` set to `rrf`."
+structural_feature_weight = "The structural feature leg's weight in reciprocal rank fusion."
+path_leg = "Adds a leg of the messages behind stored entity paths that pass through at least `path_min_anchors` of the entities a query names. Paths are written by the `path_embeddings` step."
+path_leg_weight = "The path leg's weight in reciprocal rank fusion."
+path_min_anchors = "Entities named by the query that a stored path must pass through."
+path_top = "Stored paths read at most."
+excerpts_share = "Share of the token budget kept for the excerpts while the sections before them fill. 0: none is kept, so with several sections on the excerpts can get nothing."
+retention = "What the context does with the states the `retention` step writes: `ignore` reads none; `apply` leaves archived items out of every leg and section and ranks demoted ones lower; `include` leaves nothing out, ranks both lower and marks a line whose first source is archived."
+retention_demote_factor = "The factor a demoted or archived item's score is multiplied by."
+retention_overfetch = "With `retention` set to `apply`, each leg asks for this many times more rows before archived ones are removed."
+recency = "Adds a recency term to the ranking: newer items rank higher."
+recency_weight = "The recency term's weight."
+recency_half_life_days = "Days after which the recency term halves."
+recency_reference = "The time recency is measured from: `history`, the newest item in the user's memory; `clock`, the current time."
+spread_suggested = "The spreading leg also follows the suggested relationships link prediction writes. Needs `spread_leg`."
+betweenness_feature = "Adds a feature leg that reorders candidates by the betweenness the `betweenness` step writes. Needs `fusion` set to `rrf`."
+betweenness_weight = "The betweenness leg's weight in reciprocal rank fusion."
+
+[flush]
+_about = "How `flush()` runs the write stages that are on. Read only when a stage is on. `concurrency` and `batch_windows` do not change what is written."
+concurrency = "Model calls in flight at once, across every stage of one `flush()`."
+batch_windows = "Windows whose model calls run together before their writes are applied, in order."
+attempts = "Tries for one window within one `flush()` before it counts as failed."
+max_failures = "Calls of `flush()` in which the same window may fail, by a failure that counts, before it is given up. A rate limit, an outage or a timeout never counts, and nor does a failure with no evidence that the model works (no other answer in the same flush, nor one the store recorded since the window last failed)."
+max_passes = "Passes over the stages in one `flush()` at most."
+
+[distill]
+_about = "The distill stage: a model turns windows of messages into statements (facts, preferences, instructions and decisions)."
+_needs = "An LLM with structured output, given to `Memory` as `llm`."
+enabled = "Runs the stage in `flush()`."
+model = "The model the stage runs on, by the name it has in the `llm` mapping. `None`: the LLM given to `Memory`."
+prompt = "The prompt the stage sends, chosen by name from the ones the library ships."
+roles = "Roles whose messages are distilled; messages of other roles are shown to the model as context."
+window_size = "Target messages in one window at most."
+overlap = "Earlier messages shown as context before a window."
+window_chars = "Rendered characters of one window at most."
+context_chars = "Characters kept of each context message."
+max_message_chars = "Characters kept of each target message."
+skip_trivial = "A message with nothing to distill by a rule that calls no model is shown as context instead of being a target."
+kinds = "The kinds of statement written."
+max_items = "Statements kept from one window at most."
+max_statement_chars = "Characters of the longest statement kept."
+
+[extract]
+_about = "The extract stage: a model finds entities and relations in windows of messages, with no schema or driven by a neo4j-graphrag `GraphSchema`."
+_needs = "An LLM with structured output, given to `Memory` as `llm`."
+enabled = "Runs the stage in `flush()`."
+model = "The model the stage runs on. `None`: the LLM given to `Memory`."
+prompt = "The prompt used without a schema, chosen by name from the ones the library ships."
+schema = "`None`: no schema. `general`: the general ontology the library ships. Any other text: the JSON of a neo4j-graphrag `GraphSchema`, checked when `flush()` starts."
+entity_types = "Entity types accepted without a schema, in lower case. Must include `person`."
+graphrag_prompt = "With a schema, the prompt template: `core` is the library's, `graphrag` is neo4j-graphrag's own."
+graphrag_structured_output = "With a schema, the extractor asks the model for structured output."
+graphrag_salvage = "With a schema, a reply that is complete JSON of the right shape but holds invalid items keeps its valid part instead of failing the window."
+roles = "Roles whose messages are extracted from; other roles are context."
+window_size = "Target messages in one window at most."
+overlap = "Earlier messages shown as context before a window."
+window_chars = "Rendered characters of one window at most."
+context_chars = "Characters kept of each context message."
+max_message_chars = "Characters kept of each target message."
+skip_trivial = "As `distill.skip_trivial`."
+max_entities = "Entities kept from one window at most."
+max_relations = "Relations kept from one window at most."
+properties = "With a schema, asks for the ontology's properties and stores each as a fact about its entity."
+max_properties = "Property values kept from one window at most."
+key_scope = "How an extracted entity is keyed: `user`, by user, type and name; `conversation`, by its conversation as well, so that same-name entities of different conversations stay apart until the resolution judge joins them. `conversation` needs `resolve.enabled` and `resolve.judge`."
+
+[resolve]
+_about = "The resolve stage: newly extracted entities are compared with the user's existing ones and merged when they are the same. Scores combine fuzzy name matching and, with an embedder, name embeddings."
+_needs = "An LLM only with `judge` on; an embedder for the name-embedding score."
+enabled = "Runs the stage in `flush()`."
+auto_merge = "Combined score at or above which a pair is merged."
+review = "Lower end of the review band, which runs up to `auto_merge`. With `judge` on, a model decides the pairs in the band."
+fuzzy_min = "Fuzzy name scores below this count as 0."
+semantic_min = "Name-embedding scores below this count as 0."
+embedding_weight = "The name-embedding score's weight in the combined score; the fuzzy score gets the rest."
+candidates = "Candidates looked at for each new entity."
+min_fuzzy_chars = "Names shorter than this match by alias only."
+judge = "A model decides the pairs in the review band."
+model = "The judge's model. `None`: the LLM given to `Memory`."
+prompt = "The judge's prompt, chosen by name from the ones the library ships."
+judge_threshold = "The judge's confidence needed to merge or to reject a pair."
+judge_excerpts = "Message excerpts shown to the judge for each entity."
+properties = "Scores pairs on the facts stored about each entity as well as on their names."
+identifying = "Properties that identify an entity: agreeing on one raises the score by `identifying_weight`."
+identifying_weight = "Added to the score for each identifying property the two entities agree on."
+descriptive_weight = "Added for each other property the two agree on, and taken away for each they disagree on."
+same_name_prompt = "The judge's prompt for a same-name pair held apart by conversation keys (`extract.key_scope`). `None`: `prompt`."
+same_name_reopen = "Times a held pair the judge left undecided is asked again, each only after either entity gained a source message. 0: never."
+structure = "Adds a structural similarity term from graph embeddings of the entities. Needs `enabled`, and Neo4j with GDS."
+structure_dimension = "Number of dimensions of the structural entity embeddings."
+structure_seed = "Random seed of the structural entity embeddings, so that runs repeat."
+structure_property_ratio = "Share of the structural embedding drawn from the entities' text embeddings."
+structure_floor = "Cosine similarity at which the structural term is 0."
+structure_weight = "The structural term's weight in the combined score."
+structure_merge = "Structural similarity at or above which a pair is merged on structure alone. `None`: never."
+structure_rerun_fraction = "The structural embeddings are computed again when the user's graph has grown by this share."
+clusters = "Groups pairs into connected clusters over the review and merge links and decides them together. Needs `enabled`, and Neo4j with GDS."
+cluster_max_size = "Entities in one cluster at most."
+structure_pairs = "Pairs examined for each user in one `flush()` at most."
+node_similarity = "Adds candidate pairs from GDS node similarity over shared neighbours. Needs `enabled`, and Neo4j with GDS."
+node_similarity_cutoff = "Node similarity below which a pair is not a candidate."
+node_similarity_top_k = "Most similar entities kept for each entity."
+node_similarity_degree_cutoff = "Entities with fewer relationships than this are not compared."
+node_similarity_weight = "The node-similarity term's weight in the combined score."
+
+[reconcile]
+_about = "The reconcile stage: new statements are compared with earlier ones, and a later statement that replaces an earlier one, or contradicts it, is linked to it."
+_needs = "An LLM with `judge` on (the default); an embedder for the vector candidates."
+enabled = "Runs the stage in `flush()`."
+model = "The judge's model. `None`: the LLM given to `Memory`."
+prompt = "The judge's prompt, by name."
+judge = "Pairs no rule decides go to a model. `False`: rules only, no model call."
+candidates = "Where candidate pairs come from: `vector`, one vector query for each new statement; `knn`, GDS k-nearest neighbours over the user's statements, on Neo4j with GDS only."
+pool = "Rows asked of the vector query for each statement; with `knn`, its top K."
+similarity_floor = "Similarity below which a pair is not a candidate, on the scale (1 + cosine) / 2."
+slot_candidates = "Earlier facts with the same subject and predicate kept for each new fact. 0: none."
+kind_candidates = "Earlier preferences kept for each new preference, and earlier instructions for each new instruction, whatever their similarity. 0: none."
+exclude_same_conversation = "Offers a new statement no candidate from its own conversation."
+max_candidates = "Candidates kept for each new statement in all."
+judge_pairs = "Pairs in one judge call."
+batch_statements = "New statements in one write batch."
+min_confidence = "The judge's confidence needed for a decision to be written."
+close_threshold = "The judge's confidence needed for a replacement to close the earlier statement."
+lasting_properties = "Entity properties whose value cannot change: two different values are a contradiction."
+changing_properties = "Entity properties whose later different value replaces the earlier one, by rule."
+multi_valued_properties = "Entity properties an entity may hold several values of, with no link between them."
+statement_chars = "Characters of a statement shown to the judge."
+
+[summarize]
+_about = "The summarize stage: observations (summaries of stretches of a conversation), conversation summaries and, at the `period` and `recurring` levels, summaries across the user's conversations."
+_needs = "An LLM with structured output, given to `Memory` as `llm`."
+enabled = "Runs the stage in `flush()`."
+model = "The model the stage runs on. `None`: the LLM given to `Memory`."
+prompt = "The set of prompts the stage sends, chosen by name from the ones the library ships."
+levels = "The levels written, from the first: `observation`, `conversation`, `period`, `recurring`."
+roles = "Roles whose messages are summarized; other roles are context."
+stretch_targets = "Target messages in one observation at most."
+stretch_chars = "Rendered characters of one stretch at most."
+overlap = "Earlier messages shown as context before a stretch."
+context_chars = "Characters kept of each context message."
+max_message_chars = "Characters kept of each target message."
+min_open_targets = "Target messages a stretch that is still open needs before it is summarized."
+reflect_min_observations = "Observations a conversation needs before it is summarized."
+period_conversations = "Conversations in one period."
+min_conversations = "Conversation summaries a user needs before periods are summarized."
+input_chars = "Characters of each input shown to the model at most."
+reflect_max_inputs = "Inputs of one summary at most; the newest are kept."
+recurring_max_periods = "Periods read by the recurring summary at most; the newest are kept."
+max_summary_chars = "Characters of a summary kept at most."
+
+[outcome]
+_about = "The outcome stage: a model reads the whole record of a piece of work and judges whether what was asked was accomplished. It judges completed reasoning traces whose `success` the caller left unset and, with `conversations` on, stored conversations. It never overwrites what the caller recorded."
+_needs = "An LLM, given to `Memory` as `llm`."
+enabled = "Runs the stage in `flush()`."
+model = "The model the stage runs on. `None`: the LLM given to `Memory`."
+prompt = "The prompt, chosen by name from the ones the library ships. A judgement stored under another prompt is made again."
+conversations = "Also judges stored conversations. With `enabled` off, judges none, but conversation records carry the judgements already stored."
+roles = "A conversation's messages that are shown to the model."
+min_messages = "A conversation with fewer messages is not judged."
+rejudge_growth = "A judged conversation is judged again once it has grown by this share of the messages last judged, and by at least one message. 0: at every `flush()` that saw a new message."
+input_chars = "Characters of the rendered record at most; a longer one keeps its beginning and its end."
+max_message_chars = "Characters kept of each message, step field or tool result."
+max_reason_chars = "Characters of the judge's reason kept at most."
+max_items = "Traces and conversations sent to the model in one `flush()` at most; the rest wait for the next."
+
+[communities]
+_about = "Entity communities and their summaries: two steps `flush()` runs after the write stages. Computing communities needs Neo4j with the Graph Data Science (GDS) plugin; summarizing them needs an LLM."
+enabled = "Computes and writes each user's entity communities. Needs Neo4j with GDS."
+algorithm = "The community algorithm: `leiden` or `label_propagation`."
+seed = "Leiden's random seed, so that the same graph gives the same communities."
+gamma = "Leiden's resolution."
+theta = "Leiden's refinement randomness."
+max_levels = "Leiden's levels at most."
+max_iterations = "Label propagation's iterations at most."
+relation_weight = "Weight added between two entities for each typed relationship between them."
+mention_weight = "Weight one message spreads over the pairs of entities it mentions."
+statement_weight = "Weight one statement spreads over the pairs of entities it is about."
+max_mentions = "A message or statement linked to more entities than this adds no pair."
+min_size = "Members of the smallest community written."
+rerun_fraction = "A user's communities are computed again when their graph's size has changed by this share."
+summaries = "Summarizes communities, one model call each. Needs an LLM; does not need GDS."
+model = "The model the summaries run on. `None`: the LLM given to `Memory`."
+prompt = "The summary prompt, chosen by name from the ones the library ships."
+summary_min_size = "Members a community needs to be summarized."
+summary_members = "Members shown to the model at most."
+summary_relations = "Relations shown to the model at most."
+summary_facts = "Facts shown to the model at most."
+summary_input_chars = "Characters of the model's input at most."
+summary_max_chars = "Characters of a summary kept at most."
+
+[learn]
+_about = "`Memory.learn()`: skills distilled from a user's completed reasoning traces. With `enabled` off, `learn()` returns an empty result and changes nothing. `flush()` does not run it."
+_needs = "An LLM, given to `Memory` as `llm`."
+enabled = "`learn()` does its work."
+model = "The model it runs on. `None`: the LLM given to `Memory`."
+prompt = "The prompt, chosen by name from the ones the library ships. Only `skills-v2` asks for policy rules, so `rules` needs it."
+grouping = "How traces are grouped into task families: `signature`, by their tools and tasks; `gds`, by clustering with GDS (Neo4j with GDS only)."
+tool_overlap = "Least overlap of two traces' sets of tools (Jaccard) for them to be in one family."
+task_similarity = "Least cosine similarity of two traces' task embeddings for them to be in one family. 0: only a ranking signal."
+max_group_traces = "Traces shown for one family at most."
+min_traces = "Traces a family needs to be distilled."
+trace_chars = "Characters of one rendered trace at most."
+tool_result_chars = "Characters of one rendered tool result at most."
+failed = "What failed traces supply: `anti_patterns` (only anti-patterns) or `skip` (nothing)."
+rules = "Writes verbatim policy rules as items of their own, taken only from system messages, which are treated as trusted. Needs `prompt` set to `skills-v2`."
+trusted_texts = "With `rules` on, system messages shown for one family at most."
+trusted_chars = "Characters of one system message shown at most."
+refresh_after = "New traces of a family, failed ones not counted, before it is distilled again."
+max_steps = "Steps of one skill at most."
+max_components = "Components of one skill at most."
+max_rules = "Rules written for one family at most."
+decisions = "Also distils decision traces."
+max_decisions = "Decisions written for one family at most."
+precedent_similarity = "Least similarity for an earlier decision to count as a precedent."
+grounding = "Counts each skill's later runs and retires a skill whose tool is missing or failing, or whose later runs mostly fail."
+retire_min_later = "Failed later runs a skill needs before it can be retired for them."
+retire_below = "A skill is retired when the share of its later runs that succeed falls below this."
+tool_failures = "Calls of one of a skill's tools since the skill was distilled, none of them successful, after which the skill is retired."
+judged_outcomes = "A trace with no recorded success whose current judged outcome is `failed` counts as a failed run."
+linear_history = "A skill distilled again never takes an id its skill already has, so its history of versions has no cycle. With `False`, a new version may reuse an earlier id."
+later_runs = "How a skill's later runs are counted: `leader`, each run for the skill that matches it best; `family`, every run of the skill's family."
+gds_top_k = "With `grouping` set to `gds`, neighbours of each trace in the k-nearest-neighbour graph."
+gds_similarity_cutoff = "With `grouping` set to `gds`, similarity below which two traces are not linked."
+gds_task_weight = "With `grouping` set to `gds`, the weight of task similarity on a link."
+gds_tool_weight = "With `grouping` set to `gds`, the weight of tool overlap on a link."
+gds_gamma = "With `grouping` set to `gds`, Leiden's resolution."
+gds_seed = "With `grouping` set to `gds`, the random seed of the clustering, so that runs repeat."
+
+[procedures]
+_about = "`Memory.recall_procedures()`, which recalls the learned skills and policy rules that fit a task."
+recall = "Not read by the library. It tells a caller to answer with `recall_procedures()`, so that the choice is a configuration value."
+recall_traces = "Not read by the library. It tells a caller to answer with `recall_traces()`."
+slots = "Kinds of item that are each given one place first, in order."
+char_budget = "Characters of each item when the call passes no `char_budget`."
+pool = "Hits asked of each leg, for each kind of item searched."
+rrf_k = "The constant of reciprocal rank fusion."
+evidence = "Recalled skill items say what they rest on."
+
+[analytics]
+_about = "Bounds on every Graph Data Science (GDS) call. Read only while a value that uses GDS is on."
+timeout_seconds = "Seconds one GDS statement of a step after the write stages may run; the server ends it then."
+query_timeout_seconds = "Seconds one GDS statement of `context()`'s PageRank leg may run."
+grace_seconds = "Seconds after a timeout before the client abandons the statement."
+stale_projection_seconds = "A GDS graph projection the library made that is older than this is dropped before a new one. Must be above the longest bound."
+
+[salience]
+_about = "The salience step: after the write stages, writes a score for each message, statement and entity, read by `context.salience`. `degree` runs on every store; the rank methods need Neo4j with GDS."
+enabled = "Runs the step in `flush()`."
+method = "How salience is scored: `degree`, `pagerank` or `articlerank`."
+damping = "The rank methods' damping factor."
+iterations = "The rank methods' iterations at most."
+rerun_fraction = "Scores are computed again when the user's graph has changed by this share."
+
+[structural]
+_about = "Structural node embeddings: after the write stages, writes an embedding of each node's place in the graph and links each node to its nearest neighbours. Read by `context.structural_leg` and `context.structural_feature`."
+_needs = "Neo4j with the Graph Data Science (GDS) plugin."
+enabled = "Runs the step in `flush()`."
+algorithm = "The embedding algorithm: `fastrp`, `node2vec` or `hashgnn`."
+dimension = "Number of dimensions of the structural node embeddings."
+seed = "Random seed of the embedding algorithm, so that runs repeat."
+text_features = "Uses the nodes' text embeddings as features, when an embedder is given. Not used by `node2vec`."
+property_ratio = "FastRP's share of the embedding drawn from the features."
+iteration_weights = "FastRP's iteration weights."
+normalization_strength = "FastRP's normalization strength."
+walk_length = "node2vec's walk length."
+walks_per_node = "node2vec's walks from each node."
+window_size = "node2vec's window size."
+node2vec_iterations = "node2vec's iterations."
+hashgnn_iterations = "HashGNN's iterations."
+embedding_density = "HashGNN's embedding density."
+binarize_dimension = "HashGNN's dimension for binarized features."
+neighbours = "Nearest neighbours linked for each node."
+similarity_cutoff = "Similarity below which two nodes are not linked."
+max_nodes = "A user with more nodes than this is skipped."
+rerun_fraction = "Embeddings are computed again when the user's graph has changed by this share."
+
+[path_embeddings]
+_about = "Path embeddings: after the write stages, samples chains of a user's entities, writes each out as text, embeds it and stores it. Read by `context.path_leg`."
+_needs = "An embedder; `random_walk` also needs Neo4j with GDS."
+enabled = "Runs the step in `flush()`."
+method = "How paths are sampled: `random_walk` (needs GDS) or `shortest` (every store)."
+walks_per_entity = "Random walks started from each entity."
+walk_length = "Entities in one walk."
+seed = "Random seed of the walks, so that runs repeat."
+max_hops = "Relationships in one shortest path at most."
+max_paths = "Paths stored for one user at most."
+max_per_entity = "Paths stored through one entity at most."
+text_chars = "Characters of one path's text at most."
+rerun_fraction = "Paths are sampled again when the user's graph has changed by this share."
+
+[link_prediction]
+_about = "Link prediction: after the write stages, suggests relationships between a user's entities that share neighbours and have no stated relationship. Read only by `context.spread_leg`, with `context.spread_suggested`."
+_needs = "Neo4j with the Graph Data Science (GDS) plugin."
+enabled = "Runs the step in `flush()`."
+dimension = "Number of dimensions of the node embeddings the suggestions are computed from."
+seed = "Random seed of those embeddings, so that runs repeat."
+top_k = "Candidates looked at for each entity."
+similarity_cutoff = "Similarity below which no relationship is suggested."
+min_common = "Neighbours two entities must share."
+max_per_entity = "Suggestions for one entity at most."
+max_suggestions = "Suggestions for one user at most."
+rerun_fraction = "Suggestions are computed again when the user's graph has changed by this share."
+
+[betweenness]
+_about = "Betweenness: after the write stages, writes each entity's betweenness in the graph of the user's entities and conversations, scaled to the range 0 to 1. Read by `context.betweenness_feature`."
+_needs = "Neo4j with the Graph Data Science (GDS) plugin."
+enabled = "Runs the step in `flush()`."
+sampling_size = "`None`: exact betweenness. A number: GDS's sampling size."
+sampling_seed = "Random seed of the sampling, so that runs repeat."
+rerun_fraction = "Betweenness is computed again when the user's graph has changed by this share."
+
+[retention]
+_about = "Retention: the last step of `flush()`, which demotes and archives messages, statements and observations by policy. It deletes nothing: archived items stay in the graph and can be brought back with `memory.retention`. It is not `forget()`, which deletes."
+enabled = "Runs the step in `flush()`."
+by_age = "Demotes and archives items by age."
+by_relevance = "Archives items that the rules in `relevance_rules` find covered or unused."
+kinds = "The kinds of item retention acts on."
+reference = "The time ages are measured from: `history`, the newest item in the user's memory; `clock`, the current time."
+demote_after_days = "Days after which an item is demoted."
+archive_after_days = "Days after which an item is archived. Must be above `demote_after_days`."
+superseded_archive_after_days = "Days after which a superseded statement is archived."
+relevance_rules = "The rules `by_relevance` applies: `superseded`, `covered_message`, `covered_observation`, `low_salience`, `never_retrieved`."
+salience_floor = "With the `low_salience` rule, salience below which an item is archived."
+relevance_min_age_days = "Days an item must have been stored before a relevance rule archives it."
+min_reads = "With the `never_retrieved` rule, contexts read for the user before an item can count as never retrieved."
+record_retrievals = "`context()` records what it retrieved, for the `never_retrieved` rule. Kept in the process until the next `flush()`."
+buffer_ids = "Recorded retrievals kept between flushes at most."
+batch_rows = "Rows written in one batch."
+
+# --- Rules beyond a value's first check ---------------------------------------------------
+# For a value the code checks further than its first check (a narrower range, or a rule that
+# involves another value), `text` is what the reference shows in its Accepts column. Each
+# `inside` change must build and each `outside` change must raise ConfigError, which
+# tests/test_docs_site.py checks against the library; it also fails when the code refuses a
+# value its first check accepts and no entry here states the rule.
+
+[accepts."communities.summary_max_chars"]
+text = "an integer of at least 4, room for the mark ` […]` that ends a cut summary"
+inside = [{ "communities.summary_max_chars" = 4 }, { "communities.summary_max_chars" = 1000 }]
+outside = [{ "communities.summary_max_chars" = 3 }, { "communities.summary_max_chars" = 1 }]
+
+[accepts."path_embeddings.text_chars"]
+text = "an integer of at least 4, room for the mark ` […]` that ends a cut path text"
+inside = [{ "path_embeddings.text_chars" = 4 }, { "path_embeddings.text_chars" = 600 }]
+outside = [{ "path_embeddings.text_chars" = 3 }, { "path_embeddings.text_chars" = 1 }]
+
+[accepts."long_term.allowed_relations"]
+text = "a tuple of UPPER_SNAKE_CASE names, not including `RELATED_TO`"
+inside = [{ "long_term.allowed_relations" = ["KNOWS"] }, { "long_term.allowed_relations" = ["A_B", "C"] }]
+outside = [{ "long_term.allowed_relations" = ["RELATED_TO"] }, { "long_term.allowed_relations" = ["knows"] }]
+
+[accepts."context.salience"]
+text = "true or false; true needs `context.fusion` set to `'rrf'`"
+inside = [{ "context.salience" = true, "context.fusion" = "rrf" }, { "context.salience" = false }]
+outside = [{ "context.salience" = true }]
+
+[accepts."context.structural_feature"]
+text = "true or false; true needs `context.fusion` set to `'rrf'`"
+inside = [{ "context.structural_feature" = true, "context.fusion" = "rrf" }]
+outside = [{ "context.structural_feature" = true }]
+
+[accepts."context.betweenness_feature"]
+text = "true or false; true needs `context.fusion` set to `'rrf'`"
+inside = [{ "context.betweenness_feature" = true, "context.fusion" = "rrf" }]
+outside = [{ "context.betweenness_feature" = true }]
+
+[accepts."context.spread_suggested"]
+text = "true or false; true needs `context.spread_leg`"
+inside = [{ "context.spread_suggested" = true, "context.spread_leg" = true }]
+outside = [{ "context.spread_suggested" = true }]
+
+[accepts."extract.schema"]
+text = "`None`, `'general'`, or the JSON text of an object (a neo4j-graphrag `GraphSchema`)"
+inside = [{ "extract.schema" = "general" }, { "extract.schema" = "{}" }]
+outside = [{ "extract.schema" = "not json" }, { "extract.schema" = "[]" }, { "extract.schema" = 1 }]
+
+[accepts."extract.entity_types"]
+text = "a non-empty list of distinct lower-case names that includes 'person'"
+inside = [{ "extract.entity_types" = ["person"] }, { "extract.entity_types" = ["person", "place"] }]
+outside = [{ "extract.entity_types" = ["place"] }, { "extract.entity_types" = ["Person"] }, { "extract.entity_types" = [] }]
+
+[accepts."resolve.auto_merge"]
+text = "a number from 0 to 1, above `resolve.review`"
+inside = [{ "resolve.auto_merge" = 0.79 }, { "resolve.auto_merge" = 1 }]
+outside = [{ "resolve.auto_merge" = 0.78 }, { "resolve.auto_merge" = 1.01 }]
+
+[accepts."resolve.review"]
+text = "a number from 0 to 1, below `resolve.auto_merge`"
+inside = [{ "resolve.review" = 0 }, { "resolve.review" = 0.919 }]
+outside = [{ "resolve.review" = 0.92 }, { "resolve.review" = -0.1 }]
+
+[accepts."resolve.structure"]
+text = "true or false; true needs `resolve.enabled`"
+inside = [{ "resolve.structure" = true, "resolve.enabled" = true }]
+outside = [{ "resolve.structure" = true }]
+
+[accepts."resolve.clusters"]
+text = "true or false; true needs `resolve.enabled`"
+inside = [{ "resolve.clusters" = true, "resolve.enabled" = true }]
+outside = [{ "resolve.clusters" = true }]
+
+[accepts."resolve.node_similarity"]
+text = "true or false; true needs `resolve.enabled`"
+inside = [{ "resolve.node_similarity" = true, "resolve.enabled" = true }]
+outside = [{ "resolve.node_similarity" = true }]
+
+[accepts."resolve.structure_dimension"]
+text = "an integer from 1 to 512"
+inside = [{ "resolve.structure_dimension" = 1 }, { "resolve.structure_dimension" = 512 }]
+outside = [{ "resolve.structure_dimension" = 0 }, { "resolve.structure_dimension" = 513 }]
+
+[accepts."resolve.structure_floor"]
+text = "a number from 0 to below 1"
+inside = [{ "resolve.structure_floor" = 0 }, { "resolve.structure_floor" = 0.999 }]
+outside = [{ "resolve.structure_floor" = 1 }, { "resolve.structure_floor" = -0.1 }]
+
+[accepts."reconcile.min_confidence"]
+text = "a number from 0 to 1, at most `reconcile.close_threshold`"
+inside = [{ "reconcile.min_confidence" = 0 }, { "reconcile.min_confidence" = 0.8 }]
+outside = [{ "reconcile.min_confidence" = 0.81 }, { "reconcile.min_confidence" = -0.1 }]
+
+[accepts."reconcile.close_threshold"]
+text = "a number from 0 to 1, at least `reconcile.min_confidence`"
+inside = [{ "reconcile.close_threshold" = 0.5 }, { "reconcile.close_threshold" = 1 }]
+outside = [{ "reconcile.close_threshold" = 0.49 }, { "reconcile.close_threshold" = 1.01 }]
+
+[accepts."summarize.levels"]
+text = "the first one or more of 'observation', 'conversation', 'period', 'recurring', in that order"
+inside = [{ "summarize.levels" = ["observation"] }, { "summarize.levels" = ["observation", "conversation", "period", "recurring"] }]
+outside = [{ "summarize.levels" = ["conversation"] }, { "summarize.levels" = ["observation", "period"] }, { "summarize.levels" = [] }]
+
+[accepts."communities.relation_weight"]
+text = "a finite number of at least 0; at least one of `relation_weight`, `mention_weight` and `statement_weight` above 0"
+inside = [{ "communities.relation_weight" = 0 }, { "communities.relation_weight" = 2.5 }]
+outside = [{ "communities.relation_weight" = 0, "communities.mention_weight" = 0, "communities.statement_weight" = 0 }, { "communities.relation_weight" = -1 }]
+
+[accepts."communities.mention_weight"]
+text = "a finite number of at least 0; at least one of `relation_weight`, `mention_weight` and `statement_weight` above 0"
+inside = [{ "communities.mention_weight" = 0 }]
+outside = [{ "communities.mention_weight" = 0, "communities.relation_weight" = 0, "communities.statement_weight" = 0 }]
+
+[accepts."communities.statement_weight"]
+text = "a finite number of at least 0; at least one of `relation_weight`, `mention_weight` and `statement_weight` above 0"
+inside = [{ "communities.statement_weight" = 0 }]
+outside = [{ "communities.statement_weight" = 0, "communities.relation_weight" = 0, "communities.mention_weight" = 0 }]
+
+[accepts."learn.rules"]
+text = "true or false; true needs `learn.prompt` set to `'skills-v2'`"
+inside = [{ "learn.rules" = true, "learn.prompt" = "skills-v2" }, { "learn.rules" = false }]
+outside = [{ "learn.rules" = true }]
+
+[accepts."learn.gds_top_k"]
+text = "an integer from 1 to 50"
+inside = [{ "learn.gds_top_k" = 1 }, { "learn.gds_top_k" = 50 }]
+outside = [{ "learn.gds_top_k" = 0 }, { "learn.gds_top_k" = 51 }]
+
+[accepts."learn.gds_task_weight"]
+text = "a finite number of at least 0; not 0 together with `learn.gds_tool_weight`"
+inside = [{ "learn.gds_task_weight" = 0 }, { "learn.gds_task_weight" = 3 }]
+outside = [{ "learn.gds_task_weight" = 0, "learn.gds_tool_weight" = 0 }, { "learn.gds_task_weight" = -1 }]
+
+[accepts."learn.gds_tool_weight"]
+text = "a finite number of at least 0; not 0 together with `learn.gds_task_weight`"
+inside = [{ "learn.gds_tool_weight" = 0 }]
+outside = [{ "learn.gds_tool_weight" = 0, "learn.gds_task_weight" = 0 }]
+
+[accepts."analytics.timeout_seconds"]
+text = "a finite number above 0, such that `stale_projection_seconds` stays above the larger of `timeout_seconds` and `query_timeout_seconds` plus `grace_seconds`"
+inside = [{ "analytics.timeout_seconds" = 0.5 }, { "analytics.timeout_seconds" = 3594 }]
+outside = [{ "analytics.timeout_seconds" = 3595 }, { "analytics.timeout_seconds" = 0 }]
+
+[accepts."analytics.query_timeout_seconds"]
+text = "a finite number above 0, such that `stale_projection_seconds` stays above the larger of `timeout_seconds` and `query_timeout_seconds` plus `grace_seconds`"
+inside = [{ "analytics.query_timeout_seconds" = 3594 }]
+outside = [{ "analytics.query_timeout_seconds" = 3595 }, { "analytics.query_timeout_seconds" = 0 }]
+
+[accepts."analytics.grace_seconds"]
+text = "a finite number of at least 0, such that `stale_projection_seconds` stays above the larger of `timeout_seconds` and `query_timeout_seconds` plus `grace_seconds`"
+inside = [{ "analytics.grace_seconds" = 0 }, { "analytics.grace_seconds" = 3299 }]
+outside = [{ "analytics.grace_seconds" = 3300 }, { "analytics.grace_seconds" = -1 }]
+
+[accepts."analytics.stale_projection_seconds"]
+text = "a finite number above the larger of `timeout_seconds` and `query_timeout_seconds` plus `grace_seconds`"
+inside = [{ "analytics.stale_projection_seconds" = 305.5 }]
+outside = [{ "analytics.stale_projection_seconds" = 305 }, { "analytics.stale_projection_seconds" = 1 }]
+
+[accepts."structural.dimension"]
+text = "an integer from 1 to 512"
+inside = [{ "structural.dimension" = 1 }, { "structural.dimension" = 512 }]
+outside = [{ "structural.dimension" = 0 }, { "structural.dimension" = 513 }]
+
+[accepts."structural.neighbours"]
+text = "an integer from 1 to 50"
+inside = [{ "structural.neighbours" = 1 }, { "structural.neighbours" = 50 }]
+outside = [{ "structural.neighbours" = 0 }, { "structural.neighbours" = 51 }]
+
+[accepts."path_embeddings.walk_length"]
+text = "an integer from 2 to 5"
+inside = [{ "path_embeddings.walk_length" = 2 }, { "path_embeddings.walk_length" = 5 }]
+outside = [{ "path_embeddings.walk_length" = 1 }, { "path_embeddings.walk_length" = 6 }]
+
+[accepts."path_embeddings.max_hops"]
+text = "an integer from 1 to 4"
+inside = [{ "path_embeddings.max_hops" = 1 }, { "path_embeddings.max_hops" = 4 }]
+outside = [{ "path_embeddings.max_hops" = 0 }, { "path_embeddings.max_hops" = 5 }]
+
+[accepts."link_prediction.dimension"]
+text = "an integer from 1 to 512"
+inside = [{ "link_prediction.dimension" = 1 }, { "link_prediction.dimension" = 512 }]
+outside = [{ "link_prediction.dimension" = 0 }, { "link_prediction.dimension" = 513 }]
+
+[accepts."link_prediction.top_k"]
+text = "an integer from 1 to 50"
+inside = [{ "link_prediction.top_k" = 1 }, { "link_prediction.top_k" = 50 }]
+outside = [{ "link_prediction.top_k" = 0 }, { "link_prediction.top_k" = 51 }]
+
+[accepts."retention.demote_after_days"]
+text = "a finite number above 0, below `retention.archive_after_days`"
+inside = [{ "retention.demote_after_days" = 0.5 }, { "retention.demote_after_days" = 364.9 }]
+outside = [{ "retention.demote_after_days" = 365 }, { "retention.demote_after_days" = 0 }]
+
+[accepts."retention.archive_after_days"]
+text = "a finite number above `retention.demote_after_days`"
+inside = [{ "retention.archive_after_days" = 90.1 }]
+outside = [{ "retention.archive_after_days" = 90 }, { "retention.archive_after_days" = 1 }]
+
+[accepts."search.fulltext_max_terms"]
+text = "a positive integer of at most 1024, the most terms either engine's fulltext index accepts"
+inside = [{ "search.fulltext_max_terms" = 1 }, { "search.fulltext_max_terms" = 1024 }]
+outside = [{ "search.fulltext_max_terms" = 1025 }]

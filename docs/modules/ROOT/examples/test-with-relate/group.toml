@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# The test file runs itself with pytest; trip_planning.py is the seed data its fixture loads.
+run = ["test_trip_memory.py"]
+uses = ["trip-planning/trip_planning.py"]

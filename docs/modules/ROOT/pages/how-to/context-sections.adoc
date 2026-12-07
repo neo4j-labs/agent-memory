@@ -1,0 +1,128 @@
+= Switch on context sections
+:description: Add sections to the context beyond message excerpts: standing preferences, matching statements, entities, paths and more, each off by default.
+
+include::partial$unreleased.adoc[]
+include::partial$generated/search-context-numbers.adoc[]
+
+A context built with the default configuration has one section, the message excerpts.
+Every other section is off by default and is switched on by its own configuration value.
+Do this when the agent needs more than past messages: the user's standing preferences, the facts that match the question, what the memory holds about the people and places it names.
+
+The example reads the sample store of a trip-planning assistant: create it with `trip_planning.py` as xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[Get a store to query] describes, then save and run the script in the same folder.
+
+== Switch on the Entities section
+
+The Entities section describes the entities a question names: each one's type and description, its relations to the user's other entities, and the statements about it.
+It needs no model and no Graph Data Science, only entities in the store.
+Switch it on with `context.entities`, then call `context()` as usual.
+Save this as `entities_section.py`:
+
+[source,python]
+----
+include::example$context-sections/entities_section.py[tags=**]
+----
+
+[source,text]
+----
+include::example$context-sections/entities_section.out[]
+----
+
+The first line of the output lists the sections present: `entities`, then `excerpts`.
+The question names Casa do Rio and Lisbon; the section shows one line for each, most relevant first.
+The memory found them through the entity fulltext index, and reports that lookup in `legs` with the kind `entity`.
+
+The last two lines show the section's share of the budget at work.
+With a budget of 300 tokens, the section may use at most `context.entities_share` of it, {context-entities-share} by default: the first entity's line is longer than that share, so the section is left out and nothing says so but its absence from `sections`.
+With a share of 0.5 it fits.
+
+The section reads the graph around each entity.
+This query, which runs in your browser on a copy of the sample store, reads what the section reads for Casa do Rio:
+
+live-cypher::example$cypher/context-sections-entity.cypher[]
+
+== What each other section needs
+
+Switch any section on with its value, as `context.entities` above; several can be on at once.
+They appear in the text in this order, each only when it has a line: guidance, instructions, traces, statements, timeline, contradictions, entities, paths, communities, outline, excerpts.
+
+Sections that need only what you write, with no model:
+
+[cols="1,2,4"]
+|===
+|Section |Value |What it needs
+
+|Guidance
+|`context.guidance`
+|Nothing: a fixed note on how to read the context, at its head. It is left out when no other section has a line.
+
+|Instructions
+|`context.instructions`
+|Preferences written with `long_term.add_preference`, shown whatever the question. The distill write stage, which needs an LLM, also writes instructions.
+
+|Statements
+|`context.statements`
+|Facts, preferences and decisions that match the question, written with `long_term.add_fact`, `long_term.add_preference` and `reasoning.record_decision`, or by the write stages. An embedder adds a vector leg to the fulltext leg.
+
+|Timeline
+|`context.timeline`
+|Messages. It shows the user's own turns that match the question, a few from each conversation, labelled with the conversation and the turn. An embedder adds vector scores.
+
+|Paths
+|`context.paths`
+|At least two entities that the question names, joined by typed relationships, such as `LOCATED_IN`, within `context.paths_max_hops` hops (3 by default).
+|===
+
+A section that needs an embedder:
+
+[cols="1,2,4"]
+|===
+|Section |Value |What it needs
+
+|Traces
+|`context.traces`
+|An embedder, and reasoning traces started while `Memory` had it: the section finds past runs by the embedding of their task, and has no fulltext leg. xref:how-to/add-embedder.adoc[]
+|===
+
+Sections that read what a write stage or a `flush()` step writes:
+
+[cols="1,2,4"]
+|===
+|Section |Value |What it needs
+
+|Contradictions
+|`context.contradictions`, with `context.instructions` or `context.statements`
+|Conflicts between statements, which the reconcile write stage records with an LLM. xref:how-to/enable-write-stage.adoc[]
+
+|Outline
+|`context.outline`
+|Summaries of past conversations, which the summarize write stage writes with an LLM. By default it is filled only for a question whose matches spread over several conversations (`context.outline_when`).
+
+|Communities
+|`context.communities`
+|Communities of entities, which the `communities` step of `flush()` computes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. xref:how-to/graph-legs.adoc[]
+|===
+
+`context.session_labels` is not a section: it labels each excerpt with its conversation and turn, as the timeline does.
+xref:reference/context-sections.adoc[] lists every section, what its lines look like, and every value that sizes it.
+
+== Pitfalls
+
+* *A section with nothing to show is left out silently.* It is absent from `sections`, and `section(name)` returns `None`. Look at `legs` for the lookups it made, as the example does for the entities.
+* *Each section has a share of the budget.* With a budget, a section stops at its first line that does not fit both the budget and its share (`context.instructions_share`, `context.statements_share` and so on), and a section whose first line is too long is empty. The excerpts come last and take what is left, so with several sections on they can get nothing; `context.excerpts_share` keeps a share for them.
+* *Entities are found by their names.* The question must contain the entity's name or one of its aliases as whole words, in any case: "casa do rio" finds Casa do Rio, "Rio" alone does not. The entities that message hits mention are added only when messages carry `MENTIONS` links, which only the extract write stage writes.
+* *The sections read the user's memory, not the conversation's.* With a scope that has a conversation, the excerpts and the timeline keep to that conversation, while instructions, statements, entities and the others read the whole user's memory.
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/entity-line-statements.adoc[]
+
+include::partial$known-limits/search-crowding.adoc[]
+
+The entities a question names are looked up the same way, in the entity fulltext index: when that lookup is crowded out, the Entities and Paths sections and the legs that start from entities find nothing, and the `entity` report in `legs` has `crowded` set; `search.fulltext_max_fetch` lets it read deeper.
+
+== Related
+
+* xref:reference/context-sections.adoc[]: every section, its values and how the budget is divided.
+* xref:how-to/context-budget.adoc[]: the context, its budget and its result.
+* xref:how-to/graph-legs.adoc[]: the legs and steps that use the graph's structure.
+* xref:explanation/context-assembly.adoc[]: why a context is assembled this way.

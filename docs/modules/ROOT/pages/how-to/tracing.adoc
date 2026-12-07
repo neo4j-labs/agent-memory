@@ -1,0 +1,182 @@
+= Record an agent's calls as a trace
+:description: Record each call of an agent function as a reasoning trace with the traced decorator, and each call of its tools as a step with its tool call, from async or plain functions.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to record what your agent's tools did without writing the recording calls yourself.
+Decorate the agent function with `traced` and its tools with `tool`, both from `neo4j_agent_memory.tracing`: each call of the function becomes a *trace*, and each call of a tool made while it runs becomes a step of that trace, with the tool call's arguments, result, status and duration.
+The decorators use the four trace calls of `memory.reasoning`, `start_trace()`, `add_step()`, `record_tool_call()` and `complete_trace()`, which xref:how-to/record-traces-decisions.adoc[] describes; to record thoughts, observations or decisions as well, call those yourself, as that guide and the tutorial xref:tutorials/agent-traces.adoc[] do.
+
+include::partial$module-path.adoc[]
+
+The examples record the trip-planning assistant booking Bob's day trip to Sintra, in a new `memory.rl` that the first script, `agent.py`, writes; run it before the others, which open the same store. They need no model.
+
+== Mark the tools
+
+Wrap each function whose calls you want recorded with `tool`, or several at once with `tool.all()`:
+
+[source,python]
+----
+include::example$tracing/agent.py[tags=tools]
+----
+
+A tool-wrapped function called outside a traced run is the plain function: nothing is recorded and nothing changes.
+Its result or exception is always returned or raised unchanged.
+`tool` takes `name` to record the tool under another name than the function's, and `record_arguments=False` or `record_result=False` to keep a tool's payloads out of the store: its arguments are then stored as `{}` and its result as `null`.
+`tool.all()` takes the same two options, for every function in the list, and keeps each function's own name.
+
+== Decorate the agent function
+
+`traced` takes the memory and the scope the trace is recorded in.
+A trace belongs to a conversation, so the scope needs a `conversation_id`; give a `Scope`, or, as here, a function of the call's arguments that returns one:
+
+[source,python]
+----
+include::example$tracing/agent.py[tags=traced]
+----
+
+One call of `plan_day_trip()` records one trace:
+
+* its *task* is the first positional argument when it is a non-empty string, here the request; otherwise the function's qualified name, or the `task` you pass (a string, or a function of the call's arguments);
+* each call of a tool-wrapped function made during the run is one *step* with one *tool call*, in the order the calls started; the step has no thought, action or observation;
+* when the function returns, the trace is completed with the return value as its *outcome* when it is a string (cut to 500 characters), and with no outcome otherwise; pass `outcome`, a function of the return value, to choose another;
+* *success* is left unrecorded unless you pass `success`, a function of the return value, as the example does: returning normally is not taken to mean that the task succeeded.
+
+The decorator stores the task and the outcome text, not the function's own arguments or return value.
+
+Read the trace back with the calls of `memory.reasoning`:
+
+[source,python]
+----
+include::example$tracing/agent.py[tags=read]
+----
+
+[source,text]
+----
+include::example$tracing/agent.out[]
+----
+
+The booking that raised `SoldOut` is recorded as a tool call with the status `error` and the exception as its error; the agent caught it and went on, so the run still succeeded.
+`pay` was called with a card number, and its call stores neither its arguments nor its result.
+
+Build the scope from a user id you have checked is not empty:
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Know what a tool call records
+
+For each call of a tool-wrapped function inside a run:
+
+[cols="1,3",options="header"]
+|===
+|Recorded |What
+|Name |The function's name, or the `name` given to `tool`.
+|Arguments |A mapping from parameter names to the values passed, a method's `self` or `cls` left out; stored as JSON.
+|Result |The return value, stored as JSON; `null` when the call raised.
+|Status |`success` when it returned; when it raised, `timeout` for a `TimeoutError`, `cancelled` when the task was cancelled, `error` for any other exception.
+|Error |The exception's type and message, cut to 500 characters, when it raised.
+|Duration |Milliseconds from the call to its end.
+|===
+
+Values that JSON cannot hold are converted: a Pydantic model by its JSON dump, a dataclass by its fields, a set or tuple as a list, anything else by its `repr()`.
+When the JSON text of the arguments or of the result is longer than `PAYLOAD_CHARS` characters (8,000), the stored value is that text cut to that length, a string rather than the original structure.
+
+The calls are held in memory while the function runs and written when it ends, the steps one by one and then the trace's completion; a run that makes many calls holds them all until then.
+So each step's and tool call's `created_at` is when it was written, at the end of the run, not when the tool was called; the duration is measured around the call itself.
+
+== Record a run that raises
+
+When the decorated function raises, the trace is completed with the exception, its type and message, as the outcome and `success` set to false, and the exception is raised again unchanged:
+
+[source,python]
+----
+include::example$tracing/failing_run.py[tags=failing]
+----
+
+[source,text]
+----
+include::example$tracing/failing_run.out[]
+----
+
+== See what was written
+
+The block below replays a recording of what `agent.py` and then `failing_run.py` write into an empty `memory.rl`, made when this page was built; it does not read your file.
+Press *Next* to see each script's nodes and relationships appear, and click a node to see its properties: the trace, its steps, the tool calls with their `input` and `output` (the arguments and result as JSON text) and the shared `Tool` nodes.
+
+step-through::example$tracing/steps.cypher[]
+
+`Tool` nodes are shared by all users of a database; traces, steps and tool calls belong to one user's memory.
+
+== Trace a plain function
+
+The same decorators work on plain functions.
+A plain function needs a synchronous memory, the wrapper of xref:how-to/sync-code.adoc[]; a coroutine function needs an asynchronous one, such as `Memory`.
+The decorator raises `TypeError` for the wrong kind, and for a generator function, which it does not record.
+
+[source,python]
+----
+include::example$tracing/sync_agent.py[tags=sync]
+----
+
+[source,text]
+----
+include::example$tracing/sync_agent.out[]
+----
+
+Here `task` names the trace, since the function has no string argument.
+The decorator works over anything that offers these four trace calls in the same form, the async `Memory` or the wrapper.
+
+== Choose what happens when recording fails
+
+By default, a failure to record does not reach your agent: the decorator logs it as a warning on the logger `neo4j_agent_memory.tracing`, once per run, and returns the function's result, or raises its exception, as if nothing had been recorded.
+With `strict=True` it raises the failure instead.
+What `strict` does not cover: the checks made before the function runs raise at every call, whatever `strict` is, and the function is then not called; a scope without a `conversation_id` raises `ValueError`, a scope function that returns something other than a `Scope` raises `TypeError`, and an empty task raises `ValueError`.
+The example opens the memory read-only, so that recording fails:
+
+[source,python]
+----
+include::example$tracing/lenient.py[tags=lenient]
+----
+
+[source,python]
+----
+include::example$tracing/lenient.py[tags=strict]
+----
+
+[source,text]
+----
+include::example$tracing/lenient.out[]
+----
+
+* When the trace cannot be opened, the lenient decorator runs the function with nothing recorded; the strict one raises before the function runs, as the example shows.
+* When the trace cannot be completed, after the function has run, the lenient decorator returns its result; the strict one raises the failure, so the result is lost rather than the trace. If the function itself raised, the strict decorator raises the function's exception with a note naming the recording failure.
+
+Configure logging so that these warnings reach your logs; the example sends them to standard output with `logging.basicConfig`. With no logging configured, Python prints a warning to standard error.
+
+== Find the current trace
+
+Inside a traced run, `current_trace()` returns the run's trace id and scope, and outside any run `None`.
+Use it to link what your agent records itself to the run, for example `trace_id=current_trace().trace_id` in a `record_decision()` call.
+
+== Pitfalls and known limits
+
+* *Only wrapped calls are recorded.* The agent's own reasoning, its model calls and any function not wrapped with `tool` are not seen.
+* *Threads that do not copy the run's context.* The run is found through a context variable. A tool called on a thread that did not copy the caller's context is not recorded: `asyncio.to_thread()` copies it and a call through `loop.run_in_executor()` or a `ThreadPoolExecutor` does not. Submit such work with `contextvars.copy_context().run` to have it recorded.
+* *A recording that fails part way.* The steps are written one at a time when the run ends. If writing fails after some of them, the trace keeps the steps already written and is never completed; with the default it is logged, not raised.
+* *Nested runs.* A traced function called inside another traced run records a trace of its own, and the tool calls made inside it belong to the inner trace, not the outer one.
+* *Payloads are stored.* The trace's task, usually the user's request, and its outcome, the returned text cut to 500 characters, are stored with the trace. Everything a tool receives and returns is stored with its call, up to `PAYLOAD_CHARS` characters each, and can be read back through the trace and the tool statistics, and, with the `context.traces` setting on, in a context sent to a model. Secrets and personal data passed to a tool are therefore stored: wrap such tools with `record_arguments=False` or `record_result=False`.
+
+A tool's result can hold text your agent did not write, such as a web page or another service's answer; once stored, it reaches a model like any other stored text when traces are put in a context:
+
+include::partial$known-limits/stored-text.adoc[]
+
+xref:how-to/security-hardening.adoc[] covers this risk, and xref:explanation/security-model.adoc[] what the library does and does not protect.
+
+include::partial$known-limits/listing-cost.adoc[]
+
+== Related
+
+* xref:tutorials/agent-traces.adoc[]: record an agent's work step by step, by hand.
+* xref:how-to/record-traces-decisions.adoc[]: the trace and decision calls the decorator uses, and the ones it does not.
+* xref:how-to/memory-tools.adoc[]: the tools with which a model records a trace of its own work.
+* xref:reference/namespaces.adoc[]: every call of `memory.reasoning`.

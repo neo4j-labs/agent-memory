@@ -1,0 +1,5 @@
+fact | Alice has budget $6,200 for the Lisbon trip
+fact | Alice has budget $7,000 for the Lisbon trip
+preference | Prefers window seats (travel)
+skipped: fact vector - no embedder is configured
+skipped: preference vector - no embedder is configured

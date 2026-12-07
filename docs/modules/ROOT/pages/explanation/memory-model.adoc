@@ -1,0 +1,141 @@
+= The memory model
+:description: The kinds of memory neo4j-agent-memory keeps, how they relate, which belong to a conversation and which to a user, and which your code writes and which a model-backed step derives.
+
+include::partial$unreleased.adoc[]
+
+An agent's memory is not one thing.
+What was said in a conversation, what is known about the user, what the agent did, and what it learned from doing it are different kinds of record, with different lifetimes, different owners and different ways of being found.
+This page describes the kinds {product} keeps, how the library groups them, and where each comes from.
+
+== Four kinds of record
+
+*What was said.*
+A conversation and its messages, each with a role (`user`, `assistant`, `system` or `tool`), its text, the time it was said, and its place in the conversation.
+This is the raw record: everything else can be derived from it, and nothing in it is anyone's interpretation.
+
+*What is known.*
+Entities (the people, places, organisations and things the user deals with), the relationships between them, and statements about the user: facts (a subject, a predicate and an object, such as "Alice is vegetarian"), preferences ("prefers window seats", in a category such as `travel`), and decisions.
+This is knowledge that outlives the conversation it came from.
+
+*What was done.*
+Reasoning traces, each a task the agent worked on, with its numbered steps, the tool calls each step made, the tool each call used, and the outcome.
+A decision recorded during a trace links to it, to what it rested on and to the entities it concerned.
+
+*What was learned.*
+Skills distilled from many traces of the same kind of task, and rules copied word for word from the `system` messages of those traces' conversations.
+The role is the only mark of trusted text: any caller that can store a message with the role `system` can supply text that becomes a rule.
+This procedural memory comes only from a separate, optional step, described below.
+
+== How the library groups them
+
+`Memory` has a namespace for each of the first three kinds, and a fourth for retention:
+
+* `short_term`: conversations and their messages.
+* `long_term`: entities and their relationships, facts and preferences.
+* `reasoning`: traces, steps, tool calls, decisions and their precedents.
+* `retention`: the states that the optional retention step gives to old memory; it holds no memory of its own (xref:explanation/forgetting-and-retention.adoc[]).
+
+The verbs on `Memory` itself work across kinds: `remember` stores messages, `search` reads every kind, `context` reads messages by default and other kinds through its optional sections, `forget` deletes them, and `flush`, `learn`, `recall_procedures` and `recall_traces` drive or read the optional steps.
+
+The names "short-term" and "long-term" describe what a record is about, not how long it lasts.
+Messages are kept until you delete them, like everything else; nothing expires on its own.
+"Short-term" is the record of an episode, a conversation as it happened; "long-term" is what holds across episodes.
+
+xref:reference/namespaces.adoc[] lists every method of each namespace.
+
+== What belongs to a conversation and what belongs to a user
+
+Every item of memory belongs to one user, or to the shared scope (xref:explanation/scope-and-isolation.adoc[]); the registry of tool names below is the one exception.
+Some also belong to one conversation:
+
+* *Conversation-level*: messages and traces live in a conversation, and so do a trace's steps and tool calls.
+Storing a message or starting a trace needs a scope that names the conversation.
+* *User-level*: entities and their relationships, facts, preferences and decisions belong to the user.
+A fact or preference written in a conversation's scope remembers that conversation, but it is not confined to it: a search in another conversation of the same user finds it.
+An entity your code stores records no conversation at all.
+* *Shared by every user of the database*: the registry of tool names that tool calls point to.
+
+The practical consequence: narrowing a search to a conversation narrows the messages and traces it returns, not the facts, preferences and entities, which are always searched across the user's conversations.
+
+The diagram shows each kind of node, who it belongs to, the namespace whose methods write it, and the links that only an optional processing step writes:
+
+image::memory-model.svg["Diagram of the kinds of memory: conversations with their messages and traces, steps and tool calls; one tool node per tool name shared by every user; and a user's entities and statements (facts, preferences and decisions), with the links that only processing steps write drawn dashed."]
+
+== One kind of node for every statement
+
+Facts, preferences and decisions are all statements, stored with one shared label and one pair of indexes, and told apart by a second label.
+So a decision is a statement like a fact: it has the time it was said, it is found by the statement indexes (through `get_precedents`), and it appears among the statements in a context.
+Rules that the optional learning step copies are statements too.
+
+live-cypher::example$cypher/memory-model-statements.cypher[]
+
+The last column of that result is the line between the two ways memory gets in.
+
+== What your code writes, and what a step derives
+
+Everything in the sample graph above was written by the program's own calls, with no model: it is *explicit* memory.
+The library can also *derive* memory, with processing steps that run when you call `flush` and that are all off by default.
+A derived statement is linked to the message it was drawn from; an explicit one has no such link, which is how the library, and your queries, tell them apart.
+An entity the extraction step created carries a mark saying so.
+
+[cols="1,2,2",options="header"]
+|===
+| Kind | Written by your code | Derived by a processing step (off by default)
+
+| Messages
+| `remember`, or the `short_term` methods.
+| Never derived.
+
+| Entities and relationships
+| `add_entity`, `add_relationship`; merging two you know are one with `merge_duplicate_entities`.
+| Extraction finds them in messages and links each message to the entities it mentions (needs a language model). Resolution merges duplicates by their names (and embeddings, when there is an embedding model) and, optionally, a model's judgement.
+
+| Facts, preferences, standing instructions, decisions
+| `add_fact`, `add_preference`, `record_decision`; a decision's outcome, once known, with `set_decision_outcome`.
+| Distillation draws them from windows of messages, with the date each is about (needs a language model).
+
+| How statements relate over time
+| Not written by any method; your code keeps its own record (xref:explanation/changing-facts.adoc[]).
+| Reconciliation links a statement to the earlier one it replaces or contradicts (by rule, or with a language model's judgement).
+
+| Summaries
+| Not written by any method.
+| Summarisation writes observations over stretches of messages and reflections over those (needs a language model).
+
+| Traces, steps, tool calls, outcomes
+| The `reasoning` methods, including whether a trace succeeded.
+| The outcome step judges completed traces whose success your code left unset, and optionally whole conversations, and stores its verdict apart from yours (needs a language model).
+
+| Skills and rules
+| Not written by any method.
+| `learn` distils skills from completed traces and, optionally, copies rules from `system` messages (needs a language model). `flush` does not run it.
+
+| Graph analytics
+| Not written by any method.
+| Communities of entities, importance scores, structural vectors and suggested relationships, computed after the processing steps (most need Graph Data Science on Neo4j).
+|===
+
+Explicit memory is what you can rely on to be exactly what was written.
+Derived memory is a model's reading of the conversations: it can find what your code never wrote down, and it can be wrong, and what it writes stays and shapes later answers.
+xref:explanation/defaults.adoc[] explains why all of it is off until it has shown that it helps.
+
+Embeddings are neither: when `Memory` has an embedding model, every message, entity, statement, decision and trace task gets its vector as it is written.
+An item written before you configured an embedding model keeps none, and the library has no call that embeds stored items again, so the vector index cannot find it until it is written again with the embedding model: a message sent again with its id, or an entity added again, gets its vector then (xref:how-to/add-embedder.adoc[]).
+A fact or preference added again without an id is a new statement beside the old one; added again with the id it was stored under, it is returned as stored, with nothing written and no vector.
+
+== How the kinds meet in a read
+
+`search` returns hits per kind: messages, facts, preferences, entities and traces, each found by its own indexes (xref:explanation/search-ranking.adoc[]).
+`context` builds the text an agent reads: by default from messages alone, and, with its optional sections on, from statements, entities, traces and summaries as well (xref:explanation/context-assembly.adoc[]).
+`recall_traces` returns past runs of tasks like a new one, and `recall_procedures` the skills and rules that fit it.
+
+The default read is messages because they are the only kind that is always there: they need no model and no extra call to write.
+Statements and entities you write explicitly are stored, searchable with `search` and readable with Cypher from the start, but they reach the context only when you turn on the sections that read them.
+
+== Related
+
+* xref:tutorials/knowledge-graph.adoc[]: writing entities, relationships, facts and preferences explicitly.
+* xref:tutorials/agent-traces.adoc[]: recording traces, steps, tool calls and decisions.
+* xref:how-to/enable-write-stage.adoc[]: turning on a processing step.
+* xref:reference/graph-schema.adoc[]: every label, property and relationship.
+* xref:reference/glossary.adoc[]: the terms used here.

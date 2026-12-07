@@ -1,0 +1,7 @@
+// One wording for every page that mentions a Neo4j user with read-only privileges. Change it here when it has been tested.
+[NOTE]
+.Not run with a read-only database user
+====
+A Neo4j user whose privileges allow reads only has not been tested with the library.
+What is said here about it, that every write is then refused by the server, comes from Neo4j's documentation and from the code, which sends reads in read transactions; which errors the library's own calls raise with such a user has not been checked.
+====

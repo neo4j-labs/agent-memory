@@ -1,0 +1,7 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: no token budget by default
+====
+`context.token_budget` is `None` by default, so a `context()` call with no `token_budget` returns everything its sections select, up to `context.max_items` (20) excerpts of whole messages, however long they are: a single stored message of any length reaches the prompt in full.
+Pass `token_budget` to `context()`, or set `context.token_budget`, whenever the text goes to a model with a context window or a price per token; xref:how-to/context-budget.adoc[] says how.
+====

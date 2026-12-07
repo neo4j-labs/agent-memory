@@ -1,0 +1,4 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+schema: verified | embedding model: scripted-embedder
+before: [('message', ('fulltext',))]
+after: [('message', ('vector', 'fulltext')), ('entity', ('vector',))]

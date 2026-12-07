@@ -1,0 +1,10 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+(scripted answer)
+[excerpts/message] [2026-04-02] user: I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.
+[excerpts/message] [2026-04-02] assistant: Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?
+[excerpts/message] [2026-04-02] user: Yes. We prefer TAP Air Portugal, and I always take a window seat.
+[excerpts/message] [2026-04-02] assistant: Noted: TAP Air Portugal, window seats. Do you have a neighbourhood in mind?
+[excerpts/message] [2026-04-02] assistant: I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+[excerpts/message] [2026-04-05] user: Can you suggest restaurants in Lisbon? I'm vegetarian.
+[excerpts/message] [2026-04-05] assistant: Try Ao 26 Vegan Food Project in Chiado, and Prado for seasonal dishes.
+[excerpts/message] [2026-04-05] user: Bob loves custard tarts, so add a bakery in Belém. And good news: our budget is now $7,000.

@@ -1,0 +1,5 @@
+message spread ran 0 None
+statement spread ran 1 None
+
+message spread skipped | the query names or reaches 0 entities; the expansion needs 2
+statement spread skipped | the query names or reaches 0 entities; the expansion needs 2

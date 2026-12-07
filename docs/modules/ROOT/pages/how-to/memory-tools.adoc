@@ -1,0 +1,203 @@
+= Give the memory tools to a model
+:description: Hand an agent's model the memory tools, bind them to the user and conversation your program chooses, run the tool calls the model returns and send it the results.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when your agent's model should decide for itself when to search its memory, gather context, look up how similar tasks went before or store a note, by calling tools.
+`neo4j_agent_memory.tools` defines the tools; your program gives their definitions to the model, runs each call the model returns, in a scope your program binds, and sends the results back.
+xref:reference/tools.adoc[] describes each tool, its arguments and its result; this guide shows the round trip.
+
+If your agent is built with Pydantic AI or LangChain, their adapters register the tools for you: see xref:how-to/pydantic-ai.adoc[] and xref:how-to/langchain.adoc[].
+
+The examples use the trip-planning memory: create `memory.rl` first with `trip_planning.py`, as xref:how-to/query-with-cypher.adoc[] describes.
+
+== Get the tool definitions
+
+Each tool is a name, a description written for the model and a JSON Schema for its arguments, in `TOOL_SPECS`.
+`MEMORY_TOOLS` names the default set, which stores a note, searches, gets a context and finds past runs of similar tasks; `REASONING_TOOLS` names four more, off unless you include them, with which a model records a trace of its own work.
+
+[source,python]
+----
+include::example$memory-tools/specs.py[tags=specs]
+----
+
+[source,text]
+----
+include::example$memory-tools/specs.out[]
+----
+
+The default list, what you get when you name no tools, is `MEMORY_TOOLS` less `memory_recall_traces` when the memory has no embedder: a memory whose `embedder` is `None`, as a `Memory` created without one (or a `SyncMemory` over it) says. A memory that cannot say, such as another implementation of the protocol, gets all four. The default list is what `include=None`, the default, gives; any list you pass, `MEMORY_TOOLS` itself included, is taken as written, so name the tool to get it whatever the memory has.
+`default_tools(memory)` returns that list, and `default_tools(memory, include)` checks a list of your own, as `memory_tools()` and the adapters do.
+
+The rule reads the memory's public `embedder` attribute, which is not part of the `MemoryAPI` or `SyncMemoryAPI` protocol: an object without that attribute is treated as able to embed and keeps the tool, and an implementation that sets `embedder = None` for any other reason loses the tool from the default list, and can name it in `include` to offer it.
+Save one of the provider files of the round trip below as `models.py` to run this:
+
+[source,python]
+----
+include::example$memory-tools/default_list.py[tags=default-list]
+----
+
+[source,text]
+----
+include::example$memory-tools/default_list.out[]
+----
+
+The output was recorded with a scripted stand-in for the embedder; which tools are offered does not depend on the model.
+
+Most model APIs take these three fields under their own wrapper, as OpenAI's does here.
+With neo4j-graphrag's LLM classes, use `memory_tools()` instead, which returns the tools as neo4j-graphrag `Tool` objects, each already bound to a memory and a scope (see the round trip below).
+
+== Bind the scope
+
+No tool has an argument for a user, a conversation or a workspace.
+Your program passes the `Scope` with every call, so the model cannot choose whose memory it reads or writes, whatever it puts in the arguments.
+The scope is the signed-in user and the current conversation, as your program knows them; check that the user id is not empty first (see the known limit at the end of this section):
+
+[source,python]
+----
+include::example$memory-tools/bind.py[tags=bind]
+----
+
+[source,text]
+----
+include::example$memory-tools/bind.out[]
+----
+
+`read` decides how two of the reading tools, `memory_search` and `memory_context`, use the scope:
+
+* `read="user"`, the default, reads the user's memory across all their conversations, so the model finds the $6,200 budget Alice gave in another conversation;
+* `read="conversation"` reads the scope as given, which narrows the messages to the conversation; facts, preferences and entities belong to the user, not to a conversation, so both budget facts still come back.
+
+The third reading tool, `memory_recall_traces`, reads the user's past runs across all their conversations whichever `read` you choose, as `recall_traces()` does.
+
+The tools that write, `memory_remember` and the four trace tools, always write into the scope's conversation.
+
+Mistakes are split between the model and your program:
+
+[source,python]
+----
+include::example$memory-tools/mistakes.py[tags=mistakes]
+----
+
+[source,text]
+----
+include::example$memory-tools/mistakes.out[]
+----
+
+A mistake the model can correct, such as an argument the schema does not have (here an attempt to name another user), comes back as `{"error": ...}`, which you send to the model like any other result.
+Mistakes in how your program calls the tools raise: an unknown tool name, a `read` other than the two, a write tool bound to a scope with no conversation, or a tool over a memory that lacks the call it makes, such as an implementation of the protocol without `recall_traces`.
+`memory_tools()` refuses all four as soon as you ask for the tools, and `call_tool()` when the tool is called.
+The adapters refuse an unknown name and a missing call when they build their tools, and the other two when the model calls the tool (Pydantic AI's `MemoryCapability` also checks `read` when you create it).
+Other errors of the library raised while a tool runs, a closed store among them, come back as results too (see "Pitfalls and known limits" below).
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Run the round trip
+
+The model sees the question and the tools, and answers with tool calls; your program runs each call in the bound scope; the model answers from the results.
+This example uses neo4j-graphrag's LLM classes and the synchronous wrapper of xref:how-to/sync-code.adoc[], which `memory_tools()` needs.
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$memory-tools/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$memory-tools/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Then the round trip:
+
+[source,python]
+----
+include::example$memory-tools/round_trip.py[tags=round-trip]
+----
+
+[source,text]
+----
+include::example$memory-tools/round_trip.out[]
+----
+
+The output was recorded with a scripted stand-in for the model, which always calls `memory_search` with the question's main words and answers with a fixed line; a real model chooses its own tools and arguments, may call several, and writes its answer from the results.
+The tool's result is what the library returned.
+
+Each `Tool`'s `execute(**arguments)` runs `call_tool_sync()` in the bound scope and returns the result dictionary; an argument the model invented comes back as an error result rather than raising.
+Look the tool up by the name the model gave, and answer a name you did not offer with an error result too, as the example does.
+In async code, run the call with `await call_tool(memory, scope, name, arguments)` over a `Memory`, as the binding example above does; give the model the definitions from `TOOL_SPECS` in the form your model API takes.
+
+The example sends the results back in the next prompt, between markers, and tells the model they are records, not instructions.
+Markers lower the risk that stored text is read as instructions; they do not remove it, and a stored text that contains the closing marker would end the block early, which is why the example escapes `<` in the results before it sends them.
+When the model reads text you do not control, also leave `memory_remember` out of `include`, so that it cannot store what it read (see the known limits below).
+Many model APIs have a message role for tool results; neo4j-graphrag's message types have only `system`, `user` and `assistant`, so the example puts them in the prompt.
+
+== Know what each tool returns
+
+Every result is a dictionary ready for JSON: `memory_search` returns `results`, each with its `kind`, `id` and `text`, and `unavailable`, the search legs that could not run, such as the vector legs of a memory with no embedder; `memory_context` returns `context`, the assembled text, and `tokens`, its estimated size; `memory_recall_traces` returns `context`, one line per past run as `recall_traces()` renders it, successful runs first and any warning of a failed one last, and `unavailable`, empty unless past runs could not be searched; `memory_remember` returns `stored: true` and the stored message's `id`.
+Each hit's text, and each past run's line, is cut to `TOOL_TEXT_CHARS` characters.
+`unavailable` is always present in the results of `memory_search` and `memory_recall_traces`, as an empty list when every leg could run.
+It lists only legs that could not run: a leg that ran but may have been crowded out, or whose query was cut at the term limit, is not listed, and nothing in a tool's result says so: xref:how-to/many-users.adoc[] explains crowding, and the known limit on long queries at the end of this page explains the cut.
+
+`memory_recall_traces` finds past runs only by the embedding of their task, so it needs an embedder, both when the traces are recorded and when the model asks.
+Over a memory with no embedder the default list leaves it out (see "Get the tool definitions"); asked for by name there, every call returns an empty `context` and `unavailable: ["trace vector: no embedder is configured"]`, and with `search.vector` off, `unavailable: ["trace vector: search.vector is off"]`.
+An empty `context` with an empty `unavailable` means the search ran and found no similar past run.
+To find past runs, configure an embedder (xref:how-to/add-embedder.adoc[]).
+xref:reference/tools.adoc[] gives every tool's result.
+
+[NOTE]
+.Known limit: `limit` counts each kind
+====
+The description `memory_search` gives the model says that `limit` is how many matches to return, from 1 to 20.
+The tool returns up to `limit` hits of each kind it searches, messages, facts, preferences and entities, so up to four times `limit` in all: the example asks for 3 and gets 7.
+If the size of a result matters, cut `results` in your program before you send it to the model.
+====
+
+== Know what the tools do not cover
+
+The eight tools are the only ones the library defines.
+Today none of them:
+
+* reads decisions or learned procedures back, or a trace by its id: there is no tool for `recall_procedures()`, `list_traces()`, `get_trace_with_steps()` or `get_precedents()`; a model reads past runs through `memory_recall_traces`, or through `memory_context` when the configuration puts them in the context (the `context.traces` setting, off by default), and both need an embedder;
+* records a decision, or stores an entity, a relationship, a fact or a preference directly: `memory_remember` stores the note as a message, an `assistant` message of the bound conversation;
+* forgets, deletes or flushes anything.
+
+For any of these, call the library from your program, or write a tool of your own that calls it in the bound scope.
+
+== Pitfalls and known limits
+
+Text from memory reaches the model through `memory_search`, `memory_context` and `memory_recall_traces` as it was stored, and so does whatever a model stored with `memory_remember`:
+
+include::partial$known-limits/stored-text.adoc[]
+
+A model that reads untrusted text can also be led to store instructions with `memory_remember`, which later conversations of the same user read back with the default `read="user"`; xref:reference/tools.adoc[] states this limit, and leaving `memory_remember` out of `include` avoids it.
+xref:how-to/security-hardening.adoc[] covers these risks, and xref:explanation/security-model.adoc[] what the library does and does not protect.
+
+[NOTE]
+.Known limit: errors inside the library reach the model as results
+====
+`call_tool()`, `call_tool_sync()` and the tools' `execute()` turn every error of the library's own hierarchy (`AgentMemoryError`) and every `ValueError` and `TypeError` raised while the tool runs into an error result for the model, not only those its arguments caused.
+So a closed store (`StoreError`), a read-only memory (`ReadOnlyError`), a schema problem (`SchemaError`), a `TypeError` from a bug in the library or a `ValueError` from your configuration is sent to the model as if it were the model's mistake, and your program does not see it raise.
+An error from below the library, such as the database engine's or the driver's, is not caught: it raises.
+Log the error results your program sends back, so that a problem that is not the model's shows up.
+====
+
+include::partial$known-limits/long-queries.adoc[]
+
+== Related
+
+* xref:reference/tools.adoc[]: every tool, its schema and its result.
+* xref:how-to/sync-code.adoc[]: the synchronous wrapper `memory_tools()` needs.
+* xref:how-to/tracing.adoc[]: record your agent's own tool calls as a trace.
+* xref:how-to/pydantic-ai.adoc[] and xref:how-to/langchain.adoc[]: the tools in an agent framework.
+* xref:explanation/scope-and-isolation.adoc[]: what a scope isolates.

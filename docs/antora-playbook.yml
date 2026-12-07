@@ -1,31 +1,62 @@
+# Builds the documentation site from this checkout: `npm run build` in docs/
+# (docs/README.md). The site is built locally and in CI only; it is not published.
 site:
   title: Neo4j Agent Memory
-  start_page: agent-memory::index.adoc
-
-antora:
-  extensions:
-    - require: ./extensions/example-files.js
-    - require: ./extensions/tutorial-ui.js
-    - require: ./extensions/sitemap.js
+  # The address of the local server (`npm run serve`). The UI bundle names a page's canonical
+  # home from it; without it every page would name neo4j.com/docs. Set it to the published
+  # address when the owner decides to publish the site.
+  url: http://127.0.0.1:8051
+  start_page: neo4j-agent-memory::index.adoc
 
 content:
   sources:
-    - url: ..
-      branches: HEAD
-      start_path: docs
+  # The repository this playbook is in, as checked out now (HEAD), uncommitted
+  # changes included. Only docs/ is read, and in it only antora.yml and modules/.
+  - url: ..
+    start_path: docs
+    branches: HEAD
 
 ui:
-  supplemental_files: ./ui
   bundle:
+    # The UI bundle Neo4j's own documentation playbooks use (for example the
+    # Cypher Manual's preview.yml). It is unversioned: "latest" is fetched once
+    # and cached; `npm run build -- --fetch` fetches it again.
     url: https://static-content.neo4j.com/build/ui-bundle-latest.zip
     snapshot: true
+  output_dir: assets
+
+antora:
+  extensions:
+  # Every page's canonical URL under site.url, not under neo4j.com (extensions/canonical-url.js).
+  # The graph components over the sample graph: live Cypher blocks, the memory graph explorer,
+  # schema diagrams and step-through blocks (docs/README.md). `schema` is the graph schema the
+  # diagrams draw: the schema reference generated from the code (tools/generate_schema_reference.py),
+  # the same file the schema reference page publishes (extensions/live-cypher/schema.js).
+  - require: ./extensions/canonical-url.js
+  - require: ./extensions/live-cypher/index.js
+    sample_graph: ./build/generated/sample-graph.cypher
+    component_dir: ./build/live-cypher
+    schema: ./modules/ROOT/attachments/graph-schema.json
 
 asciidoc:
   attributes:
-    page-theme: labs
-    page-product: agent-memory
-    experimental: true
-    source-highlighter: highlight.js
-    icons: font
-    toclevels: 3
-    sectanchors: ""
+    # Turn off what the UI bundle's page attributes can turn off: its tag manager and its
+    # "Is this page helpful?" widget, which posts to an external endpoint. What they cannot
+    # turn off is listed in docs/README.md, "What the pages load from elsewhere".
+    page-disabletracking: 'true'
+    page-disablefeedback: 'true'
+    page-theme: docs
+    page-pagination: true
+    page-hide-toc: false
+    experimental: ''
+    copyright: Neo4j, Inc.
+    # Neo4j's UI bundle looks for these.
+    page-search-type: Docs
+    page-origin-private: true
+
+output:
+  dir: ./build/site
+
+runtime:
+  log:
+    format: pretty

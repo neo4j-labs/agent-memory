@@ -1,0 +1,8 @@
+// One wording for every page that mentions Aura. Change it here when Aura has been tested.
+[NOTE]
+.Not run on Aura
+====
+Nothing on this page has been run on Aura.
+The library's tests use a self-managed Neo4j server; what is said about Aura, such as its `neo4j+s://` addresses, the names in its credentials file and which tiers offer Graph Data Science, comes from Aura's documentation.
+Aura is expected to work as any Neo4j 2026.x database does.
+====

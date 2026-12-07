@@ -1,0 +1,8 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: the query and the scope in two orders
+====
+`Memory.search()` and `Memory.context()` take the query first and the scope second, `search(query, scope)`; the namespace searches (`short_term.search_messages()`, `long_term.search_facts()` and the others) take the scope first, `search_messages(scope, query)`.
+Swapping them raises `TypeError`: `'Scope' object is not iterable` from `search()` and from the namespace searches, and `query must be a string, got Scope` from `context()`.
+Pass both by keyword (`query=`, `scope=`) where the two kinds of call meet in your code.
+====

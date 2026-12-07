@@ -1,0 +1,296 @@
+= Use the memory from a Pydantic AI agent
+:description: Give a Pydantic AI agent memory with the adapter's MemoryCapability: the context for each run, the memory tools, the run's messages stored, its tool calls recorded as a trace, and a conversation's history loaded back.
+
+include::partial$unreleased.adoc[]
+
+Use the Pydantic AI adapter when your agent is built with https://ai.pydantic.dev[Pydantic AI].
+One object, `MemoryCapability`, added to an agent's capabilities, gives each run a context read from the memory, offers the model the memory tools, stores the run's new messages and records its tool calls as a reasoning trace.
+The adapter works over the async `Memory`, on embedded Relate or on Neo4j.
+
+This page assumes you have built the agent of xref:tutorials/chat-agent.adoc[] and know what a context and a trace are.
+
+include::partial$not-run/framework-models.adoc[]
+
+[IMPORTANT]
+.The output on this page comes from a scripted stand-in
+====
+The examples are tested with Pydantic AI's `FunctionModel` in place of your model.
+It replies `(scripted reply)` to every prompt, except that it calls the `memory_remember` tool for a prompt that starts with "Remember" and `memory_search` for one that starts with "Look up".
+What the library stores, reads and records is the same with a real model; the replies, and when the model calls a tool, are not.
+====
+
+== Install the adapter
+
+The adapter is a separate package, `neo4j-agent-memory-pydantic-ai`, in the folder `integrations/pydantic-ai` of the source repository, and is not on PyPI.
+Install it from your checkout into the environment where you installed {product} 1.0, together with Pydantic AI's client for your provider:
+
+[source,shell,subs="attributes+"]
+----
+include::example$pydantic-ai/install.sh[]
+----
+
+The adapter needs `pydantic-ai-slim` 2.77 or later, below 3, and has been tested with 2.77.0 only, which is why the second command pins it.
+It implements Pydantic AI's capability hooks as that release defines them, so a later 2.x release that changes them may break it.
+
+include::partial$known-limits/adapter-requirement.adoc[]
+
+== Choose the model
+
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$pydantic-ai/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$pydantic-ai/models_ollama.py[]
+----
+======
+====
+
+Any model Pydantic AI accepts works the same way: the adapter never calls the model itself.
+
+== Give an agent memory
+
+Add a `MemoryCapability` to the agent's capabilities, with the memory and the scope the run belongs to:
+
+[source,python]
+----
+include::example$pydantic-ai/agent.py[tags=agent]
+----
+
+The script first stores two of Alice's messages in an earlier conversation, as xref:how-to/store-messages.adoc[] describes, so that the memory has something to give.
+After the run, the new conversation holds the run's messages:
+
+[source,python]
+----
+include::example$pydantic-ai/agent.py[tags=stored]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/agent.out[]
+----
+
+A real model can answer from the budget in the earlier conversation, which the capability put in front of it; the stand-in does not read it.
+On each run the capability does four things, each switched by an argument that is on by default:
+
+[cols="1,1,3"]
+|===
+|Argument |Default |What it does
+
+|`context`
+|`True`
+|Calls `memory.context()` with the run's prompt once, before the first request to the model, and gives the model the result's text. It is read from all the user's conversations in the scope's workspace; `read="conversation"` reads only the scope as given. `token_budget` is passed to `context()`; without it, the configuration's `context.token_budget` applies. How the text reaches the model is set by `authority` (see below).
+
+|`tools`
+|`None`: `memory_remember`, `memory_search`, `memory_context`, and `memory_recall_traces` unless the memory has no embedder
+|Offers the model these memory tools, bound to the scope. Name others, including the four trace tools, or pass `()` for none. `None` is the default list for this memory: `MEMORY_TOOLS`, less `memory_recall_traces` over a memory whose `embedder` is `None`, which could not find past runs. A list you pass, `MEMORY_TOOLS` included, is taken as written; a named `memory_recall_traces` over such a memory returns an `unavailable` entry.
+
+|`store`
+|`True`
+|When the run ends, stores its new messages in the scope's conversation.
+
+|`trace`
+|`True`
+|Records the run as one reasoning trace, with one step for each call of a function tool.
+|===
+
+The scope must name a conversation when `store` or `trace` is on: a scope with only a user makes the run raise `ValueError` before the model is called.
+
+What `store` writes, one stored message for each part:
+
+* the system prompt (`system_prompt=`) as a message with the role `system`;
+* the text of the user's prompt as `user`;
+* a reply's text as `assistant`, with the tool calls it asked for in the message's `metadata`;
+* each tool's return as `tool`, with the tool's name, the call's id and its outcome (`success`, `retried` and so on) in `metadata`.
+
+It does not store the agent's `instructions=`, the memory context, images, files, the model's thinking or tools run on the provider's side.
+A run that raises stores nothing; its trace is still recorded.
+
+== Take the scope from the run's dependencies
+
+When one agent serves many users, build the scope from each run's dependencies instead of binding one.
+Pass a function that takes the dependencies and returns a `Scope`:
+
+[source,python]
+----
+include::example$pydantic-ai/tools.py[tags=deps]
+----
+
+[source,python]
+----
+include::example$pydantic-ai/tools.py[tags=agent]
+----
+
+Your code chooses the user and the conversation; the model never does, since no tool has an argument for either.
+A function that returns anything but a `Scope` makes the run raise `TypeError`.
+Each run gets its own copy of the capability, so concurrent runs of one agent share nothing.
+
+include::partial$known-limits/shared-scope.adoc[]
+
+== Continue a conversation
+
+Load the conversation's earlier messages with `load_history()` and pass them as `message_history=`:
+
+[source,python]
+----
+include::example$pydantic-ai/history.py[tags=history]
+----
+
+[source,python]
+----
+include::example$pydantic-ai/history.py[tags=count]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/history.out[]
+----
+
+`load_history()` turns the stored messages back into Pydantic AI messages: `user`, `system` and `tool` messages become parts of a `ModelRequest`, and each `assistant` message becomes a `ModelResponse` with its text and the tool calls stored with it.
+Notes the model stored with `memory_remember` are left out, since they are not turns of the dialogue.
+`limit=` keeps only the last messages.
+
+The loaded messages carry a mark, so the capability does not store them again: the conversation has four messages after the second run, not six.
+
+== Give the model the memory tools
+
+The tools are on by default.
+In this run the model stores a note, then searches for it:
+
+[source,python]
+----
+include::example$pydantic-ai/tools.py[tags=tools]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/tools.out[]
+----
+
+Each tool returns the library's result as a dictionary, and a mistake the model can correct as `{"error": ...}`; xref:reference/tools.adoc[] gives each tool's arguments and result.
+`memory_remember` writes into the scope's conversation, and the reads run over all the user's conversations unless you pass `read="conversation"`.
+xref:how-to/memory-tools.adoc[] covers choosing the tools and what the model sees, and two of its known limits apply here too: `memory_search` returns up to `limit` hits of each kind it searches, so up to four times `limit` in all, and errors of the library raised while a tool runs, a closed store among them, come back to the model as `{"error": ...}` results instead of raising in your program.
+
+The capability also stores each tool's return as a `tool` message, so the result of a search becomes part of the conversation, and a later `context()` or search over the user's memory can return it.
+
+== Read the trace of a run
+
+With `trace` on, each run is recorded as a reasoning trace in the scope's conversation:
+
+[source,python]
+----
+include::example$pydantic-ai/trace.py[tags=trace]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/trace.out[]
+----
+
+These are the traces of the two scripted runs of the previous section; a real model's runs give other outcomes, and other steps when it calls other tools.
+
+The trace's task is the run's prompt, and its outcome the run's output when that is text, cut to 500 characters.
+Each step holds one call of a function tool, in the order the calls started, with its arguments, result, duration and status: `success`, `failure` when the tool asked the model to retry or failed, `pending` when it was deferred or needs approval, `cancelled`, `timeout` or `error`.
+Calls of output tools are not recorded.
+A memory tool's `{"error": ...}` result is recorded with the status `success`, because the tool returned it as its result; to find the memory tools' failures in a trace, look for an `error` key in the recorded result.
+The run's success is not recorded when it ends normally (it stays `None`); a run that raises is recorded with `success=False` and the exception as its outcome.
+Every run is recorded, with or without tool calls.
+
+To read traces and use them, see xref:tutorials/agent-traces.adoc[] and xref:how-to/record-traces-decisions.adoc[]; to record functions of your own as traces without the adapter, see xref:how-to/tracing.adoc[].
+
+== Choose how the memory context reaches the model
+
+This is a security setting.
+The context is made of text that was stored earlier: what users typed, what tools returned, notes the model stored.
+`authority` decides with how much authority Pydantic AI presents that text to the model:
+
+[source,python]
+----
+include::example$pydantic-ai/authority.py[tags=authority]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/authority.out[]
+----
+
+* *`"user"`, the default.* The context is not added to the instructions.
+Pydantic AI sends it in the user's turn, framed as text the application attached on the user's behalf, which the user did not type now; the `instruction-delta` part is its record of that in the run's messages.
+A sentence someone once typed into a conversation reaches the model as information from the user, not as an instruction from your application.
+* *`"operator"`.* The context is added to the agent's instructions, in your application's voice.
+Every stored text then reaches the model with the authority of your own prompt.
+Choose it only when everything the context can contain comes from your application.
+* *`"none"`.* Pydantic AI gives the context as data, in a frame with a note naming who wrote it.
+
+With the default, everything in the context reaches the model with the user's authority, including what the capability stored from tools: their returns, and the notes the model stored with `memory_remember`.
+If your tools return text you do not control, such as web pages or another service's answers, or the model may store notes from such text, set `authority="none"`, and leave `memory_remember` out of `tools`.
+
+`authority` is Pydantic AI's own capability attribute.
+Its `with_authority()` method only lowers it: `with_authority("none")` works on the default, but `with_authority("operator")` leaves it at `"user"`.
+To raise it, pass `authority="operator"` when you build the capability.
+
+The setting covers the context only.
+The memory tools' descriptions and results reach the model as any tool's do, at whatever authority Pydantic AI gives tool results.
+
+include::partial$known-limits/stored-text.adoc[]
+
+xref:how-to/security-hardening.adoc[] covers this risk, and xref:explanation/security-model.adoc[] what the library does and does not protect.
+
+== Store a run yourself
+
+To decide yourself which runs are stored, turn `store` off and call `save_messages()` with the messages you want kept:
+
+[source,python]
+----
+include::example$pydantic-ai/by_hand.py[tags=save]
+----
+
+`save_messages()` stores them in one `remember()` call and returns how many stored messages it wrote.
+Each message of a run gets an id derived from the scope, the run and its place in the run, so saving the same messages again rewrites the same two messages in place instead of adding copies, and messages that `load_history()` returned are skipped.
+A message you build yourself has no run id: it gets a new id each time and is stored again each time.
+
+To offer the memory tools without the rest of the capability, give the agent `memory_toolset()`, which takes the same `include`, `read` and `token_budget` arguments:
+
+[source,python]
+----
+include::example$pydantic-ai/by_hand.py[tags=toolset]
+----
+
+[source,text]
+----
+include::example$pydantic-ai/by_hand.out[]
+----
+
+== Pitfalls
+
+* *The memory must be the async `Memory`.* `MemoryCapability`, `load_history()`, `save_messages()` and `memory_toolset()` raise `TypeError` for a `SyncMemory`. Over a memory that lacks a call one of the offered tools makes, such as an implementation of the protocol without `recall_traces`, `memory_toolset()`, and the capability when its tools are built at the start of a run, raise `TypeError` naming the missing call, before the model is called: leave the tool out of `tools` or `include`.
+The adapter's tests run agents with `await agent.run()`; `agent.run_sync()` has not been tested with it.
+* *A failure after the run is logged, not raised.* When storing the messages or recording the trace fails, for example on a read-only memory, the capability logs a warning on the logger `neo4j_agent_memory_pydantic_ai` and returns the run's result.
+Pass `strict=True` to have it raise instead; when the run itself raised, the failure is added as a note to the run's exception.
+* *The system prompt is stored with the role `system`.* `load_history()` replays it as a system prompt, and `learn()`, with `learn.rules` on, reads `system` messages as trusted policy text.
+Give your application's prompt as `instructions=`, which is not stored, and keep `system_prompt=` for text you would store as `system` yourself.
+* *Tested with one release of Pydantic AI.* The adapter has been run with `pydantic-ai-slim` 2.77.0, on embedded Relate and on Neo4j, with Pydantic AI's test models only.
+
+include::partial$known-limits/long-queries.adoc[]
+
+The capability passes the whole prompt to `context()` before the model is called, so a prompt longer than an index accepts is searched by its first words only (see the note above), and the context may miss what the end of the prompt asks about.
+For long prompts, turn `context` off and give the model the context of a shorter question yourself, or leave it to the `memory_context` tool.
+
+== Related
+
+* xref:reference/tools.adoc[]: each memory tool's arguments and result, and the known limit on the notes `memory_remember` stores.
+* xref:how-to/memory-tools.adoc[]: give the memory tools to a model, with or without a framework.
+* xref:how-to/tracing.adoc[]: record an agent's runs without a framework adapter.
+* xref:how-to/langchain.adoc[]: the LangChain adapter.
+* xref:how-to/scope-memory.adoc[]: users, conversations and the shared scope.
+* xref:explanation/context-assembly.adoc[]: what `context()` puts in the text the model is given.

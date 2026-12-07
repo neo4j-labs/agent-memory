@@ -1,0 +1,301 @@
+= Migrate from version 0.8
+:description: Move an application from neo4j-agent-memory 0.8 to 1.0: what 0.8's names do in 1.0, the calls that replace them, what has no replacement, what happens to the stored data, and where the integrations and the configuration went.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to move an application written for version 0.8 of {product} to 1.0.
+1.0 keeps the package name and the import name, `neo4j_agent_memory`, but it is a different library: none of 0.8's entry points exist in it, it has no layer that translates 0.8's calls, and it does not open a database that 0.8 wrote.
+Migrating means rewriting the calls into memory and, if you want to keep what 0.8 stored, copying it into a new store.
+Why 1.0 is a rewrite and what it kept from 0.8 is explained in xref:explanation/hosted-service-and-0-8.adoc[].
+
+[NOTE]
+.Not run: version 0.8
+====
+What this page says about 0.8 was read from the source of 0.8.0, the last 0.8 release on PyPI; none of 0.8's code was run, against any database.
+Every example on this page runs 1.0.
+====
+
+== Install 1.0 in its own environment
+
+Both versions are installed under the name `{product}` and imported as `neo4j_agent_memory`, so one Python environment holds one or the other: installing 1.0 (xref:install.adoc[]) replaces 0.8 in that environment.
+While you migrate, keep 1.0 in a virtual environment of its own, and keep 0.8 where your current application runs.
+
+== Know what 0.8 code does in 1.0
+
+0.8 code stops at its first import.
+This script imports four of 0.8's top-level names and three of its modules, then constructs `EmbeddingConfig`, a name both versions export, with 0.8's fields:
+
+[source,python]
+----
+include::example$migrate-from-0-8/old_names.py[tags=**]
+----
+
+[source,text]
+----
+include::example$migrate-from-0-8/old_names.out[]
+----
+
+* *Removed names* raise `ImportError`: `MemoryClient`, `MemorySettings`, `BoltSettings`, `NamsSettings`, `connect`, `MemoryIntegration`, `Neo4jClient`, `SchemaManager` and the other names 0.8 exported for its client, settings, providers, ontology and graph export.
+* *Removed modules* raise `ModuleNotFoundError`: `neo4j_agent_memory.integrations` and everything under it, `neo4j_agent_memory.mcp`, `neo4j_agent_memory.nams`, `neo4j_agent_memory.cli`, `neo4j_agent_memory.config.settings` and the others. In 1.0, `neo4j_agent_memory.config` is a module, not a package.
+* *Names that exist in both versions* import without error and are different classes: `Message`, `Conversation`, `Entity`, `Fact`, `Preference`, `Relationship`, `ToolCall`, `ToolStats`, `MemoryConfig`, `EmbeddingConfig`, `SearchConfig`, `SchemaError` and `NotFoundError`. Code that uses them gets past the import and fails later, on 0.8's fields or arguments, as `EmbeddingConfig` does above. 0.8's `ReasoningTrace` and `ReasoningStep` are `Trace` and `Step` in 1.0.
+
+[NOTE]
+.Known limit: the errors do not name the replacement
+====
+An `ImportError` or `ModuleNotFoundError` from a 0.8 name is Python's own: it does not say that the name belonged to 0.8 or what replaces it in 1.0.
+Use the table in the next section to find the replacement.
+====
+
+== Map 0.8's calls to 1.0's
+
+The table gives the 1.0 name for each of 0.8's main calls; the example after it makes the same calls in 1.0.
+In 1.0 every call that reads or writes memory takes a `Scope`: the user the memory belongs to and, where it matters, the conversation (xref:how-to/scope-memory.adoc[]).
+In 0.8, short-term and reasoning calls took a `session_id` string, and entities and facts took no user at all.
+
+[cols="3,3,4",options="header"]
+|===
+|0.8 |1.0 |What changes
+
+|`MemoryClient`, `connect`, `async with MemoryClient`
+|`Memory`, with `await memory.setup()` after it and `await memory.close()` at the end
+|`Memory` takes a store, and the models as objects. It is not an async context manager: close it in a `finally`.
+
+|`MemorySettings` with `neo4j`
+|`Neo4jStore.connect`, or `RelateStore.open` for an embedded file
+|See <<configuration>>.
+
+|`session_id`
+|`Scope`, with `conversation_id`
+|A conversation belongs to one user. `session_id` still exists as an optional lookup key on `add_message` and `start_trace`.
+
+|`short_term.add_message`, `bulk_add_messages`, `add_messages_batch`
+|`memory.remember`, `short_term.add_message`, `short_term.add_messages`
+|No extraction runs when a message is stored; see <<processing>>.
+
+|`short_term.get_conversation`, `list_sessions`, `search_messages`, `delete_message`, `clear_session`
+|The same names under `memory.short_term`
+|Each takes a `Scope` first. `list_conversations` is `list_sessions`.
+
+|`long_term.add_entity`, `add_preference`, `add_fact`, `add_relationship`
+|The same names under `memory.long_term`
+|Entities, facts and preferences belong to the scope's user. `add_entity` takes a description and no aliases, attributes or coordinates; `add_fact` takes no confidence or validity dates; `add_relationship` takes entity ids.
+
+|`long_term.search_entities`, `search_preferences`, `search_facts`
+|The same names under `memory.long_term`, and `memory.search` across kinds
+|They return a `SearchResult`, not a list of items, and have no default similarity threshold.
+
+|`long_term.get_entity_by_name`, `get_related_entities`, `merge_duplicate_entities`
+|The same names under `memory.long_term`
+|Each takes a `Scope` first.
+
+|`reasoning.start_trace`, `add_step`, `record_tool_call`, `complete_trace`
+|The same names under `memory.reasoning`
+|Each takes a `Scope` first; a trace lives in the scope's conversation.
+
+|`reasoning.get_trace`, `get_trace_with_steps`, `list_traces`, `get_session_traces`, `get_similar_traces`, `get_tool_stats`
+|`get_trace_with_steps`, `list_traces`, `get_similar_traces`, `get_tool_stats` under `memory.reasoning`
+|`get_session_traces` is `list_traces` with a scope that names the conversation. `get_similar_traces` needs an embedder.
+
+|`client.get_context`
+|`memory.context`
+|Returns a `Context`, whose `text` goes into the prompt. By default it holds message excerpts only; see <<context>>.
+
+|`client.query.cypher`
+|`memory.store.read`
+|0.8 refused a write before sending it. 1.0's `Neo4jStore.read` runs in a read transaction, which Neo4j refuses to write in; `RelateStore.read` runs whatever it is given (xref:how-to/query-with-cypher.adoc[]). The graph's properties are camelCase.
+|===
+
+The same calls in 1.0, on the trip-planning assistant's memory of Alice:
+
+[source,python]
+----
+include::example$migrate-from-0-8/equivalents.py[tags=**]
+----
+
+[source,text]
+----
+include::example$migrate-from-0-8/equivalents.out[]
+----
+
+The `Memory` here keeps its store in an embedded Relate file; for a Neo4j server, create the store with `Neo4jStore.connect` instead (xref:how-to/connect-neo4j.adoc[]) and change nothing else.
+The searches show the second change most code needs: a search returns hits, each with its kind, the stored item and the legs that found it (xref:how-to/search.adoc[]).
+Every method is `async`; for synchronous code, wrap the memory as xref:how-to/sync-code.adoc[] shows.
+
+[#processing]
+=== Turn on the processing 0.8 did when it stored a message
+
+When 0.8 stored a message, it embedded it and, with an extractor configured, extracted entities and relations from it before `add_message` returned.
+1.0 stores the message, embeds it if the memory has an embedder, and marks it pending; nothing else happens until `flush()` runs the write stages, and every write stage is off by default.
+Extracting entities and relations is the `extract` stage, which needs a language model; turning facts and preferences out of messages is the `distill` stage, merging duplicate entities the `resolve` stage, replacing a preference or fact that a later one contradicts the `reconcile` stage, and summaries the `summarize` stage.
+xref:how-to/enable-write-stage.adoc[] turns them on.
+
+1.0 does not build model clients from names.
+Where 0.8 took a provider name such as `"openai/text-embedding-3-small"`, 1.0 takes a neo4j-graphrag embedder or LLM object (xref:how-to/add-embedder.adoc[], xref:how-to/add-llm.adoc[]).
+
+[#context]
+=== Choose what the context holds
+
+0.8's `get_context` searched messages, long-term knowledge and similar traces, and joined what it found under headings.
+1.0's `context()` renders, by default, one section: excerpts of the messages that match the query, which is why the output above lists only `excerpts` although a matching fact was stored.
+Facts, preferences, entities and traces reach the context through sections that are off by default (xref:how-to/context-sections.adoc[]), within a token budget (xref:how-to/context-budget.adoc[]).
+
+== Know what has no equivalent
+
+These parts of 0.8 have no counterpart in 1.0:
+
+* *The hosted service backend*: `backend="nams"`, `NamsSettings`, `NamsMemoryClient`, `client.auth` and the `MEMORY_API_KEY` variable. 1.0 contains no client for the hosted Neo4j Agent Memory Service.
+* *Client-wide calls*: `get_stats`, `get_graph`, `get_locations`, and the accessors `users`, `buffered`, `consolidation`, `eval`, `schema` (with its `adopt_existing_graph`) and `ontology`. 1.0 has no ontology API or store; the nearest thing is `extract.schema`, which gives the extract stage a neo4j-graphrag graph schema (xref:reference/configuration.adoc[]).
+* *Calls of the namespaces*: `create_conversation` (1.0 creates a conversation with its first message or trace), `list_conversations` across users, `get_conversation_summary`, `get_observations`, `get_reflections`, `extract_entities_from_session`, `wait_for_extraction` (in 1.0, `flush()` returns when nothing is pending), `get_preferences_for`, `get_facts_about`, `supersede_preference`, `get_entity_relationships`, `get_entity_provenance`, `set_entity_feedback`, `get_entity_history`, `search_steps` and `link_trace_to_message`.
+* *Features*: buffered writes (`write_mode`), geocoding, enrichment, the streaming trace recorder `StreamingTraceRecorder`, the MCP server `Neo4jMemoryMCPServer`, and the `neo4j-agent-memory` command.
+
+0.8's `client.flush()` drained buffered writes. 1.0's `flush()` has the same name and a different job: it runs the write stages (xref:how-to/flush.adoc[]).
+
+== Keep or leave the stored data
+
+1.0 does not read or convert a database that 0.8 wrote.
+The two schemas differ throughout: 0.8 stores snake_case properties (`session_id`, `timestamp`), facts and preferences as nodes of their own, a chain of `NEXT_MESSAGE` relationships between messages, and indexes under its own names; 1.0 stores camelCase properties, facts and preferences as statements, and indexes and constraints under the names of its own schema (xref:reference/graph-schema.adoc[]).
+
+=== What 1.0 does with a 0.8 database
+
+The tests have no 0.8 database, so this script first writes, into a Relate file, a graph in the shape 0.8.0 writes on Neo4j (a few of its constraints and indexes, under the names read from 0.8.0's source, and three of its conversations), then asks 1.0 to use it:
+
+[source,python]
+----
+include::example$migrate-from-0-8/open_0_8_graph.py[tags=refused]
+----
+
+[source,text]
+----
+include::example$migrate-from-0-8/open_0_8_graph.out[]
+----
+
+On that graph, `setup()` and `migrate()` both raise `SchemaError` and change nothing.
+The message does not mention 0.8: it says the store was not created by this library or by NAMS, the hosted Neo4j Agent Memory Service.
+1.0 tells stores apart by its own schema record and by index names, not by anything of 0.8's: it refuses a store that holds data, has no schema record of its own, and has neither an index under one of the hosted service's index names nor a vector index under a name of 1.0's schema that lacks the filterable properties 1.0 declares.
+The 0.8.0 index names read from its source are none of those, which is why the graph above is refused; this was run on that imitation on Relate only, not on a database 0.8 wrote.
+A database that held an index under one of those names would be taken for a store the hosted service wrote, which `migrate()` changes.
+A database in which 0.8 created its indexes but stored no nodes counts as empty: `setup()` creates 1.0's schema beside 0.8's indexes.
+On Relate that works; on Neo4j it was not run, and a new database is the simpler choice.
+
+Give 1.0 a new, empty database or a new Relate file.
+A 1.0 `Memory` pointed at the 0.8 database cannot change it: with no 1.0 schema record there, every write raises `SchemaError` before anything is written, and `setup()` refuses the database as above.
+
+=== Copy what you want to keep
+
+There is no migration tool.
+To keep 0.8's data, read it from the 0.8 database with Cypher and write it into a new 1.0 store through 1.0's own calls, which store it in 1.0's schema.
+This query reads every message of every conversation as 0.8.0 stores them:
+
+[source,python]
+----
+include::example$migrate-from-0-8/copy_messages.py[tags=read]
+----
+
+The copy groups the rows by user and session and stores each group with `remember`, keeping each message's id, time and metadata:
+
+[source,python]
+----
+include::example$migrate-from-0-8/copy_messages.py[tags=copy]
+----
+
+Run against the Relate file of the previous section, twice:
+
+[source,python]
+----
+include::example$migrate-from-0-8/copy_messages.py[tags=run]
+----
+
+[source,text]
+----
+include::example$migrate-from-0-8/copy_messages.out[]
+----
+
+* *Read the 0.8 database with a store's `read()` only.* With 0.8 on Neo4j, open it with `Neo4jStore.connect` and pass that store as `source`; do not create a `Memory` on it or call `setup()` on it. `read()` runs in a read transaction and returns times as Python `datetime` values. Reading a real 0.8 database on Neo4j was not run: the query was run on the Relate graph above, written in 0.8.0's shape from its source.
+* *Give each conversation an id that includes the user.* In 1.0 a conversation id names one conversation in the whole database (see the known limit below), while 0.8's session ids were per user, so two users may have used the same one, as Alice and Bob did with `trip-planning` above. The copy names each conversation `user:session`. Copied under the session id alone, the second user's conversation is refused with `ScopeError` and the copy stops there, at the same place on every run.
+* *Choose the users.* 0.8 recorded a user on a conversation (`user_identifier`) only when your application passed one; the copy files the others under the user you name in `default_user`.
+* *Sessions become conversations.* If your application gave one session several conversations (0.8's `conversation_id` argument), group by the conversation's `id` instead of its `session_id`.
+* *Copying again changes nothing* while each message keeps its 0.8 id, so an interrupted copy can be run again.
+* *Embeddings are not copied.* 0.8's vectors are left behind; 1.0 embeds each message as it stores it if the memory has an embedder, with the dimensions its configuration gives (xref:how-to/choose-embedding-dimensions.adoc[]).
+* *Entities, facts and preferences* copy the same way, with `add_entity`, `add_fact` and `add_preference` in the scope of a user you choose; each gets the time it is copied. Pass each fact's and preference's 0.8 id as `statement_id`, so that copying again returns the stored statement instead of a second copy; an entity is found again by its type and name. Their 0.8 aliases, attributes, confidence and validity dates have no place in 1.0's calls.
+* *Message ids stay unique.* 0.8 gave each message its own id; a batch holding a message id that another conversation already holds raises `ScopeError`, naming the id, before any message of the batch is written.
+* *Reasoning traces* copy with `start_trace`, `add_step`, `record_tool_call` and `complete_trace`. Pass each record's 0.8 id and time: `trace_id` and `started_at`, `step_id` and `created_at`, `tool_call_id` and `created_at`, and `completed_at`. The records then keep their 0.8 times, and copying again returns what is stored instead of writing it twice. Steps are numbered in the order you add them. Each time must be a `datetime` with a time zone; the rules for an id are in xref:reference/scope.adoc#_ids_you_give[Ids you give].
+
+include::partial$known-limits/names-shared-across-users.adoc[]
+
+== Move to the integrations' new places
+
+0.8 shipped its framework integrations inside the package, under `neo4j_agent_memory.integrations`.
+1.0 has none inside the package:
+
+[cols="3,5",options="header"]
+|===
+|0.8 |1.0
+
+|`neo4j_agent_memory.integrations.langchain`: `Neo4jAgentMemory`, `Neo4jMemoryRetriever`, `Neo4jMemoryMiddleware`
+|A separate package, `neo4j-agent-memory-langchain` (imported as `neo4j_agent_memory_langchain`): a chat history, a retriever and the memory tools. See xref:how-to/langchain.adoc[].
+
+|`neo4j_agent_memory.integrations.pydantic_ai`: `MemoryDependency`, `create_memory_tools`, `record_agent_trace`
+|A separate package, `neo4j-agent-memory-pydantic-ai` (imported as `neo4j_agent_memory_pydantic_ai`). See xref:how-to/pydantic-ai.adoc[].
+
+|The memory tools of 0.8's integrations and its MCP server
+|`neo4j_agent_memory.tools`, the memory tools for any model that calls tools. See xref:how-to/memory-tools.adoc[].
+
+|No counterpart
+|`neo4j_agent_memory.graphrag`: a message history, retrievers and pipeline components for neo4j-graphrag. See xref:how-to/neo4j-graphrag.adoc[].
+
+|`agentcore`, `crewai`, `google_adk`, `llamaindex`, `microsoft_agent`, `openai_agents`, `strands`
+|None.
+|===
+
+[NOTE]
+.Known limit: an integration package does not replace 0.8
+====
+Both integration packages require `{product}` with no version bound, so installing one into an environment that holds 0.8 keeps 0.8, and importing the integration then fails with `ModuleNotFoundError` for `neo4j_agent_memory.api`, a module 0.8 does not have.
+Install 1.0 first, in an environment without 0.8.
+This is read from the packages' requirements and imports; it was not run.
+====
+
+[#configuration]
+== Move the configuration out of the environment
+
+0.8's `MemorySettings` read its values from environment variables prefixed `NAM_` (with `__` between levels, such as `NAM_NEO4J__URI`), from a `.env` file, and from `MEMORY_API_KEY`, `MEMORY_ENDPOINT` and `MEMORY_WORKSPACE_ID`, the first of which switched the client to the hosted service.
+1.0 reads no environment variable and no `.env` file: your code passes every value.
+
+[cols="3,5",options="header"]
+|===
+|0.8 |1.0
+
+|`NAM_NEO4J__URI`, `NAM_NEO4J__USERNAME`, `NAM_NEO4J__PASSWORD`, `NAM_NEO4J__DATABASE`; `MemorySettings.neo4j`
+|The arguments of `Neo4jStore.connect`: the URI, a (user name, password) pair and `database`. The examples of these pages read them from `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` (xref:how-to/connect-neo4j.adoc[]). Driver options, such as `max_connection_pool_size`, go to `Neo4jStore.connect` as keywords.
+
+|`MemorySettings.embedding`: a provider string, `EmbeddingConfig` or an embedding provider
+|An embedder object passed to `Memory`, and `EmbeddingConfig` in `MemoryConfig` with the model name and the dimensions (xref:how-to/add-embedder.adoc[]).
+
+|`MemorySettings.llm`
+|An LLM object passed to `Memory` as `llm` (xref:how-to/add-llm.adoc[]).
+
+|`MemorySettings.extraction`, `resolution`
+|The `extract` and `resolve` sections of `MemoryConfig`, off by default.
+
+|`MemorySettings.search`, `memory`
+|`SearchConfig`, `ContextConfig` and the other sections of `MemoryConfig`; the values are not the same (xref:reference/configuration.adoc[]).
+
+|`MemorySettings.geocoding`, `enrichment`, `nams`, `backend`; `MEMORY_API_KEY`, `MEMORY_ENDPOINT`, `MEMORY_WORKSPACE_ID`
+|None.
+|===
+
+== Pitfalls
+
+* *0.8 and 1.0 in one environment.* They cannot both be installed; an application that still imports 0.8 breaks when 1.0 is installed beside it.
+* *`flush()`* exists in both versions with different jobs; see above.
+* *Search results.* Code that iterated over 0.8's list of messages or entities iterates over `result.hits` and reads `hit.item` in 1.0.
+* *The query and the scope.* `memory.search` and `memory.context` take the query first; the namespace searches take the scope first:
+
+include::partial$known-limits/argument-order.adoc[]
+
+== Related
+
+* xref:explanation/hosted-service-and-0-8.adoc[]: why 1.0 is a rewrite, and how it relates to 0.8 and to the hosted service.
+* xref:tutorials/first-memory.adoc[]: 1.0 from the start.
+* xref:reference/namespaces.adoc[]: every call of `short_term`, `long_term` and `reasoning`.
+* xref:how-to/setup-and-checks.adoc[]: what `setup()` refuses, and why.

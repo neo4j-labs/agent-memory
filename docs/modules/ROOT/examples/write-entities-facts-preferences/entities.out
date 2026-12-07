@@ -1,0 +1,6 @@
+alice|location|lisbon cdc7a7c9-1259-5ef2-a680-5c93e7d4d058
+True Lisbon ('lisbon',) City on the Tagus
+True ('TAP Air Portugal Inc.',)
+LOCATED_IN None LOCATED_IN None
+RELATED_TO travels_to TRAVELS_TO May
+['Lisbon', 'Portugal']

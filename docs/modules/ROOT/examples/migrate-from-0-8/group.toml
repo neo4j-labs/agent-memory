@@ -1,0 +1,2 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+run = ["old_names.py", "equivalents.py", "open_0_8_graph.py", "copy_messages.py"]

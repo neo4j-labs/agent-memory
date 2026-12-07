@@ -1,0 +1,2 @@
+within 1 hop(s) of Lisbon: ['Alice', 'Casa do Rio', 'Portugal']
+within 2 hop(s) of Lisbon: ['Alice', 'Bob', 'Casa do Rio', 'Portugal', 'TAP Air Portugal']

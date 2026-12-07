@@ -1,0 +1,173 @@
+= Record traces, tool calls and decisions
+:description: Record what an agent did for a user, step by step, with the tools it called and their results or errors, and the decisions it made, then read them back.
+
+include::partial$unreleased.adoc[]
+
+Record what your agent does through the `memory.reasoning` namespace: a trace for each task, its steps, the tool calls made in each step with their arguments and results or errors, how the task ended, and the decisions the agent made with the alternatives and the reason.
+None of these calls needs a model.
+
+The examples record how the trip-planning assistant booked Bob's day trip to Sintra, after the first day he asked for was sold out.
+
+== Start a trace
+
+`start_trace(scope, task)` starts a trace in the scope's conversation, creating the conversation on first use:
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=start]
+----
+
+The scope must name a conversation.
+With an embedder, the task is embedded, which is what lets `get_similar_traces()` and `recall_traces()` find the trace later; a trace written with no embedder has no vector and is never found by them.
+
+== Record steps and tool calls
+
+`add_step(scope, trace_id, thought=..., action=..., observation=...)` adds the next step; steps are numbered 1, 2, 3 in the order they are added.
+`record_tool_call(scope, step_id, tool_name, arguments, result=..., status=..., duration_ms=..., error=...)` records a call made in a step.
+A call that failed takes a status other than `"success"`, the default, and its error text:
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=failed-call]
+----
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=successful-call]
+----
+
+The status is a `ToolCallStatus` (`from neo4j_agent_memory import ToolCallStatus`), or its value as a string: `success`, `failure`, `error`, `timeout`, `cancelled` or `pending`; anything else raises `ValueError`.
+The member of an enumeration of your own whose value is one of these is accepted too, and the value is what is stored.
+Arguments and result are stored as JSON text and come back decoded, so they must be JSON-serialisable: a `datetime` among them raises `TypeError`, so convert such values to strings first.
+
+== Complete the trace
+
+`complete_trace(scope, trace_id, outcome=..., success=...)` records how the task ended:
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=complete]
+----
+
+Leave `success` unset when you do not know.
+Completing a trace again replaces its outcome and success with what the new call passes, including nothing, unless you give the time it ended, as the next section describes.
+Nothing stops a step from being added after the trace is completed.
+
+== Record with your own ids and times
+
+Each of these calls takes the id and the time of what it writes, as keyword arguments: `trace_id` and `started_at` for `start_trace()`, `step_id` and `created_at` for `add_step()`, `tool_call_id` and `created_at` for `record_tool_call()`, and `completed_at` for `complete_trace()`.
+Without them the library makes a new id and takes the time from its clock; a time you give must be timezone-aware and is stored as given, and an id you give is used exactly as given (xref:reference/scope.adoc#_ids_you_give[a string, not empty or blank, of at most 1,024 characters]).
+With your own ids, a run can be recorded again, after a timeout or from a log of what happened, without making copies:
+
+[source,python]
+----
+include::example$record-traces-decisions/replay.py[tags=record]
+----
+
+A call that gives an id the scope's user already holds, with the same values, returns what is stored and writes nothing: no second trace, step or tool call, and no change to any time.
+The values compared are the ones you pass (for a trace, its task and conversation; for a step, its trace, thought, action and observation; for a tool call, everything you pass), and a time only when you give one.
+The same id with other values raises `IdConflictError`, and writes nothing:
+
+[source,python]
+----
+include::example$record-traces-decisions/replay.py[tags=conflict]
+----
+
+[source,text]
+----
+include::example$record-traces-decisions/replay.out[]
+----
+
+`IdConflictError` is a `ScopeError`, so code that catches `ScopeError` catches it too.
+An id another user holds raises `ScopeError` itself, and writes nothing either.
+`complete_trace()` with `completed_at` returns a trace already completed with the same outcome, success and time as it is, and raises `IdConflictError` for one completed with other values; without `completed_at` it completes the trace again, as before.
+A trace id belongs to the user, not to one conversation: the same id given in another of the user's conversations is a conflict too.
+The rule holds when two programs write the same new id at the same moment: a trace, step, tool call, fact or preference is written only if its id is new, so one program's values are stored and the other gets `IdConflictError`, or, with the same values, the stored record.
+
+== Read a trace back
+
+`get_trace_with_steps()` returns the trace with its steps, each with its tool calls; `list_traces()` lists the user's traces, newest first, or only the conversation's when the scope names one; `get_tool_stats()` counts each tool's calls in the same traces, counting `failure`, `error` and `timeout` as failed:
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=read]
+----
+
+== Record a decision
+
+`record_decision(scope, chosen=..., alternatives=..., reason=..., ...)` records what the agent chose over what, and why.
+Link it to what it rested on: `based_on` takes ids of the user's messages, statements, steps or tool calls, `entities` the ids of the entities it is about, and `trace_id` the trace it was made in:
+
+[source,python]
+----
+include::example$record-traces-decisions/trace.py[tags=decision]
+----
+
+[source,text]
+----
+include::example$record-traces-decisions/trace.out[]
+----
+
+Without a `text`, the decision's text is made from its parts, "Chose ... over ... because ...", so write `reason` as the end of that sentence.
+Alternatives that differ only in case are kept once.
+A decision made in a trace takes the trace's conversation.
+When the scope names a conversation, a trace of another conversation raises `ScopeError`, and so does, with any scope, an id in `based_on` or `entities` that is not the scope user's.
+A decision made without a trace takes the scope's conversation: one that does not exist yet is created, as `remember()` creates it, and one of another user raises `ScopeError` before anything is written.
+`precedent` takes the id of an earlier decision this one followed.
+
+== Update a decision
+
+Recording again with the same `decision_id` replaces the decision.
+`record_decision()` strips the spaces around a `decision_id`, unlike the other calls that take your ids, and `set_decision_outcome()` below takes the id as it was stored (xref:reference/scope.adoc#_ids_you_give[Ids you give]).
+Every field and link is replaced by what the new call passes, and a field left out is cleared, so pass them all again:
+
+[source,python]
+----
+include::example$record-traces-decisions/update_decision.py[tags=update]
+----
+
+[source,text]
+----
+include::example$record-traces-decisions/update_decision.out[]
+----
+
+To change only the outcome, which is often known later, call `set_decision_outcome(scope, decision_id, outcome)`; everything else of the decision is kept, and an `outcome` of `None` clears it:
+
+[source,python]
+----
+include::example$record-traces-decisions/update_decision.py[tags=outcome]
+----
+
+Only decisions recorded with `record_decision()` can be changed this way: the id of a decision a write stage wrote, or of a statement of another kind, raises `ValueError`; another user's id raises `ScopeError`; and an id nothing holds raises `NotFoundError`.
+
+So an id given again means one of three things, by what it names: a message sent again with its id has its content and metadata replaced (xref:how-to/store-messages.adoc[]); a decision recorded again with its id is replaced; and a trace, step, tool call, fact or preference given again with its id is either the same record, which changes nothing, or a conflict.
+
+== Query traces in the graph
+
+A trace carries the user's id, `userId`, and its conversation's.
+Its steps and tool calls carry the conversation's id but not the user's: in a query, reach them from the user's trace, never by matching on `userId`.
+The `Tool` node of each tool name is shared by every user of the database.
+This query reads Bob's failed booking in the sample memory; the step's `userId` is empty:
+
+live-cypher::example$cypher/record-traces-decisions-steps.cypher[]
+
+A decision is linked to its entities by `ABOUT` and to what it rested on by `GROUNDED_IN`; the trace it was made in is recorded in its `traceId` property, not as a relationship.
+
+== Pitfalls
+
+* *Steps under another user's trace.* `add_step()` and `record_tool_call()` check only that the trace or step belongs to the scope's user, not to its conversation; another user's trace or step raises `NotFoundError`.
+* *Ids are kept by you.* There is no call that finds a trace's open step: keep the trace and step ids your agent loop gets back.
+* *Many users, one tool.* Every recorded call updates the shared `Tool` node of its name, so within one `Memory` calls recording the same tool name are written one at a time, whoever the user. Two `Memory` objects or processes are not coordinated, though a tool's name is unique, so they never make two `Tool` nodes of one name: see the known limit on several writers below.
+
+include::partial$known-limits/stored-text.adoc[]
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+== Related
+
+* xref:tutorials/agent-traces.adoc[]: record an agent's work step by step.
+* xref:how-to/enable-write-stage.adoc[]: the outcome stage, which has a model judge traces whose success you left unset.
+* xref:reference/namespaces.adoc[]: every call of `memory.reasoning`.
+* xref:reference/graph-schema.adoc[]: how traces, steps, tool calls and decisions are stored.

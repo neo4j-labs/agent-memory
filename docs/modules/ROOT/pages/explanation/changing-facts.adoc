@@ -1,0 +1,117 @@
+= Facts that change
+:description: How neo4j-agent-memory represents a fact that stops being true: a record of statements with their times, links that say one replaced another, which parts need a language model, and what time means on a fact.
+
+include::partial$unreleased.adoc[]
+
+Alice's budget for Lisbon is $6,200.
+Three days later, in another conversation, she says it is now $7,000.
+A memory has to do something with the second statement, and what it does decides whether the agent later quotes the old budget, the new one, or both.
+This page explains what {product} does, which parts of it need a language model, and why it records change rather than overwriting.
+
+== A record, not a table of current values
+
+The library keeps statements, not current values.
+Every fact, preference and decision is a statement with the time it was said, and a new statement is added beside the old ones; what a fact or preference says is never written over.
+Whether a later statement replaces an earlier one is recorded, when something decides it, as a link between the two.
+
+So the question "what is Alice's budget?" has no single stored answer.
+The memory holds what was said and when, and, where reconciliation has run, which statement replaced which.
+The current value is read from that record.
+
+This is a choice between two kinds of mistake.
+A memory that overwrites loses the history, so it cannot answer "what was the budget before?" or "when did it change?", and a wrong overwrite destroys the right value.
+A memory that keeps the record can always show both statements, and the cost is that something, the library, your code or the model reading the context, has to tell which one holds now.
+
+Entities are one exception.
+An entity's name, type and description are current values: storing the same entity again with a new description replaces the description, and keeps no earlier one.
+Facts about an entity that matter over time belong in statements.
+
+Decisions are the other.
+`record_decision` given the id of a decision already recorded replaces that decision in place, its fields and its links, keeping nothing of the earlier version; recorded without an id, a decision is a new statement like any other.
+`set_decision_outcome` changes a recorded decision's outcome and nothing else.
+
+== Facts your code writes
+
+`add_fact` adds a new statement every time it is called, unless it is given the id of a fact already stored, with the same values: then it returns that fact and changes nothing, and with other values it refuses.
+Calling it with Alice's new budget leaves the old one in place, as the sample graph shows: it holds both budgets, $6,200 and $7,000, both current.
+Calling it twice with the same words stores two statements.
+There is no method that updates or deletes one fact: a statement goes only with its conversation or its user (xref:explanation/forgetting-and-retention.adoc[]).
+
+The library does not decide which of two explicit facts is current.
+Both are found by `search`, and both appear in the Statements section of a context, each with its date, oldest first.
+Who decides depends on your application:
+
+* your code, which knows when it writes a correction, can keep its own record of the current value, or write a fact whose text says what changed;
+* the model reading the context can be told to prefer the later statement: the optional guidance note at the head of a context says that a later statement by the user replaces an earlier one it changes, and the Statements section's time order makes "later" visible.
+
+== Facts a processing step decides: reconciliation
+
+Reconciliation is a processing step, off by default, that decides how a new statement relates to earlier ones of the same user.
+It works on the statements the distillation step draws from messages, and distillation calls a language model, so in practice reconciliation needs one too.
+
+For each new statement it finds earlier statements of the same family (facts with facts, preferences and instructions together, decisions with decisions) that might be about the same thing: facts with the same subject and predicate, statements whose embeddings are similar enough, or, with no embedding model, statements that share words.
+It orders each pair by when each statement was said, not by when it was processed, so storing conversations out of order gives the same answer.
+Then it decides each pair:
+
+* *by rule*, where no judgement is needed: a restatement (which needs no link), an explicit denial, an entity property that changed or one that cannot change;
+* *by a language model's judgement* for the rest, unless `reconcile.judge` is off, in which case only the rules decide and no model is called.
+
+A decision is one of three: the later statement *supersedes* the earlier (the user changed something, or said the earlier statement was wrong), the two *contradict* each other (both cannot be true, and the later one is not a correction), or they are *compatible* (no link is written).
+A supersession or contradiction is written as a link from the earlier statement to the later one, carrying who decided, by which rule or model and prompt, why, with what confidence, and when.
+
+A supersession decided by rule, or by a judge confident enough, 0.8 by default, is *closed*: the earlier statement gets a `validUntil` time, the time the later statement was said.
+A judgement with less confidence is recorded unclosed, for audit, and changes nothing a reader sees; below 0.5 by default, nothing is written.
+
+The diagram shows what reconciliation would write if a language model had distilled Alice's two budgets from her messages; the sample graph holds no such link:
+
+image::supersession.svg["Diagram of two facts distilled from two messages, the $6,200 budget and the later $7,000 budget, joined by a SUPERSEDED_BY link with its properties; because the link is closed, the earlier fact has a validUntil time, the time the later one was said."]
+
+A statement your code wrote explicitly is never the new side of a pair, so two explicit facts are never reconciled with each other.
+It can be the earlier side: a fact your code stored can be superseded by a later statement distilled from a message.
+
+== Reading the record
+
+Reconciliation writes links; it does not hide anything.
+What a reader sees is set by separate values, each off by default:
+
+* `search.exclude_superseded` leaves superseded facts and preferences out of `search`;
+* `context.statements_superseded` decides what the Statements section does with a superseded statement: show it as if current (the default), mark it with the date it was replaced and show its replacement after it, mark it only, or show the replacement in its place;
+* `context.instructions_superseded` does the same for the Instructions section;
+* the Contradictions section shows both sides of each recorded contradiction, dated.
+
+So turning reconciliation on, with no other change, changes no search result and no context: superseded statements are still shown as if current.
+That separation lets you run reconciliation, inspect the links it writes, and only then let them change what an agent reads.
+
+== What time means on a fact
+
+A statement carries up to three times, each with one meaning:
+
+* `saidAt`: when the statement was made.
+For a statement distilled from a message, it is the message's time.
+For a statement your code wrote with `add_fact`, `add_preference` or `record_decision`, it is when your code stored it, by the `Memory` clock; these methods take no time of their own.
+* `eventDate`: the date the statement is about, as distillation worked it out from the message ("next Friday" said on a given day), as a whole date, a month or a year.
+Only distilled facts have one; a distilled decision keeps the same kind of date, when it takes effect, as `effectiveDate`.
+* `validUntil`: when the statement stopped holding, written only by reconciliation when it closes a supersession, and removed again if what closed it is deleted.
+
+There is no time a statement started holding other than when it was said, and no way to ask what was true at a past moment.
+
+Messages have two times of their own: `createdAt`, when the message was said, which your code may supply, and `ingestedAt`, when it was stored.
+
+The difference between when something was said and when it was stored shows in the sample graph.
+Its program stored Alice's conversations as having happened on 2 and 5 April, and wrote the facts from them on 9 April:
+
+live-cypher::example$cypher/changing-facts-times.cypher[]
+
+Each fact's `saidAt` is the time the program stored it, not the time of the conversation it came from.
+If the order of explicit facts matters, store each when it is said; and because reconciliation orders a pair by `saidAt`, an explicit fact stored late counts as said late.
+
+"Now", wherever the library needs it, comes from the clock given to `Memory`, which defaults to the system clock, never from the system clock directly.
+That keeps a replayed history consistent with the times written in it.
+
+== Related
+
+* xref:how-to/enable-write-stage.adoc[]: turning on distillation and reconciliation.
+* xref:how-to/write-entities-facts-preferences.adoc[]: writing facts and preferences explicitly.
+* xref:how-to/context-sections.adoc[]: the Statements, Instructions and Contradictions sections.
+* xref:reference/configuration.adoc#config-reconcile[The `reconcile` configuration values].
+* xref:explanation/context-assembly.adoc[]: where statements appear in a context.

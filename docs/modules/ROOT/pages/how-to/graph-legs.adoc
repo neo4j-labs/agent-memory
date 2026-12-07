@@ -1,0 +1,243 @@
+= Rank with the graph's structure
+:description: Switch on the context legs and the flush() steps that use the shape of the memory graph, on Relate, on Neo4j, or on Neo4j with Graph Data Science.
+
+include::partial$unreleased.adoc[]
+
+*Everything on this page is off by default.*
+With the default configuration, `context()` ranks messages by their text alone: a fulltext leg, and a vector leg when `Memory` has an embedder.
+The features here add the graph's structure: the entities a question names, their neighbours, the communities they form, how central each item is.
+Switch one on when your memory holds entities and links between them and you want the context to follow them.
+
+There are two kinds:
+
+* A *leg* is one more ranked list of candidates for a `context()` call, fused with the others; a *feature leg* finds nothing new and reorders what the other legs found by a score.
+Legs run during the call.
+* An *after-pass step* is work that `flush()` does after the write stages: it computes something from each user's graph, such as communities or a centrality score, and writes it back for a leg to read later.
+
+All of them work on the `message` and `statement` candidates of `context()`; `search()` never runs them.
+
+== What runs where
+
+[cols="2,1,2,3",options="header"]
+|===
+|Feature |Kind |Runs on |Needs
+
+|Spreading activation (`context.spread_leg`)
+|leg
+|Relate and Neo4j
+|Typed relationships between entities
+
+|Paths section (`context.paths`)
+|section
+|Relate and Neo4j
+|Two or more named entities joined by typed relationships
+
+|Salience, method `degree` (`salience.enabled`)
+|step
+|Relate and Neo4j
+|Nothing more
+
+|Path embeddings, method `shortest` (`path_embeddings.enabled`, `path_embeddings.method`)
+|step
+|Relate and Neo4j
+|An embedder
+
+|PageRank (`context.pagerank_leg`)
+|leg
+|Neo4j with Graph Data Science
+|Graph Data Science at every `context()` call
+
+|Communities (`communities.enabled`)
+|step
+|Neo4j with Graph Data Science
+|Entities and links between them
+
+|Salience, methods `pagerank` and `articlerank`
+|step
+|Neo4j with Graph Data Science
+|Nothing more
+
+|Structural embeddings (`structural.enabled`)
+|step
+|Neo4j with Graph Data Science
+|Nothing more; an embedder adds text features
+
+|Path embeddings, method `random_walk` (the default)
+|step
+|Neo4j with Graph Data Science
+|An embedder
+
+|Link prediction (`link_prediction.enabled`)
+|step
+|Neo4j with Graph Data Science
+|Entities and links between them
+
+|Betweenness (`betweenness.enabled`)
+|step
+|Neo4j with Graph Data Science
+|Entities and links between them
+|===
+
+The legs that read what a step wrote run on any store, Relate included, once the data is there:
+
+[cols="2,2,3",options="header"]
+|===
+|Leg |Value |Reads what this step wrote
+
+|`community`
+|`context.community_leg`
+|Communities
+
+|`structural`
+|`context.structural_leg`
+|Structural embeddings
+
+|`path`
+|`context.path_leg`
+|Path embeddings (and needs an embedder for the question)
+
+|`salience` (feature leg)
+|`context.salience`
+|Salience
+
+|`structural_feature` (feature leg)
+|`context.structural_feature`
+|Structural embeddings
+
+|`betweenness` (feature leg)
+|`context.betweenness_feature`
+|Betweenness
+|===
+
+A feature leg needs `context.fusion` set to `rrf` (reciprocal rank fusion): building the configuration raises `ConfigError` otherwise.
+`context.spread_suggested` lets the spreading leg also follow the relations that link prediction suggested; it needs `context.spread_leg`.
+The Communities section also reads communities, and needs their summaries, which an LLM writes: xref:how-to/context-sections.adoc[].
+
+== Add the spreading-activation leg
+
+The `spread` leg starts from the entities the question names, steps to their neighbours over typed relationships, and adds the messages that mention, and the statements about, any of them.
+It runs in portable Cypher on Relate and on Neo4j.
+These examples read the sample store of a trip-planning assistant: create it with `trip_planning.py` as xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[Get a store to query] describes, then save and run each script in the same folder.
+
+[source,python]
+----
+include::example$graph-legs/spread_leg.py[tags=**]
+----
+
+[source,text]
+----
+include::example$graph-legs/spread_leg.out[]
+----
+
+The first question names Casa do Rio and Lisbon. The statement leg found one statement, the decision recorded about Casa do Rio; the message leg ran and found none, because no message of the sample store carries a link to an entity.
+The second question names no entity, so both legs are skipped, and the reason says why: the spreading and PageRank legs run only when the question names, or its first hits mention, at least `context.expansion_min_entities` entities (2 by default).
+
+This query runs the same walk in your browser on a copy of the sample store:
+
+live-cypher::example$cypher/graph-legs-spread.cypher[]
+
+== Compute salience on any store
+
+Salience scores how linked each message, statement and entity is.
+The `degree` method, the default, counts links and runs on every store; `flush()` writes the scores, and the `salience` feature leg reads them:
+
+[source,python]
+----
+include::example$graph-legs/salience.py[tags=**]
+----
+
+[source,text]
+----
+include::example$graph-legs/salience.out[]
+----
+
+`flush()` returns a report per step: `written` counts the scores written by label, and `users_run` the users computed.
+
+== Run the steps and legs that need Graph Data Science
+
+These need a Neo4j database with the Graph Data Science plugin, and a connection from the environment variables `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and, when it is not `neo4j`, `NEO4J_DATABASE`: xref:how-to/connect-neo4j.adoc[].
+Keep `trip_planning.py` beside the scripts: the first imports its `build()` to write the same memory into Neo4j.
+
+The steps:
+
+[source,python]
+----
+include::example$graph-legs-neo4j/gds_steps.py[tags=**]
+----
+
+[source,text]
+----
+include::example$graph-legs-neo4j/gds_steps.out[]
+----
+
+The legs that use them, and the PageRank leg, which calls Graph Data Science during the call:
+
+[source,python]
+----
+include::example$graph-legs-neo4j/gds_legs.py[tags=**]
+----
+
+[source,text]
+----
+include::example$graph-legs-neo4j/gds_legs.out[]
+----
+
+The output was recorded against Neo4j 2026.10 with Graph Data Science 2026.10.
+The statement legs each found the decision about Casa do Rio.
+The `community` leg ran and found nothing to add: it brings in what the other members of the seeds' communities are linked to, and in this memory only Casa do Rio has a statement about it.
+
+Without Graph Data Science, `flush()` raises `ConfigError` before it reads or writes anything, naming the first value that needs it and, where there is one, the setting that runs on every store; `context()` with `context.pagerank_leg` on raises `ConfigError` too, and suggests the spreading leg.
+On the sample store, which is embedded Relate:
+
+[source,python]
+----
+include::example$graph-legs/without_gds.py[tags=errors]
+----
+
+[source,text]
+----
+include::example$graph-legs/without_gds.out[]
+----
+
+== See that it ran
+
+* For a step, read the `FlushResult` that `flush()` returns: `result.stage(name)` gives the step's report, with `written` (what it wrote, and `users_run` and `users_current`), `failed` (one line per user whose computation failed) and `notes`. A step computes a user again only when the user's graph has grown or shrunk by its `rerun_fraction` (10% by default) since the last run, or its values changed; otherwise it counts the user in `users_current`.
+* For a leg, read `context.legs`: one report per kind for each leg that is on, with `status` (`ran` or `skipped`), `hits` and the `reason` it was skipped. xref:reference/search-legs.adoc[] lists every reason.
+
+== What they cost
+
+* *The spreading leg* adds a few reads to each `context()` call. An entity linked to more than `context.spread_max_links` items (500) is treated as a hub and spreads nothing.
+* *The PageRank leg* projects the user's statements, entities and messages into Graph Data Science, ranks them and drops the projection, at every `context()` call that passes its gate. Each of its statements is bounded by `analytics.query_timeout_seconds` (10 seconds); a call that times out skips the leg and says so.
+* *The feature legs* and the legs that read a step's output add one or two reads each to a `context()` call.
+* *The steps* run during `flush()`, one user after another, for every user of the store whose graph has changed enough, not only the user you last wrote for. Each Graph Data Science step projects the user's graph into the server's memory, runs, writes the result back and drops the projection; each statement is bounded by `analytics.timeout_seconds` (300 seconds). Path embeddings embed one text per path, up to `path_embeddings.max_paths` (300) per user. One user's failure does not stop the others; `flush()` raises `ProcessingError` after the step, with the report.
+
+== Pitfalls and known limits
+
+* *The message legs need links from messages to entities.* The legs that start from entities find messages only through `MENTIONS` links, which only the extract write stage writes, with an LLM. A memory written explicitly, like the sample store, gives these legs statements (through `ABOUT` links, such as a decision recorded with `entities`) and no messages.
+* *The shared scope is not analysed.* The steps compute per user, and for `Scope("")` the legs that read their output are skipped, with a reason that says so.
+* *A feature leg needs reciprocal rank fusion.* Set `context.fusion` to `rrf` with it, or building the configuration raises `ConfigError`.
+
+include::partial$known-limits/search-crowding.adoc[]
+
+[NOTE]
+.Known limit: no memory estimate before a projection
+====
+The Graph Data Science steps do not estimate the memory a projection needs before they make it.
+With `structural.text_features` on (the default) and an embedder, the structural step projects every message's, statement's and entity's embedding of the user, which for a user with a large history can take a large part of the server's memory.
+Watch the server's memory on the first run for your largest user, or switch `structural.text_features` off.
+====
+
+[NOTE]
+.Known limit: the plugin only
+====
+Graph Data Science is reached through the database's own connection, as the plugin installed in the database.
+Aura Graph Analytics sessions, which run outside the database, are not supported.
+====
+
+
+== Related
+
+* xref:reference/search-legs.adoc[]: every leg, what it needs and every reason it is skipped.
+* xref:reference/configuration.adoc#config-context[]: the `context` values, and the `communities`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness` and `analytics` sections.
+* xref:how-to/context-sections.adoc[]: the Paths and Communities sections.
+* xref:explanation/search-ranking.adoc[]: how legs are fused.

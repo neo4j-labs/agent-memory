@@ -1,0 +1,122 @@
+= Version 0.8, the hosted service and 1.0
+:description: How neo4j-agent-memory 1.0 relates to version 0.8 of the same package and to the hosted Neo4j Agent Memory Service: why 1.0 is a rewrite, what it kept and why, and what works with what.
+
+include::partial$unreleased.adoc[]
+
+Three things share the words "agent memory" and the Neo4j name, and they are easy to confuse.
+This page explains how {product} 1.0 relates to the other two: why it replaces version 0.8 instead of continuing it, why its graph follows the hosted service's schema rather than 0.8's, and which combinations work.
+The steps of moving an application are in xref:how-to/migrate-from-0-8.adoc[].
+
+[NOTE]
+.Read, not run: version 0.8
+====
+What this page says about 0.8 was read from the source of 0.8.0, the latest 0.8 release on PyPI; none of 0.8's code was run, against any database.
+====
+
+== Three things with one name
+
+*Version 0.8* is the latest release of {product} on PyPI, 0.8.0.
+It is a Python client: a `MemoryClient` that stores memory in a Neo4j database over Bolt, or, with `backend="nams"`, sends it over HTTP to the hosted service.
+It bundles model providers, entity extraction, framework integrations, an MCP server and a command-line tool.
+
+*The hosted service*, the Neo4j Agent Memory Service (NAMS for short), is described by its own pages at memory.neo4jlabs.com as a hosted, graph-native memory layer for LLM agents, backed by Neo4j Aura, with a REST API and an MCP server.
+Clients call it at `https://memory.neo4jlabs.com/v1` (REST) or `https://memory.neo4jlabs.com/mcp` (MCP) with an API key that starts with `nams_`.
+Its data is kept per workspace, in a database the service manages or in an external database whose connection the workspace's owner gives it.
+
+*Version 1.0*, the library these pages describe, is a Python library that runs inside your process and keeps memory in a graph database you provide: a Neo4j database, or an embedded Relate file with no server at all (xref:explanation/two-engines.adoc[]).
+It is not released yet.
+
+== Why 1.0 is a rewrite and not an increment
+
+1.0 changes what 0.8 was built on, and each change reaches every call and the stored graph, so it could not be made one release at a time while keeping 0.8's API working.
+These are the differences:
+
+*How much is the library's own.*
+0.8.0 is about 57,000 lines of Python.
+It carries its own interfaces for language models and embedders, its own provider adapters, extractors, entity resolvers and retrieval, and does not use neo4j-graphrag, Neo4j's Python package for those same pieces.
+1.0 takes its models as neo4j-graphrag objects (xref:how-to/add-embedder.adoc[], xref:how-to/add-llm.adoc[]) and, given a graph schema, extracts with neo4j-graphrag's extractor, so the library itself holds mostly what is specific to memory.
+
+*How search finds things.*
+0.8's searches are vector searches only: it creates no fulltext index, and with no embedder a message search returns nothing.
+1.0 runs a fulltext search beside the vector search and merges the two (xref:explanation/search-ranking.adoc[]), so it works with no model at all and finds exact words, names and numbers that a vector can miss.
+Adding a fulltext leg means new indexes and a different result type: every search call changes.
+
+*Whose memory a call reads.*
+In 0.8, entities and facts take no user argument: they are shared by everyone who uses the database, and only some calls take a `user_identifier`.
+In 1.0 every read and write takes a `Scope`, and every query filters on it (xref:explanation/scope-and-isolation.adoc[]).
+A scope cannot be added to some calls and not others without leaving holes, so it changed the signature of every call.
+
+*When processing happens.*
+0.8 extracts entities inside `add_message`, before the call returns, so storing a message waits for a model.
+1.0 stores the message and leaves processing to a separate, resumable step, `flush()`, whose stages are off until you turn them on (xref:explanation/write-and-read-paths.adoc[]).
+A store call that never waits on a model is cheap, works with no model, and lets processing be retried or run elsewhere.
+
+*Where the graph lives.*
+0.8 runs only on a Neo4j server.
+1.0 writes its queries in a subset of Cypher that both Neo4j and Relate run, which is what lets the same code run embedded, with no server, or on one.
+
+Each of these touches the stored graph as well as the API, so 1.0 also has a different schema, and a database written by 0.8 cannot be read by it as it stands.
+
+== What 1.0 kept, and why
+
+=== The names
+
+1.0 keeps the package's name and import name, `neo4j_agent_memory`, and the three namespaces of 0.8's client: `short_term` for conversations and messages, `long_term` for entities, facts and preferences, `reasoning` for traces, steps and tool calls.
+Within them, most method names are 0.8's: `add_message`, `get_conversation`, `search_messages`, `add_entity`, `add_fact`, `add_preference`, `start_trace`, `add_step`, `record_tool_call`, `complete_trace` and others.
+Most of them are also the names the conformance kit for agent memory uses (xref:how-to/conformance-kit.adoc[]).
+What did not survive is the client around them: `MemoryClient`, its settings and its backends.
+
+=== The schema, from the hosted service
+
+1.0's graph does not follow 0.8's schema.
+1.0's schema starts from the schema the hosted service writes into a workspace's database: its labels (`Conversation`, `Message`, `Entity`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool` and others), its camelCase property names, its relationship types and the names of its indexes.
+To that it adds what 1.0 needs and the service's schema lacks: facts, preferences and decisions as `Statement` nodes, fulltext indexes, and filterable properties on the vector indexes so that a search can be confined to one user (xref:reference/schema-changelog.adoc[]).
+Some labels, relationship types and indexes in the schema exist only because the service writes them; 1.0 never writes them (xref:reference/graph-schema.adoc[]).
+
+The reason is that the graph, unlike the API, is shared state.
+A library and a service that write the same schema can read each other's graphs; two schemas would need a conversion between them for every store.
+The library follows the service in the details that decide whether two writers make the same node: it normalises entity names as the service's resolver does, and writes a relation that is not on its list of allowed types as `RELATED_TO` with the name in `predicate`, the service's fallback, with the service's eight relation types as the default list.
+
+0.8's schema shares some label names with this one, `Conversation`, `Message`, `Entity`, `ReasoningTrace`, `ToolCall` and `Tool`, but not its properties, its relationships or its index names, so the shared labels do not make a 0.8 graph readable by 1.0.
+
+== The library and the service
+
+The library and the service do different jobs.
+
+The library is code in your program.
+It talks to one database, the one your store points at; it has no accounts, API keys or authentication of its own, and keeps different users apart within a database by the scope of each call, not by access control (xref:explanation/scope-and-isolation.adoc[], xref:explanation/security-model.adoc[]).
+It calls the models you give it and no others.
+
+The service is run for you and reached over the network: clients call its REST API or its MCP server, authenticate with API keys, and keep their data in workspaces, each with its own database.
+
+Version 0.8 joined the two in one client, with a switch between a Neo4j connection and the service.
+1.0 is only the library: it contains no client for the service, makes no HTTP requests of its own (the model objects you give it make theirs), and reads no API key.
+
+== What works with what
+
+[cols="3,6",options="header"]
+|===
+|Combination |What happens
+
+|0.8 code on 1.0
+|Does not run: its imports fail. The calls are rewritten (xref:how-to/migrate-from-0-8.adoc[]).
+
+|A database 0.8 wrote, opened by 1.0
+|Refused, as far as was run: on a graph written on Relate in 0.8.0's shape, with the index names read from its source, `setup()` and `migrate()` raised `SchemaError` and changed nothing, and a write through a `Memory` raises `SchemaError` too, since such a graph has no schema record of 1.0's. The refusal holds because none of those indexes has one of the hosted service's index names or the name of a vector index of 1.0's schema (xref:how-to/migrate-from-0-8.adoc[]). What you keep is copied into a new store through 1.0's calls.
+
+|1.0 calling the hosted service's API
+|Not possible: 1.0 has no client for it. 0.8's `backend="nams"` has no counterpart.
+
+|A database the hosted service wrote, opened by 1.0
+|Recognised: `setup()` raises `UpgradeRequiredError`, every write through a `Memory` raises `SchemaError` and writes nothing until the store is migrated, and `migrate()` converts the store to the current schema version, changing the service's shared items, its messages, its aliases and its indexes on the way, and refusing, with a report, a store in which two nodes of one label share an id (xref:how-to/setup-and-checks.adoc[]). Reaching such a database means connecting to it directly, as to any Neo4j database. Whether the service goes on serving a store after `migrate()` has changed it is not something the service's documentation or these pages state; snapshot the store first (xref:how-to/snapshot-restore.adoc[]).
+
+|The framework adapters of 1.0 (Pydantic AI, LangChain) over the service
+|Not possible. They are written against a protocol of ten calls, `MemoryAPI` in `neo4j_agent_memory.api`, which 1.0's `Memory` and its synchronous wrapper implement; nothing in 1.0 implements it over the service (xref:how-to/pydantic-ai.adoc[], xref:how-to/langchain.adoc[]).
+|===
+
+== Related
+
+* xref:how-to/migrate-from-0-8.adoc[]: move an application from 0.8 to 1.0.
+* xref:how-to/setup-and-checks.adoc[]: how `setup()` and `migrate()` treat each kind of store.
+* xref:reference/schema-changelog.adoc[]: the schema versions, and the steps from a store the hosted service wrote.
+* xref:reference/glossary.adoc#glossary-hosted-service[Glossary: hosted service].

@@ -1,0 +1,506 @@
+= Compatibility
+:description: The Python, Neo4j, Relate, Graph Data Science and package versions neo4j-agent-memory supports and tests, and which features work on which store.
+
+include::partial$unreleased.adoc[]
+
+This page lists the versions {product} 1.0 accepts and the versions its tests run on, then, feature by feature, what each needs: a store, the Graph Data Science plugin, an embedder, an LLM or an optional package.
+
+Two words are used throughout:
+
+* *Declared*: what the package's metadata allows or the code is written for. Nothing stops you installing it; it may not have been run.
+* *Tested*: what the project's continuous integration runs the test suites on.
+
+== Supported versions
+
+[cols="2,3,4",options="header"]
+|===
+|Component |Declared |Tested
+
+|Python
+|3.11 to 3.14 (`requires-python` is `>=3.11,<3.15`)
+|3.13: on embedded Relate for every pull request and every change to the main line; on Neo4j for every change to the main line, nightly, and for a pull request only when it is opted in.
+3.11 and 3.14: with the library's own suite on embedded Relate, in the nightly run, which is skipped on a day the main line did not change.
+3.12 is not tested.
+
+|Neo4j
+|2026.x, the release line `Neo4jStore` is written for. The library does not check the server's version.
+|Neo4j 2026.10.2 Community Edition, in Docker, with the Graph Data Science plugin.
+Enterprise Edition, clusters and Aura are not tested (see the notes below the table).
+
+|Graph Data Science (GDS) plugin
+|Optional, on the Neo4j server. The library checks only that it is there, by reading `gds.version()`, not which release it is.
+|The release that the Neo4j 2026.10.2 Docker image installs through its plugin setting, Community Edition. The release is not pinned; the test run prints it.
+
+|Relate, embedded (the `relate-db` package, through the `relate` extra)
+|1.2 or later, no upper bound (`relate-db>=1.2`)
+|1.2.0, the version the project's lock file pins.
+Later releases are allowed and not run by the library's suite.
+
+|neo4j-graphrag
+|1.24 or later, below 2; required
+|1.24.0
+
+|graphdatascience (the GDS Python client)
+|2.4 or later, below 3; required
+|2.4. It is installed but never imported: see <<graphdatascience,the known limit below>>.
+
+|Neo4j Python driver (`neo4j`)
+|Not a direct dependency: it comes with neo4j-graphrag (1.24.0 asks for 6.3.1 or later, below 7) and graphdatascience.
+|6.4.1
+
+|Operating system
+|Not declared. `relate-db` publishes wheels for macOS (x86_64 and arm64), Linux (x86_64 and aarch64) and Windows (x86_64).
+|Linux x86_64 (Ubuntu 24.04) only.
+|===
+
+include::partial$not-run/clusters.adoc[]
+
+include::partial$not-run/aura.adoc[]
+
+Neither store checks an engine version.
+Errors from the Neo4j driver or from `relate-db` are not wrapped: they reach your code with the engine's own type, code and message.
+
+== Packages and extras
+
+[cols="2,2,4",options="header"]
+|===
+|Package |How it is installed |What uses it
+
+|`neo4j-graphrag`
+|Always (required)
+|The embedder and LLM interfaces `Memory` accepts (anything with the neo4j-graphrag `Embedder` or `LLM` shape), the extractor behind `extract.schema`, the classes in `neo4j_agent_memory.graphrag`, and the `Tool` objects `memory_tools` returns.
+
+|`graphdatascience`
+|Always (required)
+|Nothing in the library imports it. GDS is reached through the store's own connection.
+
+|`neo4j`
+|With `neo4j-graphrag`
+|`Neo4jStore`. It is imported when a `Neo4jStore` is created, not when the package is imported.
+
+|`relate-db`
+|The `relate` extra
+|`RelateStore`, `snapshot_relate` and `restore_relate`. Imported when one of them is used.
+
+|The conformance kit (`neo4j-agent-memory-tck`)
+|The `tck` extra
+|`neo4j_agent_memory.tck_adapter`, which runs the kit's tests against this library; not needed to use the library.
+
+|An embedding or LLM provider's client
+|Not a dependency of {product}: install what your provider's neo4j-graphrag class needs
+|The embedder and the LLM you pass to `Memory`.
+|===
+
+== The three kinds of store
+
+The feature tables below have one column for each:
+
+* *Neo4j*: a Neo4j server without the GDS plugin.
+* *Neo4j with GDS*: a Neo4j server with the GDS plugin installed on the same database.
+* *Relate*: an embedded Relate store, `RelateStore`.
+
+Relate has no Graph Data Science: on it, `gds.version()` is an unknown function and the `gds.*` procedures do not exist.
+Every feature that needs GDS therefore behaves the same on Relate as on a Neo4j server without the plugin.
+GDS is used only through the plugin on the database the store points at; an Aura Graph Analytics session is not supported.
+
+== What happens when a feature needs something the store or `Memory` lacks
+
+Nothing is checked against the store when you build a `MemoryConfig` or a `Memory`, or when you call `setup()`.
+`MemoryConfig` checks each value and some pairs of values, and raises `ConfigError` for those.
+Every other check is made when the verb that uses the feature runs, and each raises `ConfigError` (which is also a `ValueError`):
+
+[cols="2,4",options="header"]
+|===
+|When |What is checked
+
+|`flush()`, before the store is read
+|For each write stage and step that is on: that `Memory` was given an LLM when it calls a model, that the LLM supports structured output when the stage needs it, that a stage's `model` value names one of the LLMs given, and that `Memory` has an embedder when `path_embeddings.enabled` is on.
+
+|`flush()`, before anything else is read or written
+|When a step after the write stages needs GDS, one read of `gds.version()`. Without GDS, the error names the first value that needs it, and the portable alternative where there is one (`salience.method` set to `degree`, `path_embeddings.method` set to `shortest`). Then each step's own checks, such as the rules of `retention.relevance_rules`.
+
+|`flush()`, when the `reconcile` stage starts, before it writes
+|With `reconcile.candidates` set to `knn`, one read of `gds.version()`.
+
+|`learn()`, before any trace is read
+|With `learn.grouping` set to `gds`: that `Memory` has an embedder (before the store is read), then one read of `gds.version()`.
+
+|`context()`, before any other read
+|With `context.pagerank_leg` on, one read of `gds.version()`. The answer is kept for the life of the `Memory`: later calls raise the same error without reading again. The message names `context.spread_leg` as the alternative that runs on every store.
+|===
+
+So on Relate, or on Neo4j without the plugin, switching on a value that needs GDS raises `ConfigError` the first time `flush()`, `learn()` or `context()` runs, and nothing has been written.
+For the `flush()` steps and `learn()` the error's cause is an `AnalyticsUnavailableError`, whose message says GDS is not installed.
+
+On Neo4j with GDS, each GDS statement is bounded by a transaction timeout the server enforces (`analytics.timeout_seconds` for the steps of `flush()`, `analytics.query_timeout_seconds` for the PageRank leg of `context()`), and the client gives up `analytics.grace_seconds` later.
+A step that times out for one user records that user's failure, the other users go on, and `flush()` raises `ProcessingError` at the end; a PageRank leg that times out is skipped and the context is assembled without it.
+
+== Features by store
+
+In the tables, *Yes* means the feature runs on that store.
+*Runs, finds nothing* means the feature runs, but it reads what a GDS step writes, so on a store where that step has never run it finds nothing and its leg or section reports why.
+Unless a row says otherwise, every feature in the tables after the first is off by default, and the second column names the configuration value that turns it on.
+Each value is described in xref:reference/configuration.adoc[].
+
+=== Storing, search and the default context
+
+These are on with the default configuration.
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Feature |Value |Neo4j |Neo4j with GDS |Relate |Also needs
+
+|Storing and reading messages, entities, relationships, facts, preferences, traces and decisions; `setup()` and `migrate()`; `forget()` and `delete_message`
+|Always on
+|Yes |Yes |Yes
+|Nothing
+
+|Fulltext search leg
+|`search.fulltext` (on by default)
+|Yes |Yes |Yes
+|Nothing
+
+|Vector search leg
+|`search.vector` (on by default)
+|Yes |Yes |Yes
+|An embedder. Without one the leg does not run and search uses the fulltext leg alone.
+
+|The Excerpts section of `context()`
+|Always on
+|Yes |Yes |Yes
+|Nothing
+
+|Read-only mode
+|The `read_only` argument of `RelateStore`, `Neo4jStore` and `Memory`
+|Yes |Yes |Yes
+|Nothing. A store opened read-only refuses `write()` and `write_batch()`, its engine refuses a write sent through `read()` (relate-db's read-only open; Neo4j's read access mode), and a `Memory` over it is read-only. `Memory`'s own argument refuses the library's methods that write, on any store.
+|===
+
+=== Write stages of `flush()`
+
+`flush()` runs the write stages in this order.
+Each is off by default.
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Stage |Value |Neo4j |Neo4j with GDS |Relate |Also needs
+
+|`distill`: statements (facts, preferences, instructions, decisions) from messages
+|`distill.enabled`
+|Yes |Yes |Yes
+|An LLM with structured output. An embedder is used when given.
+
+|`extract`: entities and relationships from messages
+|`extract.enabled`
+|Yes |Yes |Yes
+|An LLM. Without `extract.schema` it needs structured output; with `extract.schema` set, the stage uses neo4j-graphrag's extractor and needs structured output only with `extract.graphrag_structured_output` on.
+
+|`resolve`: merging duplicate entities
+|`resolve.enabled`
+|Yes |Yes |Yes
+|Works on the entities `extract` writes. Its name-embedding step needs an embedder and is skipped without one. With `resolve.judge` on, an LLM with structured output.
+
+|`reconcile`: supersession and contradiction links between statements
+|`reconcile.enabled`
+|Yes |Yes |Yes
+|Works on the statements `distill` writes, and on the property facts `extract` writes with `extract.properties` on. An LLM with structured output while `reconcile.judge` is on (its default). Candidates come from a vector query with an embedder, from the fulltext index without one.
+
+|`reconcile` with KNN candidates
+|`reconcile.candidates` set to `knn`
+|No |Yes |No
+|An embedder; with GDS and no embedder the stage notes it and uses the fulltext index.
+
+|`summarize`: observations and reflections
+|`summarize.enabled`
+|Yes |Yes |Yes
+|An LLM with structured output.
+
+|`outcome`: a model's verdict on traces and conversations
+|`outcome.enabled`
+|Yes |Yes |Yes
+|An LLM with structured output.
+|===
+
+`learn()` is a verb of its own, not a stage of `flush()`:
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Feature |Value |Neo4j |Neo4j with GDS |Relate |Also needs
+
+|`learn()`: skills from a user's completed traces
+|`learn.enabled`
+|Yes |Yes |Yes
+|An LLM with structured output. Without `learn.enabled`, `learn()` returns an empty result and touches nothing.
+
+|Grouping traces with GDS
+|`learn.grouping` set to `gds` (the default is `signature`, which runs on every store)
+|No |Yes |No
+|An embedder.
+|===
+
+=== After-pass steps: graph analytics and retention
+
+After the write stages, `flush()` runs these steps, in this order, each per user.
+Each is off by default.
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Step |Value |Neo4j |Neo4j with GDS |Relate |Also needs
+
+|Structural entity embeddings for resolution
+|`resolve.structure`, with `resolve.enabled`
+|No |Yes |No
+|An embedder is used as a feature when given.
+
+|Node similarity between entities
+|`resolve.node_similarity`, with `resolve.enabled`
+|No |Yes |No
+|Nothing
+
+|Component clusters of merge candidates
+|`resolve.clusters`, with `resolve.enabled`
+|No |Yes |No
+|Nothing
+
+|Deciding the pairs the three steps above find
+|Runs when any of the three is on
+|No |Yes |No
+|With `resolve.judge` on, an LLM with structured output.
+
+|Entity communities
+|`communities.enabled`
+|No |Yes |No
+|Nothing
+
+|Community summaries
+|`communities.summaries`
+|Runs, finds nothing |Yes |Runs, finds nothing
+|An LLM with structured output. Needs no GDS itself, but summarises the communities `communities.enabled` writes.
+
+|Salience by link counts
+|`salience.enabled` (its method is `degree` by default)
+|Yes |Yes |Yes
+|Nothing
+
+|Salience by PageRank or ArticleRank
+|`salience.enabled`, with `salience.method` set to `pagerank` or `articlerank`
+|No |Yes |No
+|Nothing
+
+|Structural node embeddings
+|`structural.enabled`
+|No |Yes |No
+|An embedder is used as a feature when given.
+
+|Path embeddings by random walks
+|`path_embeddings.enabled` (its method is `random_walk` by default)
+|No |Yes |No
+|An embedder.
+
+|Path embeddings by shortest paths
+|`path_embeddings.enabled`, with `path_embeddings.method` set to `shortest`
+|Yes |Yes |Yes
+|An embedder.
+
+|Link prediction (suggested relations)
+|`link_prediction.enabled`
+|No |Yes |No
+|Nothing
+
+|Betweenness
+|`betweenness.enabled`
+|No |Yes |No
+|Nothing
+
+|Retention (demoting and archiving items)
+|`retention.enabled`, with `retention.by_age` or `retention.by_relevance`
+|Yes |Yes |Yes
+|In `retention.relevance_rules`: `low_salience` needs `salience.enabled`, `never_retrieved` needs `retention.record_retrievals`, and `covered_message` (with `message` in `retention.kinds`) needs `context.statements`.
+|===
+
+Note the defaults: `salience.enabled` alone runs on every store, while `path_embeddings.enabled` alone needs GDS until `path_embeddings.method` is set to `shortest`.
+
+=== Context sections and legs
+
+Each value below adds a section or a leg (one more ranked list fused into the results) to `context()`.
+None calls a model; every one but the PageRank leg reads only what is already stored, with portable Cypher.
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Section or leg |Value |Neo4j |Neo4j with GDS |Relate |Also needs, or reads
+
+|Guidance section
+|`context.guidance`
+|Yes |Yes |Yes
+|Nothing
+
+|Timeline section
+|`context.timeline`
+|Yes |Yes |Yes
+|Nothing; an embedder deepens the pool of turns it draws on.
+
+|Instructions section
+|`context.instructions`
+|Yes |Yes |Yes
+|The user's stored preferences and instructions: the preferences you add and what `distill` writes.
+
+|Traces section
+|`context.traces`
+|Yes |Yes |Yes
+|An embedder: its only leg is a vector leg, so without one the section is empty.
+
+|Statements section
+|`context.statements`
+|Yes |Yes |Yes
+|Stored statements: the facts and preferences you add and what `distill` writes.
+
+|Contradictions section
+|`context.contradictions`
+|Yes |Yes |Yes
+|The links `reconcile` writes.
+
+|Entities section and entity leg
+|`context.entities`, `context.entity_leg`
+|Yes |Yes |Yes
+|Stored entities: those you add and those `extract` writes.
+
+|Paths section
+|`context.paths`
+|Yes |Yes |Yes
+|Stored entities and relationships.
+
+|Outline section and outline leg
+|`context.outline`, `context.outline_leg`
+|Yes |Yes |Yes
+|The summaries `summarize` writes.
+
+|Spread leg
+|`context.spread_leg`
+|Yes |Yes |Yes
+|Nothing
+
+|Communities section and community leg
+|`context.communities`, `context.community_leg`
+|Runs, finds nothing |Yes |Runs, finds nothing
+|The communities `communities.enabled` writes; the section also reads their summaries.
+
+|Suggested relations in the spread leg
+|`context.spread_suggested`, with `context.spread_leg`
+|Runs, finds nothing |Yes |Runs, finds nothing
+|The suggestions `link_prediction.enabled` writes.
+
+|PageRank leg
+|`context.pagerank_leg`
+|No |Yes |No
+|Nothing else. Without GDS, `context()` raises `ConfigError`.
+
+|Salience feature leg
+|`context.salience`, with `context.fusion` set to `rrf`
+|Yes |Yes |Yes
+|The scores `salience.enabled` writes.
+
+|Structural leg and structural feature leg
+|`context.structural_leg`, `context.structural_feature` (the feature leg with `context.fusion` set to `rrf`)
+|Runs, finds nothing |Yes |Runs, finds nothing
+|The embeddings `structural.enabled` writes.
+
+|Path leg
+|`context.path_leg`
+|Yes |Yes |Yes
+|An embedder, and the paths `path_embeddings.enabled` writes (by shortest paths on every store, by random walks with GDS).
+
+|Betweenness feature leg
+|`context.betweenness_feature`, with `context.fusion` set to `rrf`
+|Runs, finds nothing |Yes |Runs, finds nothing
+|The scores `betweenness.enabled` writes.
+
+|Retention states in context and search
+|`context.retention` (set to `apply` or `include`), `search.exclude_archived`
+|Yes |Yes |Yes
+|The states the retention step writes.
+
+|Recency term
+|`context.recency`
+|Yes |Yes |Yes
+|Nothing
+|===
+
+=== Other features
+
+[cols="3,2,1,1,1,3",options="header"]
+|===
+|Feature |Where |Neo4j |Neo4j with GDS |Relate |Also needs
+
+|Snapshot and restore through Cypher
+|`snapshot_graph`, `restore_graph` in `neo4j_agent_memory.snapshot`
+|Yes |Yes |Yes
+|A target store whose schema is set up and which holds no data.
+
+|Snapshot and restore by copying the store file
+|`snapshot_relate`, `restore_relate` in `neo4j_agent_memory.snapshot`
+|No |No |Yes
+|The `relate` extra, and the store file closed.
+
+|Recalling procedures and past runs
+|`recall_procedures`, `recall_traces`
+|Yes |Yes |Yes
+|What `learn()` wrote, for procedures; an embedder for past runs (their only leg is a vector leg).
+
+|The neo4j-graphrag integration
+|`neo4j_agent_memory.graphrag`
+|Yes |Yes |Yes
+|The message history and the retrievers take a synchronous memory (`SyncMemory`); the KG writer and the entity resolver take a `Memory` or a `SyncMemory` over one.
+
+|Memory tools
+|`neo4j_agent_memory.tools`
+|Yes |Yes |Yes
+|Nothing, except `memory_recall_traces`, which needs an embedder; `memory_tools` returns neo4j-graphrag `Tool` objects.
+
+|Tracing an agent's run
+|`traced`, `tool` in `neo4j_agent_memory.tracing`
+|Yes |Yes |Yes
+|Nothing
+
+|Synchronous wrapper
+|`SyncMemory` in `neo4j_agent_memory.sync`
+|Yes |Yes |Yes
+|On Relate, one `RelateStore` per store file per process; on Neo4j, a store built with `Neo4jStore.connect`.
+|===
+
+== Known limits
+
+[NOTE]
+.Known limit: what is tested is narrower than what is declared
+====
+The test suites run on Linux only, on Python 3.11, 3.13 and 3.14 (not 3.12), on `relate-db` 1.2.0 and on Neo4j 2026.10.2 Community Edition with GDS.
+A fresh install of `relate-db>=1.2` gets the newest release, which the library's suite has not run on.
+Neo4j Enterprise Edition, clusters and Aura are not tested, and a Neo4j server without the GDS plugin is tested only through a stand-in store that answers as one would.
+Where you can, use the versions in the project's lock file, and run the library's test suite against your own setup before you rely on it.
+====
+
+[[graphdatascience]]
+[NOTE]
+.Known limit: the GDS Python client is installed but not used
+====
+`graphdatascience` is a required dependency, and with it come pandas and pyarrow, but nothing in the library imports it.
+Installing it does not make any GDS feature work: those need the GDS plugin on the Neo4j server.
+On embedded Relate, where no GDS feature can run, it is installed all the same; there is no way to leave it out today.
+====
+
+[NOTE]
+.Known limit: no memory estimate before a GDS projection
+====
+Each GDS step projects one user's graph into the GDS plugin's memory without first asking GDS for a memory estimate.
+`structural.enabled` and `resolve.structure` also project the stored embedding of every statement, entity and message of the user, so their projection grows with the user's history and the embedding size.
+Size the Neo4j server's heap for your largest user; `analytics.timeout_seconds` bounds each GDS call, and a call that fails or times out is that user's failure in the `flush()` result.
+====
+
+== Related
+
+* xref:reference/configuration.adoc[]: every value named on this page, its default and what it accepts.
+* xref:how-to/connect-neo4j.adoc[] and xref:how-to/use-relate.adoc[]: setting up each store.
+* xref:how-to/graph-legs.adoc[]: the legs and steps that need Graph Data Science.
+* xref:how-to/add-embedder.adoc[] and xref:how-to/add-llm.adoc[]: giving `Memory` the models the features above need.
+* xref:how-to/enable-write-stage.adoc[]: turning on a stage of `flush()`.
+* xref:explanation/two-engines.adoc[]: why one library runs on two engines, and what differs between them.
+* xref:reference/glossary.adoc[]: the terms used here.

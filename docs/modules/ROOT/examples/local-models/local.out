@@ -1,0 +1,6 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+distill wrote {'facts': 1, 'preferences': 1}
+message ('vector', 'fulltext') | I always take a window seat.
+message ('vector',) | Our budget for Lisbon is $6,200.
+fact ('vector',) | The user said: Our budget for Lisbon is $6,200.
+preference ('vector', 'fulltext') | The user prefers: I always take a window seat.

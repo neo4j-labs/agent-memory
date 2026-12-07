@@ -1,0 +1,10 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: embedders that block the event loop
+====
+The library calls an embedder's `async_embed_query` when it has one, and otherwise runs its `embed_query` on a worker thread.
+In neo4j-graphrag 1.24, the `Embedder` base class defines `async_embed_query` as a plain call to the synchronous `embed_query`, so an embedder that does not override it, such as `OpenAIEmbeddings`, `AzureOpenAIEmbeddings` or `SentenceTransformerEmbeddings`, makes its request inside the event loop: every other task waits while it runs, and the texts of one call are embedded one after another.
+In a script that only makes embedding slower; in an asynchronous server it stalls every other request for each embedding round trip.
+`OllamaEmbeddings` overrides the method and does not block, and neither do the Bedrock and Google GenAI embedders.
+To stop a blocking embedder blocking, wrap it in an object whose only method is `embed_query`: the library then runs it on a worker thread (xref:how-to/add-embedder.adoc[]).
+====

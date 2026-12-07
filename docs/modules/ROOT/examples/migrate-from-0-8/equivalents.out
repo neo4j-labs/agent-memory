@@ -1,0 +1,10 @@
+2 messages in trip-planning
+preference ('fulltext',) | Prefers window seats
+message | Lisbon in May, with a budget of $6,200. Flights first?
+message | I'm planning a trip to Lisbon in May. Our budget is $6,200.
+fact | Alice budget is $6,200
+['excerpts']
+[2026-12-05] user: I'm planning a trip to Lisbon in May. Our budget is $6,200.
+
+[2026-12-05] assistant: Lisbon in May, with a budget of $6,200. Flights first?
+Find flights to Lisbon | True | 1 step

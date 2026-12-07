@@ -1,0 +1,3 @@
+refused while the store is open
+snapshot: snapshots/memory.rl
+restored: restored.rl - [('trip-planning', 2)]

@@ -1,0 +1,9 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: what an entity line lists as facts
+====
+In the Entities section of `context()`, an entity's line lists after "Facts:" every statement linked to the entity by an `ABOUT` relationship, whatever its kind.
+A decision recorded with `record_decision(entities=[...])` is therefore listed there as a fact, and a fact or preference written with `long_term.add_fact()` or `add_preference()` never is, even when its subject is the entity's name, because those methods link a statement to no entity.
+Only `record_decision(entities=...)`, `learn()` and the distill and extract write stages, which need an LLM, write `ABOUT` links.
+Read the Statements section, or `search()`, for the explicit facts and preferences that match a query.
+====

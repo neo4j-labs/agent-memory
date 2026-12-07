@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+# Needs the `tck` extra. kit_plugin.py is a pytest plugin that run_kit.py loads by name.
+run = ["run_kit.py"]
+helpers = ["kit_plugin.py"]

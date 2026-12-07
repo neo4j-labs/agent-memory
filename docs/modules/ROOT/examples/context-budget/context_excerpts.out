@@ -1,0 +1,11 @@
+[2026-04-02] user: … budget is $6,200.
+
+[2026-04-02] user: … river, under $200 a night.
+
+[2026-04-02] assistant: I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+
+[2026-04-05] user: Can you suggest restaurants in Lisbon? …
+
+[2026-04-05] user: … budget is now $7,000.
+
+[False, False, True, False, False]

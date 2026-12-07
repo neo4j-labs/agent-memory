@@ -1,0 +1,145 @@
+= Demote and archive old memory with retention
+:description: Switch on retention, which lets flush() demote and archive old messages and statements without deleting them, make reads use it, and see and undo what it did.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when old memory should stop crowding out recent memory in what the agent is given, without deleting it.
+Retention is an extra step of `flush()` that gives each of a user's items one of three states: active, *demoted* (ranked lower) or *archived* (left out of reads that are set to leave it out).
+It deletes nothing, keeps every item in the graph, and makes an item active again when the reason no longer holds.
+To delete memory, use `forget()` instead (xref:how-to/forget-and-delete.adoc[]).
+
+Retention is off by default: unless you switch it on, `flush()` does not run it and nothing is demoted or archived.
+It calls no model, computes no embedding and needs no Graph Data Science; it runs on Relate and on Neo4j.
+
+== Switch it on
+
+Set `retention.enabled` and at least one policy: `retention.by_age`, by how long ago each item was last touched, or `retention.by_relevance`, by the rules in `retention.relevance_rules`.
+With `enabled` on and neither policy, `flush()` raises `ConfigError`.
+Retention changes nothing that reads see until the reads are set to use it, so set `context.retention` too:
+
+[source,python]
+----
+include::example$retention/retention.py[tags=config]
+----
+
+* `retention.demote_after_days` (90 by default) and `retention.archive_after_days` (365 by default): how long after its last touch an item is demoted and archived. The second must be larger than the first. The example uses 30 and 90 days so that its April messages qualify. Under the age policy, a statement that a later one replaced is demoted from the time it was replaced, and archived `retention.superseded_archive_after_days` (30 by default) after it.
+* `context.retention`: `ignore` by default, which leaves `context()` exactly as it is without retention; `apply` leaves archived items out and ranks demoted ones lower; `include` leaves nothing out, ranks both lower and marks a line whose first source is archived.
+* `search.exclude_archived`: off by default; on, message, fact and preference search leave archived items out.
+
+xref:reference/configuration.adoc#config-retention[The configuration reference] lists every `retention` value, and the `context` and `search` values above.
+
+The example works on Alice's memory: two conversations in April, and one in July.
+
+[source,python]
+----
+include::example$retention/write_memory.py[]
+----
+
+== Run it
+
+The retention step runs at the end of every `flush()` while it is on.
+`flush()` reports what it did in a `retention` stage report:
+
+[source,python]
+----
+include::example$retention/retention.py[tags=flush]
+----
+
+== See what it did
+
+`memory.retention.archived(scope)` lists the user's archived and demoted items, with their state, the reason, the policy that decided it, when the state began and when the item was last touched:
+
+[source,python]
+----
+include::example$retention/retention.py[tags=audit]
+----
+
+With `context.retention` set to `apply`, `context()` leaves the archived April messages out:
+
+[source,python]
+----
+include::example$retention/retention.py[tags=context]
+----
+
+[source,text]
+----
+include::example$retention/retention.out[]
+----
+
+`archived()` takes `states` (any of `archived`, `demoted` and `kept`), `kinds` (`message`, `statement`, `observation`) and `limit` (100 by default), at most that many items of each kind, newest first, with no sign that more were left out; with a conversation in the scope, it lists only that conversation's items.
+It is a read, so it also works on a read-only memory, and it works whatever the configuration says now.
+
+== Know which items it acts on
+
+* *Messages*, except those with the role `system`.
+* *Statements that a write stage distilled from messages.* Facts and preferences you write yourself with `add_fact` or `add_preference`, and decisions you record, are never demoted or archived. Preferences of the plain `preference` kind change state only when a later statement replaces them.
+* *Observations*, the summaries the summarize stage writes.
+* Only the kinds listed in `retention.kinds`, all three by default.
+* Never the shared scope's items.
+
+Without the write stages, which need an LLM, the only items it acts on are messages.
+
+== Know how age is measured
+
+An item's age is the time from its last touch to a reference time.
+Its last touch is the latest of its own time (when a message was said, when a statement was stated), a later statement that repeats it, and, while retrievals are recorded, the last time `context()` showed it.
+
+`retention.reference` sets the reference time:
+
+* `history`, the default: the time of the user's latest message, so a user's memory ages only while the user keeps talking. A user who stops writing finds their memory as they left it.
+* `clock`: the start of the current day in UTC, so memory ages with the calendar.
+
+== Use the relevance rules
+
+`retention.by_relevance` applies the rules named in `retention.relevance_rules`, which by default archive a statement a later one replaced (`superseded`) and an observation a reflection covers (`covered_observation`).
+Both depend on write stages that need an LLM.
+Three more rules can be named, each with a requirement that `flush()` checks before it does anything:
+
+* `covered_message`, archiving a message whose statements the context already shows, needs `context.statements` on;
+* `low_salience` needs `salience.enabled` on;
+* `never_retrieved`, demoting what `context()` never showed once the user has had `retention.min_reads` recorded `context()` calls, needs `retention.record_retrievals` on.
+
+The relevance rules leave alone an item touched, or replaced, less than `retention.relevance_min_age_days` ago (7 days by default).
+
+== Keep an item, or undo retention
+
+[source,python]
+----
+include::example$retention/undo.py[tags=reinstate]
+----
+
+[source,python]
+----
+include::example$retention/undo.py[tags=clear]
+----
+
+[source,text]
+----
+include::example$retention/undo.out[]
+----
+
+* `reinstate(scope, ids)` marks items `kept`: no policy changes them until you release them. It returns how many it changed.
+* `release(scope, ids)` gives `kept` items back to the policies; the next `flush()` with retention on decides them.
+* `clear(scope)` removes every `demoted` and `archived` state from the user's items, leaving `kept` ones. Use it after switching retention off: the step no longer runs, and the states it wrote stay until you clear them.
+
+All three work whatever the configuration says, and are refused on a read-only memory.
+
+== Known limits
+
+include::partial$known-limits/flush-whole-store.adoc[]
+
+While retention is on, every `flush()` computes the states of every user's messages, statements and observations, one transaction per user, and writes only what changed: on a large store with many users, flush when that pass can be afforded, not after every turn.
+
+[NOTE]
+.Known limit
+====
+With `retention.record_retrievals` on, what `context()` showed is kept in the memory of the process that called it until that process's next `flush()`, and is lost if the process ends first.
+A process that only serves `context()` and never flushes, or a read-only memory, records nothing that a flush in another process can use, so `never_retrieved` sees no retrievals from it.
+====
+
+== Related
+
+* xref:explanation/forgetting-and-retention.adoc[]: why retention keeps what it archives, and how it differs from forgetting.
+* xref:how-to/flush.adoc[]: run the write stages and the steps after them.
+* xref:how-to/context-sections.adoc[]: what `context()` returns.
+* xref:reference/configuration.adoc#config-retention[Configuration: `retention`]: every value and its default.

@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="cs-title cs-desc">
+  <title id="cs-title">The sections of a context and the token budget</title>
+  <desc id="cs-desc">The eleven sections a context can render, in their fixed order, with each section's default ceiling as a share of the token budget: 1 Guidance, taken first, with no share; 2 Instructions, 10 percent; 3 Traces, 30 percent; 4 Statements, 30 percent; 5 Timeline, 25 percent; 6 Contradictions, 10 percent; 7 Entities, 15 percent; 8 Paths, 10 percent; 9 Communities, 15 percent; 10 Outline, 20 percent; 11 Excerpts, whatever remains. Only the Excerpts are on by default. With a budget, the sections fill in this order, each up to its share of the whole budget and only while the budget has room, and the Excerpts fill last; the shares are ceilings, checked one at a time, and may add up to more than the budget. With no budget, the default, a context holds up to 20 whole excerpts.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d0d7de; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
+    .title { font-size: 16px; font-weight: 600; }
+    .h { font-weight: 600; font-size: 14px; }
+    .col { font-weight: 600; font-size: 12px; fill: #57606a; }
+    .muted { fill: #57606a; font-size: 12.5px; }
+    .row { fill: #f6f8fa; }
+    .on-row { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.2; }
+    .bar { fill: #8c959f; }
+    .track { fill: none; stroke: #d0d7de; stroke-width: 1; }
+    .rest { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.2; stroke-dasharray: 5 3; }
+    .on { fill: #1a7f37; font-weight: 600; }
+    .off { fill: #57606a; }
+    .num { fill: #57606a; font-weight: 600; }
+    .line { stroke: #424a53; stroke-width: 1.6; fill: none; }
+    .head { fill: #424a53; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #161b22; stroke: #30363d; }
+      text { fill: #e6edf3; }
+      .col, .muted, .off, .num { fill: #9ba5b0; }
+      .row { fill: #1c2128; }
+      .on-row { fill: #0f2d1a; stroke: #3fb950; }
+      .bar { fill: #8b949e; }
+      .track { stroke: #30363d; }
+      .rest { fill: #0f2d1a; stroke: #3fb950; }
+      .on { fill: #3fb950; }
+      .line { stroke: #c9d1d9; }
+      .head { fill: #c9d1d9; }
+    }
+  </style>
+  <defs>
+    <marker id="cs-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0.5" y="0.5" width="959" height="639" rx="8"/>
+  <text class="title" x="20" y="30">A context's sections, in the order they are rendered, and their share of the budget</text>
+
+  <text class="col" x="60" y="64">Section</text>
+  <text class="col" x="190" y="64">What it holds</text>
+  <text class="col" x="560" y="64">Ceiling: share of the token budget</text>
+  <text class="col" x="880" y="64">Default</text>
+
+  <!-- Render order arrow -->
+  <line class="line" x1="24" y1="84" x2="24" y2="494" marker-end="url(#cs-a)"/>
+
+  <!-- 1 Guidance -->
+  <rect class="row" x="36" y="74" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="96">1</text>
+  <text class="h" x="60" y="96">Guidance</text>
+  <text class="muted" x="190" y="96">a fixed note on how the lines are arranged</text>
+  <text class="muted" x="560" y="96">taken first; dropped if nothing else is in the context</text>
+  <text class="off" x="880" y="96">off</text>
+
+  <!-- 2 Instructions 0.10 -->
+  <rect class="row" x="36" y="112" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="134">2</text>
+  <text class="h" x="60" y="134">Instructions</text>
+  <text class="muted" x="190" y="134">standing instructions and preferences</text>
+  <rect class="track" x="560" y="122" width="240" height="14"/>
+  <rect class="bar" x="560" y="122" width="24" height="14"/>
+  <text x="808" y="134">10%</text>
+  <text class="off" x="880" y="134">off</text>
+
+  <!-- 3 Traces 0.30 -->
+  <rect class="row" x="36" y="150" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="172">3</text>
+  <text class="h" x="60" y="172">Traces</text>
+  <text class="muted" x="190" y="172">past runs of tasks like the query</text>
+  <rect class="track" x="560" y="160" width="240" height="14"/>
+  <rect class="bar" x="560" y="160" width="72" height="14"/>
+  <text x="808" y="172">30%</text>
+  <text class="off" x="880" y="172">off</text>
+
+  <!-- 4 Statements 0.30 -->
+  <rect class="row" x="36" y="188" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="210">4</text>
+  <text class="h" x="60" y="210">Statements</text>
+  <text class="muted" x="190" y="210">facts, preferences and decisions that match</text>
+  <rect class="track" x="560" y="198" width="240" height="14"/>
+  <rect class="bar" x="560" y="198" width="72" height="14"/>
+  <text x="808" y="210">30%</text>
+  <text class="off" x="880" y="210">off</text>
+
+  <!-- 5 Timeline 0.25 -->
+  <rect class="row" x="36" y="226" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="248">5</text>
+  <text class="h" x="60" y="248">Timeline</text>
+  <text class="muted" x="190" y="248">the user's own turns that match, by conversation</text>
+  <rect class="track" x="560" y="236" width="240" height="14"/>
+  <rect class="bar" x="560" y="236" width="60" height="14"/>
+  <text x="808" y="248">25%</text>
+  <text class="off" x="880" y="248">off</text>
+
+  <!-- 6 Contradictions 0.10 -->
+  <rect class="row" x="36" y="264" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="286">6</text>
+  <text class="h" x="60" y="286">Contradictions</text>
+  <text class="muted" x="190" y="286">both sides of recorded disagreements</text>
+  <rect class="track" x="560" y="274" width="240" height="14"/>
+  <rect class="bar" x="560" y="274" width="24" height="14"/>
+  <text x="808" y="286">10%</text>
+  <text class="off" x="880" y="286">off</text>
+
+  <!-- 7 Entities 0.15 -->
+  <rect class="row" x="36" y="302" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="324">7</text>
+  <text class="h" x="60" y="324">Entities</text>
+  <text class="muted" x="190" y="324">entities named or mentioned, with their links</text>
+  <rect class="track" x="560" y="312" width="240" height="14"/>
+  <rect class="bar" x="560" y="312" width="36" height="14"/>
+  <text x="808" y="324">15%</text>
+  <text class="off" x="880" y="324">off</text>
+
+  <!-- 8 Paths 0.10 -->
+  <rect class="row" x="36" y="340" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="362">8</text>
+  <text class="h" x="60" y="362">Paths</text>
+  <text class="muted" x="190" y="362">chains of relationships between named entities</text>
+  <rect class="track" x="560" y="350" width="240" height="14"/>
+  <rect class="bar" x="560" y="350" width="24" height="14"/>
+  <text x="808" y="362">10%</text>
+  <text class="off" x="880" y="362">off</text>
+
+  <!-- 9 Communities 0.15 -->
+  <rect class="row" x="36" y="378" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="400">9</text>
+  <text class="h" x="60" y="400">Communities</text>
+  <text class="muted" x="190" y="400">summaries of groups of related entities</text>
+  <rect class="track" x="560" y="388" width="240" height="14"/>
+  <rect class="bar" x="560" y="388" width="36" height="14"/>
+  <text x="808" y="400">15%</text>
+  <text class="off" x="880" y="400">off</text>
+
+  <!-- 10 Outline 0.20 -->
+  <rect class="row" x="36" y="416" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="438">10</text>
+  <text class="h" x="60" y="438">Outline</text>
+  <text class="muted" x="190" y="438">summaries of conversations and periods</text>
+  <rect class="track" x="560" y="426" width="240" height="14"/>
+  <rect class="bar" x="560" y="426" width="48" height="14"/>
+  <text x="808" y="438">20%</text>
+  <text class="off" x="880" y="438">off</text>
+
+  <!-- 11 Excerpts: the rest -->
+  <rect class="on-row" x="36" y="454" width="914" height="34" rx="4"/>
+  <text class="num" x="54" text-anchor="end" y="476">11</text>
+  <text class="h" x="60" y="476">Excerpts</text>
+  <text class="muted" x="190" y="476">the messages search finds, oldest first</text>
+  <rect class="rest" x="560" y="464" width="240" height="14"/>
+  <text x="808" y="476">the rest</text>
+  <text class="on" x="880" y="476">on</text>
+
+  <!-- How the budget is spent -->
+  <text class="h" x="36" y="524">How a budget is spent</text>
+  <text x="36" y="546">Guidance first; then each section that is on, in this order, line by line, while a line fits both what is left</text>
+  <text x="36" y="564">and the section's own share; the Excerpts last, with whatever remains. A share is a ceiling, not a reservation:</text>
+  <text x="36" y="582">shares are checked one at a time and may add up to more than the budget (context.excerpts_share keeps some back).</text>
+  <text class="muted" x="36" y="610">With no budget, the default, a context holds up to 20 whole excerpts (context.max_items). Sizes are estimated at four characters a token.</text>
+</svg>

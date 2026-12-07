@@ -1,0 +1,96 @@
+= One library, two engines
+:description: How neo4j-agent-memory runs the same code on Neo4j and on embedded Relate, what is identical, what differs (indexes, Graph Data Science, concurrency, files, read-only use), and how to choose.
+
+include::partial$unreleased.adoc[]
+
+{product} stores memory in one of two graph databases: *Neo4j*, a database server you connect to over the network (or the hosted Aura service), and *Relate*, an embedded graph database that runs inside your Python process and keeps a store in a single file.
+Your code chooses by the store it gives `Memory`, a `Neo4jStore` or a `RelateStore`; nothing else in the program changes.
+This page explains how one library runs on both, where they differ, and how to choose.
+
+The diagram shows where the engine sits: everything above the store is the same code on both.
+
+image::architecture.svg["Diagram of the library's layers: your application calls Memory, which uses optional models; explicit calls, the write stages run by flush() and the read path all reach the database through one store interface, implemented by Neo4jStore and RelateStore."]
+
+== What is identical
+
+*The code you write.*
+Every method of `Memory` has the same meaning and returns the same kinds of result on both engines, except where this page says otherwise.
+A program written against Relate runs against Neo4j by changing the line that creates the store (xref:tutorials/relate-to-neo4j.adoc[]).
+
+*The queries the library sends.*
+The library's queries are written once, in a subset of Cypher that both engines run, with no branch per engine: the same writes, the same scoped vector and fulltext searches, the same deletes.
+The exceptions are the calls to Graph Data Science, which only Neo4j has.
+The project's tests run the library's queries on both engines and compare the results of those whose results are fixed.
+The live Cypher blocks on these pages make the same point in your browser: they run on a build of Relate compiled for the web, over the graph the library wrote.
+
+*The schema.*
+`setup` creates the same labels, constraints and indexes, under the same names, on either engine, and records the same schema version and embedding size.
+On both, every write through a `Memory` is refused, before anything is written, while the store is recorded at another schema version than the library's, or at another draft of the version still being built (xref:reference/schema-changelog.adoc[]); reads are allowed.
+A memory graph has the same shape on both, so a store can be moved from one to the other through the snapshot functions.
+
+*The store boundary.*
+The library touches the database only through a store object with four methods: read, write, write several statements in one transaction, and close.
+A store may also say whether it was opened read-only and how many terms one fulltext query may hold on its engine; the two shipped stores do both.
+Each store converts what its engine returns into plain Python values, dates included, so nothing above the store knows which engine is underneath.
+
+== What differs
+
+*Deployment.*
+A Relate store is a file on the machine your program runs on, opened when the program starts; there is no server, no network and no account.
+Neo4j is a server, run by you or as Aura, that many programs on many machines can use at once, with the backup, monitoring, clustering and access control a server provides.
+
+*Concurrency.*
+A Relate store file opened for writing is locked while it is open: a second process, or a second store object in the same process, cannot open it, not even read-only. Several read-only opens of a file can be held together, as long as nothing has it open for writing.
+Within the process, the store runs every call on one thread of its own, so reads and writes take turns.
+Where `sys.platform` is `"emscripten"` it starts no thread: each call runs on the calling thread, to its end, and blocks the event loop until it returns.
+If the engine's connection is left unusable, because a failed batch could not be rolled back or the connection could not be returned to committing each statement on its own, a Relate store refuses every later call with `StoreError` until it is closed and opened again.
+Neo4j serves many connections and runs their transactions concurrently, with the driver retrying those the server marks as transient.
+
+*Indexes.*
+The index definitions are the same, but their behaviour differs in two ways.
+Neo4j builds a new index in the background, so `setup` on Neo4j waits until every index is online; Relate's indexes are online as soon as they exist.
+And the two engines compute fulltext relevance differently, so the same search can rank its fulltext hits differently on each, though vector scores are on the same scale (xref:explanation/search-ranking.adoc[]).
+Where rows tie on score, as identical texts do, every search returns the older first on both engines, within the rows its index was asked for (xref:reference/search-legs.adoc[]).
+Each refuses a fulltext query past a number of terms of its own, counted differently: Relate counts every term against 1,024, while Neo4j 2026.10 with its default settings also counts each distinct term once per property the index covers, so its entity and skill indexes take 512 distinct terms. The library cuts a longer query at what the index accepts on the engine in use (xref:how-to/search.adoc[]).
+
+*Graph Data Science.*
+Graph Data Science (GDS) is a Neo4j plugin of graph algorithms.
+The optional features built on it, such as seeded PageRank as a search leg, communities of entities, structural vectors, link prediction and some kinds of entity resolution, run only on Neo4j with the plugin installed.
+All of these features are off by default, and none has an in-process substitute: on Relate, or on Neo4j without the plugin, turning one on raises `ConfigError` when the feature first runs, before it writes anything.
+Where a portable alternative exists, such as spreading over relationships instead of PageRank, it runs on both engines.
+xref:how-to/graph-legs.adoc[] lists which feature needs GDS.
+
+*Files and snapshots.*
+A Relate store can be copied as a file, and the library's Relate snapshot functions do exactly that, refusing while a connection holds the file.
+A Neo4j store is snapshotted by writing its graph out through Cypher to a file of records and reading it back into an empty store; that works on any store, which is also how a store moves between engines (xref:how-to/snapshot-restore.adoc[]).
+
+*Read-only use.*
+Either store can be opened read-only, and a `Memory` over it refuses every write; so does the store, and the engine refuses a write sent through the store's `read` method.
+The two engines get there differently.
+Relate opens the file with relate-db's read-only open, which never creates a file and never writes to it; on Neo4j the store's reads were always read transactions, and a read-only store adds the refusal of its own writes, which binds that store, not the user's credentials.
+On Neo4j, read-only processes can serve searches beside a process that writes.
+On Relate they cannot: relate-db lets several read-only opens of a file be held together, but not beside a writable one, so a reader waits until the writer has closed the file.
+`Memory(store, read_only=True)` over a store opened for writing is a check in the `Memory`'s own methods only (xref:how-to/read-only.adoc[]).
+
+== How to choose
+
+*Choose Relate* when one process owns the memory: a command-line or desktop agent, a notebook, a test suite, a single-process service, or a store per user that each lives in its own file.
+It needs nothing installed beyond a Python package, starts instantly, and a file per user gives each user a store of their own, with no shared index (xref:explanation/scope-and-isolation.adoc[]).
+
+*Choose Neo4j* when more than one process reads or writes the memory, when many users share one store, when you want the GDS-based features, or when you need what a database server gives operations: backups, monitoring, clustering, access control, or a hosted service.
+
+Starting on Relate and moving to Neo4j later is an expected path, since the program does not change and the graph can be moved.
+
+== Known limits
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+== Related
+
+* xref:how-to/use-relate.adoc[]: using embedded Relate.
+* xref:how-to/connect-neo4j.adoc[]: connecting to Neo4j or Aura.
+* xref:tutorials/relate-to-neo4j.adoc[]: moving the same program from Relate to Neo4j.
+* xref:reference/stores.adoc[]: the two store classes.
+* xref:reference/compatibility.adoc[]: the supported versions of Python, Neo4j, Relate and GDS, and which feature needs which.

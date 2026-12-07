@@ -1,0 +1,28 @@
+default: memory_remember, memory_search, memory_context, memory_recall_traces
+opt-in:  memory_start_trace, memory_add_step, memory_record_tool_call, memory_complete_trace
+{
+  "type": "function",
+  "function": {
+    "name": "memory_search",
+    "description": "Search this user's memory for stored messages, facts, preferences and entities that match a query. Returns the best matches first, each with its kind and text.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "What to look for, in a few words or a question."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "How many matches to return, from 1 to 20. Defaults to 5.",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

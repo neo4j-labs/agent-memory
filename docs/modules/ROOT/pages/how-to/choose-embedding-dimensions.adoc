@@ -1,0 +1,83 @@
+= Choose the embedding dimensions
+:description: Set the embedding model and the number of dimensions before a store's first setup(), and know what changing them later takes.
+
+include::partial$unreleased.adoc[]
+
+Use this guide before you set up a store that will hold embeddings, or when `setup()` raises `EmbeddingMismatchError`.
+The store's vector indexes are made for one vector length, the number of dimensions your embedding model returns, so it has to be chosen before the store is created.
+
+== Set the model and dimensions before the first setup()
+
+The first `setup()` on an empty store creates every vector index with `embedding.dimensions` dimensions (1536 by default) and records the configured `embedding.model` (none by default) in the store.
+Set both to what your embedder returns before that first call:
+
+[source,python]
+----
+include::example$choose-embedding-dimensions/set_dimensions.py[tags=config]
+----
+
+[source,python]
+----
+include::example$choose-embedding-dimensions/set_dimensions.py[tags=setup]
+----
+
+[source,text]
+----
+include::example$choose-embedding-dimensions/set_dimensions.out[]
+----
+
+* `dimensions` must equal the length of the vectors your embedder returns. The model's documentation gives it; some providers let you ask a model for a shorter vector, and then the length you ask for is the one to configure.
+* `model` is a label the library records and compares; it does not choose the embedder. Give it the name of the model your embedder uses, so that the store can refuse a different one later.
+* Set the dimensions even if you have no embedder yet: without one, the store is still created with vector indexes of that size, and an embedder you add later must match it.
+
+Use the same configuration every time you open the store; xref:reference/configuration.adoc#config-embedding[the configuration reference] lists the `embedding` values.
+xref:how-to/add-embedder.adoc[] shows how to give the memory an embedder.
+
+== Recognise what setup() refuses
+
+On a store that is already set up, `setup()` compares the configuration with the store and raises `EmbeddingMismatchError`, changing nothing, when:
+
+* `embedding.dimensions` differs from the size of the store's vector indexes, or from the dimensions the store recorded; or
+* `embedding.model` is set, the store recorded a model, and the two names differ.
+
+[source,python]
+----
+include::example$choose-embedding-dimensions/change_model.py[tags=mismatch]
+----
+
+[source,text]
+----
+include::example$choose-embedding-dimensions/change_model.out[]
+----
+
+`EmbeddingMismatchError` is a `SchemaError`, and both are `AgentMemoryError`s.
+`migrate()` makes the same comparison and refuses in the same way.
+
+A store set up with no model records none.
+The first later `setup()` that is given a model, on a writable memory, records that model, and from then on the store refuses any other.
+
+== Know what checks each embedding
+
+Before every write, the library checks the length of each embedding it is about to store, and raises `EmbeddingLengthError` when it differs from `embedding.dimensions`, before anything reaches the store.
+It makes the same check on the embedding of a search query.
+So an embedder that returns vectors of the wrong length fails loudly on its first call; neither Neo4j nor Relate would refuse such a vector, and the node would silently drop out of vector search.
+
+== Change the embedding model later
+
+The code as it stands has no way to change the embedding model or the dimensions of a store that holds memory:
+
+* The vector indexes cannot be resized, and `setup()` and `migrate()` refuse a configuration that does not match them.
+* Nothing re-embeds what is stored: there is no re-embedding call.
+* A snapshot cannot carry the memory across either: xref:how-to/snapshot-restore.adoc[restoring one] requires the same model and dimensions in the target store, and would bring the old vectors with it.
+
+To move to another model, create a new store (a new Relate file, or another Neo4j database) set up with the new model and dimensions, and write the memory into it again through the library's verbs, with the new embedder, from your own records or by reading the old store.
+Changing the dimensions or the model by hand in an existing store (dropping and re-creating the vector indexes, editing the schema record) is not supported.
+
+include::partial$known-limits/embedding-model-name.adoc[]
+
+== Related
+
+* xref:how-to/add-embedder.adoc[]: give the memory an embedder.
+* xref:how-to/setup-and-checks.adoc[]: everything `setup()` creates and checks.
+* xref:reference/configuration.adoc#config-embedding[Configuration: `embedding`]: the values and their defaults.
+* xref:reference/errors.adoc[]: `EmbeddingMismatchError`, `EmbeddingLengthError` and the other errors.

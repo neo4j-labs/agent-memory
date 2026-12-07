@@ -1,0 +1,9 @@
+message | user: I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.
+message | assistant: Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?
+fact | Alice has budget $6,200 for the Lisbon trip
+entity | Lisbon (location)
+
+preference | Prefers TAP Air Portugal
+entity | TAP Air Portugal (organization)
+entity | Portugal (location)
+entity | Lisbon (location)

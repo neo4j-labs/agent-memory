@@ -1,0 +1,8 @@
+trip-planning 0 user | I'm planning a trip to Lisbon in May with my partner Bob.
+trip-planning 1 assistant | Lovely. Do you have a neighbourhood in mind?
+trip-planning 2 user | Somewhere near the river, under $200 a night.
+trip-planning 3 assistant | I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+
+Alice -> Lisbon
+Casa do Rio -> Lisbon
+Lisbon -> Portugal

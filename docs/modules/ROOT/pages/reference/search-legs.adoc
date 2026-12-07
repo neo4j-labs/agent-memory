@@ -1,0 +1,124 @@
+= Search legs
+:description: Every leg that search() and context() can run: its name as results report it, what it searches, what it needs, when it is skipped, and how legs' results are merged.
+
+include::partial$unreleased.adoc[]
+
+A *leg* is one way of finding candidates for a query: a vector index, a fulltext index, or a walk over the graph.
+`search()` runs two legs for each kind it searches; `context()` runs those two and, when their values are on, the others listed here.
+Each call returns one report per kind and leg in `legs`, so a result always says which legs ran.
+
+The tables below are generated from the code; the descriptions are checked against it.
+Every configuration value is shown with its default and described in xref:reference/configuration.adoc[].
+
+== Leg reports
+
+`SearchResult.legs` and `Context.legs` hold `LegReport` objects:
+
+`kind`:: The kind of item the leg looked for: `message`, `fact`, `preference`, `entity`, `trace` or, in `context()`, `statement`; or the kind of a lookup (see <<_other_reports>>).
+`leg`:: The leg's name, as in the headings below. A hit's `legs` and the keys of its `scores` use the same names.
+`status`:: `ran`; `skipped`, when the leg could not run; or `off`, when the configuration switched it off.
+`hits`:: The rows the leg returned, after the scope and every filter. A leg that `ran` with fewer hits than asked for found no more among the rows it read, which is not always the same as no more matching (see the note below).
+`reason`:: Why the leg was skipped or off; for some reports, a note on a leg that ran, such as a fulltext query that was cut or a leg that may have been crowded. `None` otherwise.
+`thresholded`:: For the vector leg of `search()`, the hits `threshold` removed. 0 otherwise.
+`crowded`:: For a fulltext leg that ran, or the vector leg over skills in `recall_procedures()`, `True` when it kept fewer rows than asked for although its index returned every row it was asked for, so other rows may have crowded the scope's matches out. `False` otherwise. For the application only: whoever reads it and chooses the query and `k` can count other users' matching rows, so the memory tools and retrievers leave it out (see the note below).
+`cut`:: For a fulltext leg that ran, `True` when its query was cut to the most terms its index accepts (see the note on long queries below). `False` otherwise. For the application only, like `crowded`: the memory tools and retrievers leave it out.
+
+`SearchResult.skipped()` returns the reports whose status is not `ran`, and `SearchResult.crowded()` the reports with `crowded` set.
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/long-queries.adoc[]
+
+== Kinds searched by `search()`
+
+include::partial$generated/search-legs.adoc[tag=kinds]
+
+The scope is applied to every leg.
+Messages are searched within the scope's conversation when it has one, and across the user's conversations when it has none; facts, preferences, entities and traces are searched across the user's conversations whatever the scope.
+A scope whose `user_id` is `""` reads only the items stored with no user.
+The vector indexes apply the scope inside the index; the fulltext indexes cannot, so the fulltext leg filters on the scope after the index (see the `fulltext` leg).
+Every vector leg asks its index for `k` times `search.fulltext_overfetch` rows and keeps the best `k`: of those that pass its filter after the index, where it has one (a statement's label, a preference's `category`, an entity merged into another, `success_only` for traces).
+Every leg, vector and fulltext, orders its rows by score and, among rows of equal score, the older first: a message by when it was written, then its place in its conversation, then its id; a statement by when it was said; an entity by when it was made, then its id; a trace by when it started, then its id.
+So when more rows tie on score than a leg returns, both engines return the same ones, the oldest, as long as the tied rows are among the rows the leg read.
+A tie wider than that is still the index's choice, and the engines can choose differently; so can one engine after an index is rebuilt.
+Statements said at the same moment, such as a fact and a preference taken from one message, are not ordered further, and each engine keeps its own order for them.
+
+`context()` searches two kinds of its own: `message`, as above, and `statement`, every statement whatever its label, with no filter after the index.
+`recall_procedures()` and `reasoning.get_precedents()` run the same two legs over skills, rules and decisions.
+
+This query counts what each kind covers in the sample store, per user:
+
+live-cypher::example$cypher/search-legs-kinds.cypher[]
+
+== Legs
+
+include::partial$generated/search-legs.adoc[tag=legs]
+
+== Other reports
+
+These reports appear in `legs` beside the legs, but they add no candidates to a ranking.
+
+include::partial$generated/search-legs.adoc[tag=reports]
+
+== How legs' results are merged
+
+=== In `search()`
+
+For each kind, the legs' rows are merged rank by rank, in the order the legs ran (vector, then fulltext): the first row of each leg, then the second row of each, and so on.
+An item a later leg returns again keeps its first place, and adds that leg's score to the hit's `scores`.
+The merged list is cut to `k`.
+Reciprocal rank fusion is not used.
+
+With `threshold` set, the vector leg's rows scoring below it are removed, and the same items are removed from the fulltext leg's rows; `thresholded` counts them.
+Fulltext scores are not compared with `threshold`.
+In the result, a fulltext score is the hit's rank in its fulltext leg, as 1 / rank; `context()`, which exposes no scores, fuses the legs by their order.
+
+The hits of the kinds are then concatenated, in the order of `kinds`.
+
+=== In `context()`
+
+`context.fusion` chooses the merge of the message legs, and of the Statements section's legs:
+
+`interleave` (the default):: The merge of `search()`, rank by rank, without the cut to `k`. With every value at its default, the excerpts are the top 20 hits of a `search()` of messages with `k=20`.
+`rrf`:: Reciprocal rank fusion: each item's score is the sum, over the legs that returned it, of the leg's weight divided by `context.rrf_k` plus the item's rank in that leg, ranks counted from 1. Ties go to the item with the better vector rank, then to the smaller id.
+
+The weights in reciprocal rank fusion:
+
+include::partial$generated/search-legs.adoc[tag=fusion]
+
+The legs are fused in rounds:
+
+. The vector and fulltext legs, and the `entity` leg when it is on.
+. When any of the graph legs (`community`, `spread`, `pagerank`, `structural`, `path`) is on, they are built from the first round's hits and the entities the query names, and everything is fused again.
+. When a feature leg (`salience`, `structural_feature`, `betweenness`) is on, it reorders the candidates of the legs before it, and everything is fused again. A feature leg needs `rrf`: under `interleave` it would add its rows as a leg does.
+. With the Outline section on and its leg on, the `outline` leg is fused with the message legs once the Outline section is built.
+
+With `context.retention` at `apply` or `include`, or `context.recency` on, each fused list is then reordered: archived items left out or ranked lower, and a recency term added.
+
+=== Depth
+
+How many rows a leg asks for:
+
+[cols="2,3",options="header"]
+|===
+|Where |Rows asked of each leg
+
+|`search()`
+|`k`; the fulltext and vector indexes `k` times `search.fulltext_overfetch`
+
+|`context()` message legs
+|`context.leg_depth`, the vector leg `context.timeline_pool` when the Timeline section is on; each index that many times `search.fulltext_overfetch`
+
+|`context()` statement legs
+|`context.statements_depth`; the fulltext and vector indexes `context.statements_depth` times `search.fulltext_overfetch`
+
+|`context()` trace leg
+|`context.traces_pool`, its index `context.traces_pool` times `search.fulltext_overfetch`
+|===
+
+== Values for every search
+
+include::partial$generated/search-legs.adoc[tag=search-values]
+
+`search.exclude_superseded` makes the fact and preference legs leave out the statements a later statement superseded.
+It applies to `search()` and the namespace searches, not to the Statements section of `context()`, which has `context.statements_superseded`.

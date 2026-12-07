@@ -1,0 +1,10 @@
+read='user'
+   message | [2026-04-02, user] I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.
+   message | [2026-04-02, assistant] Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?
+   message | [2026-04-05, user] Bob loves custard tarts, so add a bakery in Belém. And good news: our budget is now $7,000.
+   fact | Alice has budget $6,200 for the Lisbon trip
+   fact | Alice has budget $7,000 for the Lisbon trip
+read='conversation'
+   message | [2026-04-05, user] Bob loves custard tarts, so add a bakery in Belém. And good news: our budget is now $7,000.
+   fact | Alice has budget $6,200 for the Lisbon trip
+   fact | Alice has budget $7,000 for the Lisbon trip

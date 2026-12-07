@@ -1,0 +1,9 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+{'vector': 0.64, 'fulltext': 1.0} | I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+{'vector': 0.63, 'fulltext': 0.5} | Somewhere near the river, under $200 a night.
+{'vector': 0.55, 'fulltext': 0.33} | We prefer TAP Air Portugal, and I always take a window seat.
+
+('vector', 'fulltext') | I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+('vector', 'fulltext') | Somewhere near the river, under $200 a night.
+vector ran 2 thresholded: 1
+fulltext ran 2 thresholded: 0

@@ -1,0 +1,7 @@
+// One wording for every page that shows a Docker command. Change it here when it has been run.
+[NOTE]
+.Not run by the tests
+====
+The Docker command on this page has not been run by the library's tests or by the people who wrote this page.
+The tests run against a Neo4j server they are given, not one this command starts: the image tag is the version they use, but the command's other options are written from Neo4j's documentation.
+====

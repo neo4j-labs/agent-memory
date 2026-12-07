@@ -1,0 +1,2 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them.
+run = ["set_dimensions.py", "change_model.py"]

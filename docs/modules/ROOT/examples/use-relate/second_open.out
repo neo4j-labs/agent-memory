@@ -1,0 +1,2 @@
+second open refused: relate.exceptions.OperationalError - storage locked
+after close: StoreError - RelateStore ./memory.rl is closed

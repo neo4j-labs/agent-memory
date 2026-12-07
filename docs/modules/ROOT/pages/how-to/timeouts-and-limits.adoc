@@ -1,0 +1,143 @@
+= Bound model calls: timeouts, retries and spending
+:description: What the library bounds and what it leaves unbounded in its model and embedding calls, and what you can do today about timeouts, retries, spending and concurrency.
+
+include::partial$unreleased.adoc[]
+
+include::partial$generated/search-context-numbers.adoc[]
+
+The library bounds few things about the model and embedding calls it makes: it sets no timeout, no deadline and no spending limit of its own.
+This guide says what it does bound, then takes each thing it does not, says what happens, and gives the way around it you can use today.
+
+== What the library bounds
+
+* *Chat calls in flight*: at most `flush.concurrency` model calls at once, across all the stages of one `flush()` (8 by default).
+* *Tries of a window*: `flush.attempts` within one `flush()` (2 by default), waiting half a second before the second try and doubling the wait before each later one; a window is given up on after failing in `flush.max_failures` calls of `flush()` (3 by default). See xref:how-to/flush.adoc[].
+* *Passes*: one `flush()` makes at most `flush.max_passes` passes over the stages (10 by default).
+* *Items the outcome stage judges*: at most `outcome.max_items` per `flush()` (1,000 by default); the rest wait for the next one.
+* *Text sent to the embedder*: the first `embedding.max_input_bytes` bytes of each text (8,000 by default).
+* *Graph Data Science calls*, made only by optional analytics features, which have their own timeouts, `analytics.timeout_seconds` and `analytics.query_timeout_seconds`; see xref:how-to/graph-legs.adoc[].
+
+The values are in xref:reference/configuration.adoc#config-flush[the `flush` section] and the others of xref:reference/configuration.adoc[].
+
+== Put a timeout on every model call
+
+include::partial$known-limits/no-timeouts.adoc[]
+
+Set the timeout, and the number of retries, on each client when you build the models.
+Save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$timeouts-and-limits/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$timeouts-and-limits/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Whether the Ollama client honours the `timeout` given here has not been checked against a running server.
+
+What a timeout then does depends on where the call was made:
+
+* An LLM call that times out in a write stage fails its window, like any failed call: it is tried again, and `flush()` raises `ProcessingError` at the end. A timeout is never counted towards giving the window up, whatever else answered.
+* An embedding call that times out in `remember()`, `search()` or `context()` raises the embedder's own exception from that call (neo4j-graphrag's `OpenAIEmbeddings` wraps every failure in its `EmbeddingsGenerationError`; `OllamaEmbeddings` lets the client's error through); `remember()` then stores nothing of the batch.
+* An embedding call that times out inside `flush()` fails its window in the same way, and is not counted either; the other conversations go on. xref:how-to/flush.adoc[] says which failures count.
+
+== Bound how long a flush() takes
+
+[NOTE]
+.Known limit
+====
+`flush()` has no deadline: it runs until nothing is pending, over every user's messages.
+Turning a stage on over a store that holds many messages makes the next `flush()` process all of them.
+====
+
+Wrap the call in `asyncio.timeout()`.
+Each window is written with its stage's cursor in one transaction, so what was written stays, and the next `flush()` resumes from where this one stopped:
+
+[source,python]
+----
+include::example$timeouts-and-limits/limits.py[tags=deadline]
+----
+
+Calls in flight when the deadline passes are abandoned, after the provider may have billed them, and their windows are processed again by the next `flush()`.
+In the same `Memory`, `forget()` and `delete_message()` wait until the `flush()` stops.
+
+== Know how retries add up
+
+The library tries a failed window again, `flush.attempts` times in all, its embedding calls with it; it never retries an embedding call on its own.
+The LLM and the embedder retry on their own: the provider's client on connection errors and some error responses, as many times as its `max_retries` allows, and neo4j-graphrag's rate-limit handler up to 3 tries on a rate-limit error.
+These multiply: one try of a window can be several requests to the provider.
+Set `max_retries` on the clients knowing that `flush()` tries again, and that the next `flush()` does too.
+
+== See what model calls used, and avoid paying twice
+
+[NOTE]
+.Known limit
+====
+The library has no ceiling on model calls, tokens, cost or time, and does not count them per user.
+====
+
+Set a spending limit with your provider, on the key the memory uses.
+To see what the memory's calls used, and to have a call that was already answered served again without being sent, give `Memory` a `ModelCaller` with a cache, as `calls`.
+`ModelCaller` and the caches are in the module `neo4j_agent_memory.model_calls`, which is part of the library's public API: import them from it.
+
+[source,python]
+----
+include::example$timeouts-and-limits/limits.py[tags=calls]
+----
+
+Its ledger counts requests, cache hits, failed requests and tokens by stage and model: a write stage's name for its own calls and embeddings, `ingest` for the embedding of what you store, and `search` for the embedding of queries:
+
+[source,python]
+----
+include::example$timeouts-and-limits/limits.py[tags=ledger]
+----
+
+The output below comes from scripted stand-ins for the models, which the library's tests use; your ledger names your models and their real token counts.
+
+[source,text]
+----
+include::example$timeouts-and-limits/limits.out[]
+----
+
+* *Cost.* Give `ModelCaller` a `prices` mapping, from each model name to a `Price` with its dollars per million input and output tokens, and each row also sums the cost. Embedding token counts are estimates, about {chars-per-token} characters a token.
+* *The cache* answers a call identical to one already answered: the same request to the same model with the same model settings. After a `flush()` that stopped part way, the calls already answered are not billed again. `FileCache` keeps the cache in a directory across runs and processes; `MemoryCache` keeps it in memory.
+* *Caching needs names*: with a cache, `embedding.model` must be set and the LLM must have a `model_name` (or the stage a `model` value); otherwise the first call that would be cached raises `ConfigError`.
+* *Failed calls.* A call that was sent and raised, a cancelled one included, is counted in its row's `failed_requests`, not in `requests`, and adds no tokens or cost: neither is known. Each call is counted once: in `requests` when it returned, in `cache_hits` when the cache answered it, in `failed_requests` when it failed. Not counted at all: a call whose exception says it never reached the model (`possibly_billed` false), such as one `flush()` held back because its conversation had already failed, and a call of `flush()` cancelled while it waited for its turn under `flush.concurrency`. A wrapper you give as `calls` that refuses a call before sending it should raise an exception with `possibly_billed` false, or the call counts as a failed request; one that records a failed call itself while it runs, as a request at its worst-case cost say, has it counted there and not in `failed_requests`. A call whose `usage` function raises after the call returned is counted as a request with no known usage.
+
+Mind what the ledger and the cache do not do:
+
+* A failed call adds nothing to the tokens or the cost, even when the provider billed it.
+* A report's `model_calls` in the `FlushResult` counts calls answered from the cache as calls.
+* The cache keeps each reply under a hash of its request: the model's answers, which can repeat what users said (for the distill stage, the facts it wrote from their messages), and the embedding vectors. The request text itself is not stored. Nothing expires, and `forget()` does not remove it: delete the cache directory when you delete what it holds.
+
+== Limit how many embedding calls run at once
+
+[NOTE]
+.Known limit
+====
+Embedding calls are not bounded.
+`remember()` embeds all the messages of a batch at once, and in `flush()` the windows of a round embed what they write at the same time, outside the limit `flush.concurrency` sets on chat calls.
+====
+
+Keep the batches you pass to `remember()` to a size your provider accepts at once.
+The wrapper in xref:how-to/add-embedder.adoc[] runs each embedding on a worker thread of Python's default executor, which then bounds how many run together; it also keeps `OpenAIEmbeddings` from blocking your event loop.
+
+== Related
+
+* xref:how-to/flush.adoc[]: what happens when a window fails.
+* xref:how-to/add-llm.adoc[]: the request settings to give the LLM.
+* xref:how-to/add-embedder.adoc[]: the embedder, and the wrapper that keeps it off the event loop.
+* xref:reference/configuration.adoc#config-flush[The `flush` section]: the values named here.

@@ -1,0 +1,124 @@
+= Test an application with an embedded Relate store
+:description: Test the code that uses neo4j-agent-memory with pytest on embedded Relate: a fresh store per test, seed data, scripted models, assertions on the graph in Cypher, closing the store, and what such tests cannot catch about Neo4j.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to test your own code that reads and writes memory: that it stores what it should, finds it again, keeps users apart and forgets what it is asked to.
+Embedded Relate needs no server and can live in memory only, so each test can have a store of its own.
+The tests below use pytest with the pytest-asyncio plugin; install both in your test environment.
+
+== Give each test a fresh store
+
+A fixture opens a store, sets it up, hands the `Memory` to the test, and closes it whatever the test does:
+
+[source,python]
+----
+include::example$test-with-relate/test_trip_memory.py[tags=fixture]
+----
+
+`":memory:"` gives a store that is never written to disk and is gone when it is closed, so tests share nothing and leave nothing behind (xref:how-to/use-relate.adoc#_keep_a_store_in_memory_only[]).
+Use the fixture's `finally` to close the store: a Relate store still open when the test process exits makes relate-db print a panic at shutdown, and a store file left open cannot be opened again until the process ends.
+
+When a test has to close the store and open it again, use a file in pytest's temporary folder instead:
+
+[source,python]
+----
+include::example$test-with-relate/test_trip_memory.py[tags=file-fixture]
+----
+
+While a store has a Relate file open for writing, no other store can open it, read-only or not, in this process or any other (only read-only stores can share a file), so the test closes the first store before it opens the second (see the last test below).
+
+== Start from known data
+
+Build a fixture on the first one that writes your seed data with the library's own methods.
+Here it is the trip-planning assistant's sample memory, Alice's and Bob's, written by the `build()` function of `trip_planning.py`; to run the tests as they are, save that file beside them (xref:how-to/query-with-cypher.adoc#_get_a_store_to_query[] has it):
+
+[source,python]
+----
+include::example$test-with-relate/test_trip_memory.py[tags=seeded]
+----
+
+Writing the seed data again for each test keeps the tests independent, and an in-memory store writes nothing to disk.
+
+== Stand in for the models
+
+A test should not call a real embedding model or LLM: it would be slow, cost money and give different answers from run to run.
+Give `Memory` deterministic stand-ins that subclass neo4j-graphrag's own interfaces, so the library takes the same path it takes with a provider's class:
+
+[source,python]
+----
+include::example$test-with-relate/test_trip_memory.py[tags=scripted-models]
+----
+
+* The embedder only has to return vectors of the length that `embedding.dimensions` says. This one puts each word at a position its hash gives, so texts that share words are near each other and a vector search finds something, though not what a model would find. Give it an `embedding.model` name of its own, so a store set up with it is never mistaken for one with a real model's vectors.
+* A write stage asks the LLM for structured output: it passes a Pydantic class as `response_format`, and the reply must be JSON valid for that class. The scripted LLM above answers from a table keyed by the class's name, and records the calls, so a test can check which stages called it. Read the schema a reply must follow from the class itself, with Pydantic's `model_json_schema`.
+
+Leave the stand-ins out of the tests that do not need them: every write stage is off by default, and without an embedder search uses its fulltext leg only.
+
+== Write the tests
+
+Each test takes the fixture it needs.
+Assert on what your code gets back, and, where what matters is what was stored, on the graph itself, with Cypher through `memory.store.read()`:
+
+[source,python]
+----
+include::example$test-with-relate/test_trip_memory.py[tags=tests]
+----
+
+Run them with pytest:
+
+[source,shell]
+----
+include::example$test-with-relate/run-tests.sh[]
+----
+
+Recent versions of pytest-asyncio print a deprecation warning while the option `asyncio_default_fixture_loop_scope` is unset; set it to `function` in your pytest configuration to silence it, as the script form below does on its command line.
+
+The file also runs them when it is run as a script:
+
+[source,shell]
+----
+include::example$test-with-relate/run-script.sh[]
+----
+
+which prints a dot for each test that passes, and the details of any that fails:
+
+[source,text]
+----
+include::example$test-with-relate/test_trip_memory.out[]
+----
+
+Some things worth asserting in an application's tests:
+
+* *Isolation.* A user's search finds nothing of another user's, and a write with your application's scope lands under the right `userId`. This tests your code's choice of scope; the library's own filtering is tested by its suite.
+* *Forgetting.* After your code forgets a user, a Cypher count of the nodes with that `userId` is zero (xref:how-to/forget-and-delete.adoc[] lists what forgetting leaves, such as the shared `Tool` nodes).
+* *The text your agent gets.* `context()` and the memory tools return text; assert on the lines your prompt depends on, not on the whole text, which changes when ranking or formatting changes.
+
+Graph assertions read the schema the library writes; xref:reference/graph-schema.adoc[] lists its labels and properties.
+
+== What a test on Relate does not catch
+
+The library sends the same queries to both engines and its own suite runs them on both (xref:explanation/two-engines.adoc[]).
+Your tests on Relate therefore test your code's use of the library well; they do not test how the same program behaves against a Neo4j server.
+Run at least the tests that touch these points against a Neo4j database before you rely on them there:
+
+* *Writes sent through `read()`.* On a Relate store opened for writing, `memory.store.read()` runs any statement, a write included; on Neo4j it runs in a read transaction, which refuses writes. A test that writes through `read()` passes on Relate and fails on Neo4j.
+* *Your own Cypher.* The library's statements stay within what both engines run; a query your code or your tests write may use something only one of them supports.
+* *Several writers.* A Relate file has one writer. On Neo4j, several processes or `Memory` objects can write at once, and a test on Relate cannot show what happens then.
+* *Scores and limits.* The engines rank fulltext matches differently, and the largest query the fulltext index accepts can differ with Neo4j's version and settings (the library cuts a longer query at what its index accepts on each engine, so a query of more than 512 distinct words searches entities differently on Neo4j). Assert on which items come back, and on their order only where it does not depend on ties, not on vector score values.
+* *Transactions and timeouts.* A Neo4j server can limit transaction memory and time; a large `forget()` that succeeds on Relate can fail there.
+* *The server.* Connections, credentials, the time an index takes to come online after `setup()`, and network failures do not exist on Relate.
+* *Graph Data Science.* The features built on it run only on Neo4j with the plugin, and raise `ConfigError` on Relate.
+
+include::partial$known-limits/few-uniqueness-constraints.adoc[]
+
+include::partial$known-limits/relate-read-writes.adoc[]
+
+xref:reference/compatibility.adoc[] lists which feature needs which engine.
+
+== Related
+
+* xref:how-to/use-relate.adoc[]: opening, closing and locating Relate stores.
+* xref:how-to/conformance-kit.adoc[]: running the agent memory conformance kit against the library.
+* xref:how-to/query-with-cypher.adoc[]: reading the graph with Cypher.
+* xref:explanation/two-engines.adoc[]: what is the same and what differs between Relate and Neo4j.

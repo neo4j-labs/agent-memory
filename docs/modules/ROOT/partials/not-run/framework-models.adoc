@@ -1,0 +1,10 @@
+// One wording for the framework pages' provider tabs (Pydantic AI, LangChain). Change it here when a real model has been run.
+[NOTE]
+.Not run against a real model
+====
+The provider files in these tabs are not run against OpenAI or a real Ollama server by the library's tests, and the framework's client packages for them are not installed where the tests run.
+For Pydantic AI, the tests check that the installed Pydantic AI knows the provider named in the model string, not that the model exists.
+For LangChain, they run the file with `langchain_openai` and `langchain_ollama` replaced by stubs that have only the classes `ChatOpenAI` and `ChatOllama`, which checks the import and the class name, not the arguments.
+The examples then run with the framework's own test model in place of yours, answering by fixed rules on the words of the prompt.
+The output shown comes from that stand-in; a real model's answers will differ, and whether it calls a memory tool is its own choice.
+====

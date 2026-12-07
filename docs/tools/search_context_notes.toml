@@ -1,0 +1,253 @@
+# Hand-written notes for the generated search and context reference
+# (docs/modules/ROOT/partials/generated/search-legs.adoc and context-sections.adoc).
+#
+# The generator, tools/generate_search_context_reference.py, takes from the code: the kinds
+# `search()` accepts with their item classes and indexes, the names of the legs, the legs'
+# weights in reciprocal rank fusion, the sections of a context in the order they are rendered,
+# and every configuration value's default. It takes from here what the code cannot say: what a
+# leg searches and needs, and what a section holds.
+#
+# tests/test_docs_search_context_reference.py fails when the code has a leg or a section that
+# has no entry here (or an entry names one the code does not have), when a `search.*` or
+# `context.*` configuration value is claimed by no entry or by two, when an entry names a value
+# the configuration does not have, and when a reason given under `off`, `skipped` or `reasons`
+# is not a string of the code. In a reason, `{}` stands for a part the code fills in.
+
+# --- Legs: each a ranked list of candidates, fused with the others ---------------------------
+
+[legs.vector]
+used_by = "`search()` and the namespace searches; `context()` (messages, the Statements section, the Traces section)"
+kinds = "In `search()`, every kind asked for. In `context()`, `message`, `statement` and `trace`."
+searches = "The vector index of the kind (table above), for the items nearest the query's embedding. The scope's user is filtered inside the index, and for messages the scope's conversation too. The index is asked for `k` times `search.fulltext_overfetch` rows and the best `k` are kept, so that among rows tied on score the oldest come first on both engines; a tie wider than that is still the index's choice."
+needs = "An embedder given to `Memory`, and items written while it was given, since an item written without one has no embedding."
+values = ["search.vector"]
+off = ["search.vector is off"]
+skipped = ["no embedder is configured"]
+
+[legs.fulltext]
+used_by = "`search()` and the namespace searches; `context()` (messages and the Statements section)"
+kinds = "In `search()`, every kind asked for except `trace`. In `context()`, `message` and `statement`."
+searches = "The fulltext index of the kind (table above), for the query's words: letters and digits are kept, everything else becomes a space, and the words are lower-cased; a query longer than `search.fulltext_max_terms` words, or than its index accepts on the engine in use (on Neo4j, 1,024 divided by the number of properties the index covers, in distinct words), has its repeated words dropped and is cut to that many. The index is asked for `k` times `search.fulltext_overfetch` rows over every user of the database, and the scope is filtered after that. A leg that keeps fewer than `k` rows although the index returned every row asked for is reported `crowded` (status still `ran`); with `search.fulltext_max_fetch` set it first asks again for ten times as many rows, up to that many."
+needs = "Nothing beyond the store."
+values = ["search.fulltext", "search.fulltext_overfetch", "search.fulltext_max_fetch", "search.fulltext_max_terms", "context.fulltext_weight"]
+off = ["search.fulltext is off", "context.fulltext_weight is 0"]
+skipped = ["the query has no letters or digits", "schema version 1 has no fulltext index on ReasoningTrace.task"]
+reasons = ["query cut to {} of {} terms", "possibly crowded: {} of the index's first {} rows are in scope"]
+
+[legs.entity]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "The messages that mention, and the statements about, the entities the query names, ranked by how many of them each one names."
+needs = "Entities the query names (found as the `entity` reports below describe), and `MENTIONS` links from messages, which only the extract write stage writes, or `ABOUT` links from statements, which decisions recorded with `entities` and the write stages write."
+values = ["context.entity_leg", "context.entity_leg_weight"]
+skipped = ["the query names no stored entity"]
+
+[legs.outline]
+used_by = "`context()` only, with the Outline section on"
+kinds = "`message`"
+searches = "The user's turns behind the observations the Outline section ranked best, in that order. It runs only for a query judged broad, and is not reported otherwise."
+needs = "Observations, which the summarize write stage writes with an LLM."
+values = ["context.outline_leg", "context.outline_leg_weight"]
+
+[legs.community]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "The other members of the communities of the seed entities (the entities the query names, then those the first `context.community_from_hits` hits mention), and the messages that mention them or the statements about them."
+needs = "Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j. The leg itself reads them on any store."
+values = ["context.community_leg", "context.community_leg_weight", "context.community_from_hits", "context.community_members"]
+skipped = ["a shared scope has no communities", "no hit mentions an entity", "no seed entity is in a community", "the seeds' communities have no other member"]
+
+[legs.spread]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "Spreading activation from the seed entities (the entities the query names, then those the first `context.expansion_from_hits` hits mention): each seed's neighbours over the relationship types of `long_term.allowed_relations` and `RELATED_TO`, then the messages that mention and the statements about the seeds and the neighbours kept, scored by activation shared over each entity's links. An entity linked to more than `context.spread_max_links` items is a hub and spreads nothing. It runs only when the query names or reaches at least `context.expansion_min_entities` entities."
+needs = "Typed relationships between entities, and `MENTIONS` or `ABOUT` links to them. Runs in portable Cypher on Neo4j and Relate; no Graph Data Science."
+values = ["context.spread_leg", "context.spread_leg_weight", "context.spread_decay", "context.spread_neighbours", "context.spread_max_links", "context.spread_suggested", "context.expansion_min_entities", "context.expansion_from_hits"]
+skipped = ["the query names or reaches {}; the expansion needs {}"]
+
+[legs.pagerank]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "Personalized PageRank from the seed entities over a projection of the user's statements, entities and messages, made for the call and dropped after it. Gated as the `spread` leg is, by `context.expansion_min_entities` and `context.expansion_from_hits`."
+needs = "Neo4j with the Graph Data Science plugin. On a store without it, `context()` raises `ConfigError` before it reads anything; the leg is never skipped for that reason. Each statement is bounded by `analytics.query_timeout_seconds`."
+values = ["context.pagerank_leg", "context.pagerank_leg_weight", "context.pagerank_damping", "context.pagerank_iterations"]
+skipped = ["a shared scope has no per-user graph", "the query names or reaches {}; the expansion needs {}", "the user has nothing to project", "the GDS call timed out after {} s"]
+
+[legs.structural]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "The stored nearest structural neighbours (`STRUCT_SIMILAR` links) of the seeds: the entities the query names and the first `context.structural_from_hits` hits, scored by the sum of their similarities."
+needs = "Structural embeddings, which the `structural` step of `flush()` writes with Graph Data Science on Neo4j. The leg itself reads them on any store."
+values = ["context.structural_leg", "context.structural_leg_weight", "context.structural_from_hits"]
+skipped = ["a shared scope has no per-user analysis", "the seeds have no structural neighbours"]
+
+[legs.path]
+used_by = "`context()` only"
+kinds = "`message` and `statement`"
+searches = "The stored entity paths that pass through at least `context.path_min_anchors` of the entities the query names, the `context.path_top` nearest the query's embedding, then the messages and statements that name both ends of one of their steps."
+needs = "Entity paths, which the `path_embeddings` step of `flush()` writes (it needs an embedder, and Graph Data Science for its default method `random_walk`), and an embedder for the query."
+values = ["context.path_leg", "context.path_leg_weight", "context.path_min_anchors", "context.path_top"]
+skipped = ["a shared scope has no per-user analysis", "the query names {}; the path leg needs {}", "no query embedding", "no stored path passes through {} of the named entities"]
+
+[legs.salience]
+used_by = "`context()` only: a feature leg"
+kinds = "`message` and `statement`"
+searches = "Nothing new: it reorders the candidates the other legs found, by the salience score each one has, highest first."
+needs = "Salience scores, which the `salience` step of `flush()` writes (method `degree` on any store; `pagerank` and `articlerank` need Graph Data Science), and `context.fusion` set to `rrf`."
+values = ["context.salience", "context.salience_weight"]
+skipped = ["a shared scope has no per-user analysis", "no candidate to reorder", "no candidate has a salience score"]
+
+[legs.structural_feature]
+used_by = "`context()` only: a feature leg"
+kinds = "`message` and `statement`"
+searches = "Nothing new: it reorders the candidates by the cosine of their structural embedding with the centroid of the seeds' structural embeddings."
+needs = "Structural embeddings, which the `structural` step of `flush()` writes with Graph Data Science on Neo4j, and `context.fusion` set to `rrf`."
+values = ["context.structural_feature", "context.structural_feature_weight"]
+skipped = ["a shared scope has no per-user analysis", "no seed has a structural embedding", "no candidate has a structural embedding"]
+
+[legs.betweenness]
+used_by = "`context()` only: a feature leg"
+kinds = "`message` and `statement`"
+searches = "Nothing new: it reorders the candidates by the largest betweenness score among the entities each one names."
+needs = "Betweenness scores, which the `betweenness` step of `flush()` writes with Graph Data Science on Neo4j, and `context.fusion` set to `rrf`."
+values = ["context.betweenness_feature", "context.betweenness_weight"]
+skipped = ["a shared scope has no per-user analysis", "no candidate to reorder", "no candidate names an entity with a betweenness score"]
+
+# --- Reports that are not legs: lookups and filters reported in `legs` -----------------------
+
+[reports.entity-fulltext]
+report = "kind `entity`, leg `fulltext`"
+what = "`context()` looks up the entities the query names: candidates from the entity fulltext index whose name or alias occurs as a run of the query's words. It runs when the Entities or Paths section, or a leg that starts from entities, is on. Its query is cut, and it is reported `crowded`, as the fulltext leg is, and with `search.fulltext_max_fetch` set it reads deeper; `hits` counts the entities found."
+off = ["search.fulltext is off"]
+skipped = ["the query has no letters or digits"]
+reasons = ["query cut to {} of {} terms", "possibly crowded: {} of the index's first {} rows are in scope"]
+
+[reports.entity-name]
+report = "kind `entity`, leg `name`"
+what = "With `context.anchor_names` on, the entities a run of up to five query words names exactly, by name or by alias, are added to those the fulltext lookup found."
+values = ["context.anchor_names"]
+skipped = ["the query has no letters or digits"]
+
+[reports.standing]
+report = "kind `instruction`, leg `standing`"
+what = "With `context.instructions_complete` on, the Instructions section's read past its first rows stopped at its limit of rows of one kind. Reported only then, with status `ran`."
+reasons = ["read stopped at {} rows of kind {}"]
+
+[reports.route]
+report = "kind `community`, leg `route`"
+what = "Whether the Communities section judged the query broad, and why. Status `ran` with the reason starting `broad:`, or `skipped`."
+reasons = ["a shared scope has no communities", "not broad: {}", "broad: {}", "always ({})", "no hit in the pool is in a community", "{} communities in the pool, the largest holds {} of {} hits"]
+
+[reports.connect]
+report = "kind `path`, leg `connect`"
+what = "What the Paths section found: status `ran` with the lines it rendered, or `skipped`."
+reasons = ["a shared scope has no per-user analysis", "the query names {}; paths need 2", "no path within {} hops between the named entities", "no path fits the section's share"]
+
+[reports.retention]
+report = "the kind searched, leg `retention`"
+what = "Items that the retention step of `flush()` archived. In `search()`, with `search.exclude_archived` on, the number of archived hits left out of message, fact and preference results. In `context()`, with `context.retention` at `apply`, the number of archived items left out, or at `include` the number of lines marked as archived; a reason starting `short:` names the kinds that ran short after the archived items were removed."
+values = ["search.exclude_archived", "search.archived_overfetch", "context.retention", "context.retention_demote_factor", "context.retention_overfetch"]
+
+[reports.recency]
+report = "the kind searched, leg `recency`"
+what = "With `context.recency` on, the number of candidates with a time, each of which a recency term ranks by its age before the reference time (`context.recency_reference`)."
+values = ["context.recency", "context.recency_weight", "context.recency_half_life_days", "context.recency_reference"]
+skipped = ["the scope has no message with a time"]
+
+# --- Values that apply to search or to the context as a whole -------------------------------
+
+[search_general]
+values = ["search.exclude_superseded"]
+
+[context_general]
+values = ["context.assemble", "context.fusion", "context.rrf_k", "context.leg_depth", "context.token_budget", "context.excerpts_share"]
+
+# --- Sections of a context: `variable` is the section's name in `context.assemble` ----------
+
+[sections.guidance]
+variable = "guidance"
+constant = "neo4j_agent_memory.context:GUIDANCE_SECTION"
+line_kind = "`guidance`"
+holds = "A fixed note on how to read the context: each memory is a past message or an excerpt of one, a later statement replaces an earlier one it changes, and memories that disagree should be pointed out. With `context.guidance_compose` on, one fixed sentence for each kind of section present instead. It names nothing of the query."
+needs = "Nothing. It is left out when no other section has a line, and when it does not fit the budget."
+values = ["context.guidance", "context.guidance_disagreement", "context.guidance_compose"]
+
+[sections.instructions]
+variable = "instructions"
+constant = "neo4j_agent_memory.context:INSTRUCTIONS"
+line_kind = "`statement`"
+holds = "The user's standing instructions and preferences, whatever the query: preferences of a kind in `context.instructions_kinds`, a repeat shown once, the kinds in priority order and newest first while they fit, then shown oldest first. A line is `[YYYY-MM-DD] kind (category): text`."
+needs = "Preferences with the time they were said: written with `long_term.add_preference`, or by the distill write stage, which also writes the kind `instruction`."
+values = ["context.instructions", "context.instructions_kinds", "context.instructions_max", "context.instructions_share", "context.instructions_superseded", "context.instructions_complete"]
+
+[sections.traces]
+variable = "traces"
+constant = "neo4j_agent_memory.context:TRACES"
+line_kind = "`trace`"
+holds = "The user's completed reasoning traces whose task is nearest the query: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`."
+needs = "An embedder, and traces started while it was given (the leg is a vector leg only: there is no fulltext index on a trace's task)."
+values = ["context.traces", "context.traces_max", "context.traces_pool", "context.traces_share", "context.traces_steps", "context.traces_chars", "context.traces_failed", "context.traces_warnings", "context.traces_dedupe"]
+
+[sections.statements]
+variable = "statements"
+constant = "neo4j_agent_memory.context:STATEMENTS"
+line_kind = "`statement`"
+holds = "The statements that match the query (facts, preferences, decisions and the other statement kinds), found by vector and fulltext legs over every statement and fused as the excerpts are, shown oldest first. A line is `[YYYY-MM-DD] kind: text`, with the event date after it when one is known."
+needs = "Statements: written with `long_term.add_fact`, `long_term.add_preference` and `reasoning.record_decision`, or by the write stages. Marking a replaced statement needs the reconcile write stage."
+values = ["context.statements", "context.statements_depth", "context.statements_max", "context.statements_share", "context.statements_replace_excerpts", "context.statements_superseded"]
+
+[sections.timeline]
+variable = "timeline"
+constant = "neo4j_agent_memory.context:TIMELINE"
+line_kind = "`message`"
+holds = "The user's own turns that best match the query, at most `context.timeline_per_session` from each conversation, in conversation order. A line is `[YYYY-MM-DD, session N, turn M] user: text`, cut to the head of `context.timeline_chars` characters. Turns shown here are left out of the excerpts."
+needs = "Messages. An embedder adds the vector scores a turn can enter by; without one the turns come from the fulltext leg alone. With `context.timeline_outcomes` on, a past session's judged outcome, which the outcome write stage writes."
+values = ["context.timeline", "context.timeline_pool", "context.timeline_per_session", "context.timeline_chars", "context.timeline_share", "context.timeline_floor", "context.timeline_outcomes"]
+
+[sections.contradictions]
+variable = "contradictions"
+constant = "neo4j_agent_memory.context:CONTRADICTIONS"
+line_kind = "`contradiction`"
+holds = "Both sides of each recorded conflict between statements that bear on the query, dated, the earlier one first, joined by `It disagrees with:`."
+needs = "`CONTRADICTS` links, which the reconcile write stage writes with an LLM, and the Instructions or Statements section on."
+values = ["context.contradictions", "context.contradictions_max", "context.contradictions_share"]
+
+[sections.entities]
+variable = "entities"
+constant = "neo4j_agent_memory.context:ENTITIES"
+line_kind = "`entity`"
+holds = "The entities the query names, then those the first `context.entities_from_hits` message hits and the statements shown mention, most relevant first. A line is `Name (type, also called ...): description. Relations: ... Facts: ...`, with up to `context.entity_relations` relations and `context.entity_facts` statements linked to the entity by `ABOUT`, decisions included, all after \"Facts:\"; a fact written with `add_fact` is linked to no entity and never shown there."
+needs = "Entities, written with `long_term.add_entity` or by the extract write stage. The entities hits mention need `MENTIONS` links, which only the extract stage writes."
+values = ["context.entities", "context.entities_max", "context.entities_from_hits", "context.entity_relations", "context.entity_facts", "context.entities_share", "context.entities_superseded"]
+
+[sections.paths]
+variable = "paths"
+constant = "neo4j_agent_memory.graph_legs:PATHS"
+line_kind = "`path`"
+holds = "The shortest typed paths between pairs of the entities the query names. A line is `[path] A to B: A TYPE C; C TYPE B.`"
+needs = "At least two entities the query names, joined by typed relationships within `context.paths_max_hops` hops. Portable Cypher: no model and no Graph Data Science."
+values = ["context.paths", "context.paths_max_anchors", "context.paths_max_hops", "context.paths_per_pair", "context.paths_pool", "context.paths_max", "context.paths_share"]
+
+[sections.communities]
+variable = "communities"
+constant = "neo4j_agent_memory.graph_legs:COMMUNITIES"
+line_kind = "`community`"
+holds = "The summaries of the communities the first hits touch, for a query judged broad from how its hits spread over communities. A line is `[topic] name: summary Includes A, B, C.`"
+needs = "Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. Not for the shared scope."
+values = ["context.communities", "context.communities_route", "context.communities_max", "context.communities_share", "context.communities_pool", "context.communities_broad_min", "context.communities_broad_share"]
+
+[sections.outline]
+variable = "outline"
+constant = "neo4j_agent_memory.summaries:OUTLINE"
+line_kind = "`summary`"
+holds = "Summaries of the user's past conversations that match the query, for a query judged broad (or always), grouped by kind in `context.outline_kinds` order and oldest first within each. A line is `[dates] label: text`."
+needs = "Summaries (observations, conversation summaries, period and recurring summaries), which the summarize write stage writes with an LLM."
+values = ["context.outline", "context.outline_when", "context.outline_share", "context.outline_detail_share", "context.outline_max", "context.outline_kinds", "context.outline_probe", "context.outline_spread"]
+
+[sections.excerpts]
+variable = "excerpts"
+constant = "neo4j_agent_memory.context:EXCERPTS"
+line_kind = "`message`"
+holds = "The messages the fused message legs ranked highest, at most `context.max_items`, whole or cut to an excerpt, shown oldest first. A line is `[YYYY-MM-DD] role: text`, or with `context.session_labels` on `[YYYY-MM-DD, session N, turn M] role: text`."
+needs = "Messages. On by default: the only section with a line in a context built with the default configuration."
+values = ["context.max_items", "context.whole_top", "context.user_excerpt_chars", "context.assistant_excerpt_chars", "context.session_labels"]

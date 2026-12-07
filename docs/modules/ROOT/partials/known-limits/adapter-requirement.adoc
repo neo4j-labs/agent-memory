@@ -1,0 +1,8 @@
+// One wording of this known limit for every page that installs a framework adapter. Change it here when the adapters bound their requirement.
+[NOTE]
+.Known limit: the adapter does not require version 1.0
+====
+Each adapter declares its dependency on {product} with no version.
+Installed into an environment that does not have 1.0 already, pip takes {released-version} from PyPI to satisfy it, and importing the adapter then fails with `ModuleNotFoundError: No module named 'neo4j_agent_memory.api'`, a module that {released-version} does not have.
+Install 1.0 from your checkout first, as xref:install.adoc[] describes, and the adapter into the same environment after it.
+====

@@ -1,0 +1,101 @@
+= Memory tools
+:description: The memory tools of neo4j-agent-memory that an agent's model can call: what the tools module provides, and the schema and result of each tool.
+
+include::partial$unreleased.adoc[]
+
+`neo4j_agent_memory.tools` gives an agent's model eight tools over a memory: four in the default set, which store a note, search, get a context and find past runs of similar tasks, and four that record a trace of what the agent did.
+Each tool is a name, a description for the model and a JSON Schema for its arguments, independent of any agent framework.
+Your program runs a tool when the model calls it, with `call_tool()` over a `Memory`, or registers the tools with neo4j-graphrag through `memory_tools()`.
+
+How to give the tools to a model is in xref:how-to/memory-tools.adoc[]; the framework adapters register them for you (xref:how-to/pydantic-ai.adoc[Pydantic AI], xref:how-to/langchain.adoc[LangChain]).
+
+== How the tools use the scope
+
+*Your program binds the scope; the model never chooses it.*
+No tool has an argument for a user, a conversation or a workspace: every call runs in the `Scope` your program passes.
+The tools that write (`memory_remember` and the four trace tools) write into the scope's conversation, so they need a scope with a `conversation_id`.
+The tools that read (`memory_search`, `memory_context`, `memory_recall_traces`) read the scope's user across conversations by default (`read="user"`), or only the scope as given with `read="conversation"`; `memory_recall_traces` reads the user's traces across conversations with either.
+
+*Mistakes are split between the model and your program.*
+A mistake the model can correct, such as an unknown or missing argument, a value of the wrong type, an id outside the scope or a read-only memory, comes back as a result, `{"error": "<ErrorName>: <message>"}`, which the model can read and act on.
+A mistake in your program, such as an unknown tool name, a write tool bound to a scope with no conversation, or a tool over a memory that lacks the call it makes (an implementation without `recall_traces`), raises.
+So does an error from below the library, of the database engine or of the embedder: it is not turned into a result, even when the model's arguments caused it. A query too long for the fulltext index is not such an error: it is cut first (below).
+
+include::partial$known-limits/long-queries.adoc[]
+
+`memory_context` assembles its context within the `token_budget` your program passes to `call_tool()`, or the configuration's, which is none by default:
+
+include::partial$known-limits/no-token-budget.adoc[]
+
+`memory_recall_traces` needs an embedder: past runs are found only by the embedding of their task.
+It is in `MEMORY_TOOLS`, but the default list, what `memory_tools()` and the adapters give when you name no tools, is `MEMORY_TOOLS` less `memory_recall_traces` when the memory has no embedder: a memory whose `embedder` is `None`, as a `Memory` created without one (or a `SyncMemory` over it) says. A memory that cannot say, such as another implementation of the protocol, gets all four. The default list is what `include=None`, the default, gives; any list you pass, `MEMORY_TOOLS` itself included, is taken as written, so name the tool to get it whatever the memory has.
+`default_tools(memory)` returns that list, and `default_tools(memory, include)` checks a list of your own, as `memory_tools()` and the adapters do.
+
+The rule reads the memory's public `embedder` attribute, which is not part of the `MemoryAPI` or `SyncMemoryAPI` protocol: an object without that attribute is treated as able to embed and keeps the tool, and an implementation that sets `embedder = None` for any other reason loses the tool from the default list, and can name it in `include` to offer it.
+An implementation of the protocol that predates `recall_traces` cannot say whether it has an embedder, so the default list keeps the tool and `memory_tools()` raises `TypeError` naming the missing call: pass `include` with the tools it can serve.
+
+Asked for by name over a memory with no embedder, every call returns an empty `context` and an `unavailable` entry saying why; so does every call when `search.vector` is off.
+Each of its lines is cut to `TOOL_TEXT_CHARS` characters, and it returns at most `limit` past runs (10 at most) and the warnings `context.traces_warnings` allows.
+
+[NOTE]
+.Known limit: notes the model stores
+====
+`memory_remember` stores whatever note the model writes, of any length, as an `assistant` message in the bound conversation.
+With the default `read="user"`, later searches and contexts in every conversation of the user read it, and its text reaches `context()` as it was written.
+A model that reads untrusted text, such as a web page or a tool's output, can be led to store instructions that later conversations read back.
+Leave `memory_remember` out of `include` when the model handles untrusted text, or review what it stores.
+====
+
+include::partial$generated/api-tools.adoc[tag=tools.call_tool]
+
+Calling `memory_search` and `memory_context` as a model would, in a scope the program binds, over the trip-planning memory; a `limit` the tool's schema does not allow comes back as an error result instead of raising. `memory_search` returns up to `limit` hits of each kind it searches:
+
+[source,python]
+----
+include::example$trip-planning/reference_tools.py[tags=tools]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_tools.out[]
+----
+
+include::partial$generated/api-tools.adoc[tag=tools.call_tool_sync]
+
+include::partial$generated/api-tools.adoc[tag=tools.memory_tools]
+
+include::partial$generated/api-tools.adoc[tag=tools.default_tools]
+
+`call_tool_sync()` and `memory_tools()` take a synchronous memory, such as the wrapper `SyncMemory` in `neo4j_agent_memory.sync`, which xref:how-to/sync-code.adoc[] describes.
+
+include::partial$generated/api-tools.adoc[tag=tools.render_hit]
+
+include::partial$generated/api-tools.adoc[tag=tools.MEMORY_TOOLS]
+
+include::partial$generated/api-tools.adoc[tag=tools.REASONING_TOOLS]
+
+include::partial$generated/api-tools.adoc[tag=tools.TOOL_SPECS]
+
+include::partial$generated/api-tools.adoc[tag=tools.TOOL_TEXT_CHARS]
+
+== The tools
+
+For each tool: the set it belongs to, what it does, the description the model sees, its arguments as the JSON Schema states them, and its result.
+Every result is a JSON-ready dictionary, or `{"error": ...}`.
+All of this is generated from the code.
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_remember]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_search]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_context]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_recall_traces]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_start_trace]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_add_step]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_record_tool_call]
+
+include::partial$generated/api-tools.adoc[tag=tool:memory_complete_trace]

@@ -1,0 +1,161 @@
+= Namespaces
+:description: The explicit methods of neo4j-agent-memory, by namespace: conversations and messages, entities and statements, reasoning traces and decisions, and retention.
+
+include::partial$unreleased.adoc[]
+
+Besides its verbs, a `Memory` has four namespaces of explicit methods, reached as attributes:
+
+* `memory.short_term`: conversations and their messages;
+* `memory.long_term`: entities, the relationships between them, facts and preferences, all belonging to a user rather than to one conversation;
+* `memory.reasoning`: what an agent did, as traces of numbered steps with the tool calls made in each, and the decisions it records;
+* `memory.retention`: what retention archived or demoted, and its undo.
+
+The namespaces write exactly what you give them and call no model but the embedder, which, when `Memory` has one, embeds the text of messages, entities, facts, preferences, trace tasks and decisions as they are written.
+Every method is a coroutine: call it with `await`.
+xref:reference/memory.adoc[] has the verbs and the errors that every call can pass through; xref:reference/results.adoc[] has the records these methods return.
+
+== How to read this page
+
+Each entry gives the signature, what the method does, what it does with the scope, its parameters, what it returns and the errors the library raises in it.
+Signatures, defaults, types and errors are generated from the code.
+Where the code requires a `conversation_id`, or refuses one, the entry's *Scope* line says so first.
+
+include::partial$known-limits/argument-order.adoc[]
+
+The `search_` methods are `search()` with one kind; their `limit` is the verb's `k`, so they read their indexes as `search()` does:
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/listing-cost.adoc[]
+
+[NOTE]
+.Known limit: no paging past `limit`
+====
+`list_sessions()` and `list_traces()` take a `limit` but no offset or cursor, so the items after the first `limit` cannot be reached through them.
+`get_conversation()` without a `limit` reads the whole conversation.
+====
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.head]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.add_message]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.add_messages]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.get_conversation]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.list_sessions]
+
+Listing Alice's conversations in the trip-planning memory, newest first, and reading the last two messages of one (the script opens the store as `read_with_cypher.py` does; run `trip_planning.py` first):
+
+[source,python]
+----
+include::example$trip-planning/reference_conversations.py[tags=list;get]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_conversations.out[]
+----
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.search_messages]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.delete_message]
+
+include::partial$generated/api-namespaces.adoc[tag=ShortTermMemory.clear_session]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.head]
+
+Storing people, places and organisations, and the relationships between them, as the trip-planning example does:
+
+[source,python]
+----
+include::example$trip-planning/trip_planning.py[tags=entities]
+----
+
+`TRAVELS_TO` is not among the allowed relationship types by default, so it is stored as `RELATED_TO` with the predicate `travels_to`.
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.add_entity]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.get_entity]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.get_entity_by_name]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.search_entities]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.add_relationship]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.get_related_entities]
+
+The entities around Lisbon in Alice's memory, one and two hops away in either direction, and over `LOCATED_IN` only:
+
+[source,python]
+----
+include::example$trip-planning/reference_entities.py[tags=related]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_entities.out[]
+----
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.merge_duplicate_entities]
+
+Facts and preferences:
+
+[source,python]
+----
+include::example$trip-planning/trip_planning.py[tags=statements]
+----
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.add_fact]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.add_preference]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.search_preferences]
+
+include::partial$generated/api-namespaces.adoc[tag=LongTermMemory.search_facts]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.head]
+
+Recording a trace with two steps, each with a tool call, then the decision it led to:
+
+[source,python]
+----
+include::example$trip-planning/trip_planning.py[tags=trace]
+----
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.start_trace]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.add_step]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.record_tool_call]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.complete_trace]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.get_trace_with_steps]
+
+Bob's failed booking, read back with its step and the tool call that returned an error:
+
+[source,python]
+----
+include::example$trip-planning/reference_traces.py[tags=trace]
+----
+
+[source,text]
+----
+include::example$trip-planning/reference_traces.out[]
+----
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.list_traces]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.get_tool_stats]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.get_similar_traces]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.record_decision]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.set_decision_outcome]
+
+include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.get_precedents]
+
+include::partial$generated/api-namespaces.adoc[tag=RetentionMemory]

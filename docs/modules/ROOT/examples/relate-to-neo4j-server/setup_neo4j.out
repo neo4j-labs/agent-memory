@@ -1,0 +1,5 @@
+schema: created | version 2 | vector length 1536
+4 fulltext indexes
+49 range indexes
+9 vector indexes
+19 node property uniqueness constraints

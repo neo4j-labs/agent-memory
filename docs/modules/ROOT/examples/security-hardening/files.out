@@ -1,0 +1,2 @@
+store: 0o600  backups/: 0o700  snapshot: 0o600
+neo4j driver logs at: WARNING

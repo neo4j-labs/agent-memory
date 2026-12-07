@@ -1,0 +1,13 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+alice: I'm planning a trip to Lisbon in May with my partner Bob.
+assistant: (scripted reply)
+alice: Our budget is $6,200, and we would like a hotel near the river.
+  memory | [2026-12-04] user: I'm planning a trip to Lisbon in May with my partner Bob.
+  memory | [2026-12-04] assistant: (scripted reply)
+assistant: (scripted reply)
+alice: I always take a window seat when I fly.
+  memory | [2026-12-04] user: I'm planning a trip to Lisbon in May with my partner Bob.
+  memory | [2026-12-04] assistant: (scripted reply)
+  memory | [2026-12-04] user: Our budget is $6,200, and we would like a hotel near the river.
+  memory | [2026-12-04] assistant: (scripted reply)
+assistant: (scripted reply)

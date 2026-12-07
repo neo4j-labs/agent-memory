@@ -1,0 +1,6 @@
+trace started: Find us a hotel in Lisbon near the river, under $200 a night, for five nights.
+  step 1: search_hotels -> success
+  step 2: book_hotel -> timeout: the booking service did not answer within 5 seconds
+  step 3: book_hotel -> success
+trace completed: Booked Casa do Rio, confirmation CR-2817
+decision: Chose Casa do Rio over Hotel Avenida because it is by the river and under budget.

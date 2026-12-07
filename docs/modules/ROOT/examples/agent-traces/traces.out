@@ -1,0 +1,15 @@
+Find us a hotel in Lisbon near the river, under $200 a night, for five nights. | success: True | Booked Casa do Rio, confirmation CR-2817
+
+step 1: Look for hotels under $200
+  search_hotels({'city': 'Lisbon', 'max_price': 200}) -> success: [{'by_the_river': True, 'name': 'Casa do Rio', 'price': 180}, {'by_the_river': False, 'name': 'Hotel Avenida', 'price': 150}]
+step 2: Book Casa do Rio, the one by the river
+  book_hotel({'hotel': 'Casa do Rio', 'nights': 5}) -> timeout: the booking service did not answer within 5 seconds
+step 3: The booking timed out; try once more
+  book_hotel({'hotel': 'Casa do Rio', 'nights': 5}) -> success: {'confirmation': 'CR-2817', 'hotel': 'Casa do Rio', 'nights': 5}
+
+book_hotel: calls 2, succeeded 1, failed 1
+search_hotels: calls 1, succeeded 1, failed 0
+
+0 hits
+vector leg skipped: no embedder is configured
+fulltext leg skipped: schema version 1 has no fulltext index on ReasoningTrace.task

@@ -1,0 +1,218 @@
+= Use the memory with neo4j-graphrag
+:description: Answer questions from memory with neo4j-graphrag's GraphRAG, use a conversation as its message history, and build entities and relationships into memory with its knowledge-graph components.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when your application is built on neo4j-graphrag, Neo4j's package for retrieval-augmented generation and knowledge-graph building, and should read from or write to the memory through it.
+`neo4j_agent_memory.graphrag` gives five classes, each a subclass of one of neo4j-graphrag's interfaces:
+
+[cols="2,2,3,2",options="header"]
+|===
+|Class |neo4j-graphrag interface |Reads or writes |Scope
+|`MemoryContextRetriever` |`Retriever` |reads the assembled context |any
+|`MemorySearchRetriever` |`Retriever` |reads search hits |any
+|`MemoryMessageHistory` |`MessageHistory` |reads and writes one conversation's messages |with a `conversation_id`
+|`MemoryKGWriter` |`KGWriter` |writes entities and relationships |a user, with no `conversation_id`
+|`MemoryEntityResolver` |`EntityResolver` |merges duplicate entities, or marks them for review |a user, with no `conversation_id`
+|===
+
+The two retrievers and the history are synchronous, as neo4j-graphrag calls them: they take the synchronous wrapper of xref:how-to/sync-code.adoc[], and raise `TypeError` for an async `Memory`.
+The writer and the resolver are asynchronous components and take a `Memory`, or the wrapper over one.
+None of them needs a Neo4j driver or a Neo4j server: they read and write through the memory's store, so they work on embedded Relate as on Neo4j.
+neo4j-graphrag is installed with the library; importing `neo4j_agent_memory.graphrag` loads its base classes, which the package's top level does not import.
+
+include::partial$module-path.adoc[]
+
+The examples use the trip-planning memory: create `memory.rl` first with `trip_planning.py`, as xref:how-to/query-with-cypher.adoc[] describes.
+The ones that call a model import it from `models.py`; save one of these as `models.py`:
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$neo4j-graphrag/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$neo4j-graphrag/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+== Answer from memory with GraphRAG
+
+`MemoryContextRetriever` gives GraphRAG the memory's assembled context for the question, one result item per context line, in reading order:
+
+[source,python]
+----
+include::example$neo4j-graphrag/answer.py[tags=answer]
+----
+
+[source,text]
+----
+include::example$neo4j-graphrag/answer.out[]
+----
+
+Below the line that says how the output was recorded, `(scripted answer)` is the stand-in model's fixed answer; a real model answers from the lines after it, which are what the retriever returned.
+Each item's `content` is a line of the context, and its metadata gives the `section` it belongs to, its `kind`, the ids of the stored items behind it (`sources`) and `whole`, false when the line is an excerpt of a longer text.
+The result's metadata has the context's estimated `tokens`, its `token_budget`, its `sections` and a report of each search leg: its kind, leg, status, hits and reason, except the reason of a leg whose query was cut or which may have been crowded. That reason and the leg's `crowded` and `cut` flags are left out, because a crowded leg's can say how many other users' rows match the query.
+
+The scope decides what is read, as for `context()`: `Scope("alice")` reads all of Alice's conversations, and a scope with a `conversation_id` narrows the messages to that conversation.
+`token_budget` bounds the context, in estimated tokens; without it the memory's configured budget applies, which is none by default.
+GraphRAG joins the items with single line breaks, so the prompt it builds holds the context's lines, but not the blank line that separates each line from the next in `Context.text`.
+xref:how-to/context-budget.adoc[] and xref:how-to/context-sections.adoc[] say how to shape the context.
+
+The retriever hands the model the memory's stored text as it was stored, inside GraphRAG's prompt:
+
+include::partial$known-limits/stored-text.adoc[]
+
+GraphRAG's prompt template puts the context under a "Context:" heading with no other marking; to mark it as data, pass GraphRAG a `prompt_template` of your own.
+xref:how-to/security-hardening.adoc[] covers this risk, and xref:explanation/security-model.adoc[] what the library does and does not protect.
+
+== Retrieve search hits
+
+`MemorySearchRetriever` returns the hits of `search()`, one item per hit, with its text rendered as the memory tools render it.
+It needs no model:
+
+[source,python]
+----
+include::example$neo4j-graphrag/search.py[tags=search]
+----
+
+[source,text]
+----
+include::example$neo4j-graphrag/search.out[]
+----
+
+Each item's metadata has the hit's `kind`, `id`, the `legs` that found it and their `scores`; the result's metadata lists, under `skipped`, the legs that could not run, here the vector legs of a memory with no embedder.
+`kinds` chooses what to search, as for `search()`.
+The items come kind by kind, in the order of `kinds`, each kind's best first, as `search()` returns them.
+`top_k`, given to the constructor or to one search, must be an integer of at least 1; anything else, 0 included, raises `ValueError` before memory is searched. A search given no `top_k` uses the constructor's.
+
+[NOTE]
+.Known limit: `top_k` counts each kind
+====
+neo4j-graphrag's retrievers take `top_k` as the number of results.
+`MemorySearchRetriever` passes it to `search()` as `k`, which is the number of hits of each kind: with the default kinds, messages, facts, preferences and entities, a `top_k` of 3 can return 12 items.
+Pass `kinds` to search fewer kinds, or cut the items yourself.
+====
+
+Both retrievers support the rest of neo4j-graphrag's `Retriever` interface, such as `search()` and `convert_to_tool()`, which turns one into a tool for neo4j-graphrag's `ToolsRetriever`.
+For the memory's own tools, see xref:how-to/memory-tools.adoc[].
+
+include::partial$known-limits/search-crowding.adoc[]
+
+== Use a conversation as the message history
+
+`MemoryMessageHistory` presents one conversation of the memory as a neo4j-graphrag message history:
+
+[source,python]
+----
+include::example$neo4j-graphrag/history.py[tags=history]
+----
+
+[source,text]
+----
+include::example$neo4j-graphrag/history.out[]
+----
+
+* `messages` reads the conversation's last `window` stored messages, or all of them without a `window`. Messages of role `tool` are left out after the window is taken, so fewer than `window` can come back.
+* GraphRAG reads `messages` once and makes one extra call of its LLM, to summarise them; it then sends the retriever the summary followed by the question, in place of the question alone, and sends the model the history's messages before its prompt.
+* GraphRAG stores nothing. Store the question and the answer yourself, with `add_messages()` or `add_message()`, as the example does. All the messages of one `add_messages()` call are stored together, or none of them; a role other than `user`, `assistant` or `system` raises `ValueError`.
+* `clear()` forgets the whole conversation: its messages and everything recorded in it, its traces, steps, tool calls and statements, not only the messages.
+
+[NOTE]
+.Known limit: a stored system message replaces GraphRAG's instructions
+====
+`messages` returns stored messages of role `system` as they are, and GraphRAG sends the history to its LLM ahead of its own prompt.
+With neo4j-graphrag's own LLM classes, when the history holds a `system` message, neo4j-graphrag drops GraphRAG's own system instruction, with a `UserWarning`, so the stored message takes its place; an LLM class of your own may handle the two differently.
+`remember()` accepts the role `system` from any caller.
+Store messages with the role `system` only when they come from your application, never from an end user or a tool; xref:how-to/security-hardening.adoc[] says more.
+====
+
+== Build entities and relationships into memory from text
+
+`MemoryKGWriter` takes the place of neo4j-graphrag's `Neo4jWriter` in a knowledge-graph pipeline: it writes the graph the pipeline extracted as one user's entities and relationships, with the same writes as `long_term.add_entity()` and `add_relationship()`.
+This pipeline splits a text, has the LLM extract entities and relationships from it, and writes them into Alice's memory:
+
+[source,python]
+----
+include::example$neo4j-graphrag/build_graph.py[tags=pipeline]
+----
+
+The output of the whole script is shown after the next section.
+What the writer does with the graph it receives:
+
+* *Nodes.* A node's label becomes the entity's type, lower-cased, and its `name` property the entity's name; its `description` is kept. Names are checked as the extract write stage checks them: an empty name, an over-long name or a pronoun is refused and counted. Every other property, and the pipeline's embeddings, are dropped and counted. With an embedder, the memory embeds each entity itself.
+* *The same entity.* An entity is identified by its user, its type and its normalised name, so `Bob` and `Lisbon`, which Alice's memory already held, were written onto her existing entities: 5 entities written, 3 new. Running the writer again with the same graph writes the same nodes and edges.
+* *Relationships.* A type on `long_term.allowed_relations` (xref:reference/configuration.adoc[]) is stored as that type, such as `LOCATED_IN`; any other is stored as `RELATED_TO` with the type, lower-cased, in its `predicate`, as `FLIES_WITH` was. Properties whose values are strings, numbers, booleans or lists of them are kept, except the names the library keeps itself (`id`, `predicate`, `firstSeenAt`, `lastSeenAt`, `method`); others are dropped and counted, and so is a relationship from an entity to itself.
+* *The lexical graph.* Documents, chunks and their relationships have no place in the memory's schema and are dropped and counted. Build the extractor with `create_lexical_graph=False`, as the example does, to send none.
+* *Explicit entities.* The entities are stored as the caller's own, like those of `add_entity()`, so one of them survives when the resolve write stage merges it with an entity a model extracted.
+
+The entities' names and descriptions are what a model wrote about your text, and `context()` renders them as they were stored.
+A document from a source you do not control can therefore place chosen text in later contexts, one step removed from the document itself: treat the documents you feed the pipeline like any other untrusted text (see the known limit under "Answer from memory with GraphRAG").
+
+The writer's result has neo4j-graphrag's `statistics`, `entity_ids`, the id of each entity written, after any earlier merge, and `skipped`, the counts of what was dropped by reason.
+A read-only memory raises `ReadOnlyError`.
+
+neo4j-graphrag's `SimpleKGPipeline` accepts the writer as `kg_writer`, but it also needs a Neo4j driver and an embedder, and its own entity resolution queries Neo4j through that driver; that is why the example builds the pipeline from components.
+
+[NOTE]
+.Known limit: relation names that differ only in spelling
+====
+A relationship type that is not on `long_term.allowed_relations` is stored under its name lower-cased, with nothing else made uniform.
+Spellings of one relation that differ by a space, a hyphen or an underscore, such as `FLIES_WITH`, `flies with` and `Flies-With`, become separate relationships between the same two entities, and a model's spelling can vary from one call to the next.
+Give the extractor a schema that lists the relationship types, or add the types you expect to `long_term.allowed_relations`.
+====
+
+== Resolve duplicate entities
+
+`MemoryEntityResolver` runs the memory's resolve write stage, which merges entities that name the same thing, over the entities you give it, here the ones the pipeline wrote:
+
+[source,python]
+----
+include::example$neo4j-graphrag/build_graph.py[tags=resolve]
+----
+
+This query shows the pair it found:
+
+[source,python]
+----
+include::example$neo4j-graphrag/build_graph.py[tags=check]
+----
+
+The output of the whole script:
+
+[source,text]
+----
+include::example$neo4j-graphrag/build_graph.out[]
+----
+
+The resolver compared each of the five entities with Alice's other entities of the same type.
+`TAP Portugal` and `TAP Air Portugal` scored in the review band, so it recorded them as a pending `SAME_AS` pair to review, and merged nothing: `number_of_created_nodes` is the number examined less the merges.
+Without an embedder, as here, only names that match exactly or through an alias are merged, and a close name can reach the review band but never merge; with an embedder the stage also compares meaning.
+`Belem` was not paired with `Belém` in this run, on Relate without an embedder.
+`last_report` holds the stage's report of the last run.
+
+* Call `run()` with the ids the writer returned. With no ids, it examines every live entity of the user, which is slow on a large memory.
+* Constructing and running it is the choice to resolve: it runs with the memory's `resolve.*` settings whether `resolve.enabled` is on or off. With the default settings, its thresholds have not been validated by a measured evaluation, and the merges it decides are written; a merge keeps the merged entity, marked as merged into the one that survives.
+* With `resolve.judge` on, pairs in the review band are put to a model, the memory's own LLM, as the write stage does; without an LLM, `run()` raises `ConfigError` before it reads the store.
+* It never runs at the same time as a `flush()` or `forget()` of the same memory, keeps every merge within the user, and does not move the write stages' progress marks.
+* neo4j-graphrag's resolvers take a `filter_query`, a Cypher fragment; this one does not support it.
+
+xref:how-to/enable-write-stage.adoc[] describes the resolve write stage and its settings.
+
+== Related
+
+* xref:how-to/sync-code.adoc[]: the synchronous wrapper the retrievers and the history take.
+* xref:how-to/memory-tools.adoc[]: give the memory tools to a model.
+* xref:how-to/write-entities-facts-preferences.adoc[]: write entities and relationships without a pipeline.
+* xref:reference/graph-schema.adoc[]: how entities and relationships are stored.
+* xref:explanation/context-assembly.adoc[]: how the context is assembled.

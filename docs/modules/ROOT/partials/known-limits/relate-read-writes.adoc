@@ -1,0 +1,9 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: statements you send to a writable store yourself
+====
+On a store opened for writing, `RelateStore.read()` runs any statement it is given, including one that writes, and every store's `write()` writes; `Memory(store, read_only=True)` does not change either: it applies to the library's own methods.
+`Neo4jStore.read()` always runs in a read transaction, so Neo4j refuses a write sent there.
+For the store itself to refuse writes, open it read-only: `RelateStore.open(path, read_only=True)` or `Neo4jStore.connect(..., read_only=True)`.
+Otherwise keep the statements you send through `read()` to reads, and do not hand the store object to code that should not write.
+====

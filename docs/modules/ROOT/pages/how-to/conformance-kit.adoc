@@ -1,0 +1,150 @@
+= Run the conformance kit
+:description: Run the agent memory conformance kit's tests against neo4j-agent-memory, or against your own configuration of it, read its compliance report, and know what it does and does not check.
+
+include::partial$unreleased.adoc[]
+
+The *conformance kit* (the Technology Compatibility Kit for neo4j-agent-memory implementations, `neo4j-agent-memory-tck`, at https://github.com/neo4j-labs/agent-memory-tck[github.com/neo4j-labs/agent-memory-tck]) is a suite of pytest tests that any agent memory implementation can be run against, through an *adapter*: a class that maps the kit's calls onto the implementation.
+{product} ships an adapter, `neo4j_agent_memory.tck_adapter.MemoryAdapter`, and the commands that run the kit with it.
+Use this guide to run the kit against the library, against a `Memory` configured your way, or to see how another implementation is run against it.
+
+== What the kit checks
+
+The kit's tests are grouped in tiers, each a pytest marker:
+
+[cols="1,3,1"]
+|===
+| Tier | What its tests cover | Passes when
+
+| Bronze
+| The schema, and short-term memory: adding messages, reading a conversation back in order, searching messages, listing sessions, deleting a message, clearing a session.
+| every test passes
+
+| Silver
+| Long-term memory (entities, preferences, facts, related entities) and reasoning memory (traces, steps, tool calls, tool statistics).
+| every Bronze and Silver test passes
+
+| Gold
+| The specification's recommended behaviour and work across the kinds of memory: entities referenced from several kinds, relationships between entities, merging duplicate entities, similar traces, memory shared between agents.
+| Bronze and Silver pass, and at least 80% of Gold
+
+| Platinum
+| The operations of a hosted memory service.
+| not run here: the adapter does not implement them
+|===
+
+The kit has no notion of a user.
+The adapter runs every call in one user's scope (the user id `tck` by default) and maps each of the kit's sessions to a conversation of that user, whose id it derives from the session id; it stores the kit's session id on the conversation as `sessionId`.
+Before each test it forgets that user, so each test starts from an empty memory.
+
+It follows that the kit does not check:
+
+* isolation between users, or anything about many users in one store (xref:how-to/many-users.adoc[]);
+* the write stages of `flush()` or anything else that needs an LLM: no LLM is configured;
+* the optional features that need Graph Data Science, retention, or the context sections beyond what its own calls use;
+* behaviour under concurrent writers, large stores or failures of the database or the models.
+
+Those are covered by the library's own test suite, not by the kit.
+
+== Install the kit
+
+The kit is installed by the `tck` extra, which installs it from its Git repository at a pinned commit.
+From your checkout, with uv:
+
+[source,shell,subs="attributes+"]
+----
+include::example$conformance-kit/install-kit.sh[]
+----
+
+The kit is not published on PyPI, so `pip install` with the `tck` extra cannot find it.
+With pip, install the kit from its repository at the commit named under `[tool.uv.sources]` in the checkout's `pyproject.toml`, then the library with the `relate` extra (xref:install.adoc[]).
+
+== Run it against the library
+
+The checkout holds the run's configuration in `conformance/`: a `pytest.ini` that selects the Bronze, Silver and Gold tiers of the kit's installed tests, and a pytest plugin that gives them an adapter over a `Memory`.
+From the checkout's folder, on embedded Relate, with nothing else to start:
+
+[source,shell]
+----
+include::example$conformance-kit/run-relate.sh[]
+----
+
+The store is a new Relate file in pytest's temporary folder.
+By default the run uses the kit's deterministic mock embedder, 1,536 dimensions, so the vector search legs run; add `--nam-embedder=none` to run with no embedder, fulltext search only.
+The summary at the end gives each tier's passed and failed tests, and, on Relate, whether the run loaded the Neo4j driver, the Graph Data Science client or neo4j-graphrag's LLM modules: the Relate run fails if it did, since the embedded path must not need them.
+Run this way on embedded Relate, every Bronze, Silver and Gold test passes.
+
+To run it on Neo4j 2026.x, point it at a database with four environment variables:
+
+[source,shell]
+----
+include::example$conformance-kit/run-neo4j.sh[]
+----
+
+[WARNING]
+====
+The Neo4j run deletes everything in the database it is given, its indexes and constraints included, before the first test, because the run sets up its own schema, for the mock embedder's 1,536 dimensions.
+Point it only at a database that holds nothing you want to keep.
+Set all four variables: for any that is not set, the run uses a default (a local address, a user, a password and the database `neo4j`), and if a database answers there, it deletes everything in it just the same.
+====
+
+== Read the compliance report
+
+The kit turns pytest's JSON report into a compliance report: the highest tier achieved, and each tier's counts and status.
+Add the JSON report to the run, then give it to the kit's `tck` command:
+
+[source,shell]
+----
+include::example$conformance-kit/report.sh[]
+----
+
+`tck` writes `compliance_report.json` (or the file named by `-o`), and with `--html` a page of the same; it prints the tier achieved and a line per tier, and exits with status 1 when no tier is achieved.
+In the report:
+
+* `tier_achieved` is `bronze`, `silver`, `gold` or null; a tier counts only when the tiers below it pass in full.
+* Each tier under `tiers` has `total`, `passed`, `failed`, `skipped`, `errors`, `pass_rate` and `status` (`PASS` or `FAIL`). Skipped tests are left out of the pass rate.
+* Each test under `tests` has its pytest id, its outcome, its tier and, when it failed, the failure.
+
+`--name` and `--version` only label the report; nothing checks them.
+
+== Run it against your own configuration
+
+The run in `conformance/` uses a `Memory` the plugin builds.
+To run the kit against your own store, embedder or configuration, give the kit's tests your own plugin.
+The kit's tests ask for four fixtures, `adapter`, a clean-up before each test, `session_id` and `mock_embedder`; this plugin provides them, over a `Memory` you build in it:
+
+[source,python]
+----
+include::example$conformance-kit/kit_plugin.py[tags=**]
+----
+
+The kit's own conftest files wire its reference adapter, and pytest prefers a conftest fixture to a plugin's, so the run turns conftest files off (`--noconftest`) and loads the plugin by name (`-p kit_plugin`).
+This script runs the kit with the plugin beside it, from Python, and prints the compliance report's tiers:
+
+[source,python]
+----
+include::example$conformance-kit/run_kit.py[tags=**]
+----
+
+[source,shell]
+----
+include::example$conformance-kit/run-example.sh[]
+----
+
+[source,text]
+----
+include::example$conformance-kit/run_kit.out[]
+----
+
+A `Memory` with an LLM and write stages on is run the same way, but the kit's tests never call `flush()`, so nothing a stage would write is tested.
+
+== Run it against another implementation
+
+The kit is not specific to this library.
+Another implementation is run against it the same way: write a subclass of the kit's `tck.adapters.base_adapter.BaseAdapter` that maps each of its methods (`add_message`, `get_conversation`, `search_messages`, `add_entity`, `start_trace` and the others) onto the implementation, provide the four fixtures with that adapter as the plugin above does, and run the kit's tests with `--pyargs tck.tests.v1` and the markers of the tiers you implement.
+`neo4j_agent_memory.tck_adapter` is a complete example of an adapter; the kit's repository documents the interface.
+
+== Related
+
+* xref:how-to/test-with-relate.adoc[]: testing your own application's use of the library.
+* xref:reference/compatibility.adoc[]: the `tck` extra and the other packages.
+* xref:explanation/two-engines.adoc[]: why the same tests run on Relate and on Neo4j.

@@ -1,0 +1,6 @@
+message community ran 0 None
+message pagerank ran 0 None
+message betweenness skipped 0 no candidate names an entity with a betweenness score
+statement community ran 0 None
+statement pagerank ran 1 None
+statement betweenness ran 1 None

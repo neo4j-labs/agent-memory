@@ -1,0 +1,3 @@
+wrong address: neo4j.exceptions.ServiceUnavailable
+wrong password: neo4j.exceptions.AuthError Neo.ClientError.Security.Unauthorized
+missing database: neo4j.exceptions.ClientError Neo.ClientError.Database.DatabaseNotFound

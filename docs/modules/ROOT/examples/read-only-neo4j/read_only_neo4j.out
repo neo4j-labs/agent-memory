@@ -1,0 +1,5 @@
+read-only: True
+schema: verified
+search: 1 hits
+store.write: refused (Neo4jStore on database 'neo4j' is open read-only)
+store.read: refused by the server (Neo.ClientError.Statement.AccessMode)

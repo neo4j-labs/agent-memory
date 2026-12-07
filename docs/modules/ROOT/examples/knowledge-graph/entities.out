@@ -1,0 +1,11 @@
+person | Alice
+person | Bob
+location | Lisbon
+location | Portugal
+organization | TAP Air Portugal
+organization | Casa do Rio
+KNOWS | stored as Alice KNOWS Bob
+LOCATED_IN | stored as Lisbon LOCATED_IN Portugal
+LOCATED_IN | stored as Casa do Rio LOCATED_IN Lisbon
+SUBSIDIARY_OF | stored as TAP Air Portugal SUBSIDIARY_OF Portugal
+TRAVELS_TO | stored as Alice RELATED_TO {predicate: 'travels_to'} Lisbon

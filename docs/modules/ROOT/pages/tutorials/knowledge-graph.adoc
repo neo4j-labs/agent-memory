@@ -1,217 +1,292 @@
-= Build a knowledge graph from documents
-:description: We will extract candidate entities and relationships from two fictional business documents, store their message provenance, inspect the graph after...
-:page-product: agent-memory
-:page-role: code-nocollapse
-:page-pagination:
-:toclevels: 2
-:sectanchors:
+= From messages to a knowledge graph
+:description: Store a conversation, then write the people, places, facts and preferences it mentions into the graph yourself, and find them again with search and context.
 
-We will extract candidate entities and relationships from two fictional business documents, store their message provenance, inspect the graph after restarting Python, and pass that evidence to a chat model. We will inspect model output rather than assume every extraction is correct.
+include::partial$unreleased.adoc[]
 
-This lesson uses `neo4j-agent-memory` 0.7.0 from PyPI, the complete programs on this page, and a dedicated Neo4j AuraDB instance over Bolt. Offline contract tests exercise their assembly and control flow; provider and database success still need to be observed in your environment.
+In this tutorial you turn a conversation into a small knowledge graph.
+You store a conversation between a trip-planning assistant and its user, Alice, and then write what it tells you into the memory yourself: the people, places and companies it mentions, how they are related, the facts it states and Alice's preferences.
+Then you find all of it again, with search, by following relationships, and in the context you would give a model.
 
-anchor:_prerequisites[]anchor:_what_youll_learn[]anchor:_time_required[]anchor:_what_were_building[]
+You need no model, no server and no network: you write every item explicitly, and the memory is kept by Relate, a graph database that runs inside your Python program and keeps its data in one file.
 
-== Before you begin
+It takes about twenty minutes.
 
-* Python 3.11 or newer and a POSIX shell such as Bash or Zsh.
-* An OpenAI API key with access to `text-embedding-3-small` and a chat model.
-* A Neo4j Aura account with capacity for a dedicated AuraDB Free instance.
+== Before you start
 
-The embedding and chat-model calls send the supplied text to OpenAI. This exercise uses fictional data. Neo4j Agent Memory is an experimental Neo4j Labs project; see xref:reference/backend-capabilities.adoc[backend capabilities] before adapting the example to NAMS.
+You need:
 
-You also need an OpenAI chat-model ID and disk space/network access for the GLiNER2.5 model download, about 407 MB for the default `fastino/gliner2.5-base-v1` checkpoint. CPU inference and the first download can take several minutes.
+* {product} 1.0 installed with the `relate` extra, as xref:install.adoc[] describes;
+* a terminal in which the Python environment you installed it into is active, so that `python` is that environment's Python.
 
-anchor:_step_1_project_setup[]
-anchor:_step_1_install_dependencies[]
+If you have not done xref:tutorials/first-memory.adoc[] yet, it is a shorter start: this tutorial uses the same calls and adds to them.
 
-== 1. Install the lesson dependencies
+Make a folder for this tutorial in your home folder, outside the repository checkout, and work in it (on Windows, use any empty folder):
 
-include::partial$python-tutorial-setup.adoc[]
-
-[source,bash]
+[source,shell]
 ----
-python -m pip install 'neo4j-agent-memory[openai,gliner2]==0.8.0'
-python -c "from importlib.metadata import version; \
-import neo4j_agent_memory; \
-assert version('neo4j-agent-memory') == '0.8.0'; \
-print('SDK 0.8.0 import verified')"
+include::example$knowledge-graph/make-folder.sh[]
 ----
 
-Expected: `SDK 0.8.0 import verified`. Keep `agent-memory-tutorials` as your working directory for every command below.
+== Step 1: Store a conversation
 
-=== Create and check the local files
+Save this program as `remember.py`:
 
-Create each file below in `~/agent-memory-tutorials`. All complete sources follow this manifest. On a first visit every file is new; when returning, reuse unchanged helpers and compare their contents before replacing them.
-
-[cols="4,3,2",options="header"]
-|===
-|File |Purpose |Returning reader
-|`aura_connection.py` |Read explicit Aura credentials; the database defaults to `neo4j`. |Reuse unchanged
-|`wait_for_tutorial_neo4j.py` |Probe the selected database and close the driver. |Reuse unchanged
-|`core_memory_settings.py` |Construct the explicit Bolt and OpenAI embedding settings. |Reuse unchanged
-|`knowledge_graph.py` |Extract the supplied documents, inspect provenance, and answer from evidence. This is the lesson entry point. |New for this lesson; retain it with unfinished state
-|===
-
-include::partial$aura-tutorial-files.adoc[]
-
-.Save as `core_memory_settings.py`
 [source,python]
 ----
-include::example$core_memory_settings.py[]
+include::example$knowledge-graph/remember.py[tags=**]
 ----
 
-.Save as `knowledge_graph.py`
+Run it:
+
+[source,shell]
+----
+include::example$knowledge-graph/run-remember.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$knowledge-graph/remember.out[]
+----
+
+The memory now holds the conversation as a `Conversation` node with six `Message` nodes.
+The messages are only text: nothing in the memory yet knows that Lisbon is a place or that Bob is Alice's partner.
+Each message has an `id`, so running the program again stores nothing new; it then prints `schema: verified` instead of `schema: created`.
+
+== Step 2: Write the people, places and companies
+
+An *entity* is a person, place, organisation or other thing the memory knows about.
+Save this as `entities.py`:
+
 [source,python]
 ----
-include::example$knowledge_graph.py[]
+include::example$knowledge-graph/entities.py[tags=**]
 ----
 
-include::partial$python-tutorial-import-check.adoc[tag=intro]
+Run it:
 
-[source,bash]
+[source,shell]
 ----
-python -m py_compile aura_connection.py wait_for_tutorial_neo4j.py core_memory_settings.py knowledge_graph.py
-python -c "import aura_connection, wait_for_tutorial_neo4j, core_memory_settings, knowledge_graph; assert all(callable(f) for f in [aura_connection.aura_config, wait_for_tutorial_neo4j.wait_until_ready, core_memory_settings.settings, knowledge_graph.main]); print('Lesson imports verified')"
-python knowledge_graph.py --help
+include::example$knowledge-graph/run-entities.sh[]
 ----
 
-:cli-help-suffix: {sp}and the command help
-include::partial$python-tutorial-import-check.adoc[tag=expected]
+You see the six entities, then the five relationships between them:
 
-:cli-help-suffix!:
-
-anchor:_step_2_set_up_neo4j[]
-
-== 2. Create and connect to the Aura database
-
-include::partial$aura-tutorial-setup.adoc[]
-
-anchor:_step_3_configure_environment[]
-
-== 3. Configure the provider and inspect the shared settings
-
-include::partial$python-openai-model-selection.adoc[]
-
-[source,bash]
+[source,text]
 ----
-export OPENAI_API_KEY="replace-with-your-key"
-export OPENAI_MODEL="replace-with-your-accessible-chat-model-id"
-python -c "import os; \
-assert os.environ['OPENAI_API_KEY'].strip(); \
-model = os.environ['OPENAI_MODEL']; \
-assert model.strip() and not model.startswith('replace-with-'); \
-print('Provider variables present')"
+include::example$knowledge-graph/entities.out[]
 ----
 
-Expected: `Provider variables present`. This checks configuration presence; the requests in the program verify access. Set `OPENAI_MODEL` to a chat model available to your account. Do not put the API key in the program.
+`add_entity()` takes a scope, a name and a type.
+Entities belong to the user, so the scope is `Scope("alice")`, with no conversation.
+`add_relationship()` links two entities by their ids.
 
-The `core_memory_settings.py` file copied above is imported by the lesson program.
+Four of the relationships are stored under the type you gave.
+`TRAVELS_TO` is not one of the relationship types the memory stores as their own type, so it is stored as `RELATED_TO`, with the name you gave, in lower case, in its `predicate` property.
+The list of those types is the configuration value xref:reference/configuration.adoc#config-long-term[`long_term.allowed_relations`].
 
-The helper uses the exported Aura connection, explicitly selects the Bolt backend, disables automatic extraction and enrichment, and selects the embedding adapter. The complete program imports this helper from the tutorial folder.
+An entity is identified by its user, its type and its name, so running `entities.py` again updates the same six entities and five relationships instead of adding new ones.
 
-anchor:_step_2_prepare_sample_documents[]
-anchor:_step_3_configure_domain_specific_extraction[]
+The live blocks on this page run Cypher, the graph query language of Neo4j and Relate, in your browser.
+They do not query your `memory.rl`: they query the site's sample graph, which is the same trip-planning story with a little more in it (Alice also has a second conversation, about restaurants, and the sample graph holds the memory of a second user, Bob).
+Here are Alice's entities and relationships in the sample graph; you can edit the query and run it again:
 
-== 4. Inspect the documents and custom extractor
+live-cypher::example$cypher/knowledge-graph-entities.cypher[]
 
-Read `knowledge_graph.py` from step 1. `ingest()` runs the extractor on both documents before it writes anything; `store_document()` uses public `short_term.add_message()`, `long_term.add_entity()`, `add_relationship()`, and `link_entity_to_message()` calls. `inspect_graph()` verifies source messages and triples through `get_conversation()` and `query.cypher()`. The filename/name maps and assertions are tutorial verification scaffolding.
+== Step 3: Record facts and preferences
 
-`extractor()` composes two SDK extractors in `DocumentExtractor`. `GLiNER2Extractor(ontology=SCHEMA, label_mapping=LABELS, extract_relations=False)` runs GLiNER2.5 locally to find typed mentions and their character offsets. It converts the `DomainSchema` into an ontology document; `for_schema()` accepts only the name of a built-in template, so the custom schema is passed directly. The label mapping maps custom labels to `(TYPE, SUBTYPE)` tuples. A `DomainSchema` names relation types but declares no source and target entity types for them, so GLiNER2.5 decodes only entities from it; `extract_relations=False` makes that explicit. `LLMEntityExtractor` sends each document to your `OPENAI_MODEL` with `RELATION_PROMPT`, which lists the schema's relation types, and returns proposed relations. The extractor passes `temperature=1.0` because SDK 0.7.0 otherwise sends `temperature=0`, which GPT-5-family and o-series reasoning models reject; `1.0` is accepted by those models and by GPT-4.x models. `DocumentExtractor` keeps GLiNER2.5's mentions and only the proposed relations whose type is in `SCHEMA.relation_types`.
+A *fact* is a statement about the world in three parts: a subject, a predicate and an object.
+A *preference* is something the user likes or wants, in a category.
+Save this as `statements.py`:
 
-GLiNER2.5 can also decode typed relations in the same pass, without a chat model, when its ontology declares each relationship's source and target types. See xref:how-to/ontology-driven-extraction.adoc[ontology-driven extraction] for that setup.
-
-The command help from the assembly checkpoint lists `ingest`, `inspect`, and `answer`. The source documents are constants in the file; there is no missing input directory to create.
-
-== 5. Extract and store the documents
-
-[source,bash]
+[source,python]
 ----
-python knowledge_graph.py ingest
-----
-
-Expected: candidate names for both documents, then stored/skipped counts for each one, followed by `Verified: extraction produced storable relationships`. Entity names and relationship counts can vary, and `Dropped relation outside the schema` lines report proposed relations that are not stored. If the model download or a chat-model request fails, nothing has been written yet; fix the cause and rerun `ingest`. If no entities or resolved relationships are produced, the program stops with a diagnostic; inspect the text and extraction settings before starting again with a fresh database.
-
-Every extracted mention receives an `EXTRACTED_FROM` link to its source message. Relationship endpoints proposed by the chat model must match unambiguous GLiNER2.5 mention names in the same document. Unresolved or ambiguous endpoints are reported and skipped. Bolt merges exact name/type matches across documents even when semantic deduplication is disabled. In SDK 0.7.0, `add_entity()` returns the canonical stored ID. The program additionally reads the exact name/type match to verify its identity and reject ambiguity before attaching links. Variants and aliases remain a separate xref:how-to/deduplication.adoc[deduplication] task: the shared settings select `resolution={"strategy": "none"}` and the program passes `resolve=False, deduplicate=False`, so no resolution or duplicate check merges them here.
-
-anchor:_step_4_query_the_knowledge_graph[]
-
-== 6. Verify graph and provenance after restart
-
-[source,bash]
-----
-python knowledge_graph.py inspect
+include::example$knowledge-graph/statements.py[tags=**]
 ----
 
-Expected: the stored source/relation/target triples and `Verified: 2 source documents and ... relationships read back`. The query discovers entity names from source-message provenance, so it does not require the model to reproduce a hard-coded entity list.
+Run it once:
 
-anchor:_step_5_visualize_in_neo4j_browser[]anchor:_view_full_knowledge_graph[]anchor:_view_person_company_network[]anchor:_view_document_entity_connections[]
-
-== 7. Inspect the physical graph
-
-In the Aura console, open *Query*, select the lesson instance and database, and connect with the credentials exported in step 2. Run:
-
-[source,cypher]
+[source,shell]
 ----
-MATCH (c:Conversation {session_id: 'docs-knowledge-sources'})
-      -[:HAS_MESSAGE]->(m:Message)
-      <-[:EXTRACTED_FROM]-(e:Entity)
-RETURN c, m, e
+include::example$knowledge-graph/run-statements.sh[]
 ----
 
-Expected: both source messages linked to extracted entities. Then inspect relationship properties:
+You see:
 
-[source,cypher]
+[source,text]
 ----
-MATCH (a:Entity)-[r:RELATED_TO]->(b:Entity)
-RETURN a.name, r.type, b.name, r.confidence
-----
-
-Expected: the same stored triples printed by `inspect`, each with a nonempty logical relationship name. This lesson saves extracted candidates through explicit `add_relationship` calls, which store that name in `RELATED_TO.type`; they do not create a physical `WORKS_AT` relationship type. Automatic message extraction stores its relationship names in the same `type` property. SDK 0.7.0 also mirrors the name into `relation_type` for one release, so read `type`. `attributes` passed to `add_relationship` are not persisted by this write path. The call can record provenance on the edge itself through its `message_id`, `evidence` and `extractor` arguments; this lesson keeps provenance on the dedicated entity-to-message links instead. `add_relationship` raises `NotFoundError` when either endpoint id matches no `:Entity` node, rather than silently creating an edge the graph does not contain — one reason `store_document` verifies each candidate's stored id before attaching a link.
-
-anchor:_step_6_use_the_knowledge_graph_with_an_agent[]
-
-== 8. Answer from retrieved evidence
-
-[source,bash]
-----
-python knowledge_graph.py answer
+include::example$knowledge-graph/statements.out[]
 ----
 
-Expected: readback milestones followed by `Answer using retrieved evidence (inspect its factual accuracy):` and the model response. Compare the answer to the two fictional source texts, including Maya Chen's role and Denver. See xref:explanation/memory-types.adoc[] for why a nonempty response is not itself proof of correct interpretation.
+The facts are written with the conversation's scope, so each one records the conversation it was said in.
+Preferences are written with the user's scope; you can still pass a conversation if you want one recorded.
+Facts and preferences are both stored as `Statement` nodes, with a second label, `Fact` or `Preference`.
 
-anchor:_what_youve_built[]
+Run `statements.py` only once.
+Unlike messages and entities, every call to `add_fact()` or `add_preference()` without an id of your own stores a new statement, so a second run stores each fact and preference a second time, and the later steps then show them twice.
+If that happens, delete `memory.rl` and run the steps again from Step 1.
+An application that may write the same statement again can give each one its own id with `statement_id`, as xref:how-to/write-entities-facts-preferences.adoc[] shows; this tutorial leaves it out.
 
-== What we built
+In the sample graph, Alice's facts and preferences look like this.
+It has two budget facts, because Alice raised her budget in the second conversation; both are kept, each with the conversation it was said in:
 
-We constructed a custom extraction pipeline, preserved document provenance, verified the persisted graph in a separate process, and used retrieved evidence in a model request. See xref:how-to/entity-extraction-schemas.adoc[custom extraction schemas], xref:how-to/entity-extraction-batch.adoc[batch extraction], and xref:reference/extractors.adoc[extractor contracts] for task-specific extensions.
+live-cypher::example$cypher/knowledge-graph-statements.cypher[]
 
-include::partial$aura-tutorial-resume.adoc[]
+== Step 4: Look at the graph you built
 
-Run `python knowledge_graph.py inspect`. This checks persisted sources and relationships without ingesting documents or calling the chat model. `answer` makes another model request; `ingest` must not be repeated over partial results.
+The store you give to `Memory` can run a Cypher query on your own file.
+Save this as `look.py`:
 
-anchor:_clean_up[]
+[source,python]
+----
+include::example$knowledge-graph/look.py[tags=**]
+----
 
-== Clean up
+Run it:
 
-include::partial$aura-tutorial-cleanup.adoc[]
+[source,shell]
+----
+include::example$knowledge-graph/run-look.sh[]
+----
 
-anchor:_troubleshooting[]
+It counts Alice's nodes by label:
 
-== If a check fails
+[source,text]
+----
+include::example$knowledge-graph/look.out[]
+----
 
-include::partial$python-tutorial-check-failed.adoc[]
+Nothing links a message to the entities it mentions, or a fact to the entity it is about: you wrote them separately.
+The library writes links from messages to entities only in its extract write stage, which reads the messages with an LLM and is off by default (xref:how-to/enable-write-stage.adoc[]).
 
-* If the GLiNER2.5 model download fails, resolve its network or cache access, then rerun `python knowledge_graph.py ingest`. Extraction finishes before the first write, so the database is still empty.
-* If `ingest` raises an `ImportError` that names `neo4j-agent-memory[gliner2]`, the active environment lacks the `gliner2` extra. Rerun the step 1 install in that environment, then rerun `ingest`. The model loads on the first extraction, so nothing has been written yet.
-* If a chat-model request fails with an HTTP 400 that names `temperature`, the model does not accept the value `LLMEntityExtractor` sends. Keep `temperature=1.0` in `extractor()`, or set `OPENAI_MODEL` to a model that accepts it, then rerun `ingest`. Nothing has been written yet.
-* If `ingest` reports skipped relations, the chat model named an endpoint that is not a GLiNER2.5 mention in that document, or that matches more than one stored entity. The program does not store those relations.
+Step through what your first three programs leave in `memory.rl`: the block replays a recording of them run in an empty folder, made when this page was built, not your own file.
+Press *Next* to apply each program's changes in turn and see the nodes and relationships it added; click a node to see its properties.
+The three parts never meet: the conversation, the entities and the statements are separate pieces of one graph.
 
-anchor:_see_also[]
+step-through::example$knowledge-graph/steps.cypher[]
+
+== Step 5: Search for what you wrote
+
+Save this as `search.py`:
+
+[source,python]
+----
+include::example$knowledge-graph/search.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$knowledge-graph/run-search.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$knowledge-graph/search.out[]
+----
+
+Without `kinds`, `search()` looks for four kinds of item: messages, facts, preferences and entities.
+Each hit has a `kind` and an `item`, a `Message`, `Fact`, `Preference` or `Entity`; the `describe()` function prints a line of text for each.
+The first search found two messages, the budget fact and the entity Lisbon.
+The second asked only for preferences and entities.
+
+The search matched words, with the fulltext leg; with no embedder, the vector leg, which matches meaning, does not run.
+xref:how-to/search.adoc[] says how to choose kinds, filters and legs.
+
+== Step 6: Follow the relationships
+
+Search finds items by their text.
+The graph also lets you start from one entity and follow its relationships.
+Save this as `related.py`:
+
+[source,python]
+----
+include::example$knowledge-graph/related.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$knowledge-graph/run-related.sh[]
+----
+
+You see:
+
+[source,text]
+----
+include::example$knowledge-graph/related.out[]
+----
+
+One hop from Lisbon are the entities linked to it directly: Alice travels to it, Casa do Rio is in it, and it is in Portugal.
+Two hops reach Bob, through Alice, and TAP Air Portugal, through Portugal.
+Relationships are followed in both directions.
+
+The same walk on the sample graph, as paths you can see:
+
+live-cypher::example$cypher/knowledge-graph-lisbon.cypher[]
+
+== Step 7: Put it in the context for a model
+
+`context()` assembles what the memory knows about a question into text for a model's prompt.
+By default it holds only the messages that match the question.
+The sections that show statements and entities are off by default; this step switches three of them on.
+
+Save this as `context.py`:
+
+[source,python]
+----
+include::example$knowledge-graph/context.py[tags=**]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$knowledge-graph/run-context.sh[]
+----
+
+You see the default sections, then the sections with three more switched on and the context's text:
+
+[source,text]
+----
+include::example$knowledge-graph/context.out[]
+----
+
+The dates are the day you ran the earlier steps, in UTC.
+The context now has four sections:
+
+* `instructions`: the user's preferences, shown whatever the question;
+* `statements`: the statements that match the question, here the budget fact;
+* `entities`: the entities the question names, here Lisbon, with their relationships;
+* `excerpts`: the messages that share a word with the question, as before; "Somewhere near the river, under $200 a night." shares none, so it is not among them.
+
+Each section is switched on by a value of the `context` part of the configuration.
+With a `token_budget`, each takes at most its own share of it and the excerpts get the rest.
+xref:how-to/context-sections.adoc[] lists the sections and what each needs.
+
+include::partial$known-limits/stored-text.adoc[]
+
+== What you built
+
+You have a memory that holds:
+
+* a conversation, as messages in order;
+* the entities it mentions and the relationships between them, as a graph;
+* facts and preferences, each with the scope it was said in;
+
+and you can find any of it with `search()`, walk it with `get_related_entities()`, read it with your own Cypher, and hand it to a model with `context()`.
+All of it was written by your code, with no model.
+To start again from nothing, delete `memory.rl` and run the programs in order.
 
 == Next steps
 
-anchor:_extending_the_knowledge_graph[]
-
-* xref:reference/api/memory-client.adoc[Python API reference]
-* xref:reference/backend-capabilities.adoc#scope[Identity and retrieval scope]
+* Give the same program a Neo4j server instead of a file: xref:tutorials/relate-to-neo4j.adoc[].
+* Record what an agent did, step by step: xref:tutorials/agent-traces.adoc[].
+* Have a model write facts from the messages for you: xref:tutorials/chat-agent.adoc[].
+* Read why memory is kept as a graph: xref:explanation/graph-native-memory.adoc[].
+* Look up every method of `long_term`: xref:reference/namespaces.adoc[].

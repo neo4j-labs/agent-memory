@@ -1,0 +1,5 @@
+short_term: add_message, add_messages, clear_session, delete_message, get_conversation, list_sessions, search_messages
+long_term: add_entity, add_fact, add_preference, add_relationship, get_entity, get_entity_by_name, get_related_entities, merge_duplicate_entities, search_entities, search_facts, search_preferences
+reasoning: add_step, complete_trace, get_precedents, get_similar_traces, get_tool_stats, get_trace_with_steps, list_traces, record_decision, record_tool_call, set_decision_outcome, start_trace
+retention: archived, clear, reinstate, release
+read_only: False | store: RelateStore

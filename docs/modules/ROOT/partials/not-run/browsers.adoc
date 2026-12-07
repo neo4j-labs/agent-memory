@@ -1,0 +1,8 @@
+// One wording for every page that relies on the browser components. Change it here when other browsers are checked.
+[NOTE]
+.Checked in Chrome only
+====
+The interactive parts of this page are checked automatically in headless Google Chrome only.
+They use standard browser features (Web Workers, WebAssembly) and are expected to work in other current browsers, but Firefox, Safari and screen readers have not been checked.
+With JavaScript off, every block still shows its query and the result recorded when the page was built.
+====

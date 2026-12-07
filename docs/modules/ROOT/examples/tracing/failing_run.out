@@ -1,0 +1,3 @@
+raised: the ticket service is not answering
+Book Monserrate Palace for 14 May -> ConnectionError: the ticket service is not answering (success=False)
+find_tickets [error] ConnectionError: the ticket service is not answering

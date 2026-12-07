@@ -1,0 +1,6 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them,
+# and the provider files a reader saves as models.py (the tests use tests/docs_models/chat_agent.py,
+# whose LLM also answers the chat agent's own calls).
+run = ["chat.py", "ask.py", "distill.py"]
+models = ["models_openai.py", "models_ollama.py"]
+stand_in = "chat_agent"

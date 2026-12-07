@@ -1,0 +1,4 @@
+# How tests/test_docs_examples.py runs this group: the scripts, in the order a reader runs them,
+# and the provider files a reader saves as models.py (the tests use tests/docs_models/default.py).
+run = ["vector_search.py"]
+models = ["models_openai.py", "models_ollama.py"]

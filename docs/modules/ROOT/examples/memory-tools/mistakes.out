@@ -1,0 +1,2 @@
+{'error': "ValueError: memory_search: unknown argument 'user'; the arguments are ['query', 'limit']"}
+ValueError: memory_remember writes into a conversation: bind a Scope with a conversation_id

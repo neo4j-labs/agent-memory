@@ -1,0 +1,6 @@
+schema: verified
+4 messages in trip-planning
+next to Lisbon: ['Alice', 'Casa do Rio', 'Portugal']
+message | Somewhere near the river, under $200 a night.
+message | I booked Casa do Rio in Cais do Sodré, $180 a night, by the river.
+entity | Casa do Rio

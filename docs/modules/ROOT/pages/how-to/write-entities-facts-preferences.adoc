@@ -1,0 +1,148 @@
+= Write entities, facts and preferences
+:description: Store what an agent knows about a user, with no model: the people, places and organisations, the relationships between them, facts and preferences, and read them back.
+
+include::partial$unreleased.adoc[]
+
+Write what your agent knows about a user explicitly, through the `memory.long_term` namespace: entities (people, places, organisations and other things), the relationships between them, facts and preferences.
+None of these calls needs a model.
+All of them are user-level: an entity belongs to the scope's user, whatever conversation the scope names, and a fact or preference records the scope's conversation only as the place it was said.
+
+The examples write part of Alice's memory from the trip-planning assistant.
+
+== Write an entity
+
+`add_entity(scope, name, entity_type, description=...)` creates the entity, or updates the one that already has this type and name:
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/entities.py[tags=entities]
+----
+
+The type is any string you choose; no fixed list applies to entities you write.
+If you also turn on the extract write stage, use the names in its list, xref:reference/configuration.adoc#config-extract[`extract.entity_types`] (by default `person`, `organization`, `location`, `event`, `object` and `concept`), so that the entities you write and the ones it extracts land on the same nodes.
+
+The entity's `key` is its user, its type in lower case and its name normalised, and its `id` is derived from the key, so the same user, type and name always give the same id.
+
+== Write the same entity again
+
+Names are compared after normalisation: in lower case; without commas, full stops, apostrophes, quotation marks, backticks, round brackets, exclamation and question marks, semicolons and colons; with runs of spaces collapsed; without a leading "the", "a" or "an" when two or more words remain; and without one trailing company suffix such as "Inc", "Ltd", "LLC", "Corp" or "GmbH".
+Types are compared in lower case.
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/entities.py[tags=same-entity]
+----
+
+So "lisbon" with type "Location" is the Lisbon entity, and "TAP Air Portugal Inc." is TAP Air Portugal.
+A spelling that differs from the entity's name is added to its `aliases`, exactly as you passed it.
+A new description replaces the old one; a call without one keeps it.
+The same name with another type is another entity, and a name that normalises to nothing, such as "...", raises `ValueError`.
+
+To join two entities that are the same thing under different names, call `merge_duplicate_entities(scope, source_id, target_id)`: the target gains the source's relationships and names, and a later `add_entity` with the source's name updates the target.
+When the target is later merged into a third entity, the source's name follows it there: `add_entity` with that name updates the entity it was finally merged into.
+
+== Relate two entities
+
+`add_relationship(scope, source_id, target_id, relationship_type, properties=...)` connects two of the user's entities, from source to target:
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/entities.py[tags=relationships]
+----
+
+How the relationship is stored depends on its name:
+
+* A name on the list xref:reference/configuration.adoc#config-long-term[`long_term.allowed_relations`] (by default `WORKS_AT`, `FOUNDED_BY`, `LIVES_IN`, `LOCATED_IN`, `MEMBER_OF`, `SUBSIDIARY_OF`, `PARTICIPATED_IN` and `KNOWS`) is stored as a relationship of that type. The name is first written in upper case with underscores, so "located in" and "Located-In" are both `LOCATED_IN`.
+* Any other name is stored as a `RELATED_TO` relationship with the name, in lower case, in its `predicate` property. `Relationship.name` gives the name back in upper case.
+
+Add your own names to `long_term.allowed_relations` to store them as their own type.
+Writing a relationship again with the same ends and name updates it: your `properties` are merged into the ones it has.
+The properties `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library, and passing one raises `ValueError`.
+
+This query shows how the relationships of the sample memory are stored:
+
+live-cypher::example$cypher/write-entities-facts-preferences-relationships.cypher[]
+
+`get_related_entities()` follows relationships in both directions, as many hops as its `depth` (1 by default, at most 3):
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/entities.py[tags=related]
+----
+
+[source,text]
+----
+include::example$write-entities-facts-preferences/entities.out[]
+----
+
+== Write a fact
+
+`add_fact(scope, subject, predicate, obj)` stores a statement in three parts:
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/statements.py[tags=facts]
+----
+
+Its `text`, the subject, the predicate in lower case with spaces for underscores, and the object, is what search matches and what `context()` shows.
+The fact records the scope's user and conversation and the time it was written; it is not linked to any entity or message.
+
+== Write a preference
+
+`add_preference(scope, category, preference, context=...)` stores a preference with a category of your choice, which `search_preferences()` can filter on:
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/statements.py[tags=preferences]
+----
+
+== Read them back
+
+There is no call that lists every fact or preference: find them with search, which matches words, and meaning too when the memory has an embedder.
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/statements.py[tags=search]
+----
+
+`get_entity()` reads an entity by id, `get_entity_by_name()` by its exact name or one of its aliases (case matters), and `search_entities()` finds entities by name and description.
+To list everything, query the graph: see xref:how-to/query-with-cypher.adoc[].
+
+== Facts are not de-duplicated
+
+Each `add_fact()` and `add_preference()` stores a new statement, even when the same one exists:
+
+[source,python]
+----
+include::example$write-entities-facts-preferences/statements.py[tags=duplicate]
+----
+
+[source,text]
+----
+include::example$write-entities-facts-preferences/statements.out[]
+----
+
+Check with a search before writing if you need one copy, or give each statement an id of your own with `statement_id` (xref:reference/scope.adoc#_ids_you_give[a string, not empty or blank, of at most 1,024 characters]): a fact or preference given again with its id and the same values, conversation included, is returned as it is stored, and not copied.
+The same id with other values, or an id that names a statement of another kind (a preference's id given to `add_fact()`, for example), raises `IdConflictError`, and an id another user holds raises `ScopeError`; neither writes anything.
+A fact that changes, such as a new budget, is a second fact: both stay current, because marking the earlier one as replaced takes the reconciliation write stage, which covers only statements a model distilled from messages.
+See xref:explanation/changing-facts.adoc[].
+
+== Pitfalls
+
+* *Two spellings of one relationship name.* Only allowed names are converted to upper case with underscores. Other names are only lower-cased, so "TRAVELS_TO" and "travels to" are stored as two relationships, with the predicates `travels_to` and `travels to`. Use one spelling.
+* *Names with spaces around them.* An alias is kept exactly as passed, spaces included. Strip names before you write them.
+* *Entities of another user.* Both ends of a relationship must be live entities of the scope's user: another user's entity raises `NotFoundError`, and an entity merged into another raises `ValueError` naming the one to use.
+* *The shared scope.* A scope whose user is the empty string writes to memory shared by every user of the database. See xref:how-to/scope-memory.adoc[].
+* *A conversation in the scope.* A fact or preference written with a conversation in its scope records it, and creates the conversation when it does not exist yet; a conversation of another user raises `ScopeError` and nothing is written.
+* *With an embedder*, each write embeds its text: an entity's name and description, a fact's or preference's text.
+
+include::partial$known-limits/search-crowding.adoc[]
+
+include::partial$known-limits/stored-text.adoc[]
+
+== Related
+
+* xref:tutorials/knowledge-graph.adoc[]: build a user's knowledge graph step by step.
+* xref:how-to/enable-write-stage.adoc[]: have a model write facts and entities from the messages instead.
+* xref:reference/namespaces.adoc[]: every call of `memory.long_term`.
+* xref:reference/graph-schema.adoc[]: how entities, relationships and statements are stored.

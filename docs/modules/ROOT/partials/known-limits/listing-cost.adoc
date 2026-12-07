@@ -1,0 +1,12 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: some reads still grow with the whole database
+====
+For a user's scope, `short_term.list_sessions()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()` and `forget()` find the user's conversations, messages, traces, statements, entities, communities, skills, entity paths, reflections and aliases through the user's index, on Neo4j and on embedded Relate, so what they read grows with that user's memory.
+Two cases still read every node of a label, whoever it belongs to:
+
+* *The shared scope.* No index serves "no user", so listing, counting and forgetting with `Scope("")` read every user's conversations, messages or traces and keep the shared ones.
+* *Two plans on embedded Relate.* Relate answers neither a condition on a list of values (`id IN [...]`) nor a node with a second label, such as a decision or a preference, from an index: the write stages' reads that start from a list of message ids, and the reads of a user's decisions and preferences, read every node of their label. Neo4j answers both from an index.
+
+The results are correct; only the cost grows. A store used by one user, such as a Relate file per user, is not affected.
+====

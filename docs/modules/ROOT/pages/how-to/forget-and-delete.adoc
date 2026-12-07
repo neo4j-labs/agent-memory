@@ -1,0 +1,132 @@
+= Forget a conversation, a user or a message
+:description: Delete a conversation, all of a user's memory or one message with forget() and delete_message(), know what each leaves behind, and check that it worked.
+
+include::partial$unreleased.adoc[]
+
+Use this guide when memory has to go: a user asks to be forgotten, a conversation should not be remembered, or one message held something it should not.
+`forget(scope)` deletes a conversation or a whole user; `short_term.delete_message(scope, message_id)` deletes one message.
+Both delete for good: there is no undo.
+To push old memory out of the way without deleting it, use retention instead (xref:how-to/retention.adoc[]).
+
+The examples work on this memory, with two conversations for Alice and one for Bob:
+
+[source,python]
+----
+include::example$forget-and-delete/write_memory.py[]
+----
+
+== Delete one message
+
+Pass the scope that holds the message and its id.
+It returns `True` when the message existed in the scope and is now deleted, and `False`, after one read and with nothing written, when there was no such message in the scope: already deleted, never written, or another user's.
+The scope needs the user; a conversation in it narrows where the message is looked for.
+
+[source,python]
+----
+include::example$forget-and-delete/delete_message.py[tags=delete]
+----
+
+Then check that it is gone:
+
+[source,python]
+----
+include::example$forget-and-delete/delete_message.py[tags=check]
+----
+
+[source,text]
+----
+include::example$forget-and-delete/delete_message.out[]
+----
+
+Along with the message, `delete_message` deletes what a write stage drew from that message alone: the facts, preferences and other statements distilled from it, and the summaries listing only it.
+An item that also rests on another message stays, and loses its link to this one.
+
+== Forget a conversation or a user
+
+`forget()` takes the scope to delete:
+
+* `Scope(user, conversation_id=...)`: the conversation, its messages and traces, and everything recorded in it;
+* `Scope(user)`: all of the user's memory;
+* `Scope("")`: every shared item, the memory stored with no user.
+
+[source,python]
+----
+include::example$forget-and-delete/forget.py[tags=conversation]
+----
+
+[source,python]
+----
+include::example$forget-and-delete/forget.py[tags=user]
+----
+
+The script counts what is left of each user with a Cypher query on the store:
+
+[source,python]
+----
+include::example$forget-and-delete/forget.py[tags=count]
+----
+
+[source,text]
+----
+include::example$forget-and-delete/forget.out[]
+----
+
+Forgetting the conversation removed its message, the conversation, and the fact recorded in it; Alice's entity and her preference, both user-level, stayed.
+Forgetting the user removed everything of Alice's, and nothing of Bob's.
+`short_term.clear_session(scope)` does the same as `forget()` with a conversation in the scope.
+
+On the sample memory, these are the nodes with Alice's user id that forgetting her `restaurants` conversation would remove; that conversation has no trace, so no steps or tool calls, and nothing in the sample memory was derived by a processing step:
+
+live-cypher::example$cypher/forget-and-delete-conversation.cypher[]
+
+and these are Alice's user-level items, which stay until the whole user is forgotten:
+
+live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
+
+`forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
+It returns nothing; an unknown or already forgotten scope is not an error.
+
+== Know what remains
+
+[cols="1,2"]
+|===
+| Removed by | Not removed
+
+| `delete_message`
+| The entities the message mentioned (their mention counts are corrected); an entity's description and aliases; relationships between entities, even when this message was their only source; any item that also rests on another message.
+
+| `forget` with a conversation
+| The user's entities, their aliases and relationships; the user's preferences and facts written without that conversation in the scope.
+
+| `forget` with a user
+| Tool nodes, which name the tools traces called and are shared by every user.
+
+| Any of them
+| Copies outside the store: snapshots, backups, caches of model calls you configured, and whatever the models' providers keep.
+|===
+
+Deleted data can also stay for a time in the database's own storage: free space in a Relate file, and Neo4j's transaction logs, until the engine reuses or rotates them.
+
+Neither call is an erasure of what a message said: an entity description or a relationship the library built from it can still carry it until the whole user is forgotten.
+
+== Check that it worked
+
+* `short_term.get_conversation(scope)` returns `None` for a forgotten conversation, and `short_term.list_sessions(Scope(user))` no longer lists it.
+* A search for the deleted text in the user's scope finds nothing.
+* A Cypher count of the nodes with the user's `userId`, as in the script above, is empty after the user is forgotten. Agent steps and tool calls carry no `userId`; they go with their traces.
+
+== Know what it costs
+
+Each call sends one fixed list of statements in one transaction: 24 for `forget` with a user or the shared scope, 29 for `forget` with a conversation, and 15 for `delete_message`.
+In the same process, it waits for a running `flush()` or `learn()` to finish first, since they share a lock.
+A read-only memory refuses both with `ReadOnlyError`.
+On a store with no schema record, `forget()` raises `SchemaError` instead of sending its statements, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError` the same way; call `migrate()` first.
+
+include::partial$known-limits/forget-one-transaction.adoc[]
+
+== Related
+
+* xref:how-to/retention.adoc[]: demote and archive old memory without deleting it.
+* xref:explanation/forgetting-and-retention.adoc[]: forgetting and retention, and why they differ.
+* xref:how-to/scope-memory.adoc[]: the scopes `forget()` takes.
+* xref:how-to/snapshot-restore.adoc[]: snapshots, which keep what is forgotten.

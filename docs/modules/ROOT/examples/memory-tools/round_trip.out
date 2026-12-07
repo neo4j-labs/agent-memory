@@ -1,0 +1,48 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+memory_search {'query': 'budget Lisbon trip', 'limit': 3}
+{
+  "results": [
+    {
+      "kind": "message",
+      "id": "8455d07f-5015-4799-b9bf-a7cffbd30f43",
+      "text": "[2026-04-02, user] I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200."
+    },
+    {
+      "kind": "message",
+      "id": "bab7c152-27b5-4456-894c-0be8a8b59bb5",
+      "text": "[2026-04-02, assistant] Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?"
+    },
+    {
+      "kind": "message",
+      "id": "8f6dc351-c88e-4408-9a50-efbe7ab4a54e",
+      "text": "[2026-04-05, user] Can you suggest restaurants in Lisbon? I'm vegetarian."
+    },
+    {
+      "kind": "fact",
+      "id": "34c634be-630e-4a23-9323-c352ba46c0ad",
+      "text": "Alice has budget $6,200 for the Lisbon trip"
+    },
+    {
+      "kind": "fact",
+      "id": "348174b5-2d5f-4ad7-866d-3cb74a1070c4",
+      "text": "Alice has budget $7,000 for the Lisbon trip"
+    },
+    {
+      "kind": "entity",
+      "id": "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058",
+      "text": "Lisbon (location): Capital of Portugal"
+    },
+    {
+      "kind": "entity",
+      "id": "4f16bfa5-328a-55f9-b03c-a883086e4a9b",
+      "text": "Belém (location): Riverside district of Lisbon"
+    }
+  ],
+  "unavailable": [
+    "message vector: no embedder is configured",
+    "fact vector: no embedder is configured",
+    "preference vector: no embedder is configured",
+    "entity vector: no embedder is configured"
+  ]
+}
+(scripted answer)

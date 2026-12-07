@@ -1,0 +1,96 @@
+= Install
+:description: Install neo4j-agent-memory 1.0 from a checkout of its source repository.
+
+include::partial$unreleased.adoc[]
+
+== What you need
+
+* Python {python-versions}.
+* {package-source}.
+ifndef::repository-url[]
+Until the repository is public, only people the project has given access to it can install 1.0.
+endif::[]
+* Nothing else to start: the `relate` extra installs Relate, an embedded graph database that needs no server.
+To use Neo4j instead you need Neo4j 2026.x, or Aura (see the note below). The Graph Data Science plugin is needed only by optional analytics features.
+
+include::partial$not-run/aura.adoc[]
+
+ifdef::repository-url[]
+== Get the source
+
+[source,shell,subs="attributes+"]
+----
+include::example$install/clone.sh[]
+----
+endif::[]
+
+== Install 1.0 from your checkout
+
+In the commands below, `{checkout-dir}` stands for the folder of your checkout.
+Install the package in editable mode with the `relate` extra, with pip or with uv:
+
+[.tabbed-example]
+====
+[.include-with-pip]
+======
+[source,shell,subs="attributes+"]
+----
+include::example$install/install-pip.sh[]
+----
+======
+
+[.include-with-uv]
+======
+[source,shell,subs="attributes+"]
+----
+include::example$install/install-uv.sh[]
+----
+======
+====
+
+Do not run the command below to get 1.0.
+It installs {released-version} from PyPI, a different package with a different API:
+
+[source,shell]
+----
+include::example$install/install-pypi-0.8.sh[]
+----
+
+The install also brings the library's two required dependencies, `neo4j-graphrag` (1.24 or later, below 2) and `graphdatascience` (2.4 or later, below 3), and theirs, among them the Neo4j Python driver, `neo4j`, which the library uses but does not declare itself.
+
+== Check the installation
+
+Save this as `check_install.py`:
+
+[source,python]
+----
+include::example$install/check_install.py[]
+----
+
+Run it:
+
+[source,shell]
+----
+include::example$install/run-check.sh[]
+----
+
+It prints the installed version:
+
+[source,text]
+----
+include::example$install/check_install.out[]
+----
+
+== Add a model provider, if you need one
+
+The library needs no model.
+To use an embedder or an LLM, install the provider classes of neo4j-graphrag through its own extras, for example:
+
+[source,shell]
+----
+include::example$install/provider-extra.sh[]
+----
+
+== Next
+
+Follow xref:tutorials/first-memory.adoc[] to store and read your first memories.

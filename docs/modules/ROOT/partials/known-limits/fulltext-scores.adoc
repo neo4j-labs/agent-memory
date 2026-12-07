@@ -1,0 +1,10 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit: the order of fulltext hits depends on every user's memory
+====
+The fulltext index ranks a hit by how common each query word is across the whole index and how long the stored texts are, every user's text included.
+`search()` does not return that raw score: a fulltext score in `Hit.scores` is the hit's rank in its leg (1, 1/2, 1/3, and so on), which other users' writes do not change while the order stays the same.
+The order itself is not protected: which of a user's own hits comes first can change when other users store text with some of the query's words, or much longer or shorter texts, so the order of a user's hits says something about memories they cannot read.
+`context()` chooses its lines by the same ranking and exposes no scores.
+Only a store per user or per tenant removes this; a store used by one user is not affected.
+====

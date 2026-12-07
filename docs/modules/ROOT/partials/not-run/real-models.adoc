@@ -1,0 +1,9 @@
+// One wording for every page that shows provider tabs (OpenAI, Ollama). Change it here when a real model has been run.
+[NOTE]
+.Not run against a real model
+====
+The provider files in these tabs are not run against OpenAI or a real Ollama server by the library's tests.
+The tests construct each one with neo4j-graphrag's classes and the client packages replaced by stubs, which checks the class names and the keyword arguments neo4j-graphrag accepts, and then run the example with scripted stand-in models.
+Nothing a stub does not check has reached a real client: the model names, a key or a server, and arguments passed through to the client such as `base_url`, `timeout` or `max_retries`.
+The output shown comes from the stand-ins; a real model's answers will differ.
+====

@@ -1,0 +1,124 @@
+= Snapshot and restore a memory
+:description: Save a copy of a memory and load it back, by copying a closed Relate file or by exporting any store's graph to a file.
+
+include::partial$unreleased.adoc[]
+
+Use this guide to keep a copy of a memory at a point in time and restore it later: before an experiment, to reproduce a problem, or to load the same memory into another store.
+The module `neo4j_agent_memory.snapshot` has two pairs of functions:
+
+[cols="1,2,2"]
+|===
+| Functions | Works on | Makes
+
+| `snapshot_relate`, `restore_relate`
+| a Relate store file, while no process has it open
+| a byte-for-byte copy of the file
+
+| `snapshot_graph`, `restore_graph`
+| any store: Relate or Neo4j
+| a JSON-lines file of every node and relationship of the memory
+|===
+
+Their errors are `SnapshotError`, which the package exports.
+
+The examples below work on a small memory of Alice's, written by this script as `./memory.rl`:
+
+[source,python]
+----
+include::example$snapshot-restore/write_memory.py[]
+----
+
+== Copy a Relate store file
+
+`snapshot_relate(store_path, snapshot_path)` copies a store file; `restore_relate(snapshot_path, store_path)` copies a snapshot back to a store path.
+Both refuse while any connection holds the file they read or replace, so close the memory first:
+
+[source,python]
+----
+include::example$snapshot-restore/copy_file.py[tags=refused]
+----
+
+[source,python]
+----
+include::example$snapshot-restore/copy_file.py[tags=snapshot]
+----
+
+[source,python]
+----
+include::example$snapshot-restore/copy_file.py[tags=restore]
+----
+
+[source,text]
+----
+include::example$snapshot-restore/copy_file.out[]
+----
+
+* Both return the path they wrote, and create the target's folder if needed.
+* Neither replaces an existing file unless you pass `overwrite=True`; the file being replaced must not be open either.
+* The copy is written beside the target under a temporary name and then renamed, so an interrupted copy never leaves a half-written file at the target path; a copy that fails with an error removes its temporary file. A process killed during the copy can leave it, as `<target>.partial`.
+* The copy is the whole store: schema, embedding settings and every user's memory.
+
+== Export any store's graph
+
+`snapshot_graph(store, path)` writes the memory graph to a JSON-lines file through plain Cypher, so it works on a Neo4j store as on a Relate one, and on a Relate store that is open.
+`restore_graph(store, path)` loads such a file into a store that has been through `setup()` and holds no data.
+
+[source,python]
+----
+include::example$snapshot-restore/export_graph.py[tags=snapshot]
+----
+
+[source,python]
+----
+include::example$snapshot-restore/export_graph.py[tags=restore]
+----
+
+[source,text]
+----
+include::example$snapshot-restore/export_graph.out[]
+----
+
+What the two functions guarantee:
+
+* *The snapshot is complete or not written.* It is written under a temporary name, and the counts of nodes and relationships written are compared with the counts read before the export began; when either number changed, it raises `SnapshotError` and leaves no file. A change that leaves both numbers as they were, such as an edited property, or one node deleted and another added, is not detected, and the file then mixes the store before and after it. Do not write to the store while it runs.
+* *Only the memory's own graph is exported.* Nodes keep their labels and properties, relationships their type and properties, and the write stages' progress markers are kept so a restored store is not processed again. The records of when each stage's model and embedder last answered, which `flush()` reads when a window fails, are not exported: a restored store starts with none, so a window that fails there counts towards being given up on only once its stage is answered again (xref:how-to/flush.adoc#_when_a_window_fails[When a window fails]). A copied Relate file keeps them, with everything else. The store's schema record is not among the nodes: the target has its own. A store with no schema record (run `setup()` first), a store holding a node with a label the library's schema does not know, and a store holding a node without the key the file identifies it by (its `id`, or `toolName` for a tool), such as an `Alias` written without an `id`, cannot be snapshotted: `snapshot_graph` raises `SnapshotError` and writes no file.
+* *The restore checks before it writes.* It refuses a target store opened read-only with `ReadOnlyError`, before it reads the file, and with `SnapshotError` a file that is not a snapshot, a target with no schema record (run `setup()` first), a target whose schema version, schema draft, embedding model or embedding dimensions differ from the snapshot's (the file's first line records the source's; a file written before drafts records none), and a target that already holds data.
+* *The restore checks after it writes.* It compares the counts of nodes and relationships with the snapshot's and raises `SnapshotError` if they differ.
+* *The restore is not one transaction.* It writes in batches. If it fails part way, the error says so, and the target holds a partial restore: empty it before you try again.
+
+== Snapshot a memory on Neo4j
+
+On a Neo4j store use `snapshot_graph` and `restore_graph`; the file functions are for Relate files only.
+A snapshot taken from Neo4j can be restored into a Relate store, and one taken from Relate into a Neo4j database, as long as the target is set up with the same embedding settings and is empty:
+
+[source,python]
+----
+include::example$snapshot-restore-neo4j/snapshot_neo4j.py[tags=snapshot]
+----
+
+[source,python]
+----
+include::example$snapshot-restore-neo4j/snapshot_neo4j.py[tags=restore]
+----
+
+[source,text]
+----
+include::example$snapshot-restore-neo4j/snapshot_neo4j.out[]
+----
+
+To restore into Neo4j, the target database must hold no data: use a new database, set up with `setup()`.
+
+For backups of the database as a whole (consistent with the server's transactions, including everything else the database holds) use Neo4j's own tools rather than these functions: `neo4j-admin database dump` and `load`, Neo4j's online backup, or Aura's snapshots.
+They are documented by Neo4j.
+
+== Pitfalls
+
+* *A snapshot holds the whole memory.* Every user's messages, facts and traces are in it, in plain text. The four functions write every file they make, a snapshot or a store file that `restore_relate` writes, readable and writable by its owner only (mode `600` on Linux and macOS), as Relate creates a new store file. Keep snapshots where you keep the database: a copy you make yourself, with `cp` or a backup tool, gets whatever permissions that tool gives it.
+* *Restore only files you trust.* `restore_graph` writes the nodes and properties in the file as they are; it checks labels, counts and the schema settings, not who the data belongs to.
+* *The graph functions hold up the event loop.* `snapshot_graph` and `restore_graph` read every node and relationship through your program, and read or write the file with ordinary blocking calls inside the coroutine, so other tasks of the event loop wait while the file is read or written. Run them when the program has nothing else to do. The file functions copy in a worker thread.
+
+== Related
+
+* xref:how-to/use-relate.adoc[]: where a Relate file lives and when it is open.
+* xref:how-to/choose-embedding-dimensions.adoc[]: why a snapshot cannot change the embedding model.
+* xref:how-to/setup-and-checks.adoc[]: the schema a target store needs.
