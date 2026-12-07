@@ -1,0 +1,3381 @@
+"""Every Cypher statement the core runs, as named constants.
+
+All of it is in the portable subset that runs on both Neo4j 2026.x and
+embedded Relate 1.2: `UNWIND ... MERGE ...
+SET +=` writes, client-generated ids, the `SEARCH` clause for vector and
+fulltext search, no APOC, no elementId, no `CALL ... IN TRANSACTIONS`, bounded
+paths only. Schema DDL lives in `schema/v1.py`.
+
+Parameters use the stored camelCase names. `tests/test_query_conformance.py`
+runs every constant here on both engines, checks what the main reads return,
+and compares every deterministic read's rows between the engines; a new
+constant needs only a sample value there for any parameter name not used
+before. Three forms beyond the subset listed above are verified there too: the
+`COUNT { ... }` subquery (`messageCount`), `reduce(...)` (ENTITY_MERGE's
+aliases) and `all(x IN list WHERE ...)` (RELATED_ENTITIES).
+
+A vector `SEARCH` accepts only a conjunction of `n.prop = $param` and
+`n.prop IS NULL` inside the index query: no OR, no `$param IS NULL`, no
+functions (checked on both engines). So each scoped vector search comes in four
+variants, one per scope shape, and `for_scope` picks one. A fulltext `SEARCH`
+accepts no WHERE at all, so its scope filter runs afterwards and the leg
+over-fetches.
+"""
+
+from __future__ import annotations
+
+from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
+from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.scope import Scope
+
+# --- Schema record and introspection ------------------------------------------
+
+META_READ = (
+    "MATCH (m:PipelineMeta {id: $id, workspaceId: $workspaceId}) "
+    "RETURN m.schemaVersion AS schemaVersion, m.schemaDraft AS schemaDraft, m.embeddingModel AS embeddingModel, "
+    "m.embeddingDimensions AS embeddingDimensions"
+)
+
+META_WRITE = "MERGE (m:PipelineMeta {id: $id, workspaceId: $workspaceId}) SET m += $meta"
+
+SHOW_INDEXES = "SHOW INDEXES YIELD name, type, state RETURN name, type, state"
+
+SHOW_CONSTRAINTS = "SHOW CONSTRAINTS YIELD name RETURN name"
+
+# `properties` lists the indexed property first, then the filterable ones.
+SHOW_VECTOR_INDEXES = "SHOW VECTOR INDEXES YIELD name, properties, options RETURN name, properties, options"
+
+# Whether the store holds anything besides bookkeeping.
+ANY_DATA = "MATCH (n) WHERE NOT n:PipelineMeta RETURN 1 AS found LIMIT 1"
+
+# --- Migration steps -----------------------------------------------------------
+
+# NAMS stores a conversation created without a user with `userId: ''` (its
+# queries read `coalesce(x.userId, '')`). The core stores shared items with no
+# userId, so the upgrade removes the empty string first, in batches, from every
+# label NAMS scopes by user. Pairs of (batch write, count of what is left).
+def _clear_empty_user(label: str) -> tuple[str, str]:
+    match = f"MATCH (n:{label}) WHERE n.userId = '' "
+    return match + "WITH n LIMIT $limit REMOVE n.userId", match + "RETURN count(n) AS n"
+
+
+CLEAR_EMPTY_USER_CONVERSATION, COUNT_EMPTY_USER_CONVERSATION = _clear_empty_user("Conversation")
+CLEAR_EMPTY_USER_MESSAGE, COUNT_EMPTY_USER_MESSAGE = _clear_empty_user("Message")
+CLEAR_EMPTY_USER_ENTITY, COUNT_EMPTY_USER_ENTITY = _clear_empty_user("Entity")
+CLEAR_EMPTY_USER_TRACE, COUNT_EMPTY_USER_TRACE = _clear_empty_user("ReasoningTrace")
+EMPTY_USER_CLEANUPS = (
+    (CLEAR_EMPTY_USER_CONVERSATION, COUNT_EMPTY_USER_CONVERSATION),
+    (CLEAR_EMPTY_USER_MESSAGE, COUNT_EMPTY_USER_MESSAGE),
+    (CLEAR_EMPTY_USER_ENTITY, COUNT_EMPTY_USER_ENTITY),
+    (CLEAR_EMPTY_USER_TRACE, COUNT_EMPTY_USER_TRACE),
+)
+
+# NAMS writes `userId` on the conversation, not the message. Scoped message
+# search filters on `Message.userId`, so the upgrade copies it down in batches.
+BACKFILL_MESSAGE_USER = (
+    "MATCH (c:Conversation)-[:HAS_MESSAGE]->(m:Message) "
+    "WHERE m.userId IS NULL AND c.userId IS NOT NULL AND c.userId <> '' "
+    "WITH c, m LIMIT $limit "
+    "SET m.userId = c.userId"
+)
+
+COUNT_MESSAGES_MISSING_USER = (
+    "MATCH (c:Conversation)-[:HAS_MESSAGE]->(m:Message) "
+    "WHERE m.userId IS NULL AND c.userId IS NOT NULL AND c.userId <> '' "
+    "RETURN count(m) AS n"
+)
+
+# --- Shared fragments ------------------------------------------------------------
+
+
+# The two halves of the scope filter (`_scope_filter`). A statement that holds either is declared
+# with `scoped(...)`, so the shipped stores bind it to its equality form for the scope it is sent
+# with; `tests/test_scoped_bind.py` checks that none is left undeclared.
+_in_user = in_user
+_in_conversation = in_conversation
+
+
+# A row's fields as (name, expression) pairs, in RETURN order: rendered as a RETURN list
+# (`_returns`) for the one-row-per-hit statements and as a map (`_as_map`) for the paged ones.
+Fields = tuple[tuple[str, str], ...]
+
+
+def _returns(fields: Fields) -> str:
+    """`v.x AS x, f(v) AS y`."""
+    return ", ".join(f"{expression} AS {name}" for name, expression in fields)
+
+
+def _as_map(fields: Fields) -> str:
+    """`{x: v.x, y: f(v)}`."""
+    return "{" + ", ".join(f"{name}: {expression}" for name, expression in fields) + "}"
+
+
+def _props(v: str, *names: str) -> Fields:
+    """Fields read straight from properties of `v`, each named as its property."""
+    return tuple((name, f"{v}.{name}") for name in names)
+
+
+_MESSAGE_ROW_FIELDS = (*_props("m", "id", "conversationId", "userId", "role", "content", "metadata"),
+                          ("`index`", "m.index"), *_props("m", "createdAt"))
+_MESSAGE_ROW = _returns(_MESSAGE_ROW_FIELDS)
+
+
+def _entity_fields(v: str) -> Fields:
+    return _props(v, "id", "name", "type", "description", "canonicalName", "aliases", "key", "userId", "createdAt",
+                  "updatedAt", "mergedInto")
+
+
+def _entity_row(v: str) -> str:
+    return _returns(_entity_fields(v))
+
+
+_ENTITY_ROW = _entity_row("e")
+
+_STATEMENT_FIELDS = (("id", "s.id"), ("labels", "labels(s)"),
+                     *_props("s", "userId", "conversationId", "text", "subject", "predicate", "object", "category",
+                             "preference", "context", "kind", "saidAt"))
+_STATEMENT_ROW = _returns(_STATEMENT_FIELDS)
+
+_CONVERSATION_ROW = (
+    "c.id AS id, c.sessionId AS sessionId, c.userId AS userId, c.title AS title, c.createdAt AS createdAt, "
+    "c.updatedAt AS updatedAt, COUNT { (c)-[:HAS_MESSAGE]->(:Message) } AS messageCount"
+)
+
+_TRACE_ROW = (
+    "rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, "
+    "rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, "
+    "rt.completedAt AS completedAt"
+)
+
+_STEP_ROW = (
+    "s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, "
+    "s.actionTaken AS actionTaken, s.result AS result, s.createdAt AS createdAt"
+)
+
+_TOOL_CALL_ROW = (
+    "tc.id AS id, tc.stepId AS stepId, tc.toolName AS toolName, tc.input AS input, tc.output AS output, "
+    "tc.status AS status, tc.durationMs AS durationMs, tc.error AS error, tc.createdAt AS createdAt, "
+    "tc.payloadFormat AS payloadFormat"
+)
+
+# Creates the scope's conversation on first use. A conversation id that
+# belongs to another user matches no row, so nothing after it is written; the
+# caller reads back and reports that as a ScopeError.
+_CONVERSATION_FOUND = (
+    "MERGE (c:Conversation {id: $conversationId}) "
+    "ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now "
+    f"WITH c WHERE {_in_user('c')} "
+)
+_CONVERSATION_TOUCH = "c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId)"
+_CONVERSATION_MERGE = _CONVERSATION_FOUND + f"SET {_CONVERSATION_TOUCH} "
+
+# Creates the scope's conversation on first use and touches nothing of one that exists (no SET
+# on match), for the writes that name a conversation without writing into it: facts,
+# preferences and decisions. The caller reads CONVERSATION_OWNER first and sends this only
+# when the conversation is the scope user's or does not exist yet.
+CONVERSATION_ENSURE = (
+    "MERGE (c:Conversation {id: $conversationId}) "
+    "ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.createdAt = $now, c.updatedAt = $now"
+)
+
+# Whether the scope's conversation exists, and its user (null for a shared one), found by its id.
+# Not scoped, as the `*_HELD` reads below: the caller compares the user with the scope's
+# (`ConversationOwner`), so a conversation of another scope is told from one that is free.
+_CONVERSATION_OWNER = "OPTIONAL MATCH (c:Conversation {id: $conversationId}) RETURN c IS NOT NULL AS found, c.userId AS owner"
+
+CONVERSATION_OWNER = _CONVERSATION_OWNER
+
+# --- Short-term memory -------------------------------------------------------------
+
+# A message of the batch (`$ids`) whose id another conversation's message holds, any user's.
+_HELD_ELSEWHERE = (
+    "UNWIND $ids AS heldId OPTIONAL MATCH (x:Message {id: heldId}) "
+    "WHERE NOT coalesce(x.conversationId = $conversationId, false) "
+)
+
+# Read before MESSAGES_WRITE, under the same lock: the batch's ids that another conversation's
+# message holds, and the conversation's owner (as CONVERSATION_OWNER). Ids are returned only for
+# the batch the caller sent, which the refusal names anyway.
+MESSAGE_IDS_ELSEWHERE = _HELD_ELSEWHERE + "WITH collect(x.id) AS ids " + _CONVERSATION_OWNER + ", ids"
+
+# Messages are ordered by createdAt, then index: one more than the highest
+# index in the conversation. The index and `row.createProps` (the default
+# createdAt, ingestedAt, extractionStatus) are set only when the message is
+# first written, so re-sending the batch moves nothing and does not reset the
+# processing status. `row.props` (role, content, metadata, embedding, an
+# explicit createdAt) is set every time. There is no NEXT_MESSAGE chain.
+# All or nothing: when any id of the batch is held by another conversation's
+# message, nothing at all is written, not even the conversation.
+MESSAGES_WRITE = scoped(
+    _HELD_ELSEWHERE + "WITH count(x) AS elsewhere WHERE elsewhere = 0 "
+    + _CONVERSATION_MERGE + "WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) "
+    "WITH c, coalesce(max(x.index), -1) AS last "
+    "UNWIND $messages AS row "
+    "MERGE (m:Message {id: row.id}) "
+    "ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps "
+    "WITH c, m, row WHERE m.conversationId = c.id "
+    "SET m += row.props, m.userId = c.userId "
+    "MERGE (c)-[:HAS_MESSAGE]->(m)"
+)
+
+MESSAGES_BY_ID = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN {_MESSAGE_ROW}")
+
+CONVERSATION_GET = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} RETURN {_CONVERSATION_ROW}"
+)
+
+CONVERSATION_MESSAGES = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_MESSAGE]->(m:Message) WHERE {_in_user('c')} "
+    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt, `index`, id"
+)
+
+# The most recent $limit messages, returned oldest first.
+CONVERSATION_RECENT_MESSAGES = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_MESSAGE]->(m:Message) WHERE {_in_user('c')} "
+    "WITH m ORDER BY m.createdAt DESC, m.index DESC, m.id DESC LIMIT $limit "
+    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt, `index`, id"
+)
+
+CONVERSATIONS_LIST = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} RETURN {_CONVERSATION_ROW} ORDER BY createdAt DESC, id LIMIT $limit"
+)
+
+# Each of the user's conversations that holds a message, with its earliest
+# message's time: what orders conversations (sessions) in a context, since
+# Conversation.createdAt is when the conversation was first written. The caller
+# sorts, with createdAt (ingest order) only as a tie-break.
+CONVERSATION_STARTS = scoped(
+    f"MATCH (c:Conversation)-[:HAS_MESSAGE]->(m:Message) WHERE {_in_user('c')} "
+    "WITH c, min(m.createdAt) AS startedAt "
+    "RETURN c.id AS id, startedAt, c.createdAt AS createdAt"
+)
+
+_SCOPE_MESSAGE = f"MATCH (m:Message {{id: $messageId}}) WHERE {_in_user('m')} AND {_in_conversation('m')} "
+
+MESSAGE_FIND = scoped(_SCOPE_MESSAGE + "RETURN m.id AS id")
+
+MESSAGE_DELETE = scoped(_SCOPE_MESSAGE + "DETACH DELETE m")
+
+# --- Deleting a scope ------------------------------------------------------------
+#
+# Run in this order, in one transaction. With a conversation in the scope they
+# remove that conversation and everything recorded in it; without one, all of
+# the user's memory. Entities are user-level and go only with the whole user.
+
+_SCOPE_CONVERSATIONS = f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+
+DELETE_SCOPE_TOOL_CALLS = scoped(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    "WITH DISTINCT tc DETACH DELETE tc"
+)
+DELETE_SCOPE_STEPS = scoped(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s"
+)
+DELETE_SCOPE_TRACES = scoped(
+    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} DETACH DELETE rt"
+)
+DELETE_SCOPE_MESSAGES = scoped(f"MATCH (m:Message) WHERE {_in_user('m')} AND {_in_conversation('m')} DETACH DELETE m")
+DELETE_SCOPE_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')} DETACH DELETE s"
+)
+# Forgetting a user removes every alias of one of the user's entities, whatever the alias's own
+# userId (the hosted service writes aliases without one), and every alias holding the user's userId
+# (ADR 0250), whether or not its entity is still there. The second is a plain equality, not the
+# scope's user fragment: in the shared scope that fragment would be `userId IS NULL`, which would
+# reach every alias written without a userId, other users' included; so it reaches nothing there.
+DELETE_SCOPE_ALIASES = scoped(
+    f"MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} "
+    "WITH DISTINCT a DETACH DELETE a"
+)
+DELETE_USER_ALIASES = "MATCH (a:Alias) WHERE $conversationId IS NULL AND a.userId = $userId DETACH DELETE a"
+DELETE_SCOPE_ENTITIES = scoped(f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} DETACH DELETE e")
+DELETE_SCOPE_CONVERSATIONS = scoped(_SCOPE_CONVERSATIONS + "DETACH DELETE c")
+
+# forget(Scope(u, c)) reads this first: whether the store holds anything of the conversation for
+# the scope's user (the conversation, or a message, statement or trace that names it). The
+# statements of forget's lists that reset something of the whole user (community summaries, the
+# graph analyses' results) take `$conversationFound` and do nothing when it is false, so forgetting a
+# conversation that never existed, was already forgotten or is another user's leaves the user's
+# derived data alone. With no conversation in the scope `$conversationFound` is true.
+FORGET_CONVERSATION_FOUND = scoped(
+    f"RETURN COUNT {{ MATCH (c:Conversation) WHERE c.id = $conversationId AND {_in_user('c')} }} "
+    f"+ COUNT {{ MATCH (m:Message) WHERE m.conversationId = $conversationId AND {_in_user('m')} }} "
+    f"+ COUNT {{ MATCH (s:Statement) WHERE s.conversationId = $conversationId AND {_in_user('s')} }} "
+    f"+ COUNT {{ MATCH (rt:ReasoningTrace) WHERE rt.conversationId = $conversationId AND {_in_user('rt')} }} AS n"
+)
+_FORGET_FOUND = "($conversationId IS NULL OR $conversationFound)"
+
+# --- Long-term memory --------------------------------------------------------------
+
+# Entities merge on `key` (scope, type, normalised name). The first surface form
+# is the name; later ones are kept in `aliases`. A description given later
+# replaces the old one, and the embedding follows the description.
+# A key that belongs to another user matches no row after the MERGE, so nothing
+# is changed. A key whose entity was merged away updates the entity it was
+# merged into, not the tombstone (merges re-point tombstones, so there is at
+# most one hop).
+ENTITIES_WRITE = scoped(
+    "UNWIND $entities AS row "
+    "MERGE (e:Entity {key: row.key}) "
+    "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
+    "e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now "
+    f"WITH e, row WHERE {_in_user('e')} "
+    f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
+    "WITH row, coalesce(t, e) AS live "
+    "SET live.updatedAt = $now, live.description = coalesce(row.description, live.description), "
+    "live.embedding = CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding "
+    "ELSE row.embedding END, "
+    "live.aliases = CASE WHEN row.name = live.name OR row.name IN coalesce(live.aliases, []) THEN live.aliases "
+    "ELSE coalesce(live.aliases, []) + row.name END"
+)
+
+# Sent by add_entity after ENTITIES_WRITE, only while a write stage is enabled (ADR 0084):
+# an entity a caller stores is explicit, so the extract stage's origin marker is cleared on
+# the keyed entity and on the live one ENTITIES_WRITE updated.
+ENTITY_EXPLICIT_WRITE = scoped(
+    f"UNWIND $entities AS row MATCH (e:Entity {{key: row.key}}) WHERE {_in_user('e')} "
+    f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
+    f"WITH e, coalesce(t, e) AS live SET e.{v1.ENTITY_ORIGIN_PROPERTY} = null, live.{v1.ENTITY_ORIGIN_PROPERTY} = null"
+)
+
+ENTITY_BY_KEY = scoped(f"MATCH (e:Entity {{key: $key}}) WHERE {_in_user('e')} RETURN {_ENTITY_ROW}")
+
+# Read by add_entity before ENTITIES_WRITE: where the keyed entity was merged, and whether that
+# entity is live, so that an update that would reach a tombstone is refused before it is written.
+ENTITY_MERGE_TARGET = scoped(
+    f"MATCH (e:Entity {{key: $key}}) WHERE {_in_user('e')} "
+    f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
+    "RETURN e.mergedInto AS mergedInto, t.id AS targetId, t.mergedInto AS targetMergedInto"
+)
+
+ENTITY_BY_ID = scoped(f"MATCH (e:Entity {{id: $entityId}}) WHERE {_in_user('e')} RETURN {_ENTITY_ROW}")
+
+# Exact name first, then a surface form kept as an alias (a merged entity's name).
+ENTITIES_BY_NAME = scoped(
+    f"MATCH (e:Entity) WHERE {_in_user('e')} AND e.mergedInto IS NULL "
+    "AND (e.name = $name OR $name IN coalesce(e.aliases, [])) "
+    f"RETURN {_ENTITY_ROW} ORDER BY CASE WHEN name = $name THEN 0 ELSE 1 END, createdAt, id"
+)
+
+# $relationships rows: {sourceId, targetId, type, id, method, props}. The type is
+# validated against the allowlist before it gets here (keys.relation_type).
+# Both ends must be live: an edge on a merged-away entity would be invisible.
+RELATIONSHIPS_WRITE = scoped(
+    "UNWIND $relationships AS row "
+    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
+    "MERGE (s)-[r:$(row.type)]->(t) "
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method "
+    "SET r += row.props, r.lastSeenAt = $now"
+)
+
+# The fallback for a name not on the allowlist, as NAMS writes it.
+RELATED_TO_WRITE = scoped(
+    "UNWIND $relationships AS row "
+    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
+    f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method "
+    "SET r += row.props, r.lastSeenAt = $now"
+)
+
+RELATIONSHIP_GET = scoped(
+    "MATCH (s:Entity {id: $sourceId})-[r]->(t:Entity {id: $targetId}) "
+    f"WHERE {_in_user('s')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL AND type(r) = $type "
+    "AND (r.predicate = $predicate OR ($predicate IS NULL AND r.predicate IS NULL)) "
+    "RETURN r.id AS id, s.id AS sourceId, t.id AS targetId, type(r) AS type, r.predicate AS predicate, "
+    "properties(r) AS properties"
+)
+
+# An entity's own relationships to other entities, both directions.
+ENTITY_RELATIONSHIPS = scoped(
+    "MATCH (s:Entity {id: $entityId})-[r]-(o:Entity) "
+    f"WHERE {_in_user('s')} AND type(r) IN $relationTypes "
+    "RETURN type(r) AS type, r.predicate AS predicate, startNode(r).id = s.id AS outgoing, o.id AS otherId, "
+    "properties(r) AS properties"
+)
+
+# Paths are bounded: callers clamp $depth to MAX_RELATION_DEPTH. Every node on
+# the path is a live entity in the scope, and every edge an entity relation;
+# with $relationType or $predicate set, every edge is of that relation.
+MAX_RELATION_DEPTH = 3
+RELATED_ENTITIES = scoped(
+    f"MATCH p = (e:Entity {{id: $entityId}})-[rels*1..{MAX_RELATION_DEPTH}]-(o:Entity) "
+    f"WHERE {_in_user('e')} AND length(p) <= $depth AND o.id <> e.id "
+    f"AND all(n IN nodes(p) WHERE n:Entity AND n.mergedInto IS NULL AND {_in_user('n')}) "
+    "AND all(r IN rels WHERE type(r) IN $relationTypes AND "
+    "(($relationType IS NULL AND $predicate IS NULL) OR type(r) = $relationType OR r.predicate = $predicate)) "
+    f"WITH DISTINCT o RETURN {_entity_row('o')} ORDER BY name, id"
+)
+
+# The source becomes a tombstone pointing at the target, as NAMS records a
+# merge; its names become the target's aliases. Its relationships are copied
+# onto the target first, through RELATIONSHIPS_WRITE and RELATED_TO_WRITE.
+ENTITY_MERGE = scoped(
+    "MATCH (s:Entity {id: $sourceId}), (t:Entity {id: $targetId}) "
+    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
+    "SET s.mergedInto = t.id, s.mergedAt = $now, t.updatedAt = $now, "
+    "t.canonicalName = coalesce($canonicalName, t.canonicalName), "
+    "t.aliases = reduce(acc = [], a IN coalesce(t.aliases, []) + [s.name] + coalesce(s.aliases, []) | "
+    "CASE WHEN a = t.name OR a IN acc THEN acc ELSE acc + a END)"
+)
+
+# Run after ENTITY_MERGE: entities merged into the source earlier now point at
+# the target, so every tombstone points at a live entity.
+ENTITY_MERGE_REPOINT = scoped(
+    f"MATCH (s:Entity {{id: $sourceId}}) WHERE {_in_user('s')} AND s.mergedInto = $targetId "
+    f"MATCH (x:Entity) WHERE x.mergedInto = s.id AND {_in_user('x')} "
+    "SET x.mergedInto = s.mergedInto"
+)
+
+# The caller-id writes (`*_CREATE`, sent only when the caller gives the record's id) set the
+# record's values only when its MERGE creates it, so a second writer of the same id changes
+# nothing; the uniqueness constraint on the id makes the MERGE atomic, and the writer's read back
+# finds the first writer's values (`namespaces._ids.write_once`). Each is built from the same text
+# as the statement sent without a caller id, which is unchanged.
+
+
+def _statement_write(label: str, *, create_only: bool) -> str:
+    """Facts and preferences share the Statement label, so one vector index and one fulltext
+    index cover both. The MERGE is on the constrained label; an id that belongs to another user,
+    or to the other kind of statement, matches no row (without `create_only`) or keeps its values
+    (with it)."""
+    merge = f"UNWIND $statements AS row MERGE (s:Statement {{id: row.id}}) ON CREATE SET s:{label}, s.userId = $userId"
+    if create_only:
+        return merge + ", s += row.props"
+    return scoped(merge + f" WITH s, row WHERE s:{label} AND {_in_user('s')} SET s += row.props")
+
+
+FACTS_WRITE = _statement_write("Fact", create_only=False)
+FACT_CREATE = _statement_write("Fact", create_only=True)
+PREFERENCES_WRITE = _statement_write("Preference", create_only=False)
+PREFERENCE_CREATE = _statement_write("Preference", create_only=True)
+
+STATEMENTS_BY_ID = scoped(f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} RETURN {_STATEMENT_ROW}")
+
+# The `*_HELD` reads: sent before a write that names its own id (a caller's statement, trace,
+# step or tool call id), to tell a free id, a replay of the scope's own record, a clash with it
+# and an id another scope holds apart. Not scoped, as DECISION_EXISTING: each returns the
+# record's `owner`, which the caller compares with the scope's user before it reads anything
+# else of the row.
+STATEMENT_HELD = f"MATCH (s:Statement {{id: $id}}) RETURN s.userId AS owner, {_STATEMENT_ROW}"
+
+# --- Reasoning memory ----------------------------------------------------------------
+
+def _setting(values: str, *, create_only: bool) -> tuple[str, str]:
+    """Where a write sets `values`: in its ON CREATE SET and nowhere after (`create_only`, a
+    caller's id: see FACT_CREATE), or after its MERGE every time. Returns the text that ends the
+    ON CREATE SET and the text after the guard."""
+    return (f", {values}", "") if create_only else ("", f"SET {values} ")
+
+
+def _trace_write(*, create_only: bool) -> str:
+    """Create-only, the conversation is touched (`updatedAt`, `sessionId`) only with the trace's
+    creation, so a second writer of the trace's id changes nothing at all."""
+    if create_only:
+        on_create, after, merge = f", rt += $trace, {_CONVERSATION_TOUCH}", "", _CONVERSATION_FOUND
+    else:
+        (on_create, after), merge = _setting("rt += $trace", create_only=False), _CONVERSATION_MERGE
+    return scoped(
+        merge + "MERGE (rt:ReasoningTrace {id: $traceId}) "
+        f"ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId{on_create} "
+        f"WITH c, rt WHERE rt.conversationId = c.id {after}MERGE (c)-[:HAS_TRACE]->(rt)"
+    )
+
+
+TRACE_WRITE = _trace_write(create_only=False)
+TRACE_CREATE = _trace_write(create_only=True)
+
+TRACE_GET = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    f"OPTIONAL MATCH (c:Conversation {{id: rt.conversationId}}) RETURN {_TRACE_ROW}"
+)
+
+# As STATEMENT_HELD.
+TRACE_HELD = (
+    "MATCH (rt:ReasoningTrace {id: $traceId}) OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) "
+    f"RETURN rt.userId AS owner, {_TRACE_ROW}"
+)
+
+# Step numbers are one more than the trace's highest, fixed on first write.
+def _step_write(*, create_only: bool) -> str:
+    on_create, after = _setting("s += $step, rt.updatedAt = $now", create_only=create_only)
+    return scoped(
+        f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+        "MATCH (c:Conversation {id: rt.conversationId}) "
+        "OPTIONAL MATCH (rt)-[:HAS_STEP]->(prev:AgentStep) "
+        "WITH rt, c, coalesce(max(prev.stepNumber), 0) + 1 AS n "
+        "MERGE (s:AgentStep {id: $stepId}) "
+        f"ON CREATE SET s.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId{on_create} "
+        f"WITH rt, c, s WHERE s.traceId = rt.id {after}"
+        "MERGE (rt)-[h:HAS_STEP]->(s) ON CREATE SET h.order = s.stepNumber "
+        "MERGE (c)-[:HAS_STEP]->(s)"
+    )
+
+
+STEP_WRITE = _step_write(create_only=False)
+STEP_CREATE = _step_write(create_only=True)
+
+STEP_GET = scoped(
+    f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) WHERE {_in_user('rt')} RETURN {_STEP_ROW}"
+)
+
+# As STATEMENT_HELD; a step's owner is its trace's.
+STEP_HELD = f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) RETURN rt.userId AS owner, {_STEP_ROW}"
+
+# Tool usage is counted from the scope's ToolCall nodes, not kept as counters
+# on the shared Tool node: counters would be workspace-wide and would count a
+# re-sent write twice.
+def _tool_call_write(*, create_only: bool) -> str:
+    on_create, after = _setting("tc += $toolCall", create_only=create_only)
+    return scoped(
+        f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) WHERE {_in_user('rt')} "
+        "MERGE (tc:ToolCall {id: $toolCallId}) "
+        f"ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId{on_create} "
+        f"WITH s, tc WHERE tc.stepId = s.id {after}"
+        "MERGE (s)-[:USED_TOOL]->(tc) "
+        "MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now "
+        "SET t.lastUsedAt = $now "
+        "MERGE (tc)-[:INSTANCE_OF]->(t)"
+    )
+
+
+TOOL_CALL_WRITE = _tool_call_write(create_only=False)
+TOOL_CALL_CREATE = _tool_call_write(create_only=True)
+
+TOOL_CALL_GET = scoped(
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall {id: $toolCallId}) "
+    f"WHERE {_in_user('rt')} RETURN {_TOOL_CALL_ROW}"
+)
+
+# As STATEMENT_HELD; a tool call's owner is its trace's.
+TOOL_CALL_HELD = (
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall {id: $toolCallId}) "
+    f"RETURN rt.userId AS owner, {_TOOL_CALL_ROW}"
+)
+
+TRACE_COMPLETE = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now"
+)
+
+TRACE_STEPS = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}})-[:HAS_STEP]->(s:AgentStep) WHERE {_in_user('rt')} "
+    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+    "WITH s, tc ORDER BY tc.createdAt, tc.id "
+    "WITH s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, "
+    "input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, "
+    "createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls "
+    f"RETURN {_STEP_ROW}, [x IN calls WHERE x IS NOT NULL] AS toolCalls ORDER BY stepNumber, createdAt"
+)
+
+TRACES_LIST = scoped(
+    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} "
+    f"OPTIONAL MATCH (c:Conversation {{id: rt.conversationId}}) "
+    f"RETURN {_TRACE_ROW} ORDER BY startedAt DESC, id LIMIT $limit"
+)
+
+TOOL_STATS = scoped(
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    f"WHERE {_in_user('rt')} AND {_in_conversation('rt')} AND ($toolName IS NULL OR tc.toolName = $toolName) "
+    "WITH DISTINCT tc "
+    "WITH tc.toolName AS name, count(tc) AS totalCalls, "
+    "sum(CASE WHEN tc.status = 'success' THEN 1 ELSE 0 END) AS successfulCalls, "
+    "sum(CASE WHEN tc.status IN ['failure', 'error', 'timeout'] THEN 1 ELSE 0 END) AS failedCalls, "
+    "avg(tc.durationMs) AS avgDurationMs "
+    "RETURN name, totalCalls, successfulCalls, failedCalls, avgDurationMs ORDER BY totalCalls DESC, name"
+)
+
+# --- Search -----------------------------------------------------------------------
+#
+# Vector legs filter on the scope inside the index. Any further filter (the
+# statement label, a category, merged entities, successful traces) can only run
+# after the index, so those legs over-fetch $fetch rows and cut to $k. Fulltext
+# legs always filter afterwards ($text must come from checks.sanitise_fulltext).
+#
+# The read path's fulltext statements (`*_FULLTEXT_PAGED`, ADR 0228) return one row: `pageSize`,
+# how many rows the index returned for $fetch, and `rows`, the first $k of those that pass the
+# scope's filter, best first, each a map with the leg's fields and its `score`. A full page
+# (`pageSize = $fetch`) with fewer than $k kept rows is how a leg looks when other rows may have
+# crowded the scope's out; the row is there also when none was kept. The write path's fulltext
+# reads (`ENTITY_FULLTEXT_SEARCH` from `learn`, `CONTEXT_STATEMENT_FULLTEXT_SEARCH` from
+# `reconcile`, `RESOLVE_FULLTEXT_CANDIDATES`) keep the one-row-per-hit shape.
+
+
+
+def _fulltext_paged(v: str, label: str, index: str, where: str, fields: Fields, order: str) -> str:
+    """One read-path fulltext statement: the index's page for $text and $fetch, and the first
+    $k rows of it that pass `where` by `order`, with their `fields` and score. The kept rows
+    are filtered, ordered and cut exactly as a one-row-per-hit statement cuts them (`WHERE`,
+    then `ORDER BY ... LIMIT $k` over the index's rows in its own order), so
+    rows of equal score come out in the same order on each engine."""
+    return _paged(v, label, f"FULLTEXT INDEX {index} FOR $text", where, fields, order)
+
+
+def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: str) -> str:
+    """A statement in the paged shape: the page `source` (an index and what it is searched for)
+    gives for $fetch, and the first $k rows of it that pass `where` by `order`."""
+    return (
+        f"CYPHER 25 MATCH ({v}:{label}) "
+        f"SEARCH {v} IN ({source} LIMIT $fetch) SCORE AS score "
+        f"WITH collect({{{v}: {v}, score: score}}) AS page "
+        f"CALL (page) {{ UNWIND page AS hit WITH hit.{v} AS {v}, hit.score AS score WHERE {where} "
+        f"WITH {v}, score ORDER BY {order} LIMIT $k "
+        f"RETURN collect({_as_map((*fields, ('score', 'score')))}) AS rows }} "
+        "RETURN size(page) AS pageSize, rows"
+    )
+
+
+_MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
+
+# ADR 0271: rows that tie on score. Every search orders its rows by score and then, among rows of
+# equal score, the older first: by when a message was written (then its place in its conversation and
+# its id), when a statement was said, when an entity was made (then its id), when a trace started
+# (then its id). Where the vector index itself cut to $k, it picked which tied rows came back, and the
+# engines picked differently; so every vector leg asks the index for $fetch rows ($k times
+# `search.fulltext_overfetch`) and cuts to $k after this order. A tie wider than $fetch is still the
+# index's choice.
+_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt",), "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
+
+
+def _by_score(v: str) -> str:
+    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`)."""
+    return ", ".join(("score DESC", *(f"{v}.{name}" for name in _TIME_ORDER[v])))
+
+
+_MESSAGE_VECTOR_SEARCH = (
+    "CYPHER 25 MATCH (m:Message) "
+    "SEARCH m IN (VECTOR INDEX idx_message_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+    f"RETURN {_MESSAGE_FIELDS} ORDER BY {_by_score('m')} LIMIT $k"
+)
+
+MESSAGE_VECTOR_SEARCH_USER = _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId")
+MESSAGE_VECTOR_SEARCH_SHARED = _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL")
+MESSAGE_VECTOR_SEARCH_USER_CONVERSATION = _MESSAGE_VECTOR_SEARCH.format(
+    where="m.userId = $userId AND m.conversationId = $conversationId"
+)
+MESSAGE_VECTOR_SEARCH_SHARED_CONVERSATION = _MESSAGE_VECTOR_SEARCH.format(
+    where="m.userId IS NULL AND m.conversationId = $conversationId"
+)
+
+# $fetch is k times the over-fetch.
+MESSAGE_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "m", "Message", "idx_message_fulltext", f"{_in_user('m')} AND {_in_conversation('m')}", _MESSAGE_ROW_FIELDS,
+    _by_score("m"),
+))
+
+_STATEMENT_FILTER = "$label IN labels(s) AND ($category IS NULL OR s.category = $category)"
+
+
+def _statement_vector_search(where: str, row: str) -> str:
+    """The statement vector leg for the scope's `where` inside the index, returning `row`."""
+    return (
+        "CYPHER 25 MATCH (s:Statement) "
+        f"SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+        f"WHERE {_STATEMENT_FILTER} RETURN {row}, score ORDER BY {_by_score('s')} LIMIT $k"
+    )
+
+
+STATEMENT_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _STATEMENT_ROW)
+STATEMENT_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _STATEMENT_ROW)
+STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _STATEMENT_FIELDS,
+    _by_score("s"),
+))
+
+# `reasoning.get_precedents` (ADR 0256): the statement legs over decisions, each hit with every field
+# a Decision holds, its precedent and rule edges among them (`links`, the rows Decision.from_row
+# joins), so no read follows the search. The same filters, order and cut as the statement legs.
+_DECISION_FIELDS = (
+    *_props("s", "id", "text", "chosen", "alternatives", "saidAt", "reason", "outcome", "status", "conversationId",
+            "userId", "traceId", "origin"),
+    ("links", "COLLECT { MATCH (s)-[r]->(x:Statement) WHERE type(r) IN ['HAS_PRECEDENT', 'GOVERNED_BY'] "
+              "RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score} }"),
+)
+DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _returns(_DECISION_FIELDS))
+DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _returns(_DECISION_FIELDS))
+DECISION_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER}", _DECISION_FIELDS,
+    _by_score("s"),
+))
+
+_ENTITY_VECTOR_SEARCH = (
+    "CYPHER 25 MATCH (e:Entity) "
+    "SEARCH e IN (VECTOR INDEX idx_entity_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+    f"WHERE e.mergedInto IS NULL RETURN {_ENTITY_ROW}, score ORDER BY {_by_score('e')} LIMIT $k"
+)
+ENTITY_VECTOR_SEARCH_USER = _ENTITY_VECTOR_SEARCH.format(where="e.userId = $userId")
+ENTITY_VECTOR_SEARCH_SHARED = _ENTITY_VECTOR_SEARCH.format(where="e.userId IS NULL")
+# The write path's form (`learn`'s decision entities), one row per hit.
+ENTITY_FULLTEXT_SEARCH = scoped(
+    "CYPHER 25 MATCH (e:Entity) "
+    "SEARCH e IN (FULLTEXT INDEX idx_entity_fulltext FOR $text LIMIT $fetch) SCORE AS score "
+    f"WHERE {_in_user('e')} AND e.mergedInto IS NULL RETURN {_ENTITY_ROW}, score ORDER BY {_by_score('e')} LIMIT $k"
+)
+ENTITY_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "e", "Entity", "idx_entity_fulltext", f"{_in_user('e')} AND e.mergedInto IS NULL", _entity_fields("e"),
+    _by_score("e"),
+))
+
+# Schema version 1 has no fulltext index on ReasoningTrace.task, so traces
+# have a vector leg only.
+_TRACE_VECTOR_SEARCH = (
+    "CYPHER 25 MATCH (rt:ReasoningTrace) "
+    "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
+    "SCORE AS score WHERE ($successOnly = false OR rt.success = true) "
+    "OPTIONAL MATCH (c:Conversation {{id: rt.conversationId}}) "
+    f"RETURN {_TRACE_ROW}, score ORDER BY {_by_score('rt')} LIMIT $k"
+)
+TRACE_VECTOR_SEARCH_USER = _TRACE_VECTOR_SEARCH.format(where="rt.userId = $userId")
+TRACE_VECTOR_SEARCH_SHARED = _TRACE_VECTOR_SEARCH.format(where="rt.userId IS NULL")
+
+
+def for_scope(scope: Scope, *, user: str, shared: str, user_conversation: str, shared_conversation: str) -> str:
+    """Pick the variant of a scoped vector search that matches the scope's shape."""
+    if scope.conversation_id is None:
+        return shared if scope.shared else user
+    return shared_conversation if scope.shared else user_conversation
+
+
+def for_user(scope: Scope, *, user: str, shared: str) -> str:
+    """Pick the variant of a user-level vector search (statements, entities, traces)."""
+    return shared if scope.shared else user
+
+
+# --- In-process analytics: one user's edges ------------------------------------------
+#
+# The subgraph the PageRank fallback ranks: Statements, Entities and Messages
+# with the userId, and the relationships between them. One query per source
+# label so each starts from a label and userId index. Run for one user only.
+
+
+def _user_edges(label: str) -> str:
+    return (
+        f"MATCH (s:{label} {{userId: $userId}})-[r]->(t) "
+        "WHERE (t:Statement OR t:Entity OR t:Message) AND t.userId = $userId "
+        # The graph analyses' own outputs are not edges of the memory (as in the spreading projection).
+        "AND NOT type(r) IN ['STRUCT_SIMILAR', 'SUGGESTED_RELATION'] "
+        "RETURN s.id AS source, labels(s) AS sourceLabels, t.id AS target, labels(t) AS targetLabels"
+    )
+
+
+USER_EDGES_FROM_STATEMENT = _user_edges("Statement")
+USER_EDGES_FROM_ENTITY = _user_edges("Entity")
+USER_EDGES_FROM_MESSAGE = _user_edges("Message")
+USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDGES_FROM_MESSAGE)
+
+
+# --- Snapshot and restore (plain Cypher; used for Neo4j, portable) -------------------
+#
+# Nodes are exported label by label in keyset pages, each node under the first
+# label of SNAPSHOT_LABELS it has (its primary label), together with its
+# outgoing relationships. A node is identified by `id`, or `toolName` for Tool.
+
+SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
+SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
+                   v1.ENTITY_PATH_LABEL)
+
+SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
+SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
+
+
+def snapshot_key(label: str) -> str:
+    return SNAPSHOT_KEYS.get(label, "id")
+
+
+def primary_label(labels: list[str]) -> str:
+    """The first of SNAPSHOT_LABELS the node has."""
+    for label in SNAPSHOT_LABELS:
+        if label in labels:
+            return label
+    raise ValueError(f"a node with labels {sorted(labels)} has none of the labels a snapshot can hold")
+
+
+def _checked_label(label: str) -> str:
+    if label not in SNAPSHOT_LABELS:
+        raise ValueError(f"{label!r} is not a label a snapshot can hold")
+    return label
+
+
+def snapshot_unknown_labels() -> str:
+    """Nodes with any label a snapshot cannot hold, including an extra label on a known node."""
+    known = ", ".join(f"'{label}'" for label in (*SNAPSHOT_LABELS, v1.META_LABEL))
+    return f"MATCH (n) WHERE any(l IN labels(n) WHERE NOT l IN [{known}]) RETURN DISTINCT labels(n) AS labels LIMIT 5"
+
+
+def snapshot_nodes_read(label: str) -> str:
+    """A page of nodes whose primary label is `label`, after key `$after`, at most `$limit`."""
+    key = snapshot_key(_checked_label(label))
+    earlier = SNAPSHOT_LABELS[: SNAPSHOT_LABELS.index(label)]
+    exclude = "".join(f" AND NOT n:{other}" for other in earlier)
+    return (
+        f"MATCH (n:{label}) WHERE ($after IS NULL OR n.{key} > $after){exclude} "
+        f"WITH n ORDER BY n.{key} LIMIT $limit "
+        f"RETURN labels(n) AS labels, n.{key} AS key, properties(n) AS props ORDER BY key"
+    )
+
+
+def snapshot_relationships_read(label: str) -> str:
+    """The outgoing relationships of the `label` nodes with keys `$keys`."""
+    key = snapshot_key(_checked_label(label))
+    target_key = "coalesce(" + ", ".join(dict.fromkeys(["b.id", *(f"b.{k}" for k in SNAPSHOT_KEYS.values())])) + ")"
+    return (
+        f"MATCH (a:{label}) WHERE a.{key} IN $keys MATCH (a)-[r]->(b) "
+        f"RETURN a.{key} AS source, type(r) AS type, properties(r) AS props, "
+        f"labels(b) AS targetLabels, {target_key} AS target"
+    )
+
+
+def snapshot_nodes_write(label: str, extra_labels: tuple[str, ...]) -> str:
+    """Rows `{key, props}`: merge on the primary label's key, then add the other labels."""
+    key = snapshot_key(_checked_label(label))
+    more = "".join(f":{_checked_label(extra)}" for extra in extra_labels)
+    add = f", n{more}" if more else ""
+    return f"UNWIND $rows AS row MERGE (n:{label} {{{key}: row.key}}) SET n += row.props{add}"
+
+
+def snapshot_relationships_write(source_label: str, target_label: str) -> str:
+    """Rows `{source, target, type, props}`. CREATE, not MERGE: a restore runs only into a
+    store with no data, and two relationships of one type between the same pair both survive."""
+    source_key = snapshot_key(_checked_label(source_label))
+    target_key = snapshot_key(_checked_label(target_label))
+    return (
+        f"UNWIND $rows AS row MATCH (a:{source_label} {{{source_key}: row.source}}), "
+        f"(b:{target_label} {{{target_key}: row.target}}) "
+        "CREATE (a)-[r:$(row.type)]->(b) SET r += row.props"
+    )
+
+
+# --- Neo4j Graph Data Science, through the store's connection ------------------------
+#
+# Neo4j only, so these are grouped under a class and are not part of the portable
+# subset that tests/test_query_conformance.py runs on both engines. The plugin is
+# called with `CALL gds.*` through the store, never through the graphdatascience
+# client (DESIGN.md section 5.2).
+
+
+class Gds:
+    VERSION = "RETURN gds.version() AS version"
+
+    # One user's Statement, Entity and Message nodes and the relationships among them,
+    # undirected. An isolated node projects with a null target and a null relationship type.
+    # The graph analyses' own outputs are not edges of the memory, as in USER_EDGE_QUERIES (the
+    # in-process fallback) and the spreading projection: a suggested relation is never a fact.
+    PROJECT_TOPOLOGY = (
+        "CYPHER 25 "
+        "CALL () { MATCH (s:Statement|Entity|Message {userId: $userId}) RETURN s } "
+        "OPTIONAL MATCH (s)-[r]->(t) WHERE t:Statement|Entity|Message AND t.userId = $userId "
+        "AND NOT type(r) IN ['STRUCT_SIMILAR', 'SUGGESTED_RELATION'] "
+        "RETURN gds.graph.project($name, s, t, "
+        "{sourceNodeLabels: labels(s), targetNodeLabels: labels(t), relationshipType: type(r)}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+
+    DROP = "CALL gds.graph.drop($name, false) YIELD graphName RETURN graphName"
+
+    @staticmethod
+    def project_nodes(label: str, properties: tuple[str, ...]) -> str:
+        """One user's `label` nodes, no relationships, with node properties. A node-only
+        projection needs the explicit NULL target and NULL target keys."""
+        for name in (label, *properties):
+            if not name.isidentifier():
+                raise ValueError(f"{name!r} is not a valid label or property name")
+        loaded = f"s {{{', '.join('.' + p for p in properties)}}}" if properties else "NULL"
+        return (
+            f"MATCH (s:{label} {{userId: $userId}}) "
+            "RETURN gds.graph.project($name, s, null, "
+            f"{{sourceNodeLabels: ['{label}'], targetNodeLabels: NULL, "
+            f"sourceNodeProperties: {loaded}, targetNodeProperties: NULL}}) AS g"
+        )
+
+
+# --- Write path: the stage runner ----------------------------------------------------
+#
+# A stage's progress through a conversation is a cursor: a PipelineMeta node with id "stage:<stage>:<conversationId>" and
+# workspaceId '' (schema/v1.py, STAGE_CURSOR_PROPERTIES). Messages are ordered by
+# (index, id), compared written out, never as a tuple; a message with no index
+# is in no window. Stages run over the whole store, every user.
+
+_CURSOR = "p.workspaceId = '' AND p.id STARTS WITH 'stage:'"
+
+# Every conversation with indexed messages: its highest index and their number.
+FLUSH_CONVERSATIONS = (
+    "MATCH (m:Message) WHERE m.index IS NOT NULL "
+    "WITH m.conversationId AS conversationId, max(m.index) AS lastIndex, count(m) AS messages "
+    "MATCH (c:Conversation {id: conversationId}) "
+    "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt, "
+    "lastIndex, messages ORDER BY id"
+)
+# A conversation id held by more than one Conversation node (concurrent first writes from
+# separate writers on Neo4j, which has no uniqueness on Conversation.id) gives FLUSH_CONVERSATIONS
+# a row per node; the runner keeps the first row of each id (`write.runner.conversation_rows`).
+
+# Whether any Conversation node has this id. Read by the runner for a stage cursor whose
+# conversation FLUSH_CONVERSATIONS did not return: a cursor with no conversation is what a
+# window wrote after a forget() from another Memory or process had deleted the conversation,
+# and the runner forgets that conversation again (`write.runner.forget_gone`).
+CONVERSATION_EXISTS = "MATCH (c:Conversation) WHERE c.id = $conversationId RETURN count(c) AS n"
+
+# One conversation, for a single-stage call (`write.runner.run_stage`).
+STAGE_CONVERSATION = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
+    "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt"
+)
+
+UNINDEXED_MESSAGES = "MATCH (m:Message) WHERE m.index IS NULL RETURN count(m) AS n"
+
+STAGE_CURSORS = (
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "
+    "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
+    "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
+    "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
+    "p.prompt AS prompt ORDER BY conversationId"
+)
+
+_AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $afterIndex AND m.id > $afterId))"
+
+# One page of a conversation's messages after a cursor ($afterIndex null: from the start).
+PENDING_MESSAGES = (
+    f"MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    f"RETURN {_MESSAGE_ROW} ORDER BY `index`, id LIMIT $limit"
+)
+
+# The last $limit messages before a position: a window's lead context.
+MESSAGES_BEFORE = (
+    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+    "AND (m.index < $beforeIndex OR (m.index = $beforeIndex AND m.id < $beforeId)) "
+    f"WITH m ORDER BY m.index DESC, m.id DESC LIMIT $limit RETURN {_MESSAGE_ROW} ORDER BY `index`, id"
+)
+
+# Messages at or before a cursor. More than the cursor's throughCount means one
+# arrived behind it (two concurrent writers can give overlapping indexes).
+MESSAGES_THROUGH_COUNT = (
+    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+    "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) RETURN count(m) AS n"
+)
+
+# Every cursor property is set from $cursor; a null value removes the property.
+CURSOR_WRITE = "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor"
+
+CURSORS_IN_SCOPE = scoped(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage AND {_in_user('p')} AND {_in_conversation('p')} "
+    "RETURN count(p) AS n"
+)
+CURSORS_RESET = scoped(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage AND {_in_user('p')} AND {_in_conversation('p')} "
+    "DETACH DELETE p"
+)
+
+# Sent by every forget(), after DELETE_SCOPE_CONVERSATIONS (ADR 0100).
+DELETE_SCOPE_CURSORS = scoped(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND {_in_user('p')} AND {_in_conversation('p')} "
+    "DETACH DELETE p"
+)
+
+# A graph snapshot carries the cursors, so a restored store is not processed again.
+SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE {_CURSOR} RETURN p.id AS id, properties(p) AS props ORDER BY id"
+SNAPSHOT_CURSORS_WRITE = "UNWIND $rows AS row MERGE (p:PipelineMeta {id: row.id, workspaceId: ''}) SET p += row.props"
+
+# Evidence that a stage's model, or its embedder, works (ADR 0235): per stage, `evidence:<stage>`
+# for its model and `evidence:<stage>:embedder` for its embedder, holding when it last answered a
+# fresh call and under which model (`embedding.model` for the embedder, which may be unset: unset
+# equals unset). Written at most once per record per flush; an older answer for the same model never
+# replaces a newer one. Read only when a window fails with no evidence in its own flush: the record,
+# and whether it answered after the window's previous failure (the time its cursor was last written
+# with an error).
+EVIDENCE_WRITE = (
+    "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) "
+    "SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at "
+    "OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, "
+    "p.model = $model, p.updatedAt = $at"
+)
+EVIDENCE_READ = (
+    "OPTIONAL MATCH (e:PipelineMeta {id: $id, workspaceId: ''}) "
+    "OPTIONAL MATCH (c:PipelineMeta {id: $cursorId, workspaceId: ''}) "
+    "RETURN e.answeredAt IS NOT NULL AS found, e.model AS model, "
+    "coalesce(c.lastError IS NOT NULL AND e.answeredAt > c.updatedAt, false) AS newer"
+)
+
+# --- Write path: what the stages derive -----------------------------------------------
+#
+# A statement with an EXTRACTED_FROM edge to a message was derived from it by a
+# stage; one without was stored explicitly (add_fact, add_preference).
+
+# Decisions are statements like facts and preferences, of the same shape as FACTS_WRITE.
+DECISIONS_WRITE = scoped(
+    "UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Decision, s.userId = $userId "
+    f"WITH s, row WHERE s:Decision AND {_in_user('s')} SET s += row.props"
+)
+
+# The statements derived from these messages.
+# Not sent by the stages: distillation and extraction always send the *_EXCEPT_PROPERTIES
+# variants below. Kept for the conformance test and the recorded fixtures that hold it.
+STATEMENTS_OF_MESSAGES = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    "RETURN s.id AS id, m.id AS messageId, s.text AS text, s.subject AS subject, s.object AS object "
+    "ORDER BY id, messageId"
+)
+
+# A window's earlier output that its new output does not keep: the statements
+# derived from its target messages whose ids are not in $keep. It takes every
+# statement with an EXTRACTED_FROM edge to them for distill's own, which holds while
+# STATEMENT_SOURCES_WRITE, sent by write/distill.py alone, is the only writer of
+# that edge from a Statement (tests/test_write_distill.py checks it). A second
+# writer must mark its statements, and this query and STATEMENTS_OF_MESSAGES must
+# then leave them out.
+# Property facts are such a writer (write/extract.py): they carry
+# kind 'property' (ADR 0088), and while extract.properties is on the stages send the
+# *_EXCEPT_PROPERTIES variants below instead of these two.
+DISTILLED_STATEMENTS_PRUNE = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    "WHERE NOT s.id IN $keep DETACH DELETE s"
+)
+
+# $links rows: {statementId, messageId}.
+STATEMENT_SOURCES_WRITE = (
+    "UNWIND $links AS row MATCH (s:Statement {id: row.statementId}), (m:Message {id: row.messageId}) "
+    "MERGE (s)-[:EXTRACTED_FROM]->(m)"
+)
+
+# The entities these messages mention, for ABOUT links (write.linking).
+MENTIONED_ENTITIES = scoped(
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (m)-[:MENTIONS]->(e:Entity) "
+    f"WHERE {_in_user('e')} "
+    "RETURN m.id AS messageId, e.id AS entityId, e.name AS name, e.normName AS normName, e.aliases AS aliases, "
+    "e.type AS type ORDER BY messageId, entityId"
+)
+
+# ADR 0154: MENTIONED_ENTITIES' shape over EXTRACTED_FROM, for `run_stage`'s
+# resolution while `extract.key_scope = "conversation"`.
+EXTRACTED_ENTITIES = scoped(
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (e:Entity)-[:EXTRACTED_FROM]->(m) "
+    f"WHERE {_in_user('e')} "
+    "RETURN m.id AS messageId, e.id AS entityId, e.name AS name, e.normName AS normName, e.aliases AS aliases, "
+    "e.type AS type ORDER BY messageId, entityId"
+)
+
+# $links rows: {statementId, entityId}.
+ABOUT_WRITE = (
+    "UNWIND $links AS row MATCH (s:Statement {id: row.statementId}), (e:Entity {id: row.entityId}) "
+    "MERGE (s)-[:ABOUT]->(e)"
+)
+
+# --- Write path: entity and relation extraction -----------------------------------------
+#
+# Provenance edges (MENTIONS, EXTRACTED_FROM, ABOUT) go to the entity node
+# the extracted name keys, even one merged away since (a tombstone); relations go between
+# live entities only. `(Message)-[:MENTIONS]->(Entity)` says the message names the entity;
+# `(Entity)-[:EXTRACTED_FROM]->(Message)` that the entity was derived from it.
+
+# The entities these keys name, tombstones included, as one window's write phase needs them.
+ENTITIES_BY_KEYS = scoped(
+    f"UNWIND $keys AS key MATCH (e:Entity {{key: key}}) WHERE {_in_user('e')} "
+    "RETURN e.key AS key, e.id AS id, e.name AS name, e.normName AS normName, e.type AS type, "
+    "e.description AS description, e.aliases AS aliases, e.embedding IS NOT NULL AS embedded, "
+    "e.mergedInto AS mergedInto ORDER BY key"
+)
+
+# Unlike ENTITIES_WRITE, the first description is kept (one window's summary must not churn
+# the description and its embedding), and the keyed node itself is written even when it is
+# a tombstone, so its own surface forms stay on it and a merge can be undone. A null
+# `row.embedding` keeps the stored one.
+ENTITIES_EXTRACT_WRITE = scoped(
+    "UNWIND $entities AS row "
+    "MERGE (e:Entity {key: row.key}) "
+    "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
+    "e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now, "
+    f"e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}' "  # ADR 0084: created by the extract stage
+    f"WITH e, row WHERE {_in_user('e')} "
+    "SET e.updatedAt = $now, e.description = coalesce(e.description, row.description), "
+    "e.embedding = CASE WHEN row.embedding IS NULL THEN e.embedding ELSE row.embedding END, "
+    "e.aliases = CASE WHEN row.name = e.name OR row.name IN coalesce(e.aliases, []) THEN e.aliases "
+    "ELSE coalesce(e.aliases, []) + row.name END"
+)
+
+# $mentions and $sources rows: {messageId, key}.
+MENTIONS_WRITE = scoped(
+    "UNWIND $mentions AS row MATCH (m:Message {id: row.messageId}) "
+    f"MATCH (e:Entity {{key: row.key}}) WHERE {_in_user('e')} MERGE (m)-[:MENTIONS]->(e)"
+)
+ENTITY_SOURCES_WRITE = scoped(
+    "UNWIND $sources AS row MATCH (m:Message {id: row.messageId}) "
+    f"MATCH (e:Entity {{key: row.key}}) WHERE {_in_user('e')} MERGE (e)-[:EXTRACTED_FROM]->(m)"
+)
+
+# $relationships rows: {sourceId, targetId, type, predicate, id, method, seenAt, sourceMessages}.
+# Seen times are the messages' own; `sourceMessages` is a union over every observation
+# (NAMS's property). `method` is set on create only, so an explicit edge stays explicit.
+_EXTRACTED_RELATION_ENDS = (
+    "UNWIND $relationships AS row "
+    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
+)
+_EXTRACTED_RELATION_SET = (
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = row.seenAt, r.method = row.method "
+    "SET r.lastSeenAt = CASE WHEN r.lastSeenAt IS NULL OR row.seenAt > r.lastSeenAt THEN row.seenAt "
+    "ELSE r.lastSeenAt END, "
+    "r.sourceMessages = reduce(acc = coalesce(r.sourceMessages, []), x IN row.sourceMessages | "
+    "CASE WHEN x IN acc THEN acc ELSE acc + x END)"
+)
+EXTRACTED_RELATIONSHIPS_WRITE = scoped(
+    _EXTRACTED_RELATION_ENDS + "MERGE (s)-[r:$(row.type)]->(t) " + _EXTRACTED_RELATION_SET
+)
+EXTRACTED_RELATED_TO_WRITE = scoped(
+    _EXTRACTED_RELATION_ENDS + f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
+    + _EXTRACTED_RELATION_SET
+)
+
+
+def _mention_counts(tombstones: str) -> str:
+    """`mentionCount`: the distinct messages that mention the entity or one of its tombstones.
+    Recomputed, not incremented, so writing a window twice does not count it twice. Two
+    steps with no OR, so the tombstone lookup seeks idx_entity_user_id."""
+    return (
+        f"UNWIND $entityIds AS id MATCH (e:Entity {{id: id}}) WHERE {_in_user('e')} "
+        "OPTIONAL MATCH (m1:Message)-[:MENTIONS]->(e) "
+        "WITH e, collect(DISTINCT m1.id) AS own "
+        f"OPTIONAL MATCH (x:Entity) WHERE {tombstones} AND x.mergedInto = e.id "
+        "OPTIONAL MATCH (m2:Message)-[:MENTIONS]->(x) "
+        "WITH e, own, collect(DISTINCT m2.id) AS viaTombstones "
+        "SET e.mentionCount = size(reduce(acc = own, i IN viaTombstones | CASE WHEN i IN acc THEN acc ELSE acc + i END))"
+    )
+
+
+MENTION_COUNTS_WRITE_USER = scoped(_mention_counts("x.userId = $userId"))
+MENTION_COUNTS_WRITE_SHARED = scoped(_mention_counts("x.userId IS NULL"))
+
+# --- Write path: entity resolution ------------------------------------------------------
+#
+# Type-strict: candidates have the entity's type,
+# compared lower-cased (`add_entity` stores the type as the caller wrote it). Alias nodes are found
+# by norm (idx_alias_norm is global) and scoped by the entity they reach: an alias the hosted
+# service writes carries no userId, so filtering by the alias's own would miss it.
+
+_RESOLVE_FIELDS = (
+    "x.normName AS normName, x.mentionCount AS mentionCount, x.nameEmbedding IS NOT NULL AS hasNameEmbedding"
+)
+
+# A unit's work list: the live entities that messages of the range (after resolve's cursor,
+# up to extract's) mention, in the order they are first mentioned.
+RESOLVE_WORK = (
+    "MATCH (m:Message)-[:MENTIONS]->(x:Entity) "
+    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) AND x.mergedInto IS NULL "
+    "WITH x, min(m.index) AS first "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+)
+
+# ADR 0154, read only while `extract.key_scope = "conversation"`: RESOLVE_WORK over
+# `EXTRACTED_FROM`, so an entity no target names (EXTRACTED_FROM alone) is examined too. Every
+# MENTIONS edge has an EXTRACTED_FROM twin.
+RESOLVE_WORK_EXTRACTED = (
+    "MATCH (x:Entity)-[:EXTRACTED_FROM]->(m:Message) "
+    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) AND x.mergedInto IS NULL "
+    "WITH x, min(m.index) AS first "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+)
+
+# One entity as it is now, its name embedding included.
+RESOLVE_ENTITY = scoped(
+    f"MATCH (x:Entity {{id: $entityId}}) WHERE {_in_user('x')} "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, x.nameEmbedding AS nameEmbedding, "
+    "x.embedding IS NOT NULL AS embedded"
+)
+
+RESOLVE_ENTITIES_BY_IDS = scoped(
+    f"MATCH (x:Entity) WHERE x.id IN $entityIds AND {_in_user('x')} RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+)
+
+# Each entity's origin marker (ADR 0084), for the survivor of a merge (ADR 0082).
+RESOLVE_ORIGINS = scoped(
+    f"MATCH (x:Entity) WHERE x.id IN $entityIds AND {_in_user('x')} "
+    f"RETURN x.id AS id, x.{v1.ENTITY_ORIGIN_PROPERTY} AS origin ORDER BY id"
+)
+
+# The entities merged into this one.
+RESOLVE_TOMBSTONES = scoped(
+    f"MATCH (x:Entity) WHERE x.mergedInto = $entityId AND {_in_user('x')} RETURN {_entity_row('x')} ORDER BY id"
+)
+
+_CANDIDATE = "toLower(x.type) = $entityType AND x.mergedInto IS NULL AND x.id <> $entityId"
+
+# An Alias whose norm is the entity's normName.
+RESOLVE_ALIAS_CANDIDATES = scoped(
+    "MATCH (a:Alias {norm: $norm})-[:ALIAS_OF]->(x:Entity) "
+    f"WHERE {_in_user('x')} AND {_CANDIDATE} "
+    f"RETURN DISTINCT {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+)
+
+# An entity whose normName is the entity's own or one of its aliases, normalised.
+RESOLVE_NORM_CANDIDATES = scoped(
+    f"MATCH (x:Entity) WHERE x.normName IN $norms AND {_in_user('x')} AND {_CANDIDATE} "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+)
+
+# The entity fulltext index, filtered after it as ENTITY_FULLTEXT_SEARCH is.
+RESOLVE_FULLTEXT_CANDIDATES = scoped(
+    "CYPHER 25 MATCH (x:Entity) "
+    "SEARCH x IN (FULLTEXT INDEX idx_entity_fulltext FOR $text LIMIT $fetch) SCORE AS score "
+    f"WHERE {_in_user('x')} AND {_CANDIDATE} "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, score ORDER BY score DESC, id LIMIT $k"
+)
+
+# The name-embedding index filters on userId (schema version 1); the rest runs after it.
+_ENTITY_NAME_VECTOR_SEARCH = (
+    "CYPHER 25 MATCH (x:Entity) "
+    "SEARCH x IN (VECTOR INDEX idx_entity_name_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+    "WHERE " + _CANDIDATE + " "
+    "RETURN " + _entity_row("x") + ", " + _RESOLVE_FIELDS + ", score ORDER BY score DESC, id LIMIT $k"
+)
+ENTITY_NAME_VECTOR_SEARCH_USER = _ENTITY_NAME_VECTOR_SEARCH.format(where="x.userId = $userId")
+ENTITY_NAME_VECTOR_SEARCH_SHARED = _ENTITY_NAME_VECTOR_SEARCH.format(where="x.userId IS NULL")
+
+# $nameEmbeddings rows: {id, nameEmbedding}, the embedding of the name alone.
+NAME_EMBEDDINGS_WRITE = scoped(
+    f"UNWIND $nameEmbeddings AS row MATCH (x:Entity {{id: row.id}}) WHERE {_in_user('x')} "
+    "SET x.nameEmbedding = row.nameEmbedding"
+)
+
+# Decisions already recorded between an entity and its candidates, either direction.
+SAME_AS_BETWEEN = scoped(
+    f"MATCH (a:Entity {{id: $entityId}})-[r:SAME_AS]-(b:Entity) WHERE b.id IN $candidateIds AND {_in_user('a')} "
+    "RETURN b.id AS otherId, startNode(r).id = a.id AS outgoing, r.status AS status, r.method AS method, "
+    "r.evidence AS evidence ORDER BY otherId, outgoing"
+)
+
+# A decision on a pair: the SAME_AS edge between them updated in its own direction, or,
+# when there is none, created from $fromId to $toId. Run in this order in one batch.
+# $sameAs holds NAMS's properties (status, confidence, method, evidence, mergedAt,
+# reviewedAt, reviewedBy); a null value removes the property.
+SAME_AS_UPDATE = scoped(
+    f"MATCH (a:Entity {{id: $fromId}})-[r:SAME_AS]-(b:Entity {{id: $toId}}) WHERE {_in_user('a')} AND {_in_user('b')} "
+    "SET r += $sameAs, r.createdAt = coalesce(r.createdAt, $now)"
+)
+SAME_AS_CREATE = scoped(
+    f"MATCH (a:Entity {{id: $fromId}}), (b:Entity {{id: $toId}}) WHERE {_in_user('a')} AND {_in_user('b')} "
+    "AND NOT EXISTS { MATCH (a)-[:SAME_AS]-(b) } "
+    "CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now"
+)
+
+# NAMS materialises an Alias node per surface form on merge (norm and entityId). Since schema
+# version 2 an alias also has its key, `id` (`keys.alias_id`, one row per norm), and the userId of
+# its entity (ADR 0250). The merge is on the key, as for conversations, messages and tools: two
+# writers creating one alias at once make one node, and an alias another writer stored for the
+# same pair without an id is left as it is beside it, with no error.
+RESOLVE_ALIASES_WRITE = scoped(
+    f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} "
+    "UNWIND $rows AS row MERGE (a:Alias {id: row.id}) ON CREATE SET a.norm = row.norm, a.entityId = t.id "
+    "SET a.userId = t.userId MERGE (a)-[:ALIAS_OF]->(t)"
+)
+
+# A merge gives the survivor the tombstone's description when it has none.
+RESOLVE_TARGET_DESCRIPTION = scoped(
+    f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND t.description IS NULL "
+    "SET t.description = $description, t.embedding = coalesce($embedding, t.embedding), t.updatedAt = $now"
+)
+
+# A relation copied by a merge keeps the union of its source messages; RELATIONSHIPS_WRITE
+# would replace them. Rows as for RELATIONSHIPS_WRITE, with `sourceMessages`.
+MERGED_RELATION_SOURCES_WRITE = scoped(
+    "UNWIND $relationships AS row "
+    f"MATCH (s:Entity {{id: row.sourceId}})-[r]->(t:Entity {{id: row.targetId}}) WHERE {_in_user('s')} "
+    "AND type(r) = row.type AND (r.predicate = row.predicate OR (row.predicate IS NULL AND r.predicate IS NULL)) "
+    "AND row.sourceMessages IS NOT NULL "
+    "SET r.sourceMessages = reduce(acc = coalesce(r.sourceMessages, []), x IN row.sourceMessages | "
+    "CASE WHEN x IN acc THEN acc ELSE acc + x END)"
+)
+
+# The messages that mention these entities, latest first: the judge's excerpts.
+RESOLVE_EXCERPTS = (
+    "MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE x.id IN $entityIds "
+    "WITH DISTINCT m "
+    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt DESC, `index` DESC, id DESC LIMIT $limit"
+)
+
+# ADR 0154: RESOLVE_EXCERPTS over EXTRACTED_FROM, for a held pair's entry whose
+# entity and tombstones no message MENTIONS.
+RESOLVE_SOURCE_EXCERPTS = (
+    "MATCH (x:Entity)-[:EXTRACTED_FROM]->(m:Message) WHERE x.id IN $entityIds "
+    "WITH DISTINCT m "
+    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt DESC, `index` DESC, id DESC LIMIT $limit"
+)
+
+# ADR 0154, read only when a held pair is judged: for each entity, the number of
+# distinct messages that MENTION it or one of its tombstones, or that it or one of its tombstones
+# is EXTRACTED_FROM; the judge's evidence item records them, to re-ask a pending pair on new evidence.
+ENTITY_SOURCE_COUNTS = scoped(
+    f"UNWIND $entityIds AS id MATCH (e:Entity {{id: id}}) WHERE {_in_user('e')} "
+    f"OPTIONAL MATCH (x:Entity) WHERE {_in_user('x')} AND x.mergedInto = e.id "
+    "WITH e, collect(x.id) + [e.id] AS ids "
+    "MATCH (n:Entity) WHERE n.id IN ids "
+    "OPTIONAL MATCH (m1:Message)-[:MENTIONS]->(n) "
+    "WITH e, n, collect(DISTINCT m1.id) AS named "
+    "OPTIONAL MATCH (n)-[:EXTRACTED_FROM]->(m2:Message) "
+    "WITH e, n, named, collect(DISTINCT m2.id) AS extracted "
+    "WITH e, collect(named + extracted) AS lists "
+    "WITH e, reduce(acc = [], ms IN lists | acc + ms) AS sourceIds "
+    "RETURN e.id AS id, size(reduce(acc = [], i IN sourceIds | CASE WHEN i IN acc THEN acc ELSE acc + i END)) AS n "
+    "ORDER BY id"
+)
+
+# Undoing a merge (write.resolve.unmerge), in one batch.
+UNMERGE_TARGET_ALIASES = scoped(
+    f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} SET t.aliases = $aliases, t.updatedAt = $now"
+)
+DELETE_UNMERGED_ALIASES = scoped(
+    f"MATCH (a:Alias)-[:ALIAS_OF]->(t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND a.norm IN $norms "
+    "DETACH DELETE a"
+)
+# Rows as for RELATIONSHIPS_WRITE: the target's copies of the source's own relations.
+DELETE_MERGED_RELATIONS = scoped(
+    "UNWIND $relationships AS row "
+    f"MATCH (s:Entity {{id: row.sourceId}})-[r]->(t:Entity {{id: row.targetId}}) WHERE {_in_user('s')} "
+    "AND type(r) = row.type AND (r.predicate = row.predicate OR (row.predicate IS NULL AND r.predicate IS NULL)) "
+    "AND r.method = 'merge' DELETE r"
+)
+ENTITY_UNMERGE = scoped(
+    f"MATCH (s:Entity {{id: $sourceId}}) WHERE {_in_user('s')} AND s.mergedInto = $targetId "
+    "SET s.mergedInto = null, s.mergedAt = null, s.updatedAt = $now"
+)
+
+# --- Context sections over what the write path stores -------------------------------------
+#
+# Read by `Memory.context` only when the section that needs them is switched on. Statements
+# and entities are user-level: every read filters on the scope's user; message reads also on
+# its conversation. A merged-away entity (a tombstone) is read through to the entity it was
+# merged into (`mergedInto`, one hop: merges re-point tombstones).
+
+# The statement row with the time fields `Fact` and `_STATEMENT_ROW` leave out.
+_CONTEXT_STATEMENT_FIELDS = (*_STATEMENT_FIELDS, *_props("s", "eventDate", "effectiveDate", "denial", "messageIndex"))
+_CONTEXT_STATEMENT_ROW = _returns(_CONTEXT_STATEMENT_FIELDS)
+
+# Every statement kind, with no filter after the index; over-fetched and cut as every vector leg is
+# (ADR 0271, `_by_score`).
+_CONTEXT_STATEMENT_VECTOR_SEARCH = (
+    "CYPHER 25 MATCH (s:Statement) "
+    "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+)
+CONTEXT_STATEMENT_VECTOR_SEARCH_USER = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId = $userId")
+CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED = _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId IS NULL")
+# The write path's form (`reconcile`'s candidates), one row per hit; `context()` sends the paged one.
+CONTEXT_STATEMENT_FULLTEXT_SEARCH = scoped(
+    "CYPHER 25 MATCH (s:Statement) "
+    "SEARCH s IN (FULLTEXT INDEX idx_statement_fulltext FOR $text LIMIT $fetch) SCORE AS score "
+    f"WHERE {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+)
+CONTEXT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "s", "Statement", "idx_statement_fulltext", _in_user("s"), _CONTEXT_STATEMENT_FIELDS, _by_score("s")
+))
+
+# The always-on block: the user's standing instructions and preferences, newest first. A
+# preference with no `kind` (NAMS's) is a preference; one with no `saidAt` is left out.
+_STANDING_STATEMENTS = (
+    "MATCH (s:Statement) WHERE {where} AND s:Preference AND coalesce(s.kind, 'preference') IN $kinds "
+    f"AND s.saidAt IS NOT NULL RETURN {_CONTEXT_STATEMENT_ROW} ORDER BY saidAt DESC, id DESC LIMIT $limit"
+)
+STANDING_STATEMENTS_USER = _STANDING_STATEMENTS.format(where="s.userId = $userId")
+STANDING_STATEMENTS_SHARED = _STANDING_STATEMENTS.format(where="s.userId IS NULL")
+
+# The messages these statements were distilled from.
+STATEMENT_SOURCE_MESSAGES = scoped(
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message) WHERE s.id IN $ids AND {_in_user('s')} "
+    "RETURN s.id AS statementId, m.id AS messageId, m.createdAt AS createdAt, m.index AS `index`"
+)
+
+# The live entities these messages name, and those these statements are about.
+_LIVE_ENTITY = (
+    f"OPTIONAL MATCH (t:Entity {{id: x.mergedInto}}) WHERE {_in_user('t')} "
+    "WITH {source}, coalesce(t, x) AS e WHERE e.mergedInto IS NULL "
+)
+MESSAGE_ENTITIES = scoped(
+    f"MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE m.id IN $messageIds AND {_in_user('x')} "
+    + _LIVE_ENTITY.replace("{source}", "m") + "RETURN DISTINCT m.id AS sourceId, e.id AS entityId"
+)
+STATEMENT_ENTITIES = scoped(
+    f"MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE s.id IN $ids AND {_in_user('x')} "
+    + _LIVE_ENTITY.replace("{source}", "s") + "RETURN DISTINCT s.id AS sourceId, e.id AS entityId"
+)
+
+# The entities the Entities section shows.
+CONTEXT_ENTITIES = scoped(
+    f"MATCH (e:Entity) WHERE e.id IN $entityIds AND {_in_user('e')} AND e.mergedInto IS NULL "
+    f"RETURN {_ENTITY_ROW}, e.normName AS normName, e.mentionCount AS mentionCount"
+)
+
+# Their relations to other live entities, both directions, over the entity relation types.
+CONTEXT_ENTITY_RELATIONS = scoped(
+    "MATCH (e:Entity)-[r]-(o:Entity) "
+    f"WHERE e.id IN $entityIds AND {_in_user('e')} AND {_in_user('o')} AND o.mergedInto IS NULL AND o.id <> e.id "
+    "AND type(r) IN $relationTypes "
+    "RETURN e.id AS entityId, r.id AS id, type(r) AS type, r.predicate AS predicate, startNode(r).id = e.id AS outgoing, "
+    "o.id AS otherId, o.name AS otherName, o.normName AS otherNormName, o.type AS otherType, r.lastSeenAt AS lastSeenAt"
+)
+
+
+def _about_entities(where: str, tail: str) -> str:
+    """The `Statement`s or `Message`s linked to the entities `$entityIds` or their tombstones.
+    The first MATCH seeks the user's entities (`where` is the scope's half, with no OR)."""
+    return (
+        f"MATCH (x:Entity) WHERE {where} AND (x.id IN $entityIds OR x.mergedInto IN $entityIds) " + tail
+    )
+
+
+# The statements about these entities (any kind; an extracted property is a fact about its
+# entity, ADR 0081), each with the live entity it is about.
+_ENTITY_STATEMENTS_TAIL = (
+    f"MATCH (s:Statement)-[:ABOUT]->(x) WHERE {_in_user('s')} "
+    f"RETURN DISTINCT coalesce(x.mergedInto, x.id) AS entityId, {_CONTEXT_STATEMENT_ROW}"
+)
+CONTEXT_ENTITY_STATEMENTS_USER = scoped(_about_entities("x.userId = $userId", _ENTITY_STATEMENTS_TAIL))
+CONTEXT_ENTITY_STATEMENTS_SHARED = scoped(_about_entities("x.userId IS NULL", _ENTITY_STATEMENTS_TAIL))
+
+# The entity-anchored leg: messages in the scope that name the anchors, and statements about
+# them, ranked by how many distinct anchors they reach.
+_ANCHORED_MESSAGES_TAIL = (
+    f"MATCH (m:Message)-[:MENTIONS]->(x) WHERE {_in_user('m')} AND {_in_conversation('m')} "
+    "WITH m, count(DISTINCT coalesce(x.mergedInto, x.id)) AS anchors "
+    f"RETURN {_MESSAGE_ROW}, toFloat(anchors) AS score ORDER BY score DESC, createdAt DESC, id LIMIT $k"
+)
+ANCHORED_MESSAGES_USER = scoped(_about_entities("x.userId = $userId", _ANCHORED_MESSAGES_TAIL))
+ANCHORED_MESSAGES_SHARED = scoped(_about_entities("x.userId IS NULL", _ANCHORED_MESSAGES_TAIL))
+_ANCHORED_STATEMENTS_TAIL = (
+    f"MATCH (s:Statement)-[:ABOUT]->(x) WHERE {_in_user('s')} "
+    "WITH s, count(DISTINCT coalesce(x.mergedInto, x.id)) AS anchors "
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, toFloat(anchors) AS score ORDER BY score DESC, id LIMIT $k"
+)
+ANCHORED_STATEMENTS_USER = scoped(_about_entities("x.userId = $userId", _ANCHORED_STATEMENTS_TAIL))
+ANCHORED_STATEMENTS_SHARED = scoped(_about_entities("x.userId IS NULL", _ANCHORED_STATEMENTS_TAIL))
+
+# --- Write path: entity properties as facts ---------------------------------------------
+#
+# A property the extract stage
+# found for an entity is a Statement:Fact with kind 'property' (ADR 0088), EXTRACTED_FROM
+# its message and ABOUT the node its name keyed. Sent only while `extract.properties` or
+# `resolve.properties` is on; with them off, the stages send the queries above.
+
+_PROPERTY_FACT = "s.kind = 'property'"
+
+# STATEMENTS_OF_MESSAGES and DISTILLED_STATEMENTS_PRUNE, leaving property facts out
+# (the second writer of EXTRACTED_FROM from a Statement marks its statements).
+STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    f"WHERE NOT coalesce({_PROPERTY_FACT}, false) "
+    "RETURN s.id AS id, m.id AS messageId, s.text AS text, s.subject AS subject, s.object AS object "
+    "ORDER BY id, messageId"
+)
+DISTILLED_STATEMENTS_PRUNE_EXCEPT_PROPERTIES = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    f"WHERE NOT s.id IN $keep AND NOT coalesce({_PROPERTY_FACT}, false) DETACH DELETE s"
+)
+
+# The property facts derived from these messages, and a window's earlier ones it no longer keeps.
+PROPERTY_FACTS_OF_MESSAGES = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    f"WHERE {_PROPERTY_FACT} RETURN DISTINCT s.id AS id ORDER BY id"
+)
+PROPERTY_FACTS_PRUNE = (
+    "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    f"WHERE {_PROPERTY_FACT} AND NOT s.id IN $keep DETACH DELETE s"
+)
+
+
+def _property_facts_of_entities(tombstones: str) -> str:
+    """The property facts ABOUT each entity or one of its tombstones, latest first. Two steps
+    with no OR, as the mention counts are."""
+    return (
+        f"UNWIND $entityIds AS id MATCH (e:Entity {{id: id}}) WHERE {_in_user('e')} "
+        f"OPTIONAL MATCH (t:Entity) WHERE {tombstones} AND t.mergedInto = e.id "
+        "WITH e, collect(t) AS tombstones "
+        "UNWIND [e] + tombstones AS x "
+        f"MATCH (s:Statement)-[:ABOUT]->(x) WHERE {_PROPERTY_FACT} "
+        "RETURN e.id AS entityId, s.id AS factId, s.predicate AS predicate, s.object AS object, s.saidAt AS saidAt "
+        "ORDER BY entityId, saidAt DESC, factId"
+    )
+
+
+PROPERTY_FACTS_OF_ENTITIES_USER = scoped(_property_facts_of_entities("t.userId = $userId"))
+PROPERTY_FACTS_OF_ENTITIES_SHARED = scoped(_property_facts_of_entities("t.userId IS NULL"))
+
+
+def _resolve_property_candidates(where: str) -> str:
+    """Live entities of the user and type with a property fact of the same property and the
+    same value, lower-cased and trimmed. $pairs rows: {predicate, value}."""
+    return (
+        "UNWIND $pairs AS pair "
+        f"MATCH (s:Statement) WHERE {where} AND {_PROPERTY_FACT} AND s.predicate = pair.predicate "
+        "AND toLower(trim(s.object)) = pair.value "
+        "MATCH (s)-[:ABOUT]->(y:Entity) "
+        "WITH DISTINCT coalesce(y.mergedInto, y.id) AS xid "
+        f"MATCH (x:Entity {{id: xid}}) WHERE {_in_user('x')} AND {_CANDIDATE} "
+        f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+    )
+
+
+RESOLVE_PROPERTY_CANDIDATES_USER = scoped(_resolve_property_candidates("s.userId = $userId"))
+RESOLVE_PROPERTY_CANDIDATES_SHARED = scoped(_resolve_property_candidates("s.userId IS NULL"))
+
+# More of a unit's work list: the live entities a property fact derived from a message of
+# the range is ABOUT, in the order of those messages.
+RESOLVE_PROPERTY_WORK = (
+    "MATCH (m:Message) "
+    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) "
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) WHERE {_PROPERTY_FACT} "
+    "MATCH (s)-[:ABOUT]->(y:Entity) "
+    "WITH coalesce(y.mergedInto, y.id) AS xid, min(m.index) AS first "
+    "MATCH (x:Entity {id: xid}) WHERE x.mergedInto IS NULL "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+)
+
+# --- Write path: a unit stage with no upstream ------------------------------------------
+
+# A conversation's last indexed message: where the range of a stage with no upstream ends.
+LAST_MESSAGE = (
+    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+    "RETURN m.index AS `index`, m.id AS id ORDER BY `index` DESC, id DESC LIMIT 1"
+)
+
+# --- Write path: reconciliation ---------------------------------------------------------
+#
+# A decision is a
+# SUPERSEDED_BY or CONTRADICTS link from the earlier statement to the later one, with
+# `stage: 'reconcile'` and the audit properties of ADR 0091 (v1.RECONCILE_LINK_PROPERTIES).
+# Sent only while `reconcile.enabled` is on (the read side: while its context or search
+# value is on).
+
+def _closed_successor(v: str) -> str:
+    """True when `v` has a closed outgoing SUPERSEDED_BY: a later statement replaced it."""
+    return f"EXISTS {{ MATCH ({v})-[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed = true }}"
+
+# A unit's new statements: those EXTRACTED_FROM a message of the range, in message order.
+RECONCILE_WORK = (
+    "MATCH (m:Message) "
+    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) "
+    "MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, s.embedding AS embedding, m.id AS sourceId, "
+    "m.conversationId AS sourceConversationId, m.index AS sourceIndex ORDER BY sourceIndex, sourceId, id"
+)
+
+# The statements derived from these messages, as RECONCILE_WORK returns them (`run_stage`).
+RECONCILE_WORK_OF_MESSAGES = scoped(
+    "MATCH (m:Message) WHERE m.id IN $messageIds "
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) WHERE {_in_user('s')} "
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, s.embedding AS embedding, m.id AS sourceId, "
+    "m.conversationId AS sourceConversationId, m.index AS sourceIndex ORDER BY sourceIndex, sourceId, id"
+)
+
+# Statements by id with what reconciliation needs of a candidate: its source message (none for
+# an explicit statement), its conversation's creation time, its origin (a decision `learn`
+# wrote is not one of the user's statements, so it is never a candidate), and whether it is
+# superseded.
+RECONCILE_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} "
+    "OPTIONAL MATCH (s)-[:EXTRACTED_FROM]->(m:Message) "
+    "OPTIONAL MATCH (c:Conversation {id: m.conversationId}) "
+    f"RETURN {_CONTEXT_STATEMENT_ROW}, m.id AS sourceId, m.conversationId AS sourceConversationId, "
+    "m.index AS sourceIndex, c.createdAt AS conversationCreatedAt, s.origin AS origin, "
+    f"{_closed_successor('s')} AS superseded ORDER BY id, sourceId"
+)
+
+# The slot lane: the user's facts (property facts left out) whose predicate, lower-cased and
+# trimmed, is one of $predicates; the exact comparison is made in Python.
+_RECONCILE_SLOT = (
+    "MATCH (s:Statement) WHERE {where} AND s:Fact AND NOT coalesce(s.kind = 'property', false) "
+    "AND toLower(trim(s.predicate)) IN $predicates "
+    "RETURN s.id AS id, s.subject AS subject, s.predicate AS predicate, s.saidAt AS saidAt ORDER BY id"
+)
+RECONCILE_SLOT_CANDIDATES_USER = _RECONCILE_SLOT.format(where="s.userId = $userId")
+RECONCILE_SLOT_CANDIDATES_SHARED = _RECONCILE_SLOT.format(where="s.userId IS NULL")
+
+# The same-kind lane (`reconcile.kind_candidates`): the
+# user's preferences and instructions, with what the lane's filters need of each (its source
+# message and conversation, its origin) and the statements its closed SUPERSEDED_BY links point
+# to. Sent only while the value is above 0; the choice is made in Python.
+_RECONCILE_KIND = (
+    "MATCH (s:Statement) WHERE {where} AND s:Preference "
+    "OPTIONAL MATCH (s)-[:EXTRACTED_FROM]->(m:Message) "
+    "OPTIONAL MATCH (c:Conversation {{id: m.conversationId}}) "
+    "OPTIONAL MATCH (s)-[x:SUPERSEDED_BY]->(t:Statement) WHERE x.closed = true "
+    "RETURN s.id AS id, labels(s) AS labels, s.kind AS kind, s.category AS category, s.saidAt AS saidAt, "
+    "s.origin AS origin, m.id AS sourceId, m.conversationId AS sourceConversationId, m.index AS sourceIndex, "
+    "c.createdAt AS conversationCreatedAt, collect(DISTINCT t.id) AS closedBy ORDER BY id, sourceId"
+)
+RECONCILE_KIND_CANDIDATES_USER = _RECONCILE_KIND.format(where="s.userId = $userId")
+RECONCILE_KIND_CANDIDATES_SHARED = _RECONCILE_KIND.format(where="s.userId IS NULL")
+# The same rows for $ids alone: the lane reads the user's statements once per flush and reads by
+# id only a new statement that read did not see.
+RECONCILE_KIND_CANDIDATES_OF_IDS_USER = _RECONCILE_KIND.format(where="s.userId = $userId AND s.id IN $ids")
+RECONCILE_KIND_CANDIDATES_OF_IDS_SHARED = _RECONCILE_KIND.format(where="s.userId IS NULL AND s.id IN $ids")
+
+# Decisions this stage recorded between pairs, either direction. $statementPairs rows: {a, b}.
+RECONCILE_DECIDED_BETWEEN = scoped(
+    "UNWIND $statementPairs AS pair "
+    "MATCH (a:Statement {id: pair.a})-[r:SUPERSEDED_BY|CONTRADICTS]-(b:Statement {id: pair.b}) "
+    f"WHERE r.stage = 'reconcile' AND {_in_user('a')} "
+    "RETURN pair.a AS a, pair.b AS b, type(r) AS type, r.method AS method, r.prompt AS prompt ORDER BY a, b, type"
+)
+
+# Run in this order in one batch. $decisions rows: {earlierId, laterId, props}.
+RECONCILE_PAIR_CLEAR = scoped(
+    "UNWIND $decisions AS row "
+    "MATCH (a:Statement {id: row.earlierId})-[r:SUPERSEDED_BY|CONTRADICTS]-(b:Statement {id: row.laterId}) "
+    f"WHERE r.stage = 'reconcile' AND {_in_user('a')} DELETE r"
+)
+_RECONCILE_LINK_WRITE = (
+    "UNWIND $decisions AS row "
+    "MATCH (a:Statement {{id: row.earlierId}}), (b:Statement {{id: row.laterId}}) "
+    f"WHERE {_in_user('a')} AND {_in_user('b')} "
+    "MERGE (a)-[r:{type}]->(b) SET r += row.props"
+)
+SUPERSEDED_BY_WRITE = scoped(_RECONCILE_LINK_WRITE.format(type="SUPERSEDED_BY"))
+CONTRADICTS_WRITE = scoped(_RECONCILE_LINK_WRITE.format(type="CONTRADICTS"))
+
+# `validUntil`: the earliest saidAt among the statements a statement's closed SUPERSEDED_BY
+# links point to, removed when it has none (ADR 0091).
+RECONCILE_VALID_UNTIL = scoped(
+    f"UNWIND $statementIds AS sid MATCH (s:Statement {{id: sid}}) WHERE {_in_user('s')} "
+    "OPTIONAL MATCH (s)-[r:SUPERSEDED_BY]->(t:Statement) WHERE r.closed = true "
+    "WITH s, min(t.saidAt) AS until SET s.validUntil = until"
+)
+
+# The same for every statement of one user that has a `validUntil` (after a prune or a forget
+# removed what closed it), over the Statement(userId) index.
+_RECONCILE_UNTIL_REPAIR = (
+    "MATCH (s:Statement) WHERE {where} AND s.validUntil IS NOT NULL "
+    "OPTIONAL MATCH (s)-[r:SUPERSEDED_BY]->(t:Statement) WHERE r.closed = true "
+    "WITH s, min(t.saidAt) AS until SET s.validUntil = until"
+)
+RECONCILE_UNTIL_REPAIR_USER = _RECONCILE_UNTIL_REPAIR.format(where="s.userId = $userId")
+RECONCILE_UNTIL_REPAIR_SHARED = _RECONCILE_UNTIL_REPAIR.format(where="s.userId IS NULL")
+
+# --- Context and search over reconciliation's links ------------------------------------
+
+# Statements by id, as the context sections show them.
+CONTEXT_STATEMENTS_BY_ID = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}"
+)
+
+# For each of $ids that is superseded (a closed outgoing SUPERSEDED_BY): when it was replaced
+# (the earliest saidAt of its direct closed successors), and each end of its chain of closed
+# links, at most five hops, that has no closed successor of its own.
+STATEMENT_SUPERSESSION = scoped(
+    f"MATCH (o:Statement)-[d:SUPERSEDED_BY]->(n:Statement) WHERE o.id IN $ids AND d.closed = true AND {_in_user('o')} "
+    "WITH o, min(n.saidAt) AS replacedOn "
+    "MATCH (o)-[rels:SUPERSEDED_BY*1..5]->(s:Statement) "
+    f"WHERE all(r IN rels WHERE r.closed = true) AND NOT {_closed_successor('s')} "
+    f"RETURN DISTINCT o.id AS supersededId, replacedOn, {_CONTEXT_STATEMENT_ROW} ORDER BY supersededId, id"
+)
+
+# The CONTRADICTS links touching $ids, neither side superseded.
+STATEMENT_CONTRADICTIONS = scoped(
+    "MATCH (e:Statement)-[r:CONTRADICTS]->(l:Statement) "
+    f"WHERE (e.id IN $ids OR l.id IN $ids) AND {_in_user('e')} AND {_in_user('l')} "
+    f"AND NOT {_closed_successor('e')} AND NOT {_closed_successor('l')} "
+    "RETURN DISTINCT e.id AS earlierId, l.id AS laterId ORDER BY earlierId, laterId"
+)
+
+# `search.exclude_superseded`: the fact and preference legs without superseded statements.
+_CURRENT = f"AND NOT {_closed_successor('s')} "
+_STATEMENT_VECTOR_SEARCH_CURRENT = (
+    "CYPHER 25 MATCH (s:Statement) "
+    "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE <where> LIMIT $fetch) SCORE AS score "
+    f"WHERE {_STATEMENT_FILTER} {_CURRENT}RETURN {_STATEMENT_ROW}, score ORDER BY {_by_score('s')} LIMIT $k"
+)
+STATEMENT_VECTOR_SEARCH_CURRENT_USER = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId = $userId")
+STATEMENT_VECTOR_SEARCH_CURRENT_SHARED = _STATEMENT_VECTOR_SEARCH_CURRENT.replace("<where>", "s.userId IS NULL")
+CURRENT_STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "s", "Statement", "idx_statement_fulltext", f"{_in_user('s')} AND {_STATEMENT_FILTER} {_CURRENT.strip()}",
+    _STATEMENT_FIELDS, _by_score("s"),
+))
+
+
+class ReconcileGds:
+    """`reconcile.candidates = "knn"`: GDS KNN over one user's statement embeddings, on
+    Neo4j with Graph Data Science only, through the store's connection. Not in the portable
+    subset; a class of its own beside `Gds`. Dropped with `Gds.DROP`."""
+
+    COUNT_STATEMENT_EMBEDDINGS = (
+        "MATCH (s:Statement {userId: $userId}) "
+        "WHERE s.embedding IS NOT NULL AND NOT coalesce(s.kind = 'property', false) RETURN count(s) AS n"
+    )
+    PROJECT_STATEMENT_EMBEDDINGS = (
+        "MATCH (s:Statement {userId: $userId}) "
+        "WHERE s.embedding IS NOT NULL AND NOT coalesce(s.kind = 'property', false) "
+        "RETURN gds.graph.project($name, s, null, {sourceNodeLabels: ['Statement'], targetNodeLabels: NULL, "
+        "sourceNodeProperties: s {.embedding}, targetNodeProperties: NULL}) AS g"
+    )
+    KNN_STREAM = (
+        "CALL gds.knn.stream($name, {nodeProperties: ['embedding'], topK: $topK, similarityCutoff: $cutoff, "
+        "randomSeed: $seed, concurrency: 1, sampleRate: 1.0, deltaThreshold: 0.0}) "
+        "YIELD node1, node2, similarity "
+        "RETURN gds.util.asNode(node1).id AS a, gds.util.asNode(node2).id AS b, similarity ORDER BY a, b"
+    )
+
+# --- Write path: summaries --------------------------------------------------------------
+#
+# ADR 0093.
+# Observations and conversation reflections in NAMS's shapes, hanging off their conversation;
+# user-level reflections (`kind` "period" or "recurring") with a userId and no conversation,
+# GROUNDED_IN what they were drawn from. Sent only while `summarize.enabled` is on (the read
+# side: while `context.outline` is on).
+
+# $observations rows: {id, props}. An id that belongs to another conversation matches no row.
+OBSERVATION_WRITE = (
+    "MATCH (c:Conversation {id: $conversationId}) "
+    "UNWIND $observations AS row "
+    "MERGE (o:Observation {id: row.id}) "
+    "ON CREATE SET o.conversationId = c.id, o.createdAt = $now "
+    "WITH c, o, row WHERE o.conversationId = c.id "
+    "SET o += row.props "
+    "MERGE (c)-[:HAS_OBSERVATION]->(o)"
+)
+
+OBSERVATIONS_DELETE = (
+    "MATCH (o:Observation) WHERE o.id IN $observationIds AND o.conversationId = $conversationId DETACH DELETE o"
+)
+
+_SUMMARY_FIELDS = (
+    "x.id AS id, labels(x) AS labels, x.content AS content, x.startIndex AS startIndex, x.endIndex AS endIndex, "
+    "x.startTime AS startTime, x.endTime AS endTime, x.sourceMsgIds AS sourceMsgIds, x.sourceObsIds AS sourceObsIds, "
+    "x.inputKey AS inputKey, x.createdAt AS createdAt"
+)
+
+CONVERSATION_OBSERVATIONS = (
+    "MATCH (c:Conversation {id: $conversationId})-[:HAS_OBSERVATION]->(x:Observation) "
+    f"RETURN {_SUMMARY_FIELDS} ORDER BY startIndex, id"
+)
+
+# Any writer's live reflections of a conversation (NAMS's read: supersededById IS NULL).
+CONVERSATION_LIVE_REFLECTIONS = (
+    "MATCH (c:Conversation {id: $conversationId})-[:HAS_REFLECTION]->(x:Reflection) WHERE x.supersededById IS NULL "
+    f"RETURN {_SUMMARY_FIELDS} ORDER BY createdAt DESC, id"
+)
+
+# NAMS's pattern: a new reflection, the previous live ones marked superseded and kept.
+REFLECTION_WRITE = (
+    "MATCH (c:Conversation {id: $conversationId}) "
+    "MERGE (r:Reflection {id: $reflectionId}) "
+    "ON CREATE SET r.conversationId = c.id, r.createdAt = $now "
+    "WITH c, r WHERE r.conversationId = c.id "
+    "SET r += $props, r.supersededById = null "
+    "MERGE (c)-[:HAS_REFLECTION]->(r)"
+)
+REFLECTIONS_SUPERSEDE = (
+    "MATCH (c:Conversation {id: $conversationId})-[:HAS_REFLECTION]->(x:Reflection) "
+    "WHERE x.supersededById IS NULL AND x.id <> $reflectionId SET x.supersededById = $reflectionId"
+)
+
+# Every live conversation-level summary of a user's conversations (or the shared ones), with
+# its embedding: what the finishing step and the Outline read.
+_SUMMARY_NODES = (
+    "MATCH (c:Conversation) WHERE {where} "
+    "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE x.supersededById IS NULL "
+    f"RETURN c.id AS conversationId, {_SUMMARY_FIELDS}, x.embedding AS embedding ORDER BY conversationId, id"
+)
+SUMMARY_NODES_USER = _SUMMARY_NODES.format(where="c.userId = $userId")
+SUMMARY_NODES_SHARED = _SUMMARY_NODES.format(where="c.userId IS NULL")
+
+_USER_REFLECTION_FIELDS = (
+    "r.userId AS userId, r.id AS id, r.kind AS kind, r.inputKey AS inputKey, r.content AS content, "
+    "r.startTime AS startTime, r.endTime AS endTime, r.sourceIds AS sourceIds"
+)
+
+# Every user-level reflection in the store (a scan of the label, once per flush).
+USER_REFLECTIONS = (
+    "MATCH (r:Reflection) WHERE r.conversationId IS NULL AND r.userId IS NOT NULL "
+    f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY userId, id"
+)
+
+# A user's user-level reflections reachable from the summaries of the user's conversations.
+OUTLINE_USER_SUMMARIES = (
+    "MATCH (c:Conversation {userId: $userId})-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
+    "MATCH (x)<-[:GROUNDED_IN*1..2]-(r:Reflection) WHERE r.conversationId IS NULL AND r.userId = $userId "
+    f"WITH DISTINCT r RETURN {_USER_REFLECTION_FIELDS}, r.embedding AS embedding ORDER BY id"
+)
+
+# A user-level reflection, rewritten in place. One that has a conversation matches no row.
+USER_REFLECTION_WRITE = (
+    "MERGE (r:Reflection {id: $reflectionId}) ON CREATE SET r.createdAt = $now "
+    "WITH r WHERE r.conversationId IS NULL SET r += $props"
+)
+USER_REFLECTION_GROUNDING_CLEAR = (
+    "MATCH (r:Reflection {id: $reflectionId})-[g:GROUNDED_IN]->() WHERE r.conversationId IS NULL DELETE g"
+)
+# A target is linked only when it is the same user's: a user-level reflection of $userId, or
+# a summary of one of $userId's conversations; an id of another user's matches no row.
+USER_REFLECTION_GROUNDED_IN_REFLECTIONS = (
+    "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
+    "MATCH (t:Reflection) WHERE t.id IN $sourceIds AND t.id <> r.id AND ((t.conversationId IS NULL AND t.userId = $userId) "
+    "OR EXISTS { MATCH (c:Conversation)-[:HAS_REFLECTION]->(t) WHERE c.userId = $userId }) "
+    "MERGE (r)-[:GROUNDED_IN]->(t)"
+)
+USER_REFLECTION_GROUNDED_IN_OBSERVATIONS = (
+    "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
+    "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(t:Observation) WHERE c.userId = $userId AND t.id IN $sourceIds "
+    "MERGE (r)-[:GROUNDED_IN]->(t)"
+)
+USER_REFLECTIONS_DELETE = (
+    "MATCH (r:Reflection) WHERE r.id IN $reflectionIds AND r.conversationId IS NULL DETACH DELETE r"
+)
+
+# forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
+# the scope's conversations' observations and reflections, every version; for a whole user
+# also the user-level reflections.
+DELETE_SCOPE_SUMMARIES = scoped(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x DETACH DELETE x"
+)
+DELETE_SCOPE_USER_REFLECTIONS = (
+    "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId "
+    "DETACH DELETE r"
+)
+
+# --- Entity communities, their summaries, and graph retrieval ---------------------------
+#
+# `Community` nodes and `IN_COMMUNITY` edges (ADR 0094) are written only while
+# `communities.enabled` or `communities.summaries` is on, and read only while a context value
+# for community retrieval or typed-edge spreading is on. Every read and write filters on one user; a tombstone
+# is read through to its live entity, one hop, as the context reads do.
+
+# The size of each user's entity graph: live entities, MENTIONS and ABOUT edges into any of the
+# user's entities, and typed relations between live entities.
+COMMUNITY_USER_SIZES = (
+    "MATCH (e:Entity) WHERE e.userId IS NOT NULL "
+    "RETURN e.userId AS userId, sum(CASE WHEN e.mergedInto IS NULL THEN 1 ELSE 0 END) AS live, "
+    "sum(COUNT { (e)<-[:MENTIONS]-(:Message) }) AS mentions, sum(COUNT { (e)<-[:ABOUT]-(:Statement) }) AS about, "
+    "sum(CASE WHEN e.mergedInto IS NULL THEN COUNT { (e)-[r]->(o:Entity) WHERE type(r) IN $relationTypes "
+    "AND o.mergedInto IS NULL } ELSE 0 END) AS relations ORDER BY userId"
+)
+# The run state every community of a user carries (ADR 0094).
+COMMUNITY_RUNS = (
+    "MATCH (c:Community) RETURN c.userId AS userId, c.id AS id, c.runSize AS runSize, c.runConfig AS runConfig, "
+    "c.runHash AS runHash ORDER BY userId, id"
+)
+# One user's graph: entities (tombstones included, for the mapping), mention and about links, relations.
+COMMUNITY_GRAPH_ENTITIES = (
+    "MATCH (e:Entity) WHERE e.userId = $userId "
+    "RETURN e.id AS id, e.mergedInto AS mergedInto, e.normName AS normName, e.type AS type ORDER BY id"
+)
+COMMUNITY_MENTION_LINKS = (
+    "MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE x.userId = $userId AND m.userId = $userId "
+    "RETURN m.id AS sourceId, x.id AS entityId ORDER BY sourceId, entityId"
+)
+COMMUNITY_ABOUT_LINKS = (
+    "MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE x.userId = $userId AND s.userId = $userId "
+    "RETURN s.id AS sourceId, x.id AS entityId ORDER BY sourceId, entityId"
+)
+COMMUNITY_RELATIONS = (
+    "MATCH (a:Entity)-[r]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
+    "AND a.mergedInto IS NULL AND b.mergedInto IS NULL AND type(r) IN $relationTypes "
+    "RETURN a.id AS source, b.id AS target, type(r) AS type, r.predicate AS predicate, r.lastSeenAt AS lastSeenAt, "
+    "a.normName AS sourceNormName, a.type AS sourceType, b.normName AS targetNormName, b.type AS targetType "
+    "ORDER BY source, target, type"
+)
+# One user's new partition, in one batch: the communities no longer found go, with their edges;
+# each community is merged by its id (which names its members) and linked from its live members.
+COMMUNITIES_PRUNE = "MATCH (c:Community) WHERE c.userId = $userId AND NOT c.id IN $keep DETACH DELETE c"
+COMMUNITIES_WRITE = (
+    "UNWIND $communities AS row "
+    "MERGE (c:Community {id: row.id}) ON CREATE SET c.userId = $userId, c.createdAt = $now "
+    "WITH c, row WHERE c.userId = $userId "
+    "SET c.size = row.size, c.algorithm = $algorithm, c.runSize = $runSize, c.runConfig = $runConfig, "
+    "c.runHash = $runHash, c.updatedAt = $now "
+    "WITH c, row UNWIND row.members AS memberId "
+    "MATCH (e:Entity {id: memberId}) WHERE e.userId = $userId AND e.mergedInto IS NULL "
+    "MERGE (e)-[:IN_COMMUNITY]->(c)"
+)
+# A run whose edge list is unchanged: only the size it was computed at moves.
+COMMUNITY_RUN_TOUCH = "MATCH (c:Community) WHERE c.userId = $userId SET c.runSize = $runSize, c.updatedAt = $now"
+DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId DETACH DELETE c"
+# forget(): a whole user's communities; a conversation's forgetting drops the user's summaries.
+DELETE_SCOPE_COMMUNITIES = scoped(
+    f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')} DETACH DELETE c"
+)
+CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
+    f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
+    "REMOVE c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
+    "c.summaryFailures, c.summaryError"
+)
+
+# Community summaries.
+# Of $ids, the statements a closed SUPERSEDED_BY replaced: left out of a summary's input.
+CLOSED_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} AND {_closed_successor('s')} RETURN s.id AS id ORDER BY id"
+)
+_COMMUNITY_SUMMARY_FIELDS = (
+    "c.userId AS userId, c.id AS id, c.size AS size, c.summaryInputHash AS summaryInputHash, "
+    "c.summaryFailures AS summaryFailures"
+)
+COMMUNITY_SUMMARY_CANDIDATES = (
+    f"MATCH (c:Community) WHERE c.userId = $userId AND c.size >= $minSize RETURN {_COMMUNITY_SUMMARY_FIELDS} ORDER BY id"
+)
+COMMUNITY_SUMMARY_TARGETS = (
+    "MATCH (c:Community) WHERE c.userId IS NOT NULL AND c.size >= $minSize AND c.summaryInputHash IS NULL "
+    f"RETURN {_COMMUNITY_SUMMARY_FIELDS} ORDER BY userId, id"
+)
+COMMUNITY_MEMBERS = (
+    "MATCH (e:Entity)-[:IN_COMMUNITY]->(c:Community) "
+    "WHERE e.userId = $userId AND e.mergedInto IS NULL AND c.id IN $communityIds AND c.userId = $userId "
+    "RETURN c.id AS communityId, e.id AS id, e.name AS name, e.type AS type, e.aliases AS aliases, "
+    "e.description AS description, e.mentionCount AS mentionCount, e.normName AS normName ORDER BY communityId, id"
+)
+_COMMUNITY_OF_USER = "MATCH (c:Community {id: $communityId}) WHERE c.userId = $userId "
+COMMUNITY_SUMMARY_WRITE = (
+    _COMMUNITY_OF_USER + "SET c.name = $title, c.summary = $summary, c.summaryInputHash = $inputHash, "
+    "c.summaryPrompt = $prompt, c.summaryModel = $model, c.summarizedAt = $now REMOVE c.summaryFailures, c.summaryError"
+)
+COMMUNITY_SUMMARY_FAILURE = (
+    _COMMUNITY_OF_USER + "SET c.summaryFailures = coalesce(c.summaryFailures, 0) + 1, c.summaryError = $error"
+)
+# Given up on for this input: the hash is set, so the same input is not tried again; no summary.
+COMMUNITY_SUMMARY_GIVE_UP = (
+    _COMMUNITY_OF_USER + "SET c.summaryInputHash = $inputHash, c.summaryError = $error "
+    "REMOVE c.name, c.summary, c.summaryFailures"
+)
+
+# Community retrieval: the communities of live entities, their other members, summaries.
+ENTITY_COMMUNITIES = (
+    "MATCH (e:Entity)-[:IN_COMMUNITY]->(c:Community) "
+    "WHERE e.id IN $entityIds AND e.userId = $userId AND e.mergedInto IS NULL AND c.userId = $userId "
+    "RETURN e.id AS entityId, c.id AS communityId ORDER BY entityId, communityId"
+)
+COMMUNITY_OTHER_MEMBERS = (
+    "MATCH (c:Community)<-[:IN_COMMUNITY]-(o:Entity) "
+    "WHERE c.id IN $communityIds AND c.userId = $userId AND o.userId = $userId AND o.mergedInto IS NULL "
+    "AND NOT o.id IN $seedIds "
+    "RETURN c.id AS communityId, o.id AS id, o.mentionCount AS mentionCount, o.name AS name, o.type AS type, "
+    "o.normName AS normName ORDER BY communityId, id"
+)
+_COMMUNITY_SUMMARY_ROW = "c.id AS id, c.name AS name, c.summary AS summary, c.size AS size"
+COMMUNITY_SUMMARIES_READ = (
+    "MATCH (c:Community) WHERE c.id IN $communityIds AND c.userId = $userId AND c.summary IS NOT NULL "
+    f"RETURN {_COMMUNITY_SUMMARY_ROW} ORDER BY id"
+)
+COMMUNITY_LARGEST = (
+    "MATCH (c:Community) WHERE c.userId = $userId AND c.summary IS NOT NULL "
+    f"RETURN {_COMMUNITY_SUMMARY_ROW} ORDER BY size DESC, id LIMIT $limit"
+)
+
+# Typed-edge spreading: the seeds' related entities, link counts and links, through tombstones.
+SPREAD_NEIGHBOURS = scoped(
+    "MATCH (s:Entity)-[r]-(o:Entity) "
+    f"WHERE s.id IN $seedIds AND {_in_user('s')} AND {_in_user('o')} AND o.mergedInto IS NULL "
+    "AND type(r) IN $relationTypes AND NOT o.id IN $seedIds "
+    "RETURN DISTINCT s.id AS seedId, o.id AS entityId, o.name AS name, o.type AS type ORDER BY seedId, entityId"
+)
+_LINK_COUNTS_TAIL = (
+    "WITH coalesce(x.mergedInto, x.id) AS entityId, COUNT { (x)<-[:MENTIONS]-(:Message) } AS m, "
+    "COUNT { (x)<-[:ABOUT]-(:Statement) } AS s "
+    "RETURN entityId, sum(m) AS messages, sum(s) AS statements ORDER BY entityId"
+)
+ENTITY_LINK_COUNTS_USER = _about_entities("x.userId = $userId", _LINK_COUNTS_TAIL)
+ENTITY_LINK_COUNTS_SHARED = _about_entities("x.userId IS NULL", _LINK_COUNTS_TAIL)
+_SPREAD_MESSAGE_LINKS_TAIL = (
+    f"MATCH (m:Message)-[:MENTIONS]->(x) WHERE {_in_user('m')} AND {_in_conversation('m')} "
+    "RETURN DISTINCT m.id AS id, m.createdAt AS createdAt, coalesce(x.mergedInto, x.id) AS entityId ORDER BY id, entityId"
+)
+SPREAD_MESSAGE_LINKS_USER = scoped(_about_entities("x.userId = $userId", _SPREAD_MESSAGE_LINKS_TAIL))
+SPREAD_MESSAGE_LINKS_SHARED = scoped(_about_entities("x.userId IS NULL", _SPREAD_MESSAGE_LINKS_TAIL))
+_SPREAD_STATEMENT_LINKS_TAIL = (
+    f"MATCH (s:Statement)-[:ABOUT]->(x) WHERE {_in_user('s')} "
+    "RETURN DISTINCT s.id AS id, s.saidAt AS createdAt, coalesce(x.mergedInto, x.id) AS entityId ORDER BY id, entityId"
+)
+SPREAD_STATEMENT_LINKS_USER = scoped(_about_entities("x.userId = $userId", _SPREAD_STATEMENT_LINKS_TAIL))
+SPREAD_STATEMENT_LINKS_SHARED = scoped(_about_entities("x.userId IS NULL", _SPREAD_STATEMENT_LINKS_TAIL))
+
+# A graph leg's rows, in the shape the fusion expects, for ids the leg ranked itself.
+LEG_MESSAGES_BY_ID = scoped(
+    f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} AND {_in_conversation('m')} RETURN {_MESSAGE_ROW}"
+)
+LEG_STATEMENTS_BY_ID = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} RETURN {_CONTEXT_STATEMENT_ROW}"
+)
+
+
+def _not_user_entity(v: str) -> str:
+    """Not the user's own entity (extraction's `user`, a person: `_render.is_user`)."""
+    return f"NOT ({v}:Entity AND {v}.normName = 'user' AND coalesce(toLower({v}.type), '') = 'person')"
+
+
+class GdsGraph:
+    """Neo4j only, through the store's connection (DESIGN.md 5.2), like `Gds`; not part of the
+    portable subset. The communities' projection is an edge list of plain integers built in
+    Python; the PageRank leg projects one user's Statement, Entity and Message graph without
+    the user's own entity."""
+
+    PROJECT_EDGES = (
+        "CYPHER 25 UNWIND $edges AS e "
+        "RETURN gds.graph.project($name, e[0], e[1], {relationshipProperties: {weight: e[2]}}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+    LEIDEN_STREAM = (
+        "CALL gds.leiden.stream($name, {relationshipWeightProperty: 'weight', randomSeed: $seed, concurrency: 1, "
+        "gamma: $gamma, theta: $theta, maxLevels: $maxLevels, tolerance: 0.0001}) "
+        "YIELD nodeId, communityId RETURN nodeId, communityId"
+    )
+    LABEL_PROPAGATION_STREAM = (
+        "CALL gds.labelPropagation.stream($name, {relationshipWeightProperty: 'weight', concurrency: 1, "
+        "maxIterations: $maxIterations}) YIELD nodeId, communityId RETURN nodeId, communityId"
+    )
+    PROJECT_USER_GRAPH = (
+        "CYPHER 25 "
+        "CALL () { MATCH (s:Statement|Entity|Message {userId: $userId}) "
+        f"WHERE {_not_user_entity('s')} RETURN s }} "
+        "OPTIONAL MATCH (s)-[r]->(t) WHERE t:Statement|Entity|Message AND t.userId = $userId "
+        f"AND {_not_user_entity('t')} AND NOT type(r) IN ['STRUCT_SIMILAR', 'SUGGESTED_RELATION'] "
+        "RETURN gds.graph.project($name, s, t, "
+        "{sourceNodeLabels: labels(s), targetNodeLabels: labels(t), relationshipType: type(r)}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+    PAGERANK_STREAM = (
+        "MATCH (e:Entity) WHERE e.id IN $seedIds AND e.userId = $userId AND e.mergedInto IS NULL "
+        "WITH collect(e) AS seeds "
+        "CALL gds.pageRank.stream($name, {sourceNodes: seeds, dampingFactor: $damping, maxIterations: $iterations, "
+        "tolerance: 0.0000001, concurrency: 1}) "
+        "YIELD nodeId, score "
+        "WITH gds.util.asNode(nodeId) AS n, score "
+        "WHERE score > 0 AND (n:Message OR n:Statement) AND n.userId = $userId "
+        "RETURN n.id AS id, CASE WHEN n:Message THEN 'message' ELSE 'statement' END AS kind, "
+        "n.conversationId AS conversationId, score ORDER BY score DESC, id LIMIT $limit"
+    )
+    GRAPH_LIST = "CALL gds.graph.list() YIELD graphName, nodeCount, relationshipCount RETURN graphName, nodeCount, relationshipCount"
+    # The graph analyses. Projections named `nam-*` older than $age seconds, which a killed
+    # process can leave.
+    STALE_PROJECTIONS = (
+        "CALL gds.graph.list() YIELD graphName, creationTime "
+        "WITH graphName, creationTime WHERE graphName STARTS WITH 'nam-' "
+        "AND creationTime < datetime() - duration({seconds: $age}) RETURN graphName ORDER BY graphName"
+    )
+    # One user's stored graph for analysis: Statement, Entity and Message nodes without the user's
+    # own entity, relationships of the types $types only (no SAME_AS, no output of the analyses,
+    # no learn links), and each tombstone joined to its survivor by a MERGED_INTO pseudo-relationship
+    # built from `mergedInto`, which exists only in the projection.
+    PROJECT_USER_ANALYSIS = (
+        "CYPHER 25 "
+        "CALL () { "
+        f"MATCH (s:Statement|Entity|Message {{userId: $userId}}) WHERE {_not_user_entity('s')} "
+        "OPTIONAL MATCH (s)-[r]->(t) WHERE t:Statement|Entity|Message AND t.userId = $userId "
+        f"AND {_not_user_entity('t')} AND type(r) IN $types "
+        "RETURN s, t, type(r) AS type "
+        "UNION ALL "
+        f"MATCH (s:Entity {{userId: $userId}}) WHERE s.mergedInto IS NOT NULL AND {_not_user_entity('s')} "
+        f"MATCH (t:Entity {{id: s.mergedInto}}) WHERE t.userId = $userId AND {_not_user_entity('t')} "
+        "RETURN s, t, 'MERGED_INTO' AS type } "
+        "RETURN gds.graph.project($name, s, t, "
+        "{sourceNodeLabels: labels(s), targetNodeLabels: labels(t), relationshipType: type}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+    _SALIENCE_TAIL = (
+        "YIELD nodeId, score WITH gds.util.asNode(nodeId) AS n, score WHERE n.userId = $userId "
+        "RETURN n.id AS id, CASE WHEN n:Message THEN 'message' WHEN n:Statement THEN 'statement' ELSE 'entity' END AS kind, "
+        "n.mergedInto AS mergedInto, score ORDER BY id"
+    )
+    SALIENCE_PAGERANK = (
+        "CALL gds.pageRank.stream($name, {dampingFactor: $damping, maxIterations: $iterations, "
+        "tolerance: 0.0000001, concurrency: 1}) " + _SALIENCE_TAIL
+    )
+    # Structural node embeddings: the analysis projection
+    # with each node's text embedding as a feature (zeros where a node has none), one algorithm in
+    # mutate mode, KNN over its vectors, and the vectors streamed out.
+    PROJECT_USER_ANALYSIS_FEATURES = (
+        "CYPHER 25 "
+        "CALL () { "
+        f"MATCH (s:Statement|Entity|Message {{userId: $userId}}) WHERE {_not_user_entity('s')} "
+        "OPTIONAL MATCH (s)-[r]->(t) WHERE t:Statement|Entity|Message AND t.userId = $userId "
+        f"AND {_not_user_entity('t')} AND type(r) IN $types "
+        "RETURN s, t, type(r) AS type "
+        "UNION ALL "
+        f"MATCH (s:Entity {{userId: $userId}}) WHERE s.mergedInto IS NOT NULL AND {_not_user_entity('s')} "
+        f"MATCH (t:Entity {{id: s.mergedInto}}) WHERE t.userId = $userId AND {_not_user_entity('t')} "
+        "RETURN s, t, 'MERGED_INTO' AS type } "
+        "RETURN gds.graph.project($name, s, t, "
+        "{sourceNodeLabels: labels(s), targetNodeLabels: labels(t), relationshipType: type, "
+        "sourceNodeProperties: {embedding: coalesce(s.embedding, $zeros)}, "
+        "targetNodeProperties: CASE WHEN t IS NULL THEN null ELSE {embedding: coalesce(t.embedding, $zeros)} END}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+    STRUCT_FASTRP = (
+        "CALL gds.fastRP.mutate($name, {embeddingDimension: $dimension, iterationWeights: $iterationWeights, "
+        "featureProperties: $features, propertyRatio: $propertyRatio, normalizationStrength: $normalizationStrength, "
+        "randomSeed: $seed, concurrency: 1, mutateProperty: 'struct'}) YIELD nodePropertiesWritten "
+        "RETURN nodePropertiesWritten"
+    )
+    STRUCT_NODE2VEC = (
+        "CALL gds.node2vec.mutate($name, {embeddingDimension: $dimension, walkLength: $walkLength, "
+        "walksPerNode: $walksPerNode, windowSize: $windowSize, iterations: $iterations, randomSeed: $seed, "
+        "concurrency: 1, mutateProperty: 'struct'}) YIELD nodePropertiesWritten RETURN nodePropertiesWritten"
+    )
+    STRUCT_HASHGNN = (
+        "CALL gds.hashgnn.mutate($name, {iterations: $iterations, embeddingDensity: $density, outputDimension: $dimension, "
+        "featureProperties: ['embedding'], binarizeFeatures: {dimension: $binarize, threshold: 0.0}, "
+        "heterogeneous: true, randomSeed: $seed, concurrency: 1, mutateProperty: 'struct'}) "
+        "YIELD nodePropertiesWritten RETURN nodePropertiesWritten"
+    )
+    STRUCT_HASHGNN_GENERATED = (
+        "CALL gds.hashgnn.mutate($name, {iterations: $iterations, embeddingDensity: $density, outputDimension: $dimension, "
+        "generateFeatures: {dimension: $binarize, densityLevel: 2}, "
+        "heterogeneous: true, randomSeed: $seed, concurrency: 1, mutateProperty: 'struct'}) "
+        "YIELD nodePropertiesWritten RETURN nodePropertiesWritten"
+    )
+    STRUCT_KNN = (
+        "CALL gds.knn.stream($name, {nodeProperties: {struct: 'COSINE'}, topK: $k, similarityCutoff: $cutoff, "
+        "randomSeed: $seed, concurrency: 1, sampleRate: 1.0, deltaThreshold: 0.0}) "
+        "YIELD node1, node2, similarity "
+        "WITH gds.util.asNode(node1) AS a, gds.util.asNode(node2) AS b, similarity "
+        "WHERE a.userId = $userId AND b.userId = $userId AND a.mergedInto IS NULL AND b.mergedInto IS NULL "
+        "RETURN a.id AS a, labels(a) AS aLabels, b.id AS b, labels(b) AS bLabels, similarity ORDER BY a, similarity DESC, b"
+    )
+    STRUCT_VECTORS = (
+        "CALL gds.graph.nodeProperty.stream($name, 'struct') YIELD nodeId, propertyValue "
+        "WITH gds.util.asNode(nodeId) AS n, propertyValue WHERE n.userId = $userId AND n.mergedInto IS NULL "
+        "RETURN n.id AS id, labels(n) AS labels, propertyValue AS v ORDER BY id"
+    )
+    # Path embeddings: weighted walks from every node of the communities' integer edge list,
+    # seeded, one thread.
+    PATH_WALKS = (
+        "CALL gds.randomWalk.stream($name, {walkLength: $walkLength, walksPerNode: $walksPerNode, randomSeed: $seed, "
+        "concurrency: 1, relationshipWeightProperty: 'weight', returnFactor: 1.0, inOutFactor: 1.0}) "
+        "YIELD nodeIds RETURN nodeIds"
+    )
+    SALIENCE_ARTICLERANK = (
+        "CALL gds.articleRank.stream($name, {dampingFactor: $damping, maxIterations: $iterations, "
+        "tolerance: 0.0000001, concurrency: 1}) " + _SALIENCE_TAIL
+    )
+    # Entity resolution's GDS parts, link prediction, betweenness, node similarity and learn's trace
+    # neighbours. Node rows `{s, t: null, p}` first, then edge rows `{s, t, w}` (an edge row before
+    # a node's own row loses the node's property).
+    PROJECT_EDGES_WITH_NODES = (
+        "CYPHER 25 UNWIND $rows AS r "
+        "RETURN gds.graph.project($name, r.s, r.t, "
+        "{sourceNodeProperties: CASE WHEN r.t IS NULL THEN r.p ELSE null END, targetNodeProperties: null, "
+        "relationshipProperties: CASE WHEN r.t IS NULL THEN null ELSE {weight: r.w} END}, "
+        "{undirectedRelationshipTypes: ['*']}) AS g"
+    )
+    # Node similarity: entities (label E) to their contexts (label C), directed, from integers.
+    PROJECT_BIPARTITE = (
+        "CYPHER 25 UNWIND $edges AS e "
+        "RETURN gds.graph.project($name, e[0], e[1], {sourceNodeLabels: 'E', targetNodeLabels: 'C'}) AS g"
+    )
+    NODE_SIMILARITY_STREAM = (
+        "CALL gds.nodeSimilarity.stream($name, {topK: $topK, similarityCutoff: $cutoff, degreeCutoff: $degreeCutoff, "
+        "concurrency: 1}) YIELD node1, node2, similarity RETURN node1, node2, similarity ORDER BY node1, node2"
+    )
+    # Structure-aware entity embeddings: FastRP over the user's analysis graph, streamed for the user's live entities.
+    ENTITY_STRUCTURE_FASTRP = (
+        "CALL gds.fastRP.stream($name, {embeddingDimension: $dimension, iterationWeights: [0.0, 1.0, 1.0], "
+        "featureProperties: $features, propertyRatio: $propertyRatio, randomSeed: $seed, concurrency: 1}) "
+        "YIELD nodeId, embedding WITH gds.util.asNode(nodeId) AS n, embedding "
+        "WHERE n:Entity AND n.userId = $userId AND n.mergedInto IS NULL RETURN n.id AS id, embedding ORDER BY id"
+    )
+    # Entity clusters: the components of the review and merge links.
+    WCC_STREAM = "CALL gds.wcc.stream($name, {concurrency: 1}) YIELD nodeId, componentId RETURN nodeId, componentId ORDER BY nodeId"
+    # Link prediction: structural vectors of the entity edge list, then each entity's most alike.
+    LINK_FASTRP = (
+        "CALL gds.fastRP.mutate($name, {embeddingDimension: $dimension, iterationWeights: [0.0, 1.0, 1.0], "
+        "randomSeed: $seed, concurrency: 1, relationshipWeightProperty: 'weight', mutateProperty: 'lp'}) "
+        "YIELD nodePropertiesWritten RETURN nodePropertiesWritten"
+    )
+    LINK_KNN = (
+        "CALL gds.knn.stream($name, {nodeProperties: {lp: 'COSINE'}, topK: $topK, similarityCutoff: $cutoff, "
+        "randomSeed: $seed, concurrency: 1, sampleRate: 1.0, deltaThreshold: 0.0}) "
+        "YIELD node1, node2, similarity RETURN node1, node2, similarity ORDER BY node1, node2"
+    )
+    # Betweenness: unweighted (GDS reads a weight as a distance), exact or sampled.
+    BETWEENNESS_STREAM = (
+        "CALL gds.betweenness.stream($name, {concurrency: 1}) YIELD nodeId, score RETURN nodeId, score ORDER BY nodeId"
+    )
+    BETWEENNESS_SAMPLED_STREAM = (
+        "CALL gds.betweenness.stream($name, {samplingSize: $samplingSize, samplingSeed: $samplingSeed, concurrency: 1}) "
+        "YIELD nodeId, score RETURN nodeId, score ORDER BY nodeId"
+    )
+    # Trace neighbours: each trace's nearest by task embedding.
+    TASK_KNN = (
+        "CALL gds.knn.stream($name, {nodeProperties: {task: 'COSINE'}, topK: $topK, similarityCutoff: $cutoff, "
+        "randomSeed: $seed, concurrency: 1, sampleRate: 1.0, deltaThreshold: 0.0}) "
+        "YIELD node1, node2, similarity RETURN node1, node2, similarity ORDER BY node1, node2"
+    )
+
+# --- The graph analyses' shared records, salience and connecting paths -----------------
+#
+# Per-user analysis records on PipelineMeta (`analysis:<step>:<userId>`, workspaceId '', ADR 0105):
+# the run state of each after-pass step, and, by its MERGE on the (id, workspaceId) constraint,
+# the per-user write lock of every step's batch (the communities' included).
+
+_ANALYSIS = f"p.workspaceId = '' AND p.id STARTS WITH '{v1.ANALYSIS_ID_PREFIX}'"
+ANALYSIS_LOCK = (
+    "MERGE (p:PipelineMeta {id: $recordId, workspaceId: ''}) SET p.step = $step, p.userId = $userId, p.lockedAt = $now"
+)
+ANALYSIS_RECORD_WRITE = (
+    "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
+    "SET p.runConfig = $runConfig, p.runSize = $runSize, p.runHash = $runHash, p.updatedAt = $now"
+)
+ANALYSIS_RECORDS = (
+    f"MATCH (p:PipelineMeta) WHERE {_ANALYSIS} AND p.step = $step "
+    "RETURN p.userId AS userId, p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash ORDER BY userId"
+)
+# The size S of each user's graph beyond COMMUNITY_USER_SIZES.
+ANALYSIS_MESSAGE_COUNTS = (
+    "MATCH (m:Message) WHERE m.userId IS NOT NULL RETURN m.userId AS userId, count(m) AS messages ORDER BY userId"
+)
+ANALYSIS_STATEMENT_COUNTS = (
+    "MATCH (s:Statement) WHERE s.userId IS NOT NULL "
+    "RETURN s.userId AS userId, count(s) AS statements, sum(COUNT { (s)-[:RESTATES]-() }) AS restates ORDER BY userId"
+)
+ANALYSIS_SAME_AS_COUNTS = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(:Entity) WHERE a.userId IS NOT NULL "
+    "RETURN a.userId AS userId, count(r) AS sameAs ORDER BY userId"
+)
+# forget(): the scope user's analysis records, for a user and for one of its conversations (whose
+# forgetting makes the next flush compute every step of the user again). Sent whatever the
+# switches say (ADR 0100); the tuple joins forget's fixed lists (`forget_statements`).
+DELETE_SCOPE_ANALYSIS_RECORDS = (
+    f"MATCH (p:PipelineMeta) WHERE {_FORGET_FOUND} AND {_ANALYSIS} AND p.userId = $userId DELETE p")
+ANALYSIS_FORGET: tuple[str, ...] = (DELETE_SCOPE_ANALYSIS_RECORDS,)  # extended below by each analysis's deletes
+
+# Salience: the degree method's per-node counts and the writes.
+SALIENCE_STATEMENT_LINKS = (
+    "MATCH (s:Statement) WHERE s.userId = $userId "
+    "RETURN s.id AS id, COUNT { (s)-[:RESTATES]-() } AS restates, COUNT { (s)-[:ABOUT]->(:Entity) } AS about, "
+    "COUNT { (s)-[:EXTRACTED_FROM]->(:Message) } AS sources ORDER BY id"
+)
+SALIENCE_MESSAGE_STATEMENTS = (
+    "MATCH (m:Message) WHERE m.userId = $userId "
+    "RETURN m.id AS id, COUNT { (:Statement)-[:EXTRACTED_FROM]->(m) } AS statements ORDER BY id"
+)
+
+
+def _salience_write(label: str) -> str:
+    return f"UNWIND $rows AS row MATCH (n:{label} {{id: row.id}}) WHERE n.userId = $userId SET n.salience = row.salience"
+
+
+def _salience_clear(label: str) -> str:
+    return (f"MATCH (n:{label}) WHERE n.userId = $userId AND n.salience IS NOT NULL AND NOT n.id IN $ids "
+            "REMOVE n.salience")
+
+
+SALIENCE_WRITE_MESSAGE = _salience_write("Message")
+SALIENCE_WRITE_STATEMENT = _salience_write("Statement")
+SALIENCE_WRITE_ENTITY = _salience_write("Entity")
+SALIENCE_CLEAR_MESSAGE = _salience_clear("Message")
+SALIENCE_CLEAR_STATEMENT = _salience_clear("Statement")
+SALIENCE_CLEAR_ENTITY = _salience_clear("Entity")
+# forget(): the scope user's salience scores, which forgetting a conversation would otherwise leave on
+# the statements and entities that stay, computed with it, until the next flush.
+FORGET_USER_SALIENCE = (
+    f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
+    "AND n.salience IS NOT NULL "
+    "REMOVE n.salience")
+ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SALIENCE)
+# The feature leg's read, for the candidates the other legs found.
+SALIENCE_OF_MESSAGES = scoped(
+    f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} AND m.salience IS NOT NULL "
+    "RETURN m.id AS id, m.salience AS value ORDER BY id"
+)
+SALIENCE_OF_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} AND s.salience IS NOT NULL "
+    "RETURN s.id AS id, s.salience AS value ORDER BY id"
+)
+
+# Connecting paths: every shortest typed path of at most %d relations between
+# each pair of the entities a query names, through live entities of the user other than the user's
+# own. ALL SHORTEST, so the set is the same on both engines; the pool is ordered before its limit.
+_CONNECTING_PATHS = (
+    "CYPHER 25 UNWIND $pairs AS pair "
+    "MATCH (a:Entity {id: pair[0]}) WHERE a.userId = $userId "
+    "MATCH (b:Entity {id: pair[1]}) WHERE b.userId = $userId "
+    "CALL (a, b) { "
+    "MATCH p = ALL SHORTEST (a)(()-[r]-(n) WHERE type(r) IN $relationTypes AND n.userId = $userId "
+    "AND n.mergedInto IS NULL AND NOT (n.normName = 'user' AND toLower(n.type) = 'person')){1,%d}(b) "
+    "RETURN p ORDER BY [x IN nodes(p) | x.id] LIMIT $pool } "
+    "RETURN pair[0] AS fromId, pair[1] AS toId, "
+    "[x IN nodes(p) | {id: x.id, name: x.name, type: x.type}] AS nodes, "
+    "[r IN relationships(p) | {id: r.id, type: type(r), predicate: r.predicate, from: startNode(r).id}] AS rels"
+)
+
+
+def connecting_paths(max_hops: int) -> str:
+    if not isinstance(max_hops, int) or isinstance(max_hops, bool) or not 1 <= max_hops <= 4:
+        raise ValueError(f"max_hops must be an integer from 1 to 4, got {max_hops!r}")
+    return _CONNECTING_PATHS % max_hops
+
+# --- Reasoning memory as context --------------------------------------------------------
+#
+# Read by `Memory.context` only while
+# `context.traces` is on, by `Memory.recall_traces` (ADR 0143), and by `learn`. Traces are user-level: a scope with a
+# conversation still reads the user's traces from every conversation. The "completed"
+# filter runs after the index, so the leg over-fetches ($fetch).
+
+_CONTEXT_TRACES = (
+    "CYPHER 25 MATCH (rt:ReasoningTrace) "
+    "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
+    "SCORE AS score WHERE rt.completedAt IS NOT NULL "
+    "RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, "
+    "rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k"
+)
+CONTEXT_TRACES_USER = _CONTEXT_TRACES.format(where="rt.userId = $userId")
+CONTEXT_TRACES_SHARED = _CONTEXT_TRACES.format(where="rt.userId IS NULL")
+
+# Each of these traces' steps with their tool calls, in TRACE_STEPS's pattern.
+TRACES_STEPS = scoped(
+    f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE rt.id IN $ids AND {_in_user('rt')} "
+    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+    "WITH rt, s, tc ORDER BY tc.createdAt, tc.id "
+    "WITH rt, s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, "
+    "input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, "
+    "createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls "
+    f"RETURN rt.id AS traceKey, {_STEP_ROW}, [x IN calls WHERE x IS NOT NULL] AS toolCalls "
+    "ORDER BY traceKey, stepNumber, createdAt"
+)
+
+# The same read with the verdict the outcome stage judged (ADR 0144), sent in its place only while
+# `outcome.enabled` is on, so that with it off the statement is the one above, unchanged. A verdict
+# is returned only while the trace is as it was judged (the text of its `updatedAt`, else
+# `completedAt`, is `judgedTraceUpdatedAt`): a trace changed since has none, whatever its failures.
+_JUDGED_CURRENT = "rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt))"
+_CONTEXT_TRACES_JUDGED = _CONTEXT_TRACES.replace(
+    "rt.completedAt AS completedAt, score",
+    f"rt.completedAt AS completedAt, CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
+    f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedScore ELSE null END AS judgedScore, "
+    f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedReason ELSE null END AS judgedReason, score",
+)
+assert _CONTEXT_TRACES_JUDGED != _CONTEXT_TRACES
+CONTEXT_TRACES_JUDGED_USER = _CONTEXT_TRACES_JUDGED.format(where="rt.userId = $userId")
+CONTEXT_TRACES_JUDGED_SHARED = _CONTEXT_TRACES_JUDGED.format(where="rt.userId IS NULL")
+
+# --- The outcome stage (ADR 0144) -------------------------------------------------------
+#
+# Sent only by `flush()` while `outcome.enabled` is on. Like every stage it works over the whole
+# store, every user. It writes only its own `judged*` properties (`schema.v1.OUTCOME_PROPERTIES`),
+# never `success`, `outcome` or `updatedAt`.
+
+# Completed traces with no recorded success that need a judgement: never judged, judged under
+# another prompt, or changed since (their `updatedAt`, else `completedAt`, is not the one judged).
+# The version is compared as the engine's own text of the time: a datetime read back by the driver
+# and written again need not compare equal on Neo4j (it did not, in the suite), its text does.
+OUTCOME_TRACES = (
+    "MATCH (rt:ReasoningTrace) WHERE rt.completedAt IS NOT NULL AND rt.success IS NULL "
+    "AND (rt.judgedPrompt IS NULL OR rt.judgedPrompt <> $prompt OR rt.judgedTraceUpdatedAt IS NULL "
+    "OR rt.judgedTraceUpdatedAt <> toString(coalesce(rt.updatedAt, rt.completedAt))) "
+    "RETURN rt.id AS id, rt.userId AS userId, rt.conversationId AS conversationId, rt.task AS task, "
+    "rt.outcome AS outcome, toString(coalesce(rt.updatedAt, rt.completedAt)) AS version, "
+    "rt.judgedFailures AS judgedFailures ORDER BY id"
+)
+
+# Each of these traces' steps with their tool calls, as TRACES_STEPS reads them, for any user.
+OUTCOME_TRACE_STEPS = (
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE rt.id IN $ids "
+    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+    "WITH rt, s, tc ORDER BY tc.createdAt, tc.id "
+    "WITH rt, s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, "
+    "input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, "
+    "createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls "
+    f"RETURN rt.id AS traceKey, {_STEP_ROW}, [x IN calls WHERE x IS NOT NULL] AS toolCalls "
+    "ORDER BY traceKey, stepNumber, createdAt"
+)
+
+# Every key of $judged is one of the stage's own properties; a null value removes it.
+OUTCOME_TRACE_WRITE = "MATCH (rt:ReasoningTrace {id: $traceId}) SET rt += $judged"
+
+# Every conversation holding messages of the shown roles ($roles, `outcome.roles`), with their number.
+OUTCOME_CONVERSATION_COUNTS = (
+    "MATCH (m:Message) WHERE m.index IS NOT NULL AND m.role IN $roles "
+    "WITH m.conversationId AS conversationId, count(m) AS shown "
+    "MATCH (c:Conversation {id: conversationId}) "
+    "RETURN c.id AS id, c.userId AS userId, shown ORDER BY id"
+)
+
+# The conversations the stage has judged, tried or given up on, with what each judgement saw.
+OUTCOME_CONVERSATIONS = (
+    "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
+    "OR c.judgedVerdict IS NOT NULL "
+    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
+)
+
+# For each conversation whose last judged message still exists, the messages of the shown roles up
+# to it: equal to `judgedMessageCount` while the judged part is as it was judged (nothing removed,
+# replaced or added behind it). A conversation whose last judged message is gone has no row.
+OUTCOME_CONVERSATIONS_THROUGH = (
+    "MATCH (c:Conversation) WHERE c.judgedLastMessageId IS NOT NULL "
+    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
+    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+    "AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
+    "RETURN c.id AS id, count(m) AS through ORDER BY id"
+)
+
+# The verdicts of these conversations (ADR 0147), for the readable field of `Conversation` and the
+# timeline mark: each with `current`, true while the judged part of the conversation is as it was
+# judged (OUTCOME_CONVERSATIONS_THROUGH's rule). Sent only while a reader of them is on.
+CONVERSATION_JUDGEMENTS = (
+    "MATCH (c:Conversation) WHERE c.id IN $ids AND c.judgedVerdict IS NOT NULL "
+    "OPTIONAL MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
+    "OPTIONAL MATCH (m:Message) WHERE last IS NOT NULL AND m.conversationId = c.id AND m.index IS NOT NULL "
+    "AND m.role IN $roles AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
+    "WITH c, last, count(m) AS through "
+    "RETURN c.id AS id, c.judgedVerdict AS verdict, c.judgedScore AS score, c.judgedReason AS reason, "
+    "c.judgedAt AS judgedAt, c.judgedModel AS model, c.judgedPrompt AS prompt, c.judgedMessageCount AS messageCount, "
+    "(last IS NOT NULL AND through = c.judgedMessageCount) AS current ORDER BY id"
+)
+
+OUTCOME_CONVERSATION_WRITE = "MATCH (c:Conversation {id: $conversationId}) SET c += $judged"
+
+# --- Procedural memory: learn -------------------------------------------------------------
+#
+# Skills, decisions and their grounding. Sent only by `learn()` while `learn.enabled` is on, and by
+# `recall_procedures`. Skills `learn` writes carry `origin: 'learn'` and the scope's userId
+# (none for the shared scope); no query here touches a skill without that origin, except
+# recall, which also reads NAMS's skills of the scope.
+
+_LEARN_ORIGIN = f"'{v1.LEARN_ORIGIN}'"
+_LEARN_TRACES = (
+    "MATCH (rt:ReasoningTrace) WHERE {where} AND rt.completedAt IS NOT NULL "
+    "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.taskEmbedding AS taskEmbedding, "
+    "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt, "
+    "COUNT {{ (rt)-[:HAS_STEP]->(:AgentStep) }} AS steps ORDER BY startedAt, conversationId, id"
+)
+LEARN_TRACES_USER = _LEARN_TRACES.format(where="rt.userId = $userId")
+LEARN_TRACES_SHARED = _LEARN_TRACES.format(where="rt.userId IS NULL")
+# The same read with the current judged verdict and reason of each trace whose success the caller
+# left unset (ADR 0153), sent in its place only while `learn.judged_outcomes` is on, so
+# that with it off the statement is the one above, unchanged. A recorded success always wins: such a
+# trace has no verdict here, whatever was judged before it was recorded. The one statement every
+# judged decision of one learn() is computed from.
+_LEARN_JUDGED = f"rt.success IS NULL AND {_JUDGED_CURRENT}"
+_LEARN_TRACES_JUDGED = _LEARN_TRACES.replace(
+    "rt.completedAt AS completedAt, ",
+    f"rt.completedAt AS completedAt, CASE WHEN {_LEARN_JUDGED} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
+    f"CASE WHEN {_LEARN_JUDGED} THEN rt.judgedReason ELSE null END AS judgedReason, ",
+)
+assert _LEARN_TRACES_JUDGED != _LEARN_TRACES
+LEARN_TRACES_JUDGED_USER = _LEARN_TRACES_JUDGED.format(where="rt.userId = $userId")
+LEARN_TRACES_JUDGED_SHARED = _LEARN_TRACES_JUDGED.format(where="rt.userId IS NULL")
+
+# Trusted text (ADR 0103): the system messages of the conversations of the traces learn read,
+# sent only while `learn.rules` is on.
+_LEARN_TRUSTED_TEXTS = (
+    "MATCH (m:Message) WHERE {where} AND m.conversationId IN $conversationIds AND m.role = 'system' "
+    "RETURN m.id AS id, m.conversationId AS conversationId, m.content AS content, m.createdAt AS createdAt, "
+    "m.index AS `index` ORDER BY conversationId, `index`, createdAt, id"
+)
+LEARN_TRUSTED_TEXTS_USER = _LEARN_TRUSTED_TEXTS.format(where="m.userId = $userId")
+LEARN_TRUSTED_TEXTS_SHARED = _LEARN_TRUSTED_TEXTS.format(where="m.userId IS NULL")
+
+# The scope's learned skills, oldest first, with their current version and its surviving members.
+LEARN_SKILLS = scoped(
+    f"MATCH (sk:Skill) WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
+    "OPTIONAL MATCH (sv:SkillVersion {id: sk.publishedVersionId}) "
+    "OPTIONAL MATCH (sv)-[:DISTILLED_FROM]->(rt:ReasoningTrace) "
+    "WITH sk, sv, collect(rt.id) AS members "
+    "RETURN sk.id AS id, sk.status AS status, sk.name AS name, sk.createdAt AS createdAt, "
+    "sk.leaderTraceId AS leaderTraceId, sk.retiredReason AS retiredReason, sv.id AS versionId, "
+    "sv.settingsDigest AS settingsDigest, sv.distilledAt AS distilledAt, sv.memberCount AS memberCount, "
+    "sv.laterSuccesses AS laterSuccesses, sv.laterFailures AS laterFailures, "
+    "COUNT { (sk)-[:HAS_VERSION]->(:SkillVersion) } AS versions, members ORDER BY createdAt, id"
+)
+
+SKILL_WRITE = scoped(
+    "UNWIND $skills AS row MERGE (sk:Skill {id: row.id}) "
+    f"ON CREATE SET sk.origin = {_LEARN_ORIGIN}, sk.userId = $userId, sk.workspaceId = $workspaceId, "
+    "sk.createdAt = $now, sk.leaderTraceId = row.leaderTraceId "
+    f"WITH sk, row WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
+    "SET sk += row.props, sk.updatedAt = $now"
+)
+SKILL_VERSION_WRITE = scoped(
+    f"MATCH (sk:Skill {{id: $skillId}}) WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
+    "MERGE (sv:SkillVersion {id: $versionId}) ON CREATE SET sv.skillId = sk.id "
+    "WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version MERGE (sk)-[:HAS_VERSION]->(sv)"
+)
+# Before a version of a learned skill is written: what an earlier write of the same version
+# id left (its id comes from the digest and the members, so a cache miss with another reply
+# writes it again). Steps and components go with their GROUNDED_IN links, and so do its rules.
+def _clear_version_parts(relationship: str, label: str) -> str:
+    return (
+        f"MATCH (sk:Skill {{id: $skillId}})-[:HAS_VERSION]->(sv:SkillVersion {{id: $versionId}})-[:{relationship}]->(p:{label}) "
+        f"WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} WITH DISTINCT p DETACH DELETE p"
+    )
+
+
+SKILL_VERSION_STEPS_CLEAR = scoped(_clear_version_parts("HAS_STEP", "SkillStep"))
+SKILL_VERSION_COMPONENTS_CLEAR = scoped(_clear_version_parts("HAS_COMPONENT", "SkillComponent"))
+SKILL_VERSION_RULES_CLEAR = scoped(
+    "MATCH (sk:Skill {id: $skillId})-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId})-[r:GOVERNED_BY]->(:Statement) "
+    f"WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} DELETE r"
+)
+SKILL_SUPERSEDES_WRITE = (
+    "MATCH (sv:SkillVersion {id: $versionId}), (p:SkillVersion {id: $previousId}) "
+    "WHERE sv.skillId = p.skillId AND sv.id <> p.id MERGE (sv)-[:SUPERSEDES]->(p)"
+)
+SKILL_STEPS_WRITE = (
+    "UNWIND $steps AS row MATCH (sv:SkillVersion {id: $versionId}) "
+    "MERGE (st:SkillStep {id: row.id}) ON CREATE SET st.skillVersionId = sv.id "
+    "SET st += row.props MERGE (sv)-[:HAS_STEP]->(st)"
+)
+SKILL_COMPONENTS_WRITE = (
+    "UNWIND $components AS row MATCH (sv:SkillVersion {id: $versionId}) "
+    "MERGE (sc:SkillComponent {id: row.id}) ON CREATE SET sc.skillVersionId = sv.id "
+    "SET sc += row.props MERGE (sv)-[:HAS_COMPONENT]->(sc)"
+)
+SKILL_MEMBERS_WRITE = scoped(
+    "UNWIND $traceIds AS traceId MATCH (sv:SkillVersion {id: $versionId}), (rt:ReasoningTrace {id: traceId}) "
+    f"WHERE {_in_user('rt')} MERGE (sv)-[:DISTILLED_FROM]->(rt)"
+)
+SKILLS_ARCHIVE = scoped(
+    f"UNWIND $skills AS row MATCH (sk:Skill {{id: row.id}}) WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
+    "SET sk.status = 'archived', sk.retiredAt = $now, sk.retiredReason = row.reason, sk.updatedAt = $now"
+)
+
+# A verbatim policy rule: a Statement with the Rule label, user-level (no conversationId).
+# The MERGE is on the constrained label; an id of another user or kind matches no row after it.
+RULES_WRITE = scoped(
+    "UNWIND $rules AS row MERGE (s:Statement {id: row.id}) "
+    f"ON CREATE SET s:{v1.RULE_LABEL}, s.userId = $userId, s.text = row.text, s.category = row.category, "
+    "s.saidAt = row.saidAt, s.createdAt = $now "
+    f"WITH s, row WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} SET s.embedding = row.embedding, s.updatedAt = $now"
+)
+SKILL_RULES_WRITE = (
+    "UNWIND $ruleIds AS ruleId MATCH (sv:SkillVersion {id: $versionId}), (s:Statement {id: ruleId}) "
+    f"WHERE s:{v1.RULE_LABEL} MERGE (sv)-[:GOVERNED_BY]->(s)"
+)
+
+
+def _grounding_write(source: str, target: str) -> str:
+    """(source)-[:GROUNDED_IN]->(target) for $links rows {sourceId, targetId, props}; one
+    statement per pair of labels, so no label is interpolated from data."""
+    return (
+        f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
+        "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props"
+    )
+
+
+# A decision to what it rested on; a rule to the system message it was copied from (ADR 0103).
+STATEMENT_GROUNDING_TO_AGENTSTEP = _grounding_write("Statement", "AgentStep")
+STATEMENT_GROUNDING_TO_TOOLCALL = _grounding_write("Statement", "ToolCall")
+STATEMENT_GROUNDING_TO_MESSAGE = _grounding_write("Statement", "Message")
+# A skill's steps and components to the steps and calls that show them.
+SKILL_STEP_GROUNDING_TO_AGENTSTEP = _grounding_write("SkillStep", "AgentStep")
+SKILL_STEP_GROUNDING_TO_TOOLCALL = _grounding_write("SkillStep", "ToolCall")
+SKILL_COMPONENT_GROUNDING_TO_AGENTSTEP = _grounding_write("SkillComponent", "AgentStep")
+SKILL_COMPONENT_GROUNDING_TO_TOOLCALL = _grounding_write("SkillComponent", "ToolCall")
+# By the target's label.
+RULE_GROUNDING_WRITE = {"Message": STATEMENT_GROUNDING_TO_MESSAGE}
+DECISION_GROUNDING_WRITE = {"AgentStep": STATEMENT_GROUNDING_TO_AGENTSTEP, "ToolCall": STATEMENT_GROUNDING_TO_TOOLCALL}
+SKILL_STEP_GROUNDING_WRITE = {"AgentStep": SKILL_STEP_GROUNDING_TO_AGENTSTEP, "ToolCall": SKILL_STEP_GROUNDING_TO_TOOLCALL}
+SKILL_COMPONENT_GROUNDING_WRITE = {"AgentStep": SKILL_COMPONENT_GROUNDING_TO_AGENTSTEP,
+                                   "ToolCall": SKILL_COMPONENT_GROUNDING_TO_TOOLCALL}
+
+# The decisions `learn` wrote from these traces, and the prune of those a new reply drops.
+LEARNED_DECISIONS_OF_TRACES = scoped(
+    f"MATCH (s:Statement) WHERE s:Decision AND s.origin = {_LEARN_ORIGIN} AND s.traceId IN $traceIds "
+    f"AND {_in_user('s')} RETURN s.id AS id ORDER BY id"
+)
+LEARNED_DECISIONS_PRUNE = scoped(
+    f"MATCH (s:Statement) WHERE s:Decision AND s.origin = {_LEARN_ORIGIN} AND s.traceId IN $traceIds "
+    f"AND {_in_user('s')} AND NOT s.id IN $keep DETACH DELETE s"
+)
+# Before a re-distilled family's decisions are written again. A decision id is reused when
+# the new reply puts another decision at the same ordinal, so what the old one rested on,
+# its rules, entities and precedent go, and it is checked for a precedent again; and every
+# decision that took one of these as its 'similar' precedent loses that link and is checked
+# again too (its precedent's text may have changed, or be pruned).
+LEARNED_DECISIONS_UNLINK_PRECEDENTS = scoped(
+    f"MATCH (s:Statement) WHERE s:Decision AND s.origin = {_LEARN_ORIGIN} AND s.traceId IN $traceIds "
+    f"AND {_in_user('s')} MATCH (d:Statement)-[r:HAS_PRECEDENT]->(s) WHERE r.method = 'similar' "
+    "SET d.precedentCheckedAt = null DELETE r"
+)
+LEARNED_DECISIONS_UNLINK = scoped(
+    f"MATCH (s:Statement)-[r]->() WHERE s.id IN $ids AND s:Decision AND s.origin = {_LEARN_ORIGIN} "
+    f"AND {_in_user('s')} AND type(r) IN ['GROUNDED_IN', 'GOVERNED_BY', 'ABOUT', 'CHOSE', 'REJECTED', 'HAS_PRECEDENT'] "
+    "AND (type(r) <> 'HAS_PRECEDENT' OR r.method = 'similar') DELETE r"
+)
+LEARNED_DECISIONS_RECHECK = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND s.origin = {_LEARN_ORIGIN} AND {_in_user('s')} "
+    "SET s.precedentCheckedAt = null"
+)
+DECISION_RULES_WRITE = (
+    "UNWIND $links AS row MATCH (d:Statement {id: row.decisionId}), (r:Statement {id: row.ruleId}) "
+    f"WHERE d:Decision AND r:{v1.RULE_LABEL} MERGE (d)-[:GOVERNED_BY]->(r)"
+)
+CHOSE_WRITE = (
+    "UNWIND $links AS row MATCH (s:Statement {id: row.statementId}), (e:Entity {id: row.entityId}) "
+    "MERGE (s)-[:CHOSE]->(e)"
+)
+REJECTED_WRITE = (
+    "UNWIND $links AS row MATCH (s:Statement {id: row.statementId}), (e:Entity {id: row.entityId}) "
+    "MERGE (s)-[:REJECTED]->(e)"
+)
+# The precedent pass: the scope's decisions not checked yet, oldest first.
+_DECISIONS_UNCHECKED = (
+    "MATCH (d:Statement) WHERE {where} AND d:Decision AND d.precedentCheckedAt IS NULL "
+    "RETURN d.id AS id, d.embedding AS embedding, d.saidAt AS saidAt, d.traceId AS traceId ORDER BY saidAt, id"
+)
+DECISIONS_UNCHECKED_USER = _DECISIONS_UNCHECKED.format(where="d.userId = $userId")
+DECISIONS_UNCHECKED_SHARED = _DECISIONS_UNCHECKED.format(where="d.userId IS NULL")
+# Candidate precedents of one decision; the caller keeps earlier ones of another trace. A
+# decision reconciliation closed (a later one replaced it) is no precedent.
+_DECISION_PRECEDENT_SEARCH = (
+    "CYPHER 25 MATCH (s:Statement) "
+    "SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
+    "WHERE s:Decision AND s.id <> $id "
+    "AND NOT EXISTS {{ MATCH (s)-[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed = true }} "
+    "RETURN s.id AS id, s.saidAt AS saidAt, s.traceId AS traceId, score "
+    "ORDER BY score DESC, id LIMIT $k"
+)
+DECISION_PRECEDENT_SEARCH_USER = _DECISION_PRECEDENT_SEARCH.format(where="s.userId = $userId")
+DECISION_PRECEDENT_SEARCH_SHARED = _DECISION_PRECEDENT_SEARCH.format(where="s.userId IS NULL")
+PRECEDENTS_WRITE = scoped(
+    f"UNWIND $rows AS row MATCH (d:Statement {{id: row.id}}) WHERE d:Decision AND {_in_user('d')} "
+    "SET d.precedentCheckedAt = $now "
+    "WITH d, row WHERE row.precedentId IS NOT NULL "
+    f"MATCH (p:Statement {{id: row.precedentId}}) WHERE p:Decision AND {_in_user('p')} "
+    "MERGE (d)-[r:HAS_PRECEDENT]->(p) SET r.score = row.score, r.method = 'similar'"
+)
+
+# Later-run counts on a skill's current version, and the scope's calls of these tools.
+SKILL_VERSION_COUNTS_WRITE = (
+    "UNWIND $rows AS row MATCH (sv:SkillVersion {id: row.versionId}) "
+    "SET sv.laterSuccesses = row.laterSuccesses, sv.laterFailures = row.laterFailures, sv.checkedAt = $now"
+)
+TOOLS_KNOWN = "UNWIND $tools AS name OPTIONAL MATCH (t:Tool {toolName: name}) RETURN name, t IS NOT NULL AS known ORDER BY name"
+_GROUNDING_TOOL_CALLS = (
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    "WHERE {where} AND tc.toolName IN $tools "
+    "RETURN tc.id AS id, tc.toolName AS toolName, tc.createdAt AS createdAt, tc.status AS status ORDER BY id"
+)
+GROUNDING_TOOL_CALLS_USER = _GROUNDING_TOOL_CALLS.format(where="rt.userId = $userId")
+GROUNDING_TOOL_CALLS_SHARED = _GROUNDING_TOOL_CALLS.format(where="rt.userId IS NULL")
+
+# forget() (ADR 0100): the scope's learned skills, whatever `learn.enabled` says. All of the
+# scope user's, or, with a conversation in the scope, those with a version distilled from a
+# trace of it. NAMS's skills (no origin) are never matched.
+_FORGET_SKILL = (
+    f"sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} AND ($conversationId IS NULL OR EXISTS {{ "
+    "MATCH (sk)-[:HAS_VERSION]->(:SkillVersion)-[:DISTILLED_FROM]->(rt:ReasoningTrace) "
+    f"WHERE rt.conversationId = $conversationId AND {_in_user('rt')} }})"
+)
+
+
+def _delete_skill_parts(relationship: str, label: str) -> str:
+    return (
+        f"MATCH (sk:Skill)-[:HAS_VERSION]->(:SkillVersion)-[:{relationship}]->(p:{label}) WHERE {_FORGET_SKILL} "
+        "WITH DISTINCT p DETACH DELETE p"
+    )
+
+
+DELETE_SCOPE_SKILL_STEPS = scoped(_delete_skill_parts("HAS_STEP", "SkillStep"))
+DELETE_SCOPE_SKILL_COMPONENTS = scoped(_delete_skill_parts("HAS_COMPONENT", "SkillComponent"))
+# The skill and its versions in one statement: a later statement could no longer find the
+# skill through versions that are gone.
+DELETE_SCOPE_SKILLS = scoped(
+    f"MATCH (sk:Skill) WHERE {_FORGET_SKILL} "
+    "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
+    "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n DETACH DELETE n"
+)
+
+# Before the conversation's messages go: their ids leave every relation's sourceMessages
+# (the relation stays, with an empty list when every source was forgotten).
+FORGET_RELATION_SOURCES = scoped(
+    f"MATCH (m:Message) WHERE $conversationId IS NOT NULL AND {_in_user('m')} AND m.conversationId = $conversationId "
+    "WITH collect(m.id) AS gone WHERE size(gone) > 0 "
+    f"MATCH (s:Entity)-[r]->(:Entity) WHERE {_in_user('s')} AND r.sourceMessages IS NOT NULL "
+    "AND any(x IN r.sourceMessages WHERE x IN gone) "
+    "SET r.sourceMessages = [x IN r.sourceMessages WHERE NOT x IN gone]"
+)
+
+
+def _forget_mention_counts(tombstones: str) -> str:
+    """Before the conversation's messages go: each live entity they mention, directly or
+    through a tombstone, gets the count MENTION_COUNTS_WRITE would give it once they are
+    gone (the distinct messages of other conversations that mention it or a tombstone)."""
+    return (
+        f"MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE $conversationId IS NOT NULL AND {_in_user('m')} "
+        "AND m.conversationId = $conversationId "
+        "WITH DISTINCT coalesce(x.mergedInto, x.id) AS entityId "
+        f"MATCH (e:Entity {{id: entityId}}) WHERE {_in_user('e')} "
+        "OPTIONAL MATCH (m1:Message)-[:MENTIONS]->(e) WHERE coalesce(m1.conversationId, '') <> $conversationId "
+        "WITH e, collect(DISTINCT m1.id) AS own "
+        f"OPTIONAL MATCH (t:Entity) WHERE {tombstones} AND t.mergedInto = e.id "
+        "OPTIONAL MATCH (m2:Message)-[:MENTIONS]->(t) WHERE coalesce(m2.conversationId, '') <> $conversationId "
+        "WITH e, own, collect(DISTINCT m2.id) AS viaTombstones "
+        "SET e.mentionCount = size(reduce(acc = own, i IN viaTombstones | CASE WHEN i IN acc THEN acc ELSE acc + i END))"
+    )
+
+
+FORGET_MENTION_COUNTS_USER = scoped(_forget_mention_counts("t.userId = $userId"))
+FORGET_MENTION_COUNTS_SHARED = scoped(_forget_mention_counts("t.userId IS NULL"))
+
+# Before the conversation's messages, steps and calls go (all carry its conversationId): a
+# verbatim rule grounded in one of them and in nothing outside the conversation was copied
+# only from what is forgotten. A rule grounded nowhere, or also elsewhere, is not touched.
+FORGET_CONVERSATION_RULES = scoped(
+    f"MATCH (s:Statement)-[:GROUNDED_IN]->(x) WHERE $conversationId IS NOT NULL AND {_in_user('s')} "
+    f"AND s:{v1.RULE_LABEL} AND x.conversationId = $conversationId "
+    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } "
+    "DETACH DELETE s"
+)
+
+# Before the conversation's summaries go: the user-level reflections drawn from them, a
+# period directly, a recurring reflection through a period (ADR 0101).
+FORGET_DRAWN_USER_REFLECTIONS = scoped(
+    f"MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND {_in_user('c')} AND c.id = $conversationId "
+    "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) "
+    "WHERE r.conversationId IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId "
+    "WITH DISTINCT r DETACH DELETE r"
+)
+
+
+def forget_statements(scope: Scope) -> tuple[str, ...]:
+    """What `Memory.forget(scope)` sends, in order, in one transaction: one fixed list per
+    shape of scope, whatever the configuration (ADR 0100). A feature that writes something
+    these lists would leave adds its statement here in the same change. Every
+    statement is sent with the scope's parameters and `conversationFound`
+    (FORGET_CONVERSATION_FOUND); a statement that resets something of the whole user when a
+    conversation is forgotten checks it (`_FORGET_FOUND`), and one added later should too."""
+    skills = (DELETE_SCOPE_SKILL_STEPS, DELETE_SCOPE_SKILL_COMPONENTS, DELETE_SCOPE_SKILLS)
+    # The graph analyses' results for the scope's user (analysis records, salience, structural
+    # vectors and edges, paths; ADR 0105) come last in both lists: with a conversation the user's
+    # whole set goes, so the next flush computes it without the conversation. ANALYSIS_FORGET is
+    # read at call time because each analysis's section further down this module extends it.
+    if scope.conversation_id is None:
+        return (*skills, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES, DELETE_SCOPE_MESSAGES,
+                DELETE_SCOPE_STATEMENTS, DELETE_SCOPE_ALIASES, DELETE_USER_ALIASES, DELETE_SCOPE_ENTITIES, DELETE_SCOPE_SUMMARIES,
+                DELETE_SCOPE_USER_REFLECTIONS, DELETE_SCOPE_CONVERSATIONS, DELETE_SCOPE_CURSORS,
+                DELETE_SCOPE_COMMUNITIES, *ANALYSIS_FORGET)
+    return (*skills, FORGET_RELATION_SOURCES,
+            for_user(scope, user=FORGET_MENTION_COUNTS_USER, shared=FORGET_MENTION_COUNTS_SHARED),
+            FORGET_CONVERSATION_RULES, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES,
+            DELETE_SCOPE_MESSAGES, DELETE_SCOPE_STATEMENTS, DELETE_SCOPE_ALIASES, DELETE_USER_ALIASES, DELETE_SCOPE_ENTITIES,
+            FORGET_DRAWN_USER_REFLECTIONS, DELETE_SCOPE_SUMMARIES, DELETE_SCOPE_CONVERSATIONS,
+            for_user(scope, user=RECONCILE_UNTIL_REPAIR_USER, shared=RECONCILE_UNTIL_REPAIR_SHARED),
+            FORGET_RETENTION_COVERS,  # retention (defined with the retention statements below)
+            DELETE_SCOPE_CURSORS, CLEAR_SCOPE_COMMUNITY_SUMMARIES, *ANALYSIS_FORGET)
+
+
+# --- Procedural memory: recall_procedures --------------------------------------------------
+#
+# The skill legs: the namespace filter inside the vector index query (`sk.namespace IS
+# NULL`: Scope.namespace is still refused), the user filter and `status = 'published'`
+# after it, so the vector leg over-fetches ($fetch).
+
+_SKILL_FIELDS = (*_props("sk", "id", "name", "description"), ("versionId", "sk.publishedVersionId"),
+                 *_props("sk", "userId"))
+# The vector leg in the paged shape too (ADR 0258): with the index's page size it is crowded by the
+# one rule the fulltext legs follow (`search.page_crowded`), and reads deeper by itself.
+RECALL_SKILL_VECTOR_PAGED = scoped(_paged(
+    "sk", "Skill", "VECTOR INDEX idx_skill_embedding FOR $embedding WHERE sk.namespace IS NULL",
+    f"{_in_user('sk')} AND sk.status = 'published'", _SKILL_FIELDS, order="score DESC, sk.id",
+))
+RECALL_SKILL_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "sk", "Skill", "idx_skill_fulltext", f"{_in_user('sk')} AND sk.status = 'published' AND sk.namespace IS NULL",
+    _SKILL_FIELDS, order="score DESC, sk.id",
+))
+
+# Each fulltext statement and the fulltext index it queries: a keyword query is cut to what its
+# index accepts (`checks.term_limits`), on the read path (`search.fulltext_leg`) and in the
+# write stages' lookups. Every statement that queries a fulltext index is here
+# (tests/test_query_conformance.py checks it, and that each statement names its index).
+FULLTEXT_INDEX_OF: dict[str, str] = {
+    MESSAGE_FULLTEXT_PAGED: "idx_message_fulltext",
+    STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
+    CURRENT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
+    CONTEXT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
+    ENTITY_FULLTEXT_PAGED: "idx_entity_fulltext",
+    RECALL_SKILL_FULLTEXT_PAGED: "idx_skill_fulltext",
+    DECISION_FULLTEXT_PAGED: "idx_statement_fulltext",
+    # The write stages' lookups, one row per hit: resolve's candidates, learn's decision entities,
+    # reconcile's fulltext lane.
+    RESOLVE_FULLTEXT_CANDIDATES: "idx_entity_fulltext",
+    ENTITY_FULLTEXT_SEARCH: "idx_entity_fulltext",
+    CONTEXT_STATEMENT_FULLTEXT_SEARCH: "idx_statement_fulltext",
+}
+# The steps of these versions, each with the traces its GROUNDED_IN targets belong to.
+RECALL_SKILL_STEPS = (
+    "MATCH (sv:SkillVersion)-[:HAS_STEP]->(st:SkillStep) WHERE sv.id IN $versionIds "
+    "OPTIONAL MATCH (st)-[:GROUNDED_IN]->(a:AgentStep) "
+    "WITH sv, st, collect(a.traceId) AS fromSteps "
+    "OPTIONAL MATCH (st)-[:GROUNDED_IN]->(:ToolCall)<-[:USED_TOOL]-(b:AgentStep) "
+    "WITH sv, st, fromSteps, collect(b.traceId) AS fromCalls "
+    "RETURN sv.id AS versionId, st.id AS id, st.position AS position, st.name AS name, "
+    "st.description AS description, st.tool AS tool, fromSteps + fromCalls AS groundedTraces "
+    "ORDER BY versionId, position, id"
+)
+RECALL_SKILL_COMPONENTS = (
+    "MATCH (sv:SkillVersion)-[:HAS_COMPONENT]->(sc:SkillComponent) WHERE sv.id IN $versionIds "
+    "RETURN sv.id AS versionId, sc.id AS id, sc.claimId AS claimId, sc.kind AS kind, sc.content AS content "
+    "ORDER BY versionId, claimId, id"
+)
+RECALL_SKILL_MEMBERS = (
+    "MATCH (sv:SkillVersion)-[:DISTILLED_FROM]->(rt:ReasoningTrace) WHERE sv.id IN $versionIds "
+    "RETURN sv.id AS versionId, rt.id AS traceId, rt.success AS success, rt.startedAt AS startedAt, "
+    "sv.laterSuccesses AS laterSuccesses, sv.laterFailures AS laterFailures "
+    "ORDER BY versionId, startedAt, traceId"
+)
+# What these statements (rules, decisions) point at: their sources, rules and precedents.
+RECALL_STATEMENT_LINKS = scoped(
+    f"MATCH (s:Statement)-[r]->(x) WHERE s.id IN $ids AND {_in_user('s')} AND type(r) IN $types "
+    "RETURN s.id AS statementId, type(r) AS type, x.id AS targetId, x.text AS targetText, r.method AS method, "
+    "r.score AS score, x.createdAt AS createdAt ORDER BY statementId, type, targetId"
+)
+RECALL_DECISIONS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} "
+    "RETURN s.id AS id, s.text AS text, s.chosen AS chosen, s.alternatives AS alternatives, s.reason AS reason, "
+    "s.outcome AS outcome ORDER BY id"
+)
+
+
+# --- ADR 0098: decisions recorded by a caller -------------------------------------------
+#
+# Every user-level read filters on the
+# scope's user; DECISION_EXISTING alone does not, because it must tell a free id from one
+# another user holds, and it returns only labels, owner and the write-stage markers.
+
+DECISION_EXISTING = (
+    "MATCH (s:Statement {id: $id}) OPTIONAL MATCH (s)-[e:EXTRACTED_FROM]->(:Message) "
+    "WITH s, count(e) AS distilled "
+    "RETURN labels(s) AS labels, s.userId AS userId, s.origin AS origin, distilled"
+)
+OWNED_MESSAGES = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN m.id AS id")
+OWNED_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} RETURN s.id AS id, labels(s) AS labels"
+)
+OWNED_AGENT_STEPS = scoped(
+    f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE s.id IN $ids AND {_in_user('rt')} "
+    "RETURN DISTINCT s.id AS id"
+)
+OWNED_TOOL_CALLS = scoped(
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+    f"WHERE tc.id IN $ids AND {_in_user('rt')} RETURN DISTINCT tc.id AS id"
+)
+OWNED_ENTITIES = scoped(
+    f"MATCH (e:Entity) WHERE e.id IN $ids AND {_in_user('e')} RETURN e.id AS id, e.mergedInto AS mergedInto"
+)
+# Guarded so that only a Decision of the scope's user that no write stage wrote is touched.
+_RECORDABLE = "d:Decision AND {user} AND d.origin IS NULL AND NOT EXISTS {{ MATCH (d)-[:EXTRACTED_FROM]->(:Message) }}"
+_RECORDABLE_D = _RECORDABLE.format(user=_in_user("d"))
+DECISION_RECORD = scoped(
+    "MERGE (d:Statement {id: $id}) ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
+    f"WITH d WHERE {_RECORDABLE_D} SET d += $props"
+)
+# set_decision_outcome: the outcome alone, of a decision the scope recorded. (`WITH d` before the
+# guard: with the guard on the MATCH, Relate plans a label scan.)
+DECISION_OUTCOME_SET = scoped(
+    f"MATCH (d:Statement {{id: $id}}) WITH d WHERE {_RECORDABLE_D} SET d.outcome = $outcome, d.updatedAt = $now"
+)
+DECISION_UNLINK_OWN = scoped(
+    f"MATCH (d:Statement {{id: $id}})-[r]->() WHERE {_RECORDABLE_D} "
+    "AND type(r) IN ['GROUNDED_IN', 'ABOUT', 'GOVERNED_BY', 'HAS_PRECEDENT'] DELETE r"
+)
+# The 'similar' precedents learn linked to this decision: its text may have changed, so
+# the decisions they came from are checked again. Explicit links into it stay.
+DECISION_UNLINK_FOLLOWERS = scoped(
+    f"MATCH (x:Statement)-[r:HAS_PRECEDENT]->(d:Statement {{id: $id}}) WHERE {_RECORDABLE_D} "
+    "AND r.method = 'similar' SET x.precedentCheckedAt = null DELETE r"
+)
+STATEMENT_GROUNDING_TO_MESSAGE = _grounding_write("Statement", "Message")
+STATEMENT_GROUNDING_TO_STATEMENT = _grounding_write("Statement", "Statement")
+# A recorded decision's based_on, by the target's label.
+RECORDED_DECISION_GROUNDING_WRITE = {
+    "Message": STATEMENT_GROUNDING_TO_MESSAGE,
+    "Statement": STATEMENT_GROUNDING_TO_STATEMENT,
+    "AgentStep": STATEMENT_GROUNDING_TO_AGENTSTEP,
+    "ToolCall": STATEMENT_GROUNDING_TO_TOOLCALL,
+}
+DECISION_EXPLICIT_PRECEDENT_WRITE = scoped(
+    "MATCH (d:Statement {id: $id}), (p:Statement {id: $precedentId}) "
+    f"WHERE d:Decision AND p:Decision AND {_in_user('d')} AND {_in_user('p')} "
+    "MERGE (d)-[r:HAS_PRECEDENT]->(p) SET r.method = 'explicit', r.score = null"
+)
+DECISIONS_BY_ID = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} "
+    "RETURN s.id AS id, s.text AS text, s.chosen AS chosen, s.alternatives AS alternatives, s.saidAt AS saidAt, "
+    "s.reason AS reason, s.outcome AS outcome, s.status AS status, s.conversationId AS conversationId, "
+    "s.userId AS userId, s.traceId AS traceId, s.origin AS origin ORDER BY id"
+)
+# Their precedents and rules, as flat rows joined in Python (Decision.from_row).
+DECISION_LINKS = scoped(
+    f"MATCH (s:Statement)-[r]->(x:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} "
+    "AND type(r) IN ['HAS_PRECEDENT', 'GOVERNED_BY'] "
+    "RETURN s.id AS decisionId, type(r) AS type, x.id AS targetId, r.method AS method, r.score AS score "
+    "ORDER BY decisionId, type, targetId"
+)
+
+
+# --- Entity anchors, standing-statement pages, skill version ids, structural and path embeddings
+#
+# `context.anchor_names`: the live entities a run of the query's words names exactly,
+# through the range indexes on Entity.normName and Alias.norm (schema version 1, no change).
+ANCHOR_NORM_ENTITIES = scoped(
+    f"MATCH (x:Entity) WHERE x.normName IN $norms AND {_in_user('x')} "
+    + _LIVE_ENTITY.replace("{source}", "x.normName AS norm")
+    + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
+)
+ANCHOR_ALIAS_ENTITIES = scoped(
+    f"MATCH (a:Alias)-[:ALIAS_OF]->(x:Entity) WHERE a.norm IN $norms AND {_in_user('x')} "
+    + _LIVE_ENTITY.replace("{source}", "a.norm AS norm")
+    + "RETURN DISTINCT norm, e.id AS id, e.name AS name, e.type AS type"
+)
+# `context.instructions_complete`: the always-on block's further pages, one kind at a
+# time past a (saidAt, id) cursor, and then the kind's standing statements with no saidAt.
+_STANDING_KIND_PAGE = (
+    "MATCH (s:Statement) WHERE {where} AND s:Preference AND coalesce(s.kind, 'preference') = $kind "
+    "AND s.saidAt IS NOT NULL AND (s.saidAt < $afterSaidAt OR (s.saidAt = $afterSaidAt AND s.id < $afterId)) "
+    f"RETURN {_CONTEXT_STATEMENT_ROW} ORDER BY saidAt DESC, id DESC LIMIT $limit"
+)
+STANDING_KIND_PAGE_USER = _STANDING_KIND_PAGE.format(where="s.userId = $userId")
+STANDING_KIND_PAGE_SHARED = _STANDING_KIND_PAGE.format(where="s.userId IS NULL")
+_STANDING_UNDATED_PAGE = (
+    "MATCH (s:Statement) WHERE {where} AND s:Preference AND coalesce(s.kind, 'preference') = $kind "
+    "AND s.saidAt IS NULL AND ($afterId IS NULL OR s.id < $afterId) "
+    f"RETURN {_CONTEXT_STATEMENT_ROW} ORDER BY id DESC LIMIT $limit"
+)
+STANDING_UNDATED_PAGE_USER = _STANDING_UNDATED_PAGE.format(where="s.userId = $userId")
+STANDING_UNDATED_PAGE_SHARED = _STANDING_UNDATED_PAGE.format(where="s.userId IS NULL")
+# `learn.linear_history`: the version ids a learned skill already has.
+SKILL_VERSION_IDS = scoped(
+    "MATCH (sk:Skill)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sk.id IN $skillIds "
+    f"AND sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} RETURN sk.id AS skillId, sv.id AS versionId "
+    "ORDER BY skillId, versionId"
+)
+# Structural node embeddings:
+# `structEmbedding` on the user's messages, statements and live entities and `STRUCT_SIMILAR` edges to
+# their nearest, written in one batch per user; read by the `structural` leg and feature. One constant
+# per label (and label pair), so that every lookup names its label.
+_STRUCT_LABELS = ("Message", "Statement", "Entity")
+STRUCT_NODE_COUNT: dict[str, str] = {}
+STRUCT_EDGES_DELETE: dict[str, str] = {}
+STRUCT_VECTORS_WRITE: dict[str, str] = {}
+STRUCT_VECTORS_CLEAR: dict[str, str] = {}
+STRUCT_VECTORS_OF: dict[str, str] = {}
+STRUCT_EDGES_WRITE: dict[tuple[str, str], str] = {}
+STRUCT_NEIGHBOURS: dict[tuple[str, str], str] = {}
+for _label in _STRUCT_LABELS:
+    _upper = _label.upper()
+    STRUCT_NODE_COUNT[_label] = globals()[f"STRUCT_NODE_COUNT_{_upper}"] = (
+        f"MATCH (n:{_label}) WHERE n.userId = $userId RETURN count(n) AS n")
+    STRUCT_EDGES_DELETE[_label] = globals()[f"STRUCT_EDGES_DELETE_{_upper}"] = (
+        f"MATCH (a:{_label})-[r:STRUCT_SIMILAR]->() WHERE a.userId = $userId DELETE r")
+    STRUCT_VECTORS_WRITE[_label] = globals()[f"STRUCT_VECTORS_WRITE_{_upper}"] = (
+        f"UNWIND $rows AS row MATCH (n:{_label} {{id: row.id}}) WHERE n.userId = $userId SET n.structEmbedding = row.v")
+    STRUCT_VECTORS_CLEAR[_label] = globals()[f"STRUCT_VECTORS_CLEAR_{_upper}"] = (
+        f"MATCH (n:{_label}) WHERE n.userId = $userId AND n.structEmbedding IS NOT NULL AND NOT n.id IN $ids "
+        "REMOVE n.structEmbedding")
+    STRUCT_VECTORS_OF[_label] = globals()[f"STRUCT_VECTORS_OF_{_upper}"] = (
+        f"MATCH (n:{_label}) WHERE n.id IN $ids AND n.userId = $userId AND n.structEmbedding IS NOT NULL "
+        "RETURN n.id AS id, n.structEmbedding AS v ORDER BY id")
+    for _other in _STRUCT_LABELS:
+        STRUCT_EDGES_WRITE[(_label, _other)] = globals()[f"STRUCT_EDGES_WRITE_{_upper}_{_other.upper()}"] = (
+            f"UNWIND $rows AS row MATCH (a:{_label} {{id: row.a}}) WHERE a.userId = $userId "
+            f"MATCH (b:{_other} {{id: row.b}}) WHERE b.userId = $userId "
+            "CREATE (a)-[:STRUCT_SIMILAR {score: row.score, runHash: $runHash}]->(b)")
+    STRUCT_NEIGHBOURS[(_label, "message")] = globals()[f"STRUCT_NEIGHBOURS_FROM_{_upper}_TO_MESSAGE"] = scoped(
+        f"MATCH (s:{_label})-[r:STRUCT_SIMILAR]->(t:Message) WHERE s.id IN $seedIds AND s.userId = $userId "
+        f"AND {_in_user('t')} AND {_in_conversation('t')} RETURN s.id AS seedId, t.id AS id, r.score AS score "
+        "ORDER BY seedId, id")
+    STRUCT_NEIGHBOURS[(_label, "statement")] = globals()[f"STRUCT_NEIGHBOURS_FROM_{_upper}_TO_STATEMENT"] = scoped(
+        f"MATCH (s:{_label})-[r:STRUCT_SIMILAR]->(t:Statement) WHERE s.id IN $seedIds AND s.userId = $userId "
+        f"AND {_in_user('t')} RETURN s.id AS seedId, t.id AS id, r.score AS score ORDER BY seedId, id")
+del _label, _upper, _other
+# forget(Scope(u, c)): the user's text-derived structural results go with the analysis records, so the
+# next flush computes them without the forgotten conversation.
+FORGET_USER_STRUCT_EDGES = (
+    f"MATCH (a)-[r:STRUCT_SIMILAR]->() WHERE {_FORGET_FOUND} AND (a:Message OR a:Statement OR a:Entity) "
+    "AND a.userId = $userId DELETE r")
+FORGET_USER_STRUCT_VECTORS = (
+    f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
+    "AND n.structEmbedding IS NOT NULL "
+    "REMOVE n.structEmbedding")
+ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_STRUCT_EDGES, FORGET_USER_STRUCT_VECTORS)
+
+# Path embeddings.
+PATH_ENTITY_NAMES = (
+    "MATCH (e:Entity) WHERE e.userId = $userId AND e.id IN $ids RETURN e.id AS id, e.name AS name, e.type AS type ORDER BY id"
+)
+PATHS_STORED = (
+    "MATCH (p:EntityPath) WHERE p.userId = $userId RETURN p.id AS id, p.textHash AS textHash, p.embedding AS embedding "
+    "ORDER BY id"
+)
+PATHS_PRUNE = "MATCH (p:EntityPath) WHERE p.userId = $userId AND NOT p.id IN $keep DETACH DELETE p"
+PATHS_WRITE = (
+    "UNWIND $paths AS row "
+    "MERGE (p:EntityPath {id: row.id}) ON CREATE SET p.userId = $userId, p.createdAt = $now "
+    "WITH p, row WHERE p.userId = $userId "
+    "SET p.method = row.method, p.text = row.text, p.textHash = row.textHash, p.embedding = row.embedding, "
+    "p.length = row.length, p.entityIds = row.entityIds, p.weight = row.weight, p.runHash = $runHash, p.updatedAt = $now "
+    "WITH p, row UNWIND range(0, size(row.entityIds) - 1) AS i "
+    "MATCH (e:Entity {id: row.entityIds[i]}) WHERE e.userId = $userId "
+    "MERGE (p)-[:THROUGH {position: i}]->(e)"
+)
+PATHS_THROUGH_ANCHORS = (
+    "MATCH (p:EntityPath)-[:THROUGH]->(e:Entity) WHERE p.userId = $userId AND e.userId = $userId "
+    "AND (e.id IN $anchorIds OR e.mergedInto IN $anchorIds) "
+    "WITH p, count(DISTINCT coalesce(e.mergedInto, e.id)) AS anchors WHERE anchors >= $minAnchors "
+    "RETURN p.id AS id, p.entityIds AS entityIds, p.embedding AS embedding, anchors ORDER BY id"
+)
+PATH_STEP_MESSAGES = scoped(
+    "UNWIND $steps AS step "
+    "MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE (x.id = step[0] OR x.mergedInto = step[0]) "
+    f"AND {_in_user('m')} AND {_in_conversation('m')} "
+    "MATCH (m)-[:MENTIONS]->(y:Entity) WHERE (y.id = step[1] OR y.mergedInto = step[1]) "
+    "RETURN DISTINCT step[0] AS a, step[1] AS b, m.id AS id, m.createdAt AS createdAt ORDER BY a, b, id"
+)
+PATH_STEP_STATEMENTS = scoped(
+    "UNWIND $steps AS step "
+    "MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE (x.id = step[0] OR x.mergedInto = step[0]) AND " + _in_user("s") + " "
+    "MATCH (s)-[:ABOUT]->(y:Entity) WHERE (y.id = step[1] OR y.mergedInto = step[1]) "
+    "RETURN DISTINCT step[0] AS a, step[1] AS b, s.id AS id, s.saidAt AS createdAt ORDER BY a, b, id"
+)
+# forget(): the scope user's paths, for the user and for one of its conversations.
+DELETE_SCOPE_PATHS = f"MATCH (p:EntityPath) WHERE {_FORGET_FOUND} AND p.userId = $userId DETACH DELETE p"
+ANALYSIS_FORGET = (*ANALYSIS_FORGET, DELETE_SCOPE_PATHS)
+
+# --- Retention ----------------------------------------------------------------------------------
+#
+# Not forget: these statements demote and archive a user's messages, distilled statements and
+# observations, and bring them back; nothing is deleted. Every read and write of the step filters
+# on one user (an observation through its conversation); the shapes are ADR 0113's.
+
+_RETENTION_STATE = (
+    "{v}.retention AS state, {v}.retentionReason AS reason, {v}.retentionPolicy AS policy, "
+    "{v}.retentionSince AS since, {v}.retentionDecidedAt AS decidedAt, {v}.retentionTouchedAt AS touchedAt, "
+    "{v}.retentionRetrievedAt AS retrievedAt, {v}.retentionRetrievals AS retrievals"
+)
+# The reference of each user: the latest createdAt of its messages.
+RETENTION_REFERENCES = (
+    "MATCH (m:Message) WHERE m.userId IS NOT NULL "
+    "RETURN m.userId AS userId, max(m.createdAt) AS reference, count(m) AS messages ORDER BY userId"
+)
+RETENTION_MESSAGES = (
+    "MATCH (m:Message) WHERE m.userId = $userId "
+    "RETURN m.id AS id, m.conversationId AS conversationId, m.role AS role, m.createdAt AS createdAt, "
+    f"m.salience AS salience, {_RETENTION_STATE.format(v='m')} ORDER BY id"
+)
+RETENTION_STATEMENTS = (
+    "MATCH (s:Statement) WHERE s.userId = $userId "
+    "RETURN s.id AS id, labels(s) AS labels, s.kind AS kind, s.text AS text, s.preference AS preference, "
+    "s.subject AS subject, s.predicate AS predicate, s.object AS object, s.denial AS denial, s.saidAt AS saidAt, "
+    f"s.origin AS origin, s.salience AS salience, {_RETENTION_STATE.format(v='s')} ORDER BY id"
+)
+RETENTION_STATEMENT_SOURCES = (
+    "MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message) WHERE s.userId = $userId AND m.userId = $userId "
+    "RETURN s.id AS statementId, m.id AS messageId ORDER BY statementId, messageId"
+)
+RETENTION_SUPERSESSIONS = (
+    "MATCH (s:Statement)-[r:SUPERSEDED_BY]->(t:Statement) WHERE s.userId = $userId AND t.userId = $userId "
+    "AND r.closed = true RETURN s.id AS earlierId, t.id AS laterId, t.saidAt AS laterSaidAt ORDER BY earlierId, laterId"
+)
+RETENTION_RESTATES = (
+    "MATCH (s:Statement)-[:RESTATES]-(t:Statement) WHERE s.userId = $userId AND t.userId = $userId "
+    "RETURN s.id AS id, t.id AS otherId, t.saidAt AS saidAt ORDER BY id, otherId"
+)
+RETENTION_OBSERVATIONS = (
+    "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(o:Observation) WHERE c.userId = $userId AND o.supersededById IS NULL "
+    f"RETURN o.id AS id, c.id AS conversationId, o.endTime AS endTime, {_RETENTION_STATE.format(v='o')} ORDER BY id"
+)
+RETENTION_REFLECTIONS = (
+    "MATCH (c:Conversation)-[:HAS_REFLECTION]->(r:Reflection) WHERE c.userId = $userId AND r.supersededById IS NULL "
+    "RETURN r.id AS id, c.id AS conversationId, r.sourceObsIds AS sourceObsIds ORDER BY conversationId, id"
+)
+RETENTION_RECORD_READ = (
+    "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
+    "RETURN p.runConfig AS runConfig, p.runHash AS runHash, p.retentionReads AS reads"
+)
+RETENTION_RECORD_EXTRA = (
+    "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
+    "SET p.retentionReference = $reference, p.retentionReads = coalesce(p.retentionReads, 0) + $reads"
+)
+RETENTION_RECORD_INVALIDATE = "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) SET p.runHash = null"
+
+RETENTION_LABELS = ("Message", "Statement", "Observation")
+
+
+def _retention_rows(label: str) -> str:
+    """Each row's node of `label`, the scope user's only."""
+    if label == "Observation":
+        return "UNWIND $rows AS row MATCH (c:Conversation {userId: $userId})-[:HAS_OBSERVATION]->(n:Observation {id: row.id}) "
+    return f"UNWIND $rows AS row MATCH (n:{label} {{id: row.id}}) WHERE n.userId = $userId "
+
+
+_RETENTION_REMOVE = "REMOVE n.retention, n.retentionReason, n.retentionPolicy, n.retentionSince, n.retentionDecidedAt"
+RETENTION_SET = {label: _retention_rows(label) + (
+    "SET n.retention = row.state, n.retentionReason = row.reason, n.retentionPolicy = row.policy, "
+    "n.retentionSince = row.since, n.retentionTouchedAt = row.touchedAt, n.retentionDecidedAt = $now")
+    for label in RETENTION_LABELS}
+RETENTION_CLEAR = {label: _retention_rows(label) + _RETENTION_REMOVE + " SET n.retentionTouchedAt = row.touchedAt"
+                   for label in RETENTION_LABELS}
+RETENTION_TOUCH = {label: _retention_rows(label) + "SET n.retentionTouchedAt = row.touchedAt" for label in RETENTION_LABELS}
+RETENTION_RETRIEVALS = {label: _retention_rows(label) + (
+    "SET n.retentionRetrievedAt = CASE WHEN n.retentionRetrievedAt IS NULL OR n.retentionRetrievedAt < row.at "
+    "THEN row.at ELSE n.retentionRetrievedAt END, "
+    "n.retentionRetrievals = coalesce(n.retentionRetrievals, 0) + row.count")
+    for label in RETENTION_LABELS}
+
+
+def _retention_scope(label: str) -> str:
+    """The scope user's nodes of `label`; with a conversation in the scope, only that conversation's."""
+    if label == "Observation":
+        return (f"MATCH (c:Conversation)-[:HAS_OBSERVATION]->(n:Observation) WHERE c.userId = $userId "
+                f"AND {_in_conversation('c', 'id')} ")
+    return f"MATCH (n:{label}) WHERE n.userId = $userId AND {_in_conversation('n')} "
+
+
+# The audit and the undo, public as `memory.retention` (ADR 0114).
+RETENTION_LIST = {label: scoped(_retention_scope(label) + (
+    "AND n.retention IN $states "
+    f"RETURN n.id AS id, {'c.id' if label == 'Observation' else 'n.conversationId'} AS conversationId, "
+    f"{_RETENTION_STATE.format(v='n')} ORDER BY since DESC, id LIMIT $limit")) for label in RETENTION_LABELS}
+RETENTION_OWNED = {label: scoped(_retention_scope(label) + "AND n.id IN $ids RETURN n.id AS id, n.retention AS state "
+                                 "ORDER BY id") for label in RETENTION_LABELS}
+RETENTION_HELD = {label: scoped(_retention_scope(label) + "AND n.retention IN ['demoted', 'archived'] RETURN n.id AS id "
+                                "ORDER BY id") for label in RETENTION_LABELS}
+RETENTION_KEEP = {label: _retention_rows(label) + (
+    "SET n.retention = 'kept', n.retentionReason = 'kept:caller', n.retentionPolicy = 'caller', "
+    "n.retentionSince = $since, n.retentionDecidedAt = $now") for label in RETENTION_LABELS}
+RETENTION_RELEASE = {label: _retention_rows(label) + "WITH n WHERE n.retention = 'kept' " + _RETENTION_REMOVE
+                     for label in RETENTION_LABELS}
+RETENTION_UNSET = {label: _retention_rows(label) + "WITH n WHERE n.retention IN ['demoted', 'archived'] " + _RETENTION_REMOVE
+                   for label in RETENTION_LABELS}
+
+# The read side: the states and touch times of the candidates of one context() call.
+RETENTION_OF_MESSAGES = scoped(
+    f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} "
+    "RETURN m.id AS id, m.retention AS state, coalesce(m.retentionTouchedAt, m.createdAt) AS at ORDER BY id"
+)
+RETENTION_OF_STATEMENTS = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user('s')} "
+    "RETURN s.id AS id, s.retention AS state, coalesce(s.retentionTouchedAt, s.saidAt) AS at ORDER BY id"
+)
+RETENTION_OF_OBSERVATIONS = scoped(
+    f"MATCH (c:Conversation)-[:HAS_OBSERVATION]->(o:Observation) WHERE o.id IN $ids AND {_in_user('c')} "
+    "RETURN o.id AS id, o.retention AS state, coalesce(o.retentionTouchedAt, o.endTime) AS at ORDER BY id"
+)
+RECENCY_REFERENCE_USER = "MATCH (m:Message) WHERE m.userId = $userId RETURN max(m.createdAt) AS reference"
+RECENCY_REFERENCE_SHARED = "MATCH (m:Message) WHERE m.userId IS NULL RETURN max(m.createdAt) AS reference"
+
+# forget(Scope(u, c)) (ADR 0100): every state a cover decided for the user's
+# messages and statements, which the forgotten conversation may have held, goes; the next flush
+# with the step on computes them again. Matches nothing on a store that never used retention, and
+# nothing when the store holds nothing of the conversation (`_FORGET_FOUND`).
+FORGET_RETENTION_COVERS = (
+    f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement) AND n.userId = $userId "
+    "AND n.retention IN ['demoted', 'archived'] "
+    "AND n.retentionReason IN ['covered:superseded', 'age:superseded', 'covered:statements'] "
+    + _RETENTION_REMOVE
+)
+# --- Entity resolution's GDS parts, link prediction, betweenness and node similarity --------
+# What the after-pass steps read and write, in portable Cypher.
+
+# Every SAME_AS between two of a user's entities, any status: resolve_structure's pending pairs,
+# the clusters' links and link prediction's exclusions, each filtered in Python from this one read.
+USER_SAME_AS_LINKS = (
+    "MATCH (a:Entity)-[r:SAME_AS]->(b:Entity) WHERE a.userId = $userId AND b.userId = $userId "
+    "RETURN a.id AS a, b.id AS b, r.status AS status, r.evidence AS evidence ORDER BY a, b"
+)
+# `neighbourhoodEmbedding` on the user's live entities, the unscored cleared; read by the pair score.
+NEIGHBOURHOOD_WRITE = (
+    "UNWIND $rows AS row MATCH (e:Entity {id: row.id}) WHERE e.userId = $userId AND e.mergedInto IS NULL "
+    "SET e.neighbourhoodEmbedding = row.v"
+)
+NEIGHBOURHOOD_CLEAR = (
+    "MATCH (e:Entity) WHERE e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL AND NOT e.id IN $ids "
+    "REMOVE e.neighbourhoodEmbedding"
+)
+NEIGHBOURHOOD_OF = scoped(
+    f"MATCH (e:Entity) WHERE e.id IN $ids AND {_in_user('e')} AND e.neighbourhoodEmbedding IS NOT NULL "
+    "RETURN e.id AS id, e.neighbourhoodEmbedding AS v ORDER BY id"
+)
+# 21a (A.4): one user's suggestions, replaced whole under the lock; never a typed relation.
+SUGGESTIONS_DELETE = "MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE a.userId = $userId DELETE r"
+SUGGESTIONS_WRITE = (
+    "UNWIND $rows AS row MATCH (a:Entity {id: row.a}) WHERE a.userId = $userId AND a.mergedInto IS NULL "
+    "MATCH (b:Entity {id: row.b}) WHERE b.userId = $userId AND b.mergedInto IS NULL "
+    "CREATE (a)-[:SUGGESTED_RELATION {id: row.id, score: row.score, method: 'fastrp-knn', "
+    "commonNeighbours: row.common, runHash: $runHash, createdAt: $now}]->(b)"
+)
+USER_SUGGESTIONS = (
+    "MATCH (a:Entity)-[r:SUGGESTED_RELATION]->(b:Entity) WHERE a.userId = $userId "
+    "RETURN a.id AS a, b.id AS b, r.score AS score, r.commonNeighbours AS common ORDER BY a, b"
+)
+# 21b (B.3, B.4): which conversations mention each entity (tombstones mapped in Python), and the scores.
+BRIDGE_ENTITY_CONVERSATIONS = (
+    "MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE m.userId = $userId AND x.userId = $userId "
+    "RETURN DISTINCT x.id AS entityId, m.conversationId AS conversationId ORDER BY entityId, conversationId"
+)
+BETWEENNESS_WRITE = (
+    "UNWIND $rows AS row MATCH (e:Entity {id: row.id}) WHERE e.userId = $userId AND e.mergedInto IS NULL "
+    "SET e.betweenness = row.value"
+)
+BETWEENNESS_CLEAR = (
+    "MATCH (e:Entity) WHERE e.userId = $userId AND e.betweenness IS NOT NULL AND NOT e.id IN $ids REMOVE e.betweenness"
+)
+# The feature leg's reads (B.5): a message's or statement's largest betweenness among the
+# entities it names, through tombstones; the user's own entity has none.
+BRIDGE_OF_MESSAGES = scoped(
+    f"MATCH (m:Message)-[:MENTIONS]->(x:Entity) WHERE m.id IN $ids AND {_in_user('m')} "
+    "OPTIONAL MATCH (t:Entity {id: x.mergedInto}) "
+    "WITH m, coalesce(t.betweenness, x.betweenness) AS b WHERE b IS NOT NULL "
+    "RETURN m.id AS id, max(b) AS value ORDER BY id"
+)
+BRIDGE_OF_STATEMENTS = scoped(
+    f"MATCH (s:Statement)-[:ABOUT]->(x:Entity) WHERE s.id IN $ids AND {_in_user('s')} "
+    "OPTIONAL MATCH (t:Entity {id: x.mergedInto}) "
+    "WITH s, coalesce(t.betweenness, x.betweenness) AS b WHERE b IS NOT NULL "
+    "RETURN s.id AS id, max(b) AS value ORDER BY id"
+)
+# forget() (ADR 0100): the user's suggestions, neighbourhood embeddings and betweenness, for a user
+# and for one of its conversations (whose forgetting makes the next flush compute them again).
+# Each checks `_FORGET_FOUND`: a conversation the store holds nothing of resets none.
+FORGET_USER_SUGGESTIONS = (
+    f"MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE {_FORGET_FOUND} AND a.userId = $userId DELETE r")
+FORGET_USER_NEIGHBOURHOOD = (
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL "
+    "REMOVE e.neighbourhoodEmbedding"
+)
+FORGET_USER_BETWEENNESS = (
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.betweenness IS NOT NULL REMOVE e.betweenness")
+ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SUGGESTIONS, FORGET_USER_NEIGHBOURHOOD, FORGET_USER_BETWEENNESS)
+
+# --- Integration: the neo4j-graphrag entity resolver ------------------------------------
+
+# The scope user's live entities, for MemoryEntityResolver.run() with no ids. Read by nothing else.
+RESOLVE_USER_ENTITIES = scoped(
+    f"MATCH (x:Entity) WHERE {_in_user('x')} AND x.mergedInto IS NULL "
+    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY createdAt, id"
+)
+
+
+# --- short_term.delete_message (ADR 0123) ------------------------------------------------
+#
+# Deleting one message removes what was derived
+# only from it and corrects what rested on it, as forget() does for a conversation (ADR 0100): one
+# fixed list of statements whatever the switches say (`delete_message_statements`), in one
+# transaction, each sent with the scope's user, the message's own conversation id ($conversationId),
+# its id ($messageId) and index ($messageIndex), the summaries worked out from the reads below, and
+# `conversationFound` true. Entities stay (ADR 0078 rejected).
+
+# The scope's message, and the observations of its conversation that list it and no other message.
+DELETE_MESSAGE_FIND = scoped(
+    f"MATCH (m:Message {{id: $messageId}}) WHERE {_in_user('m')} AND {_in_conversation('m')} "
+    "OPTIONAL MATCH (c:Conversation {id: m.conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "WHERE $messageId IN coalesce(o.sourceMsgIds, []) "
+    "WITH m, collect(CASE WHEN size([x IN coalesce(o.sourceMsgIds, []) WHERE x <> $messageId]) = 0 "
+    "THEN o.id ELSE null END) AS drawn "
+    "RETURN m.id AS id, m.conversationId AS conversationId, m.index AS index, drawn"
+)
+# Read only when such an observation exists: the conversation's reflections (every version), and
+# the user-level reflections grounded, in one or two steps, in what $ids names, with their targets.
+DELETE_MESSAGE_REFLECTIONS = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
+    "RETURN r.id AS id, r.sourceObsIds AS sources ORDER BY id"
+)
+DELETE_MESSAGE_USER_REFLECTIONS = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE {_in_user('c')} "
+    "AND x.id IN $ids "
+    "MATCH (x)<-[:GROUNDED_IN*1..2]-(r:Reflection) WHERE r.conversationId IS NULL AND r.userId IS NOT NULL "
+    "AND r.userId = c.userId "
+    "WITH DISTINCT r OPTIONAL MATCH (r)-[:GROUNDED_IN]->(t) "
+    "RETURN r.id AS id, collect(t.id) AS targets ORDER BY id"
+)
+
+# 1. The message's id leaves every relation's sourceMessages (the relation stays).
+DELETE_MESSAGE_RELATION_SOURCES = scoped(
+    f"MATCH (s:Entity)-[r]->(:Entity) WHERE {_in_user('s')} AND r.sourceMessages IS NOT NULL "
+    "AND $messageId IN r.sourceMessages SET r.sourceMessages = [x IN r.sourceMessages WHERE x <> $messageId]"
+)
+
+
+def _delete_message_mention_counts(tombstones: str) -> str:
+    """2. Before the message goes: each live entity it mentions, directly or through a tombstone,
+    gets the count MENTION_COUNTS_WRITE would give it without the message."""
+    return (
+        f"MATCH (m:Message {{id: $messageId}})-[:MENTIONS]->(x:Entity) WHERE {_in_user('m')} "
+        "WITH DISTINCT coalesce(x.mergedInto, x.id) AS entityId "
+        f"MATCH (e:Entity {{id: entityId}}) WHERE {_in_user('e')} "
+        "OPTIONAL MATCH (m1:Message)-[:MENTIONS]->(e) WHERE m1.id <> $messageId "
+        "WITH e, collect(DISTINCT m1.id) AS own "
+        f"OPTIONAL MATCH (t:Entity) WHERE {tombstones} AND t.mergedInto = e.id "
+        "OPTIONAL MATCH (m2:Message)-[:MENTIONS]->(t) WHERE m2.id <> $messageId "
+        "WITH e, own, collect(DISTINCT m2.id) AS viaTombstones "
+        "SET e.mentionCount = size(reduce(acc = own, i IN viaTombstones | CASE WHEN i IN acc THEN acc ELSE acc + i END))"
+    )
+
+
+DELETE_MESSAGE_MENTION_COUNTS_USER = scoped(_delete_message_mention_counts("t.userId = $userId"))
+DELETE_MESSAGE_MENTION_COUNTS_SHARED = scoped(_delete_message_mention_counts("t.userId IS NULL"))
+
+# 3. A verbatim rule grounded in the message and in nothing else (ADR 0103).
+DELETE_MESSAGE_RULES = scoped(
+    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} "
+    f"AND {_in_user('m')} "
+    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:GROUNDED_IN]->(y) WHERE y.id IS NULL OR y.id <> $messageId } "
+    "DETACH DELETE s"
+)
+# 4. A statement a write stage drew from the message and from no other (distilled statements and
+# property facts; a statement stored explicitly, recorded or learned has no EXTRACTED_FROM edge).
+DELETE_MESSAGE_STATEMENTS = scoped(
+    f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
+    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } "
+    "DETACH DELETE s"
+)
+# 5. The summaries drawn only from the message, by the lists worked out from the reads above.
+DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
+    "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "
+    "DETACH DELETE r"
+)
+DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
+    "AND r.id IN $drawnReflections DETACH DELETE r"
+)
+DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
+    "AND o.id IN $drawnObservations DETACH DELETE o"
+)
+# 6. The ids leave the source lists of the summaries that stay.
+DELETE_MESSAGE_SUMMARY_SOURCES = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
+    "AND $messageId IN coalesce(o.sourceMsgIds, []) SET o.sourceMsgIds = [x IN o.sourceMsgIds WHERE x <> $messageId]"
+)
+DELETE_MESSAGE_REFLECTION_SOURCES = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
+    "AND any(x IN coalesce(r.sourceObsIds, []) WHERE x IN $drawnObservations) "
+    "SET r.sourceObsIds = [x IN r.sourceObsIds WHERE NOT x IN $drawnObservations]"
+)
+DELETE_MESSAGE_USER_REFLECTION_SOURCES = (
+    "MATCH (r:Reflection) WHERE r.conversationId IS NULL AND r.userId = $userId "
+    "AND any(x IN coalesce(r.sourceIds, []) WHERE x IN $drawnSummaries) "
+    "SET r.sourceIds = [x IN r.sourceIds WHERE NOT x IN $drawnSummaries]"
+)
+# 9. A statement of the user demoted or archived as superseded whose closing link went with a
+# deleted statement is given back.
+# The shared scope is never subject, so it matches nothing there.
+DELETE_MESSAGE_RETENTION_REPAIR = (
+    "MATCH (s:Statement) WHERE s.userId = $userId AND s.retention IN ['demoted', 'archived'] "
+    "AND s.retentionReason IN ['covered:superseded', 'age:superseded'] "
+    "AND NOT EXISTS { MATCH (s)-[r:SUPERSEDED_BY]->(:Statement) WHERE r.closed = true } "
+    "REMOVE s.retention, s.retentionReason, s.retentionPolicy, s.retentionSince, s.retentionDecidedAt"
+)
+# 10. Every stage cursor of the conversation at or past the message counted it: one fewer, so its
+# throughCount again equals MESSAGES_THROUGH_COUNT and a message arriving behind it is noticed.
+# A message with no index is counted by no cursor ($messageIndex null matches none).
+DELETE_MESSAGE_CURSORS = scoped(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND p.conversationId = $conversationId "
+    f"AND {_in_user('p')} AND p.throughIndex IS NOT NULL AND coalesce(p.throughCount, 0) > 0 "
+    "AND (p.throughIndex > $messageIndex OR (p.throughIndex = $messageIndex AND p.throughId >= $messageId)) "
+    "SET p.throughCount = p.throughCount - 1"
+)
+
+
+def delete_message_statements(scope: Scope) -> tuple[str, ...]:
+    """What `short_term.delete_message` sends, in order, in one transaction, once its read has
+    found the scope's message. The same list whatever the
+    configuration; only the user-level variants are chosen by the scope."""
+    return (DELETE_MESSAGE_RELATION_SOURCES,
+            for_user(scope, user=DELETE_MESSAGE_MENTION_COUNTS_USER, shared=DELETE_MESSAGE_MENTION_COUNTS_SHARED),
+            DELETE_MESSAGE_RULES, DELETE_MESSAGE_STATEMENTS,
+            DELETE_MESSAGE_USER_REFLECTIONS_DRAWN, DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN,
+            DELETE_MESSAGE_OBSERVATIONS_DRAWN,
+            DELETE_MESSAGE_SUMMARY_SOURCES, DELETE_MESSAGE_REFLECTION_SOURCES, DELETE_MESSAGE_USER_REFLECTION_SOURCES,
+            MESSAGE_DELETE,
+            for_user(scope, user=RECONCILE_UNTIL_REPAIR_USER, shared=RECONCILE_UNTIL_REPAIR_SHARED),
+            DELETE_MESSAGE_RETENTION_REPAIR, DELETE_MESSAGE_CURSORS, DELETE_SCOPE_ANALYSIS_RECORDS)

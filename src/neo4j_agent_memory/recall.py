@@ -1,0 +1,321 @@
+"""`Memory.recall_procedures(task, scope, k, char_budget)` (DESIGN.md 8.3). The shape it
+returns is ADR 0097's.
+
+Candidates come from the legs of the kinds `procedures.slots` needs: skills (a vector
+leg over `idx_skill_embedding` with `sk.namespace IS NULL` inside the index query, the
+user and `status = 'published'` filters after it, and a fulltext leg over the skill's
+name and description), verbatim rules and decisions (the statement legs with the label
+`Rule` or `Decision`). Each kind's legs are fused by reciprocal rank fusion. A skill
+gives up to three items (its procedure, its anti-patterns, its success criteria), a rule
+one, a decision one (a precedent). Items are taken one per kind in `procedures.slots`
+order, then the best-scored of any kind in the slots until there are `k`. Each item is
+rendered within `char_budget` characters, pieces added in order while they fit.
+
+`Memory.recall_traces(task, scope, k, char_budget)` (ADR 0143; DESIGN.md 8.3)
+returns past runs rather than what `learn` distilled from them: `context()`'s Traces section
+on its own, read by the same function (`context.trace_lines`), with `k` in the place of
+`context.traces_max` and `char_budget` in the place of `context.traces_chars`, and no
+context budget to share.
+
+Nothing here imports pydantic or the write path, and no model is called beyond the
+query embedding.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._quote import collapse, quote_line
+from neo4j_agent_memory.checks import check_count
+from neo4j_agent_memory.config import MemoryConfig
+from neo4j_agent_memory.context import TRACES, _Budget, _end, clip, trace_lines
+from neo4j_agent_memory.model_calls import estimate_tokens
+from neo4j_agent_memory.models import Context, ContextLine, ContextSection, LegReport
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.search import MAX_SKILL_FETCH, query_embedding, run_legs
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+SECTION = "procedures"
+SKILL_KINDS = ("procedure", "anti_pattern", "success_criteria")
+
+
+@dataclass
+class Item:
+    kind: str
+    id: str
+    score: float
+    pieces: list[str]
+    sources: tuple[str, ...]
+
+
+def _fused(legs: Sequence[tuple[str, list[dict[str, Any]]]], rrf_k: int) -> list[tuple[dict[str, Any], float]]:
+    """Every row of every leg with its reciprocal-rank score (each leg weighs 1), best first;
+    ties go to the better vector rank, then the id."""
+    rows: dict[str, dict[str, Any]] = {}
+    score: dict[str, float] = {}
+    vector_rank: dict[str, int] = {}
+    for leg, found in legs:
+        for rank, row in enumerate(found, start=1):
+            rows.setdefault(row["id"], row)
+            score[row["id"]] = score.get(row["id"], 0.0) + 1.0 / (rrf_k + rank)
+            if leg == "vector":
+                vector_rank[row["id"]] = rank
+    order = sorted(rows, key=lambda i: (-score[i], vector_rank.get(i, 1 << 30), i))
+    return [(rows[i], score[i]) for i in order]
+
+
+def render(pieces: Sequence[str], budget: int) -> tuple[str, bool]:
+    """Pieces added in order while the text stays within `budget`; the first cut by `clip`
+    when it alone is too long. Whole when nothing was left out or cut."""
+    if not pieces:
+        return "", True
+    first = pieces[0]
+    if len(first) > budget:
+        return clip(first, budget), False
+    text = first
+    for n, piece in enumerate(pieces[1:], start=1):
+        if len(text) + len(piece) > budget:
+            return text, False
+        text += piece
+    return text, True
+
+
+def _skill_config(config: MemoryConfig) -> MemoryConfig:
+    """The configuration the skill legs run with: the fulltext leg reads deeper, as any
+    crowded fulltext leg does (`search.fulltext_leg`), up to MAX_SKILL_FETCH rows or
+    `search.fulltext_max_fetch` if that is larger. The vector leg reads deeper by itself, up to
+    MAX_SKILL_FETCH rows (the skill kind's `vector_max_fetch`): `idx_skill_embedding` filters on
+    `namespace` only, so many users holding similar skills can fill its page."""
+    search = config.search
+    return replace(config, search=replace(search, fulltext_max_fetch=max(search.fulltext_max_fetch or 0, MAX_SKILL_FETCH)))
+
+
+def _runs_phrase(successes: int, failures: int, unknown: int) -> str:
+    parts = [f"{n} {word}" for n, word in ((successes, "succeeded"), (failures, "failed"), (unknown, "not recorded")) if n]
+    return ", ".join(parts)
+
+
+async def _skill_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, list[dict[str, Any]]]],
+                       evidence: bool) -> list[Item]:
+    config = memory.config.procedures
+    fused = [(row, score) for row, score in _fused(legs, config.rrf_k) if row.get("versionId")][: config.pool]
+    if not fused:
+        return []
+    versions = [row["versionId"] for row, _ in fused]
+    steps: dict[str, list[dict[str, Any]]] = {}
+    components: dict[str, list[dict[str, Any]]] = {}
+    members: dict[str, list[dict[str, Any]]] = {}
+    for cypher, into in ((Q.RECALL_SKILL_STEPS, steps), (Q.RECALL_SKILL_COMPONENTS, components),
+                         (Q.RECALL_SKILL_MEMBERS, members)):
+        for row in await memory.store.read(cypher, {"versionIds": versions}):
+            into.setdefault(row["versionId"], []).append(row)
+    items: list[Item] = []
+    for row, score in fused:
+        vid = row["versionId"]
+        name = collapse(row.get("name"))
+        own_members = members.get(vid, [])
+        trace_ids = [m["traceId"] for m in own_members]
+        sources = (row["id"], vid, *trace_ids)
+        n = len(own_members)
+        later_s = next((m.get("laterSuccesses") for m in own_members if m.get("laterSuccesses") is not None), None)
+        later_f = next((m.get("laterFailures") for m in own_members if m.get("laterFailures") is not None), None)
+        head_note = ""
+        if evidence and n:
+            note = (f"learned from {_past_runs(n)}: " + _runs_phrase(
+                sum(1 for m in own_members if m.get("success") is True),
+                sum(1 for m in own_members if m.get("success") is False),
+                sum(1 for m in own_members if m.get("success") is None)))
+            later = (later_s or 0) + (later_f or 0)
+            if later:
+                note += f"; later runs: {later_s or 0} of {later} succeeded"
+            head_note = f" ({note})"
+        own_steps = steps.get(vid, [])
+        parts = [f"Procedure \"{name}\"{head_note}: {_end(collapse(row.get('description')))}"]
+        member_set = set(trace_ids)
+        for i, step in enumerate(own_steps, start=1):
+            tag = []
+            if step.get("tool"):
+                tag.append(f"tool {quote_line(str(step['tool']))}")
+            grounded = [t for t in dict.fromkeys(step.get("groundedTraces") or ()) if t in member_set]
+            if evidence and step.get("groundedTraces"):
+                tag.append(f"in {len(grounded)} of {n} runs")
+            text = f"{i}. {collapse(step.get('name'))}: {collapse(step.get('description'))}"
+            if tag:
+                text += f" ({'; '.join(tag)})"
+            parts.append((" Steps: " if i == 1 else "; ") + text)
+        own_components = components.get(vid, [])
+        if not own_steps:
+            prose = [c for c in own_components if c.get("kind") == "procedure"]
+            if prose:
+                parts.append(" Procedure: " + " ".join(collapse(c.get("content")) for c in prose))
+        criteria = [collapse(c.get("content")) for c in own_components if c.get("kind") == "success_criteria"]
+        if criteria and len(parts) > 1:
+            parts.append(" Done when: " + " ".join(criteria))
+        if len(parts) > 1:
+            items.append(Item("procedure", row["id"], score, parts, sources))
+        prefix = f" (from {_past_runs(n)})" if evidence and n else ""
+        avoid = [collapse(c.get("content")) for c in own_components if c.get("kind") == "anti_pattern"]
+        for kind, label, texts in (("anti_pattern", "Avoid", avoid), ("success_criteria", "Done well", criteria)):
+            if texts:
+                items.append(Item(kind, row["id"], score, _listed(f"{label}, in \"{name}\"{prefix}: ", texts), sources))
+    return items
+
+
+def _past_runs(n: int) -> str:
+    return f"{n} past run{'s' if n != 1 else ''}"
+
+
+def _listed(head: str, texts: Sequence[str]) -> list[str]:
+    """The pieces of an item listing `texts`: the first after `head`, each later one after a space."""
+    return [head + texts[0], *(" " + text for text in texts[1:])]
+
+
+async def _links(memory: Memory, scope: Scope, ids: Sequence[str], types: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    if not ids:
+        return out
+    for row in await memory.store.read(Q.RECALL_STATEMENT_LINKS, {**scope.params(), "ids": list(ids), "types": list(types)}):
+        out.setdefault(row["statementId"], []).append(row)
+    return out
+
+
+def _by_time(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return sorted(rows, key=lambda r: (r.get("createdAt") is None, str(r.get("createdAt")), str(r.get("targetId"))))
+
+
+async def _rule_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, list[dict[str, Any]]]]) -> list[Item]:
+    config = memory.config.procedures
+    fused = _fused(legs, config.rrf_k)[: config.pool]
+    links = await _links(memory, scope, [row["id"] for row, _ in fused], ["GROUNDED_IN"])
+    items = []
+    for row, score in fused:
+        text = collapse(row.get("text"))
+        if not text:
+            continue
+        topic = collapse(row.get("category")) or "general"
+        sources = (row["id"], *(r["targetId"] for r in _by_time(links.get(row["id"], []))))
+        items.append(Item("rule", row["id"], score, [f"Policy ({topic}): {text}"], sources))
+    return items
+
+
+async def _precedent_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, list[dict[str, Any]]]]) -> list[Item]:
+    config = memory.config.procedures
+    fused = _fused(legs, config.rrf_k)[: config.pool]
+    ids = [row["id"] for row, _ in fused]
+    if not ids:
+        return []
+    details = {row["id"]: row for row in await memory.store.read(Q.RECALL_DECISIONS, {**scope.params(), "ids": ids})}
+    links = await _links(memory, scope, ids, ["GROUNDED_IN", "EXTRACTED_FROM", "GOVERNED_BY", "HAS_PRECEDENT"])
+    items = []
+    for row, score in fused:
+        d = details.get(row["id"])
+        if d is None:
+            continue
+        own = links.get(row["id"], [])
+        rules = [r for r in own if r["type"] == "GOVERNED_BY"]
+        precedents = sorted((r for r in own if r["type"] == "HAS_PRECEDENT"),
+                            key=lambda r: (r.get("method") != "explicit", -(r.get("score") or 0.0), r["targetId"]))
+        pieces = [f"Past decision: {_end(collapse(d.get('text')))}"]
+        chosen = collapse(d.get("chosen"))
+        if chosen:
+            alternatives = [collapse(a) for a in d.get("alternatives") or () if collapse(a)]
+            pieces.append(f" Chose: {chosen}" + (f"; not: {', '.join(alternatives)}." if alternatives else "."))
+        if collapse(d.get("reason")):
+            pieces.append(f" Because: {_end(collapse(d.get('reason')))}")
+        for rule in rules:
+            if collapse(rule.get("targetText")):
+                pieces.append(f" Under the rule: \"{collapse(rule['targetText'])}\".")
+        if collapse(d.get("outcome")):
+            pieces.append(f" Outcome: {_end(collapse(d.get('outcome')))}")
+        if precedents and collapse(precedents[0].get("targetText")):
+            pieces.append(f" It followed: {collapse(precedents[0]['targetText'])}")
+        grounded = [r["targetId"] for r in _by_time([r for r in own if r["type"] in ("GROUNDED_IN", "EXTRACTED_FROM")])]
+        sources = (row["id"], *grounded, *(r["targetId"] for r in rules))
+        items.append(Item("precedent", row["id"], score, pieces, sources))
+    return items
+
+
+def choose(items: Sequence[Item], slots: Sequence[str], k: int) -> list[Item]:
+    """One item per kind in `slots` order, then the best-scored of any kind in the slots
+    (ties: the kind earlier in `slots`, then the id) until there are `k`."""
+    order = {kind: n for n, kind in enumerate(slots)}
+    pool = sorted((i for i in items if i.kind in order), key=lambda i: (-i.score, order[i.kind], i.id))
+    taken: list[Item] = []
+    for kind in slots:
+        if len(taken) >= k:
+            break
+        best = next((i for i in pool if i.kind == kind and i not in taken), None)
+        if best is not None:
+            taken.append(best)
+    for item in pool:
+        if len(taken) >= k:
+            break
+        if item not in taken:
+            taken.append(item)
+    return taken
+
+
+def _check_arguments(task: Any, k: Any, char_budget: Any) -> None:
+    if not isinstance(task, str):
+        raise TypeError(f"task must be a string, got {type(task).__name__}")
+    check_count(k, "k")
+    check_count(char_budget, "char_budget", optional=True)
+
+
+async def recall_procedures(memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
+    _check_arguments(task, k, char_budget)
+    config = memory.config.procedures
+    budget = char_budget if char_budget is not None else config.char_budget
+    slots = config.slots
+    embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
+    reports: list[LegReport] = []
+    items: list[Item] = []
+    searches = []
+    if set(slots) & set(SKILL_KINDS):
+        searches.append("skill")
+    if "rule" in slots:
+        searches.append("rule")
+    if "precedent" in slots:
+        searches.append("decision")
+    for kind in searches:
+        legs, kind_reports = await run_legs(memory.store, _skill_config(memory.config) if kind == "skill" else memory.config,
+                                            task, scope, kind, config.pool, embedding)
+        reports.extend(kind_reports)
+        if kind == "skill":
+            items += await _skill_items(memory, scope, legs, config.evidence)
+        elif kind == "rule":
+            items += await _rule_items(memory, scope, legs)
+        else:
+            items += await _precedent_items(memory, scope, legs)
+    lines = []
+    for item in choose(items, slots, k):
+        text, whole = render(item.pieces, budget)
+        lines.append(ContextLine(text, item.sources, kind=item.kind, whole=whole))
+    if not lines:
+        return Context("", (), tuple(reports), 0, None)
+    section = ContextSection(SECTION, tuple(lines))
+    return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
+
+
+async def recall_traces(memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
+    """ADR 0143: the scope user's completed traces most similar to `task`, successful
+    first, then those with no recorded outcome, at most `k` (and at most what the leg's
+    `context.traces_pool` hits hold); failed ones after them as warnings, not counted in `k`
+    (`context.traces_failed`, `context.traces_warnings`). Each line is cut to `char_budget`
+    characters (default `context.traces_chars`) with no floor. One section, `traces`, or none.
+    With `outcome.enabled` (ADR 0144) a trace with no recorded outcome is placed by the verdict the
+    outcome stage judged (`context.trace_lines`)."""
+    _check_arguments(task, k, char_budget)
+    base = memory.config.context
+    config = replace(base, traces_max=k, traces_chars=char_budget if char_budget is not None else base.traces_chars)
+    embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
+    reports: list[LegReport] = []
+    lines = await trace_lines(memory, scope, config, embedding, reports, _Budget(None), _Budget(None))
+    if not lines:
+        return Context("", (), tuple(reports), 0, None)
+    section = ContextSection(TRACES, lines)
+    return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)

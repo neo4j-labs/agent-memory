@@ -1,0 +1,169 @@
+"""Keys and ids the core derives on the client.
+
+Name normalisation and relation-type sanitising are the ones NAMS's resolver
+applies, so an entity written by either side gets the same `normName`, and a
+relation type lands as the same typed edge or `RELATED_TO` fallback.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+
+from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
+from neo4j_agent_memory.scope import Scope
+
+# Fixed namespace for the core's deterministic (version 5) UUIDs.
+ID_NAMESPACE = uuid.UUID("5d0c4c3e-8f0e-4a8e-9a43-6a1f2b7d9c10")
+
+_STRIPPABLE = frozenset(",.'\"`()!?;:")
+_CORPORATE_SUFFIXES = (
+    "inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation",
+    "co", "company", "plc", "gmbh", "ag", "sa", "nv", "bv",
+)
+_ARTICLES = ("the", "an", "a")
+_SEPARATORS = frozenset("- /.,\t")
+# The prefix of an `Entity.key`'s conversation part (ADR 0154): an extracted entity's key with
+# `extract.key_scope = "conversation"` is `<user>|<type>|<normName>|@c=<conversation id>`.
+CONVERSATION_PART = "@c="
+_ESCAPED = re.compile("%(25|7C)")
+
+
+def derived_id(*parts: str) -> str:
+    """A UUID that is the same every time for the same parts."""
+    return str(uuid.uuid5(ID_NAMESPACE, "\x1f".join(parts)))
+
+
+def alias_id(entity_id: str, norm: str) -> str:
+    """An Alias node's key (ADR 0250): the same for one entity and normalised name."""
+    return derived_id("alias", entity_id, norm)
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def strip_leading_article(name: str) -> str:
+    trimmed = name.strip()
+    lower = trimmed.lower()
+    for article in _ARTICLES:
+        if lower.startswith(article + " "):
+            rest = trimmed[len(article) + 1 :].strip()
+            return rest if len(rest.split()) >= 2 else trimmed
+    return trimmed
+
+
+def normalise_name(name: str) -> str:
+    """NAMS's `Normalize`: lower-case, drop identity-free punctuation, collapse
+    whitespace, drop a leading article and one trailing corporate suffix."""
+    out: list[str] = []
+    space = False
+    for ch in name.strip().lower():
+        if ch.isspace():
+            if not space and out:
+                out.append(" ")
+            space = True
+        elif ch in _STRIPPABLE:
+            space = False
+        else:
+            out.append(ch)
+            space = False
+    norm = strip_leading_article("".join(out).strip())
+    for suffix in _CORPORATE_SUFFIXES:
+        if norm.endswith(" " + suffix):
+            return norm[: -len(suffix) - 1].strip()
+    return norm
+
+
+def _key_part(part: str) -> str:
+    # '%' first, so an escape sequence already in the text stays distinct.
+    return part.replace("%", "%25").replace("|", "%7C")
+
+
+def _unescape(part: str) -> str:
+    """`_key_part` undone, in one pass."""
+    return _ESCAPED.sub(lambda m: "%" if m.group(1) == "25" else "|", part)
+
+
+def entity_key(scope: Scope, entity_type: str, name: str) -> str:
+    """`Entity.key`: user, lower-cased type and normalised name, joined by '|'.
+
+    Each part has '%' and '|' escaped, so no two (user, type, name) triples
+    share a key. Entities are user-level, so the conversation is not part of
+    this key; with `extract.key_scope = "conversation"` the extract stage adds
+    it with `conversation_key` (ADR 0154). Raises ValueError for a name or type
+    that normalises to nothing.
+    """
+    norm = normalise_name(name)
+    kind = entity_type.strip().lower()
+    if not norm or not kind:
+        raise ValueError(f"an entity needs a name and a type, got name={name!r} type={entity_type!r}")
+    return "|".join(_key_part(part) for part in (scope.user_id, kind, norm))
+
+
+def qualified_key(key: str, prop: str, value: str) -> str:
+    """An `Entity.key` qualified by one identifying property's compared value: the base key
+    and one more escaped part, so it never equals a three-part key (ADR 0089)."""
+    return f"{key}|{_key_part(f'{prop}={value}')}"
+
+
+def conversation_key(key: str, conversation_id: str) -> str:
+    """`Entity.key` of an extracted entity scoped to its conversation (ADR 0154): the base key and
+    one more escaped part, `@c=<conversation id>`. Raises ValueError for an empty id."""
+    if not conversation_id:
+        raise ValueError("a conversation key needs a conversation id")
+    return f"{key}|{_key_part(CONVERSATION_PART + conversation_id)}"
+
+
+def key_parts(key: str) -> tuple[str, str | None, tuple[str, ...]]:
+    """(base key: the first three parts; the conversation id, unescaped, or None; the
+    qualifier parts, ADR 0089, unescaped) of an `Entity.key`. A part after the third is the
+    conversation part when it begins with `@c=`, and a qualifier otherwise. Splitting on '|'
+    is safe, since a '|' inside a part is escaped. Should a key hold two parts beginning with
+    `@c=` (no writer makes one), the first is the conversation part."""
+    parts = key.split("|")
+    conversation: str | None = None
+    qualifiers: list[str] = []
+    for part in parts[3:]:
+        if conversation is None and part.startswith(CONVERSATION_PART):
+            conversation = _unescape(part)[len(CONVERSATION_PART):]
+        else:
+            qualifiers.append(_unescape(part))
+    return "|".join(parts[:3]), conversation, tuple(qualifiers)
+
+
+def sanitise_relation(raw: str) -> str:
+    """NAMS's `sanitizeIdent`: an UPPER_SNAKE_CASE identifier, or '' when the
+    input holds anything outside letters, digits, '_' and word separators."""
+    out: list[str] = []
+    underscore = False
+    for ch in raw.strip():
+        if ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch == "_":
+            out.append(ch)
+            underscore = ch == "_"
+        elif "a" <= ch <= "z":
+            out.append(ch.upper())
+            underscore = False
+        elif ch in _SEPARATORS:
+            if not underscore and out:
+                out.append("_")
+                underscore = True
+        else:
+            return ""
+    name = "".join(out).strip("_")
+    return name if name and not name[0].isdigit() else ""
+
+
+def relation_type(raw: str, allowed: tuple[str, ...]) -> tuple[str, str | None]:
+    """(stored type, predicate) for a caller's relation name, as NAMS decides it.
+
+    An allowlisted name is stored as that relationship type with no predicate;
+    anything else as RELATED_TO with the lower-cased name in `predicate`.
+    """
+    clean = sanitise_relation(raw)
+    if clean and clean in allowed:
+        return clean, None
+    predicate = raw.strip().lower()
+    if not predicate:
+        raise ValueError("a relationship needs a type")
+    return NAMS_FALLBACK_RELATION, predicate

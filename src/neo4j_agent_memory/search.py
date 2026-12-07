@@ -1,0 +1,440 @@
+"""Search: a fulltext leg and, with an embedder, a vector leg per kind (DESIGN.md 8.1).
+
+Both legs use the `SEARCH` clause and both are scoped. The vector leg filters
+on the scope inside the index; the fulltext leg over-fetches by
+`search.fulltext_overfetch` and filters afterwards (neither engine allows `WHERE`
+inside a fulltext `SEARCH`). The vector leg over-fetches by the same value, for the
+filters some kinds apply after the index and so that rows tied on score are cut
+after the index, older first, on both engines (ADR 0271; `queries._by_score`).
+Every read-path fulltext leg goes through `fulltext_leg`: its query is cut to
+`search.fulltext_max_terms` terms (ADR 0245), its statement returns the index's
+page size with the kept rows, and a leg that kept fewer than `k` rows from a full
+page is reported `crowded` (ADR 0228), after retrying deeper up to
+`search.fulltext_max_fetch` when that is set (ADR 0229). Recall's vector leg over skills has a
+statement of the same paged shape, and reads deeper and is flagged by the same rule (ADR 0258).
+
+In `search()` each leg keeps its own ranking, and the legs are merged rank
+by rank (every leg's first hit, then every leg's second, ...), de-duplicated,
+and cut to `k`. A hit found by both legs carries both scores. `run_legs`
+returns each leg's rows before any merge, so that `Memory.context()` can fuse
+deeper legs by reciprocal rank (`reciprocal_rank_fusion`) or interleave them
+exactly as `search()` does (`interleave`).
+`search()` returns a fulltext hit's reciprocal rank in its leg as its score
+(`public_legs`, ADR 0230); `context()` and `recall` read the raw scores.
+`threshold` applies to vector scores, which both engines report on the same
+0..1 cosine scale. Fulltext scores have no fixed scale, so a hit the vector
+leg never saw is not thresholded; but a hit the vector leg saw and the
+threshold removed is dropped from the fulltext leg too, and the vector leg's
+report counts it under `thresholded`.
+
+Scope: messages are searched within the scope's conversation when it has one;
+facts, preferences, entities and traces are user-level and searched across
+the user's conversations.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Mapping, Sequence
+
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.checks import capped_terms, check_count, sanitise_fulltext, term_limits
+from neo4j_agent_memory.config import MemoryConfig
+from neo4j_agent_memory.embedding import embed_texts
+from neo4j_agent_memory.models import Decision, Entity, Fact, Hit, LegReport, Message, Preference, SearchResult, Trace
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.stores.base import GraphStore
+
+VECTOR = "vector"
+FULLTEXT = "fulltext"
+# The reason a leg that reads the query's words gives when it has none (`checks.sanitise_fulltext`).
+NO_TERMS = "the query has no letters or digits"
+
+
+@dataclass(frozen=True)
+class _Kind:
+    vector: Callable[[Scope], str]
+    fulltext: str | None
+    build: Callable[[Mapping[str, Any]], Any]
+    params: Mapping[str, Any] = field(default_factory=dict)
+    no_fulltext: str | None = None
+    # Set for a vector statement in the paged shape (`pageSize` and `rows`, as the fulltext legs'
+    # statements return them): its leg reads ten times deeper while crowded (`page_crowded`), up to
+    # the deepest multiple of its depth within this many index rows, and is reported `crowded` when
+    # still short there (ADR 0258). Unset, the vector statement returns its rows, read once.
+    vector_max_fetch: int | None = None
+
+
+def _messages(scope: Scope) -> str:
+    return Q.for_scope(
+        scope,
+        user=Q.MESSAGE_VECTOR_SEARCH_USER,
+        shared=Q.MESSAGE_VECTOR_SEARCH_SHARED,
+        user_conversation=Q.MESSAGE_VECTOR_SEARCH_USER_CONVERSATION,
+        shared_conversation=Q.MESSAGE_VECTOR_SEARCH_SHARED_CONVERSATION,
+    )
+
+
+def _statements(scope: Scope) -> str:
+    return Q.for_user(scope, user=Q.STATEMENT_VECTOR_SEARCH_USER, shared=Q.STATEMENT_VECTOR_SEARCH_SHARED)
+
+
+def _decisions(scope: Scope) -> str:
+    return Q.for_user(scope, user=Q.DECISION_VECTOR_SEARCH_USER, shared=Q.DECISION_VECTOR_SEARCH_SHARED)
+
+
+def _decision(row: Mapping[str, Any]) -> Decision:
+    """A decision leg's row as its hit's item: the row holds the decision's precedent and rule
+    edges (`links`), so nothing is read after the search (ADR 0256)."""
+    return Decision.from_row(row, row["links"])
+
+
+KINDS: dict[str, _Kind] = {
+    "message": _Kind(_messages, Q.MESSAGE_FULLTEXT_PAGED, Message.from_row),
+    "fact": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Fact.from_row, params={"label": "Fact"}),
+    "preference": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Preference.from_row, params={"label": "Preference"}),
+    "entity": _Kind(
+        lambda scope: Q.for_user(scope, user=Q.ENTITY_VECTOR_SEARCH_USER, shared=Q.ENTITY_VECTOR_SEARCH_SHARED),
+        Q.ENTITY_FULLTEXT_PAGED,
+        Entity.from_row,
+    ),
+    "trace": _Kind(
+        lambda scope: Q.for_user(scope, user=Q.TRACE_VECTOR_SEARCH_USER, shared=Q.TRACE_VECTOR_SEARCH_SHARED),
+        None,
+        Trace.from_row,
+        no_fulltext="schema version 1 has no fulltext index on ReasoningTrace.task",
+    ),
+}
+
+DEFAULT_KINDS = ("message", "fact", "preference", "entity")
+# The most index rows a skill leg reads when other users' skills crowd the scope's out of the first
+# page, each retry asking for ten times as many: the vector leg's ceiling here, and the fulltext
+# leg's through `recall._skill_config`.
+MAX_SKILL_FETCH = 10_000
+ARCHIVED_KINDS = ("message", "fact", "preference")  # what `search.exclude_archived` applies to
+
+# Kinds only the core's own readers use: `Memory.context`'s Statements section reads every
+# statement kind with its time fields. `search()`
+# does not accept them; a hit's item is the row as a dict.
+INTERNAL_KINDS: dict[str, _Kind] = {
+    "statement": _Kind(
+        lambda scope: Q.for_user(scope, user=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER,
+                                 shared=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED),
+        Q.CONTEXT_STATEMENT_FULLTEXT_PAGED,
+        dict,
+    ),
+    # `recall_procedures`: skills, with
+    # the namespace filter inside the index and the user and status filters after it, and
+    # the verbatim rules and the decisions, through the statement legs with their label. The decision
+    # legs return each Decision whole (`reasoning.get_precedents`, ADR 0256).
+    "skill": _Kind(lambda scope: Q.RECALL_SKILL_VECTOR_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED, dict,
+                   vector_max_fetch=MAX_SKILL_FETCH),
+    "rule": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, dict, params={"label": "Rule"}),
+    "decision": _Kind(_decisions, Q.DECISION_FULLTEXT_PAGED, _decision, params={"label": "Decision"}),
+}
+
+
+# With `search.exclude_superseded` on, the fact and preference legs leave out statements a later
+# one superseded. Off, KINDS' own constants are sent.
+def _current_statements(scope: Scope) -> str:
+    return Q.for_user(scope, user=Q.STATEMENT_VECTOR_SEARCH_CURRENT_USER, shared=Q.STATEMENT_VECTOR_SEARCH_CURRENT_SHARED)
+
+
+CURRENT_KINDS: dict[str, _Kind] = {
+    "fact": _Kind(_current_statements, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Fact.from_row, params={"label": "Fact"}),
+    "preference": _Kind(_current_statements, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Preference.from_row,
+                        params={"label": "Preference"}),
+}
+
+
+def _spec(kind: str) -> _Kind:
+    return KINDS[kind] if kind in KINDS else INTERNAL_KINDS[kind]
+
+
+async def search(
+    store: GraphStore,
+    embedder: Any,
+    config: MemoryConfig,
+    query: str,
+    scope: Scope,
+    kinds: Sequence[str] = DEFAULT_KINDS,
+    k: int = 10,
+    threshold: float | None = None,
+    *,
+    category: str | None = None,
+    success_only: bool = False,
+    calls: Any = None,
+) -> SearchResult:
+    """Run the legs for each kind; `k` and `threshold` apply per kind.
+
+    `category` filters preferences and `success_only` filters traces.
+    """
+    if isinstance(kinds, str):
+        raise TypeError("kinds must be a sequence of kind names, not a string")
+    unknown = sorted(set(kinds) - KINDS.keys())
+    if unknown:
+        raise ValueError(f"unknown search kinds {unknown}; known: {sorted(KINDS)}")
+    check_count(k, "k")
+    embedding = await query_embedding(embedder, config, query, calls)
+    hits: list[Hit] = []
+    reports: list[LegReport] = []
+    for kind in dict.fromkeys(kinds):
+        kind_hits, kind_reports = await search_kind(store, config, query, scope, kind, k, embedding, threshold=threshold,
+                                                    category=category, success_only=success_only)
+        reports.extend(kind_reports)
+        hits.extend(kind_hits)
+    return SearchResult(tuple(hits), tuple(reports))
+
+
+async def search_kind(
+    store: GraphStore, config: MemoryConfig, query: str, scope: Scope, kind: str, k: int, embedding: list[float] | None,
+    *, threshold: float | None = None, category: str | None = None, success_only: bool = False,
+) -> tuple[list[Hit], list[LegReport]]:
+    """`search()`'s work for one kind, with the query's embedding already made: the legs, archived
+    items left out where `search.exclude_archived` applies, and the public merge (`public_hits`).
+    It serves any kind of `_spec`: `reasoning.get_precedents` runs it for decisions."""
+    # Archived items left out (`search.exclude_archived`).
+    archived_off = config.search.exclude_archived and kind in ARCHIVED_KINDS
+    legs, reports = await run_legs(
+        store, config, query, scope, kind, k * config.search.archived_overfetch if archived_off else k, embedding,
+        threshold=threshold, category=category, success_only=success_only,
+    )
+    if archived_off:
+        from neo4j_agent_memory import retention as _retention
+
+        gone = await _retention.archived_ids(store, scope, kind, [row["id"] for _, rows in legs for row in rows])
+        legs = [(leg, [row for row in rows if row["id"] not in gone][:k]) for leg, rows in legs]
+        reports.append(LegReport(kind, "retention", "ran", len(gone)))
+    return public_hits(kind, legs, k), reports
+
+
+Legs = list[tuple[str, list[dict[str, Any]]]]
+
+
+async def query_embedding(embedder: Any, config: MemoryConfig, query: str, calls: Any = None) -> list[float] | None:
+    """The query's embedding for the vector legs, or None when they cannot run."""
+    if not config.search.vector or embedder is None:
+        return None
+    return (await embed_texts(embedder, [query], config.embedding.dimensions, calls=calls, model=config.embedding.model,
+                              stage="search", max_bytes=config.embedding.max_input_bytes))[0]
+
+
+async def run_legs(
+    store: GraphStore,
+    config: MemoryConfig,
+    query: str,
+    scope: Scope,
+    kind: str,
+    k: int,
+    embedding: list[float] | None,
+    *,
+    threshold: float | None = None,
+    category: str | None = None,
+    success_only: bool = False,
+    fulltext_off: str | None = None,
+    vector_k: int | None = None,
+) -> tuple[Legs, list[LegReport]]:
+    """Each leg's rows for one kind in the leg's own rank order, at most `k`
+    each, and a report per leg. `fulltext_off` gives the caller's reason for
+    not running the fulltext leg, which is then reported as off. `vector_k`
+    asks the vector leg for that many rows instead of `k` (the context's timeline)."""
+    spec = _spec(kind)
+    if config.search.exclude_superseded and kind in CURRENT_KINDS:
+        spec = CURRENT_KINDS[kind]
+    base = {
+        **scope.params(),
+        "k": k,
+        "fetch": k * config.search.fulltext_overfetch,
+        "label": None,
+        "category": category,
+        "successOnly": success_only,
+        **spec.params,
+    }
+    legs: Legs = []
+    reports: list[LegReport] = []
+    rejected: set[str] = set()
+
+    if not config.search.vector:
+        reports.append(LegReport(kind, VECTOR, "off", reason="search.vector is off"))
+    elif embedding is None:
+        reports.append(LegReport(kind, VECTOR, "skipped", reason="no embedder is configured"))
+    else:
+        depth = k if vector_k is None else vector_k
+        # Every vector leg asks its index for more rows than it returns: for the filters some kinds
+        # apply after the index, and for the order of tied rows (ADR 0271).
+        fetch = depth * config.search.fulltext_overfetch
+        cypher = spec.vector(scope)
+        params = {**base, "embedding": embedding}
+        crowded, reason = False, None
+        if spec.vector_max_fetch is None:
+            rows = await store.read(cypher, _used(cypher, {**params, "k": depth, "fetch": fetch}))
+        else:
+            ceiling = depth * max(1, spec.vector_max_fetch // depth)
+            rows, fetch, crowded = await _paged_rows(store, cypher, params, depth, fetch, ceiling)
+            reason = _crowding_note(len(rows), fetch) if crowded else None
+        if threshold is not None:
+            rejected = {row["id"] for row in rows if row["score"] < threshold}
+            rows = [row for row in rows if row["id"] not in rejected]
+        legs.append((VECTOR, rows))
+        reports.append(LegReport(kind, VECTOR, "ran", len(rows), reason=reason, thresholded=len(rejected),
+                                 crowded=crowded))
+
+    if spec.fulltext is None:
+        reports.append(LegReport(kind, FULLTEXT, "skipped", reason=spec.no_fulltext))
+    else:
+        rows, report = await fulltext_leg(store, config, kind, spec.fulltext, base, query, k, off=fulltext_off)
+        if report.status == "ran":
+            rows = [row for row in rows if row["id"] not in rejected]
+            legs.append((FULLTEXT, rows))
+            report = replace(report, hits=len(rows))
+        reports.append(report)
+    return legs, reports
+
+
+async def fulltext_leg(
+    store: GraphStore, config: MemoryConfig, kind: str, cypher: str, params: Mapping[str, Any], query: str, k: int,
+    *, off: str | None = None,
+) -> tuple[list[dict[str, Any]], LegReport]:
+    """Every read-path fulltext leg (a `*_FULLTEXT_PAGED` statement): at most `k` rows in the
+    index's order, and its report. `off` gives the caller's reason for not running it.
+
+    The leg is `off` when `search.fulltext` is or the caller says so, and `skipped` when the
+    query has no letter or digit. Otherwise the query is cut to `search.fulltext_max_terms`
+    terms, or fewer where the statement's index accepts fewer on the store's engine
+    (`_term_limits`), and the report says so. The leg asks for `k * search.fulltext_overfetch`
+    index rows; when it keeps fewer than `k` of a full page, other rows may have crowded the
+    scope's out. With `search.fulltext_max_fetch` set it asks again for ten times as many, up
+    to that many; a leg still short of `k` from a full page at the last fetch is reported
+    `crowded`, its status `ran` and its `hits` the rows it kept."""
+    if not config.search.fulltext:
+        return [], LegReport(kind, FULLTEXT, "off", reason="search.fulltext is off")
+    if off is not None:
+        return [], LegReport(kind, FULLTEXT, "off", reason=off)
+    text = sanitise_fulltext(query)
+    if not text:
+        return [], LegReport(kind, FULLTEXT, "skipped", reason=NO_TERMS)
+    sent = capped_terms(text, *_term_limits(store, config, cypher))
+    fetch = k * config.search.fulltext_overfetch
+    ceiling = config.search.fulltext_max_fetch
+    rows, fetch, crowded = await _paged_rows(store, cypher, {**params, "text": sent}, k, fetch,
+                                             fetch if ceiling is None else ceiling)
+    # Two separate facts, each a flag on the report the application reads, and each a note in its
+    # readable reason: the cut, which depends on the caller's query alone (ADR 0259), and the
+    # crowding, which depends on how many other rows match (ADR 0228). Outputs for a model or an
+    # end user show neither (`shown_reason`).
+    cut = sent != text
+    notes = (f"query cut to {len(sent.split())} of {len(text.split())} terms" if cut else None,
+             _crowding_note(len(rows), fetch) if crowded else None)
+    reason = "; ".join(note for note in notes if note) or None
+    return rows, LegReport(kind, FULLTEXT, "ran", len(rows), reason=reason, crowded=crowded, cut=cut)
+
+
+async def _paged_rows(store: GraphStore, cypher: str, params: Mapping[str, Any], k: int, fetch: int,
+                      ceiling: int) -> tuple[list[dict[str, Any]], int, bool]:
+    """A statement in the paged shape (`pageSize` and `rows`) read for `k` rows of `fetch` index
+    rows, and while the page was crowded (`page_crowded`) again with ten times the fetch, up to
+    `ceiling`: the rows, the last fetch, and whether the leg was still crowded there."""
+    while True:
+        found = await store.read(cypher, _used(cypher, {**params, "k": k, "fetch": fetch}))
+        page, rows = (found[0]["pageSize"], found[0]["rows"]) if found else (0, [])
+        crowded = page_crowded(len(rows), k, page, fetch)
+        deeper = min(fetch * 10, ceiling)
+        if not crowded or deeper <= fetch:
+            return rows, fetch, crowded
+        fetch = deeper
+
+
+def page_crowded(kept: int, k: int, page: int, fetch: int) -> bool:
+    """The one rule for a leg that filters after its index: it may have been crowded when it kept
+    fewer than `k` rows although the index returned every one of the `fetch` rows it was asked for
+    (`page` of them). Every fulltext leg (ADR 0228) and recall's vector skill leg (ADR 0258) report it."""
+    return kept < k and page >= fetch
+
+
+def _crowding_note(kept: int, fetch: int) -> str:
+    """The reason a crowded leg gives (for the application only; `shown_reason`)."""
+    return f"possibly crowded: {kept} of the index's first {fetch} rows are in scope"
+
+
+def _term_limits(store: GraphStore, config: MemoryConfig, cypher: str) -> tuple[int, int]:
+    """The most terms and the most distinct terms the statement's query may hold: at most
+    `search.fulltext_max_terms`, and at most what the statement's index accepts on the store's
+    engine (`checks.term_limits`)."""
+    return term_limits(store, Q.FULLTEXT_INDEX_OF[cypher], config.search.fulltext_max_terms)
+
+
+def shown_reason(report: LegReport) -> str | None:
+    """A leg report's reason as it may be shown to a model or an end user. A crowded leg's reason
+    says it may have been crowded, which, with the query and `k` in a caller's hands, tells how
+    many rows of other users match (ADR 0228); a cut leg's says how its query was cut (ADR 0259).
+    Both flags, and the reason of a leg that carries either, are for the application only and are
+    not shown; every other reason is."""
+    return None if report.crowded or report.cut else report.reason
+
+
+def public_hits(kind: str, legs: Legs, k: int) -> list[Hit]:
+    """`search()`'s merge of one kind's legs as a public result returns them: fulltext scores
+    as reciprocal ranks (`public_legs`), merged rank by rank and cut to `k` (`interleave`)."""
+    return interleave(kind, public_legs(legs), k)
+
+
+def public_legs(legs: Legs) -> Legs:
+    """The legs as `search()` returns their scores (ADR 0230): each fulltext row's score is
+    its reciprocal rank in its leg, 1 / r, r counted from 1, because a raw BM25 score reflects
+    every user's text in the index. Vector scores are unchanged."""
+    return [(leg, [{**row, "score": 1.0 / rank} for rank, row in enumerate(rows, start=1)] if leg == FULLTEXT else rows)
+            for leg, rows in legs]
+
+
+def interleave(kind: str, legs: Legs, k: int) -> list[Hit]:
+    """`search()`'s merge: every leg's first hit, then every leg's second, ...,
+    de-duplicated and cut to `k`."""
+    return _merge(kind, _spec(kind), legs, k)
+
+
+def reciprocal_rank_fusion(kind: str, legs: Legs, rrf_k: int, weights: Mapping[str, float]) -> list[Hit]:
+    """Every hit of every leg, ordered by the sum over legs of weight / (rrf_k + rank),
+    ranks counted from 1 (a leg not in `weights` weighs 1). Ties go to the better
+    vector rank, then the id."""
+    spec = _spec(kind)
+    fused: dict[str, Hit] = {}
+    score: dict[str, float] = {}
+    vector_rank: dict[str, int] = {}
+    for leg, rows in legs:
+        weight = weights.get(leg, 1.0)
+        for rank, row in enumerate(rows, start=1):
+            hit = fused.get(row["id"])
+            if hit is None:
+                fused[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
+                score[row["id"]] = 0.0
+            else:
+                hit.scores[leg] = row["score"]
+            score[row["id"]] += weight / (rrf_k + rank)
+            if leg == VECTOR:
+                vector_rank[row["id"]] = rank
+    unranked = 1 << 30
+    order = sorted(fused, key=lambda i: (-score[i], vector_rank.get(i, unranked), i))
+    return [fused[i] for i in order]
+
+
+def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]], k: int) -> list[Hit]:
+    merged: dict[str, Hit] = {}
+    depth = max((len(rows) for _, rows in legs), default=0)
+    for rank in range(depth):
+        for leg, rows in legs:
+            if rank >= len(rows):
+                continue
+            row = rows[rank]
+            hit = merged.get(row["id"])
+            if hit is None:
+                merged[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
+            else:
+                hit.scores[leg] = row["score"]
+    return list(merged.values())[:k]
+
+
+def _used(cypher: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """Only the parameters a statement names, so no engine sees unused ones."""
+    named = set(re.findall(r"\$([A-Za-z_][A-Za-z0-9_]*)", cypher))
+    return {name: value for name, value in params.items() if name in named}

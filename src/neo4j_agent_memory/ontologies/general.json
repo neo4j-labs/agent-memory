@@ -1,0 +1,55 @@
+{
+  "node_types": [
+    {"label": "Person", "description": "A human being. The person who writes the user messages is the Person named \"user\".",
+     "properties": [{"name": "name", "type": "STRING", "description": "The fullest name the text gives, or a role such as \"the user's sister\" when no name is given."},
+                    {"name": "description", "type": "STRING", "description": "One short sentence on who this is, from the text."}]},
+    {"label": "Organization", "description": "A company, school, team, club, government body or other group of people.",
+     "properties": [{"name": "name", "type": "STRING", "description": "The organization's name as the text gives it."},
+                    {"name": "description", "type": "STRING", "description": "One short sentence on what it is, from the text."}]},
+    {"label": "Location", "description": "A place: a country, region, city, address, building or venue.",
+     "properties": [{"name": "name", "type": "STRING", "description": "The place's name as the text gives it."},
+                    {"name": "description", "type": "STRING", "description": "One short sentence on what it is, from the text."}]},
+    {"label": "Event", "description": "Something that happens at a time: a trip, appointment, meeting, celebration, deadline or incident.",
+     "properties": [{"name": "name", "type": "STRING", "description": "A short name for the event, such as \"trip to Lisbon\"."},
+                    {"name": "description", "type": "STRING", "description": "One short sentence on what happens and when, from the text."}]},
+    {"label": "Object", "description": "A physical or digital thing: a product, possession, vehicle, animal, device, document or piece of software.",
+     "properties": [{"name": "name", "type": "STRING", "description": "The thing's name as the text gives it."},
+                    {"name": "description", "type": "STRING", "description": "One short sentence on what it is, from the text."}]}
+  ],
+  "relationship_types": [
+    {"label": "WORKS_AT", "description": "A person works for or at an organization."},
+    {"label": "FOUNDED_BY", "description": "An organization was founded by a person."},
+    {"label": "LIVES_IN", "description": "A person lives in a place."},
+    {"label": "LOCATED_IN", "description": "An organization, event or place is in a place."},
+    {"label": "MEMBER_OF", "description": "A person belongs to an organization."},
+    {"label": "SUBSIDIARY_OF", "description": "An organization is part of or owned by another."},
+    {"label": "PARTICIPATED_IN", "description": "A person or organization takes or took part in an event."},
+    {"label": "KNOWS", "description": "A person knows another person (family, friend, colleague)."},
+    {"label": "OWNS", "description": "A person or organization owns or has a thing."}
+  ],
+  "patterns": [
+    ["Person", "WORKS_AT", "Organization"],
+    ["Organization", "FOUNDED_BY", "Person"],
+    ["Person", "LIVES_IN", "Location"],
+    ["Organization", "LOCATED_IN", "Location"],
+    ["Event", "LOCATED_IN", "Location"],
+    ["Location", "LOCATED_IN", "Location"],
+    ["Person", "MEMBER_OF", "Organization"],
+    ["Organization", "SUBSIDIARY_OF", "Organization"],
+    ["Person", "PARTICIPATED_IN", "Event"],
+    ["Organization", "PARTICIPATED_IN", "Event"],
+    ["Person", "KNOWS", "Person"],
+    ["Person", "OWNS", "Object"],
+    ["Organization", "OWNS", "Object"]
+  ],
+  "constraints": [
+    {"type": "EXISTENCE", "node_type": "Person", "property_names": ["name"]},
+    {"type": "EXISTENCE", "node_type": "Organization", "property_names": ["name"]},
+    {"type": "EXISTENCE", "node_type": "Location", "property_names": ["name"]},
+    {"type": "EXISTENCE", "node_type": "Event", "property_names": ["name"]},
+    {"type": "EXISTENCE", "node_type": "Object", "property_names": ["name"]}
+  ],
+  "additional_node_types": false,
+  "additional_relationship_types": false,
+  "additional_patterns": false
+}

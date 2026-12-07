@@ -1,0 +1,251 @@
+"""Schema version 2, as a draft (ADR 0241): its declarations, its draft rule, and the step that
+brings a version 1 store to it, with that step's statements.
+
+Version 2 is a draft until it is finalised. Until then the store records `schemaDraft` beside
+`schemaVersion`; every change to the declarations below bumps `SCHEMA_DRAFT`, so that a store or
+snapshot built at an earlier draft is never mistaken for the current one, and a store at another
+draft is rebuilt, not migrated.
+
+Version 2 is declared as a difference from version 1 (`v1.SCHEMA_OBJECTS`): its keys replace
+NAMS's range index on the same label and property, because neither engine creates a uniqueness
+constraint over a range index (`tests/test_constraint_plan.py`), and it adds the indexes below.
+Draft 1 holds:
+
+- a uniqueness constraint on `id` for every label the core writes that had none, on
+  `Tool.toolName` (ADR 0242), and on `Alias.id`, which the core now writes (ADR 0250);
+- the range indexes the EXPLAIN gate (`tests/test_query_plans.py`) shows a statement scans
+  without and seeks with, on both engines (ADR 0249). The evidence for each is in the schema
+  changelog.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import TYPE_CHECKING
+
+from neo4j_agent_memory.errors import SchemaError, UpgradeRequiredError
+from neo4j_agent_memory.keys import alias_id
+from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema.shared import (
+    BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, index_names, statements_of,
+)
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.stores.base import GraphStore
+
+SCHEMA_VERSION = 2
+SCHEMA_DRAFT = 1
+
+# The schema record's properties: version 1's and, until version 2 is finalised, its draft.
+META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
+
+# Properties version 2 adds to labels version 1 has, written by every statement that creates the
+# node and backfilled by the step from version 1 (ADR 0250). Like `v1.CORE_ADDED_PROPERTIES`, the
+# written record.
+ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {"Alias": ("id", "userId")}
+
+
+def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
+    return SchemaObject(name, SchemaKind.UNIQUE, label, (prop,), variable)
+
+
+# Each label's key (ADR 0242's labels, in its order, then Tool's name and ADR 0250's Alias). An
+# alias's id is derived from its entity and normalised name (`keys.alias_id`).
+KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
+    _key("conversation_id", "Conversation", "id", "c"),
+    _key("message_id", "Message", "id", "m"),
+    _key("reasoningtrace_id", "ReasoningTrace", "id", "rt"),
+    _key("agentstep_id", "AgentStep", "id", "s"),
+    _key("toolcall_id", "ToolCall", "id", "tc"),
+    _key("observation_id", "Observation", "id", "o"),
+    _key("reflection_id", "Reflection", "id", "r"),
+    _key("skill_id", "Skill", "id", "s"),
+    _key("skillversion_id", "SkillVersion", "id", "sv"),
+    _key("skillstep_id", "SkillStep", "id", "ss"),
+    _key("skillcomponent_id", "SkillComponent", "id", "sc"),
+    _key("distillationrun_id", "DistillationRun", "id", "dr"),
+    _key("community_id", "Community", "id", "cm"),
+    _key("entitypath_id", "EntityPath", "id", "p"),
+    _key("tool_toolname", "Tool", "toolName", "t"),
+    _key("alias_id", "Alias", "id", "a"),
+)
+
+# What each key's constraint replaces: NAMS's range index on the same label and property, by the
+# constraint's name (empty for a label NAMS does not index by its key).
+REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
+    c.name: tuple(o for o in v1.SCHEMA_OBJECTS
+                  if o.kind == SchemaKind.RANGE and not o.relationship and (o.label, o.properties) == (c.label, c.properties))
+    for c in KEY_CONSTRAINT_OBJECTS
+}
+
+# ADR 0249: the range indexes the gate shows a statement scans without and seeks with, on both
+# engines; the statements are in the schema changelog's "Version 2 (draft)" entry. Of ADR 0249's
+# candidates, `Message(conversationId, index)` and `Entity(userId, normName)` removed no scan on
+# either engine, so they are left out; ADR 0250's `Alias(userId)` serves DELETE_USER_ALIASES.
+ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
+    SchemaObject("idx_community_user", SchemaKind.RANGE, "Community", ("userId",), "cm"),
+    SchemaObject("idx_entitypath_user", SchemaKind.RANGE, "EntityPath", ("userId",), "p"),
+    SchemaObject("idx_reflection_user", SchemaKind.RANGE, "Reflection", ("userId",), "r"),
+    SchemaObject("idx_skill_user", SchemaKind.RANGE, "Skill", ("userId",), "s"),
+    SchemaObject("idx_entity_merged_into", SchemaKind.RANGE, "Entity", ("mergedInto",), "e"),
+    SchemaObject("idx_alias_user", SchemaKind.RANGE, "Alias", ("userId",), "a"),
+)
+
+# Schema version 2 for an empty store, in the order setup() creates it.
+SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
+    *(o for o in v1.SCHEMA_OBJECTS if not any(o in replaced for replaced in REPLACED_INDEXES.values())),
+    *KEY_CONSTRAINT_OBJECTS,
+    *ADDED_INDEX_OBJECTS,
+)
+
+DECLARED_INDEXES = index_names(SCHEMA_OBJECTS)
+DECLARED_CONSTRAINTS = constraint_names(SCHEMA_OBJECTS)
+
+
+def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
+    """Schema version 2 for an empty store."""
+    return statements_of(SCHEMA_OBJECTS, dimensions)
+
+
+def upgrade_from_v1_statements() -> tuple[str, ...]:
+    """The DDL of the step from version 1, each statement idempotent: for each key, drop the range
+    index it replaces and create its constraint; then the added indexes."""
+    statements: list[str] = []
+    for constraint in KEY_CONSTRAINT_OBJECTS:
+        statements += [index.drop_statement() for index in REPLACED_INDEXES[constraint.name]]
+        statements.append(constraint.statement())
+    return (*statements, *(o.statement() for o in ADDED_INDEX_OBJECTS))
+
+
+# --- The draft (ADR 0241) ------------------------------------------------------------------------
+
+
+def record_fields(version: int) -> dict[str, int | None]:
+    """What the schema record holds besides the version and the embedding settings, for a store
+    recorded at `version`: version 2's draft, and no draft for any other version."""
+    return {"schemaDraft": SCHEMA_DRAFT if version == SCHEMA_VERSION else None}
+
+
+def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
+    """The refusal of a store recorded at version 2 with another draft than this library's, older,
+    newer or none (only an integer is a draft); None for any other store."""
+    if version != SCHEMA_VERSION or (type(draft) is int and draft == SCHEMA_DRAFT):
+        return None
+    recorded = "no draft number" if draft is None else f"draft {draft!r}"
+    return UpgradeRequiredError(
+        f"The store is at schema version {SCHEMA_VERSION} with {recorded}, and this library's is draft {SCHEMA_DRAFT}",
+        "rebuild the store: setup() on an empty store, then load the data again (a draft of version 2 is "
+        "not migrated to another draft)",
+    )
+
+
+# --- The step from version 1 -------------------------------------------------------------------------
+
+STEP_DESCRIPTION = (
+    f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
+    "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
+    "constraint, and add the per-user and mergedInto indexes."
+)
+
+
+def _duplicate_values(key: SchemaObject) -> str:
+    """How many values of the key more than one node holds, and how many nodes hold them."""
+    v, (prop,) = key.variable, key.properties
+    return (f"MATCH ({v}:{key.label}) WHERE {v}.{prop} IS NOT NULL WITH {v}.{prop} AS value, count({v}) AS held "
+            "WHERE held > 1 RETURN count(held) AS values, coalesce(sum(held), 0) AS nodes")
+
+
+# Per key, by constraint name.
+DUPLICATE_KEYS: dict[str, str] = {key.name: _duplicate_values(key) for key in KEY_CONSTRAINT_OBJECTS}
+
+# Aliases written before version 2 have no `id` (nor `userId`). Those whose `entityId` or `norm` is
+# present but not a string have no id to derive, so the step refuses them; one missing either is
+# left without an id.
+MALFORMED_ALIASES = (
+    "MATCH (a:Alias) WHERE a.id IS NULL AND ((a.entityId IS NOT NULL AND NOT a.entityId IS :: STRING) "
+    "OR (a.norm IS NOT NULL AND NOT a.norm IS :: STRING)) RETURN count(a) AS n"
+)
+# The others, a page at a time: the check reads every page; the backfill reads the first until none is left.
+ALIASES_WITHOUT_ID = (
+    "MATCH (a:Alias) WHERE a.id IS NULL AND a.entityId IS :: STRING NOT NULL AND a.norm IS :: STRING NOT NULL "
+    "RETURN a.entityId AS entityId, a.norm AS norm ORDER BY entityId, norm SKIP $skip LIMIT $limit"
+)
+# How many aliases already hold one of these ids.
+ALIAS_IDS_HELD = "UNWIND $ids AS id MATCH (a:Alias {id: id}) RETURN a.id AS id, count(a) AS held"
+# The id, and, where the entity `entityId` names exists, that entity's userId (none for a shared
+# entity); where it is gone, the alias keeps the userId it holds, if any.
+ALIAS_IDS_WRITE = (
+    "UNWIND $rows AS row MATCH (a:Alias {entityId: row.entityId, norm: row.norm}) WHERE a.id IS NULL "
+    "OPTIONAL MATCH (e:Entity {id: row.entityId}) WITH row, a, count(e) AS entities, collect(e.userId)[0] AS userId "
+    "SET a.id = row.id, a.userId = CASE WHEN entities > 0 THEN userId ELSE a.userId END"
+)
+
+
+async def upgrade_from_v1(store: GraphStore, dimensions: int) -> None:
+    """Version 1 to version 2's draft: refuse, changing nothing, what would make a constraint fail;
+    give every alias its id and its entity's userId (ADR 0250); then each key's constraint in place
+    of NAMS's range index (ADR 0242), and the indexes the plan gate shows are used (ADR 0249)."""
+    found = [*await _duplicate_keys(store), *await _alias_refusals(store)]
+    if found:
+        raise SchemaError(
+            f"migrate() cannot add schema version {SCHEMA_VERSION}'s uniqueness constraints while these hold "
+            f"duplicate or unusable values: {'; '.join(found)}. Remove or correct them, then call migrate() "
+            "again; the store stays at schema version 1, unchanged by this step"
+        )
+    await _backfill_alias_ids(store)
+    for statement in upgrade_from_v1_statements():
+        await store.write(statement, {})
+
+
+def _held(label: str, prop: str, values: int, nodes: int) -> str:
+    return f"{label}.{prop}: {values} value(s) held by {nodes} nodes"
+
+
+async def _duplicate_keys(store: GraphStore) -> list[str]:
+    """Each key whose label holds a value on more than one node, with the counts (ADR 0125's
+    procedure, ADR 0242)."""
+    found = []
+    for key in KEY_CONSTRAINT_OBJECTS:
+        (row,) = await store.read(DUPLICATE_KEYS[key.name], {})
+        if row["values"]:
+            found.append(_held(key.label, key.properties[0], row["values"], row["nodes"]))
+    return found
+
+
+def _alias_rows(rows: list[dict]) -> list[dict[str, str]]:
+    """Each alias pair with the id `keys.alias_id` derives for it."""
+    return [{"entityId": row["entityId"], "norm": row["norm"], "id": alias_id(row["entityId"], row["norm"])}
+            for row in rows]
+
+
+async def _alias_refusals(store: GraphStore) -> list[str]:
+    """The aliases the backfill could not key: those with a part that is not a string, and the ids
+    it would derive that more than one alias would then hold (a duplicate pair, two pairs whose
+    parts join to the same text, or an alias that holds the id already)."""
+    found = []
+    (malformed,) = await store.read(MALFORMED_ALIASES, {})
+    if malformed["n"]:
+        found.append(f"Alias: {malformed['n']} alias(es) whose entityId or norm is not a string")
+    holders: Counter[str] = Counter()
+    skip = 0
+    while rows := await store.read(ALIASES_WITHOUT_ID, {"skip": skip, "limit": BACKFILL_BATCH}):
+        ids = [row["id"] for row in _alias_rows(rows)]
+        unseen = sorted(set(ids) - holders.keys())
+        holders.update(ids)
+        for held in await store.read(ALIAS_IDS_HELD, {"ids": unseen}):
+            holders[held["id"]] += held["held"]
+        skip += len(rows)
+    shared = [n for n in holders.values() if n > 1]
+    if shared:
+        found.append(_held("Alias", "id (as the step would derive it)", len(shared), sum(shared)))
+    return found
+
+
+async def _backfill_alias_ids(store: GraphStore) -> None:
+    """Give each alias written before version 2 its id and its entity's userId, a batch at a time."""
+    previous: list[dict] = []
+    while rows := await store.read(ALIASES_WITHOUT_ID, {"skip": 0, "limit": BACKFILL_BATCH}):
+        if rows == previous:
+            raise SchemaError(f"backfill made no progress ({len(rows)} aliases left without an id)")
+        await store.write(ALIAS_IDS_WRITE, {"rows": _alias_rows(rows)})
+        previous = rows

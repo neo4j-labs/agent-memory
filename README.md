@@ -1,368 +1,579 @@
-# Neo4j Agent Memory
+# neo4j-agent-memory (1.0 development)
 
-> This is an experimental Neo4j Labs project and not part of Neo4j's supported product lineup. See the [Neo4j Labs disclaimer](./LABS_DISCLAIMER.txt).
+Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-A graph-native memory system for AI agents. Store conversations, build knowledge graphs, and record and retrieve application-supplied reasoning -- all backed by Neo4j.
+This branch holds the 1.0 rewrite of `neo4j-agent-memory`, the new implementation that will replace the 0.8 package in `neo4j-labs/agent-memory` at 1.0. The 0.8 API (`MemoryClient` and its bundled integrations) is different and is not carried over, and the 0.8 MCP server and CLI are not part of this core: they are to move to separate packages built on it.
 
-[![Neo4j Labs](https://img.shields.io/badge/Neo4j-Labs-6366F1?logo=neo4j)](https://neo4j.com/labs/)
-[![Status: Beta](https://img.shields.io/badge/Status-Beta-6366F1)](https://neo4j.com/labs/)
-[![Community Supported](https://img.shields.io/badge/Support-Community-6B7280)](https://community.neo4j.com)
-[![Python CI](https://github.com/neo4j-labs/agent-memory/actions/workflows/ci-python.yml/badge.svg)](https://github.com/neo4j-labs/agent-memory/actions/workflows/ci-python.yml)
-[![TypeScript CI](https://github.com/neo4j-labs/agent-memory/actions/workflows/ci-typescript.yml/badge.svg)](https://github.com/neo4j-labs/agent-memory/actions/workflows/ci-typescript.yml)
-[![PyPI version](https://badge.fury.io/py/neo4j-agent-memory.svg)](https://badge.fury.io/py/neo4j-agent-memory)
-[![npm version](https://img.shields.io/npm/v/@neo4j-labs/agent-memory.svg)](https://www.npmjs.com/package/@neo4j-labs/agent-memory)
-[![Python versions](https://img.shields.io/pypi/pyversions/neo4j-agent-memory.svg)](https://pypi.org/project/neo4j-agent-memory/)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+**Status.** In development, with no release. Built: the deterministic core (no models), which passes the compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), a black-box test suite for agent memory libraries) on Neo4j 2026.x and on embedded Relate; the model-driven stages, the extra context sections, procedural memory, retention and the graph-analytics features, each behind a configuration switch that is off by default (none of them is on in the library's own defaults, `MemoryConfig`); and the integration surfaces: a synchronous facade, a trace decorator, memory tools, neo4j-graphrag classes and two framework adapters. The schema is version 2, a draft that may still change before the release. "Not on this branch yet", below, says what this branch does not include.
 
-> **Neo4j Labs project**
->
-> This project is part of Neo4j Labs and is actively maintained, but not officially supported. There are no SLAs or guarantees around backwards compatibility and deprecation. For questions and support, please use the [Neo4j Community Forum](https://community.neo4j.com).
->
-> The Python and TypeScript packages in this repository are versioned and released independently; the status badge above reflects this package's own maturity, not the other SDK's.
+## Install
 
-## What it does
-
-![Application context with backend-dependent conversations, entities and reasoning records](docs/modules/ROOT/images/diagrams/the-three-layer-memory-architecture.png)
-
-| Short-Term Memory | Long-Term Memory | Reasoning Memory |
-|---|---|---|
-| Conversations & messages | Entities, preferences, facts | Reasoning traces & tool usage |
-| Per-session history | Knowledge graph ([POLE+O model](https://neo4j.com/labs/agent-memory/explanation/poleo-model)) | Retrieve recorded decisions |
-| Vector + text search | Entity resolution & dedup | Similar task retrieval |
-
-![Configurable extraction stages and persistence](docs/modules/ROOT/images/diagrams/three-extraction-approaches.png)
-
-**Plus:** multi-stage entity extraction (spaCy / GLiNER2.5 / LLM) with typed relations decoded in the same pass, background enrichment (Wikipedia / Diffbot), geospatial queries, [MCP server](#mcp-server) with 16 extended-profile tools on Bolt (20 registered on NAMS; backend limitations apply), and integrations with [LangChain, Pydantic AI, Google ADK, Strands, CrewAI, and more](#framework-integrations).
-
-**Bolt operational features:** adopt an existing Neo4j graph as long-term memory (`client.schema.adopt_existing_graph(...)`), user associations on supported writes and explicitly scoped reads, fire-and-forget [buffered writes](examples/buffered-writes/) (`client.buffered.submit(...)`), [consolidation primitives](examples/audit-trail/) (`client.consolidation.dedupe_entities(...)`), an [eval harness](examples/eval-harness/) (`client.eval.run(suite)`), and explicit `:TOUCHED` audit edges from reasoning steps to entities.
-
-**Bring your own model:** `MemorySettings.embedding` and `MemorySettings.llm` accept a provider-string shorthand (`"anthropic/claude-sonnet-4-6"`, `"BAAI/bge-small-en-v1.5"`) or a Provider instance. Native adapters for OpenAI, Anthropic, Bedrock, Vertex AI, and sentence-transformers; LiteLLM universal fallback covers 100+ providers (Cohere, Voyage, Groq, Together, Mistral, Ollama, ...). See the [provider migration guide](https://neo4j.com/labs/agent-memory/how-to/migrate-to-providers.html). _(These configure the **self-hosted** backend; on NAMS, embedding and extraction run server-side.)_
-
-## SDKs
-
-`neo4j-labs/agent-memory` ships two SDKs with the same memory model, both
-backed by the [NAMS](https://neo4j.com/labs/agent-memory/reference/rest-api)
-hosted service. Pick the one that matches your stack — mixed Python +
-TypeScript agents read and write the same memory.
-
-| Language | Package | Install | Docs |
-|---|---|---|---|
-| Python | [`neo4j-agent-memory`](https://pypi.org/project/neo4j-agent-memory/) | `pip install 'neo4j-agent-memory==0.8.0'` | [Python SDK docs](https://neo4j.com/labs/agent-memory/sdks/python) |
-| TypeScript | [`@neo4j-labs/agent-memory`](https://www.npmjs.com/package/@neo4j-labs/agent-memory) | `npm install @neo4j-labs/agent-memory@0.6.0` | [TypeScript SDK docs](https://neo4j.com/labs/agent-memory/sdks/typescript) |
-
-Related package: [`@neo4j-labs/nams-ai-provider`](https://www.npmjs.com/package/@neo4j-labs/nams-ai-provider) (npm, `0.4.0`) wraps the TypeScript SDK for the Vercel AI SDK — a provider, middleware, tools and lifecycle hooks for NAMS-backed agents — and, from its `/eve` entry point, is a memory provider for [eve](https://eve.dev) agents. Source: [`typescript/packages/vercel-ai-provider/`](typescript/packages/vercel-ai-provider/).
-
-The Python SDK lives at the repo root (`src/neo4j_agent_memory/`,
-`examples/`); the TypeScript SDK lives at `typescript/`. The two SDKs are
-versioned and released independently — `python-v*` tags publish to PyPI,
-`typescript-v*` tags publish to npm. Cross-language behavioral conformance
-is enforced by the
-[`agent-memory-tck`](https://github.com/neo4j-labs/agent-memory-tck)
-spec suite, which consumes both SDKs as external dependencies.
-
-> **Package releases:** These Python instructions use the published `neo4j-agent-memory==0.8.0` package. The [Python tutorials](https://neo4j.com/labs/agent-memory/sdks/python) show the complete example programs and helpers to copy into local files, so running them does not require a repository clone or code download. Application code installs the TypeScript SDK the same way, from the published `@neo4j-labs/agent-memory@0.6.0` package on npm; the [TypeScript tutorials](https://neo4j.com/labs/agent-memory/sdks/typescript) instead run from the shared example-project checkout, which pins the SDK with `file:../..` so lessons always exercise current source.
-
-## Quick start
-
-The fastest path is the hosted **NAMS** service — sign up, set one API key, and there's no database to run. For direct Neo4j access, write Cypher or geospatial queries, use the [Aura (`bolt`) path](#option-c-self-hosted-neo4j-bolt). Available methods, result shapes and retrieval scopes differ; see [Bolt vs NAMS](https://neo4j.com/labs/agent-memory/explanation/backends) for the trade-offs.
-
-### Option A: Hosted (NAMS) — zero infrastructure
-
-1. Sign up at [memory.neo4jlabs.com](https://memory.neo4jlabs.com) and copy your `nams_...` API key.
-2. Install the SDK and export the key:
+Python 3.11 to 3.14. Install from a checkout of this branch (`git clone --branch v1.0-graphrag-gds https://github.com/neo4j-labs/agent-memory.git`): `pip install neo4j-agent-memory` from PyPI gives the 0.8 package, not this one.
 
 ```bash
-pip install 'neo4j-agent-memory[nams]==0.8.0'
-export MEMORY_API_KEY=nams_...
+uv sync --extra relate        # or: pip install -e ".[relate]"
 ```
 
-3. The backend auto-selects NAMS when `MEMORY_API_KEY` is set — no Neo4j database to manage:
-
-```python
-import asyncio
-from neo4j_agent_memory import MemoryClient
-
-async def main():
-    # Reads MEMORY_API_KEY from the environment; backend auto-selects NAMS.
-    async with MemoryClient() as memory:
-        conversation = await memory.short_term.create_conversation("quickstart")
-        conversation_id = str(conversation.id)
-        await memory.short_term.add_message(
-            session_id=conversation_id, role="user",
-            content="Hi, I'm John and I love Italian food!",
-        )
-        saved = await memory.short_term.get_conversation(conversation_id)
-        print(saved.messages[-1].content)
-        print("Save this conversation ID to resume it:", conversation_id)
-
-asyncio.run(main())
-```
-
-> On NAMS, entity extraction runs server-side and is asynchronous — call `await memory.long_term.wait_for_extraction(...)` before asserting on freshly-extracted entities. See [Use NAMS](https://neo4j.com/labs/agent-memory/how-to/use-nams).
-
-### Option B: MCP Server (zero code)
-
-Give any MCP-compatible AI assistant (Claude Desktop, Claude Code, Cursor, VS Code Copilot) persistent memory backed by a dedicated AuraDB instance. Follow the [Aura setup](https://neo4j.com/labs/agent-memory/tutorials/first-agent-memory.html#_step_2_set_up_neo4j) and copy its values:
-
-```bash
-export NEO4J_URI="neo4j+s://<instance-id>.databases.neo4j.io"
-export NEO4J_USERNAME="neo4j"
-export NEO4J_PASSWORD="replace-with-your-Aura-password"
-export NEO4J_DATABASE="neo4j"
-export OPENAI_API_KEY="replace-with-your-OpenAI-key"
-```
-
-```bash
-# Run directly with uvx (no install needed)
-uvx --from 'neo4j-agent-memory[mcp,openai]==0.8.0' neo4j-agent-memory mcp serve --backend bolt --user "$NEO4J_USERNAME"
-```
-
-![Self-hosted MCP profiles and backend-dependent support](docs/modules/ROOT/images/diagrams/mcp-server-architecture.png)
-
-**Claude Code:**
-
-```bash
-claude mcp add neo4j-agent-memory -- \
-  uvx --from 'neo4j-agent-memory[mcp,openai]==0.8.0' neo4j-agent-memory mcp serve --backend bolt --user "$NEO4J_USERNAME"
-```
-
-**Claude Desktop** (`claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "neo4j-agent-memory": {
-      "command": "uvx",
-      "args": ["--from", "neo4j-agent-memory[mcp,openai]==0.8.0",
-               "neo4j-agent-memory", "mcp", "serve", "--backend", "bolt"],
-      "env": {
-        "NEO4J_URI": "neo4j+s://<instance-id>.databases.neo4j.io",
-        "NEO4J_USER": "neo4j",
-        "NEO4J_PASSWORD": "replace-with-your-Aura-password",
-        "NEO4J_DATABASE": "neo4j",
-        "OPENAI_API_KEY": "replace-with-your-OpenAI-key"
-      }
-    }
-  }
-}
-```
-
-Copy actual Aura values into the Desktop JSON; it does not evaluate shell variables. The CLI uses `NEO4J_USER`, so the JSON maps the exported `NEO4J_USERNAME` value to that key. Keep populated credential files out of version control.
-
-<a id="option-c-self-hosted-neo4j-bolt"></a>
-
-### Option C: Neo4j Aura (bolt)
-
-Use a dedicated [AuraDB instance](https://neo4j.com/labs/agent-memory/tutorials/first-agent-memory.html#_step_2_set_up_neo4j) for this example. The `bolt` backend connects directly to Aura over TLS and uses your client-side model providers. It supports write-Cypher, geospatial queries and `adopt_existing_graph`.
-
-Copy the connection values from Aura and set the provider keys required by this example:
-
-```bash
-export NEO4J_URI="neo4j+s://<instance-id>.databases.neo4j.io"
-export NEO4J_USERNAME="neo4j"
-export NEO4J_PASSWORD="replace-with-your-Aura-password"
-export NEO4J_DATABASE="neo4j"
-export ANTHROPIC_API_KEY="replace-with-your-Anthropic-key"
-export ANTHROPIC_MODEL="claude-sonnet-4-6"  # or any Claude API model ID your workspace can use
-export OPENAI_API_KEY="replace-with-your-OpenAI-key"
-```
-
-Install both selected adapters with `pip install 'neo4j-agent-memory[anthropic,openai]==0.8.0'`.
-
-![Conversations, entities and application-recorded reasoning with backend-specific operations](docs/modules/ROOT/images/diagrams/the-three-layer-memory-architecture.png)
-
-> **`neo4j-agent-memory` is async-only.** Every memory operation is a
-> coroutine. From a script, wrap your entry point in `asyncio.run(...)`
-> as shown below. From a notebook, prefix calls with `await`. From a
-> framework that runs its own loop (FastAPI, PydanticAI, Google ADK),
-> just use `await` inside your handler. There is no synchronous
-> wrapper — by design.
-
-```python
-import asyncio
-import os
-from neo4j_agent_memory import MemoryClient, MemorySettings
-
-async def main():
-    # Pass the model as a provider-prefixed string. Swap in
-    # "openai/...", "bedrock/...", "vertex_ai/...", or any of the 100+
-    # LiteLLM-supported providers. Defaults to a working OpenAI setup
-    # when llm/embedding are omitted.
-    settings = MemorySettings(
-        backend="bolt",
-        neo4j={
-            "uri": os.environ["NEO4J_URI"],
-            "username": os.environ["NEO4J_USERNAME"],
-            "password": os.environ["NEO4J_PASSWORD"],
-            "database": os.getenv("NEO4J_DATABASE", "neo4j"),
-        },
-        llm=f"anthropic/{os.environ['ANTHROPIC_MODEL']}",
-        embedding="openai/text-embedding-3-small",
-    )
-
-    async with MemoryClient(settings) as memory:
-        # Store a conversation message
-        await memory.short_term.add_message(
-            session_id="user-123", role="user",
-            content="Hi, I'm John and I love Italian food!"
-        )
-
-        # Build the knowledge graph
-        await memory.long_term.add_entity("John", "PERSON")
-        await memory.long_term.add_preference(
-            category="food", preference="Loves Italian cuisine"
-        )
-
-        # Get combined context for an LLM prompt
-        context = await memory.get_context(
-            "What restaurant should I recommend?",
-            session_id="user-123"
-        )
-        print(context)
-
-asyncio.run(main())
-```
-
-> Already using `EmbeddingConfig`/`LLMConfig`? It still works — you'll just see a one-time `DeprecationWarning` at construction. See the [provider migration guide](https://neo4j.com/labs/agent-memory/how-to/migrate-to-providers.html).
-
-### Option D: Full-Stack App with create-context-graph
-
-Scaffold a complete full-stack AI application with built-in context graph memory:
-
-```bash
-uvx create-context-graph
-```
-
-![Create Context Graph full stack context graph application powered by Neo4j Agent Memory](img/app-three-panel.png)
-
-This generates a ready-to-run project with a FastAPI backend, Next.js frontend, Neo4j knowledge graph, and neo4j-agent-memory pre-configured. See [create-context-graph.dev](https://create-context-graph.dev) for details.
-
-## Installation
-
-```bash
-pip install 'neo4j-agent-memory==0.8.0'                                 # Core
-pip install 'neo4j-agent-memory[openai]==0.8.0'                         # + OpenAI native adapter
-pip install 'neo4j-agent-memory[anthropic]==0.8.0'                      # + Anthropic native adapter
-pip install 'neo4j-agent-memory[bedrock]==0.8.0'                        # + AWS Bedrock native adapter
-pip install 'neo4j-agent-memory[sentence-transformers]==0.8.0'          # + local HF embeddings
-pip install 'neo4j-agent-memory[litellm]==0.8.0'                        # + LiteLLM universal fallback (100+ providers)
-pip install 'neo4j-agent-memory[mcp,openai]==0.8.0'                     # + MCP server
-pip install 'neo4j-agent-memory[langchain]==0.8.0'                      # + LangChain
-pip install 'neo4j-agent-memory[all]==0.8.0'                            # Everything except heavy local ML
-pip install 'neo4j-agent-memory[gliner2]==0.8.0'                        # + GLiNER2.5 local entity + relation extraction
-pip install 'neo4j-agent-memory[full]==0.8.0'                           # Everything including spaCy, GLiNER2.5, sentence-transformers, instructor
-```
-
-Release 0.7.0 connects over Bolt without `httpx`; only the `[nams]` extra installs it, for the hosted backend.
-
-Provider extras follow native-first resolution: with both `[openai]` and `[litellm]` installed, an `"openai/..."` model uses the native adapter; an unsupported provider like `"groq/..."` falls through to LiteLLM. See [Bring your own model](https://neo4j.com/labs/agent-memory/how-to/bring-your-own-model.html) for details.
-
-## Framework integrations
-
-| Framework | Extra | Import |
-|---|---|---|
-| [LangChain](https://neo4j.com/labs/agent-memory/how-to/integrations/langchain) | `[langchain]` | `from neo4j_agent_memory.integrations.langchain import Neo4jAgentMemory` |
-| [Pydantic AI](https://neo4j.com/labs/agent-memory/how-to/integrations/pydantic-ai) | `[pydantic-ai]` | `from neo4j_agent_memory.integrations.pydantic_ai import MemoryDependency` |
-| [Google ADK](https://neo4j.com/labs/agent-memory/how-to/integrations/google-cloud) | `[google-adk]` | `from neo4j_agent_memory.integrations.google_adk import Neo4jMemoryService` |
-| [Strands (AWS)](https://neo4j.com/labs/agent-memory/how-to/integrations/aws-strands) | `[strands]` | `from neo4j_agent_memory.integrations.strands import context_graph_tools` |
-| [CrewAI](https://neo4j.com/labs/agent-memory/how-to/integrations/crewai) | `[crewai]` | `from neo4j_agent_memory.integrations.crewai import Neo4jCrewMemory` |
-| [LlamaIndex](https://neo4j.com/labs/agent-memory/how-to/integrations/llamaindex) | `[llamaindex]` | `from neo4j_agent_memory.integrations.llamaindex import Neo4jLlamaIndexMemory` |
-| [OpenAI Agents](https://neo4j.com/labs/agent-memory/how-to/integrations/openai-agents) | `[openai-agents]` | `from neo4j_agent_memory.integrations.openai_agents import ...` |
-| [Microsoft Agent](https://neo4j.com/labs/agent-memory/how-to/integrations/microsoft-agent) | `[microsoft-agent]` | `from neo4j_agent_memory.integrations.microsoft_agent import Neo4jMicrosoftMemory` |
-
-## MCP Server
-
-The MCP server exposes memory capabilities as tools for AI assistants. These commands reuse the Aura and provider environment variables configured in Option B.
-
-```bash
-# stdio transport (Claude Desktop, Claude Code)
-neo4j-agent-memory mcp serve --backend bolt --user "$NEO4J_USERNAME"
-
-# Streamable HTTP (network deployment; the MCP endpoint is /mcp)
-# The endpoint has no authentication. --host 0.0.0.0 exposes it on every interface,
-# so run it only on a private network or behind an authenticating proxy.
-neo4j-agent-memory mcp serve --transport http --host 0.0.0.0 --port 8080 --backend bolt --user "$NEO4J_USERNAME"
-
-# Core profile (fewer tools, less context overhead)
-neo4j-agent-memory mcp serve --profile core --backend bolt --user "$NEO4J_USERNAME"
-
-# Session continuity across conversations
-neo4j-agent-memory mcp serve --session-strategy per_day --user-id alice --backend bolt --user "$NEO4J_USERNAME"
-```
-
-**Tool Profiles:**
-
-| Profile | Tools | Description |
-|---------|-------|-------------|
-| **core** | 6 | Essential read/write: `memory_search`, `memory_get_context`, `memory_store_message`, `memory_add_entity`, `memory_add_preference`, `memory_add_fact` |
-| **extended** (default) | 16 | Full surface adding: conversation history, entity details, graph export, relationship creation, reasoning traces, observations, read-only Cypher |
-
-See the [MCP tools reference](https://neo4j.com/labs/agent-memory/reference/mcp-tools) for full details.
-
-## Examples
-
-See [`examples/README.md`](examples/README.md) for the full index. Highlights:
-
-**Full-stack reference apps**
-
-| Example | Framework | Description |
-|---------|-----------|-------------|
-| [Lenny's Podcast Memory Explorer](examples/lennys-memory/) | PydanticAI | Flagship demo: 299 podcast episodes, knowledge graph, geospatial maps, Wikipedia enrichment |
-| [Full-Stack Chat Agent](examples/full-stack-chat-agent/) | PydanticAI | News research assistant with NVL graph visualization and auto-preference detection |
-| [AWS Financial Advisor](examples/financial-services-advisor/aws-financial-services-advisor/) | Strands (AWS) | Multi-agent KYC/AML compliance with Bedrock and reasoning trace audit trails |
-| [Google Cloud Financial Advisor](examples/financial-services-advisor/google-cloud-financial-advisor/) | Google ADK | Multi-agent compliance with Vertex AI embeddings and real-time SSE streaming |
-| [Microsoft Retail Assistant](examples/microsoft_agent_retail_assistant/) | Microsoft Agent | Shopping recommendations with GDS algorithms, entity deduplication, and context providers |
-
-**v0.2 feature demos** _(small, single-purpose, no LLM required)_
-
-| Example | Demonstrates |
+| Dependency | Why |
 |---|---|
-| [`existing-graph/`](examples/existing-graph/) | `client.schema.adopt_existing_graph(...)` — layer the library over a graph you already have in production |
-| [`buffered-writes/`](examples/buffered-writes/) | `write_mode="buffered"`, `client.buffered.submit(...)`, `client.flush()` — agent responses unblocked from Neo4j round-trips |
-| [`audit-trail/`](examples/audit-trail/) | Explicit `:TOUCHED` edges from reasoning steps to entities, plus `TraceOutcome` for indexable audit queries |
-| [`eval-harness/`](examples/eval-harness/) | `client.eval.run(EvalSuite(...))` — labelled regression tests for memory quality |
+| `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
+| `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
+| `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
-**Tooling & extraction**
+Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
 
-| Example | Framework | Description |
-|---------|-----------|-------------|
-| [`no_llm/`](examples/no_llm/) | Standalone | Run with `llm=None` plus local sentence-transformers + spaCy/GLiNER2.5 (local inference after models and dependencies are cached) |
-| [Domain Schema Examples](examples/domain-schemas/) | Standalone | 8 GLiNER2.5 domain schemas through one runner: factory pattern, batch extraction, streaming, and joint entity + relation decoding |
-| [Google Cloud Integration](examples/google_cloud_integration/) | Google ADK | Progressive tutorial: Vertex AI, ADK, MCP server, and MemoryIntegration with session strategies |
-| [Google ADK Demo](examples/google_adk_demo/) | Google ADK | Standalone demo of Neo4jMemoryService with session storage, search, and preferences |
+## Quickstart
 
-Python examples with their own environment declare dependencies in `requirements.txt` or `pyproject.toml` (`hello-memory/` uses PEP 723 script metadata); the others run from the repository environment named in their README. All ten TypeScript examples use the local SDK through `file:../..`, and `nams-ai-provider` and `nextjs-memory-chat` also link `typescript/packages/vercel-ai-provider`; build the SDK (and the provider for those two) before installing them. Follow each README's source bootstrap and selected-artifact requirements.
+This runs with no server, no model and no network. Embedded Relate is a graph database that runs inside the Python process and keeps its data in one file. The program stores two messages, finds them with `search`, whose hits each name the *legs* (the index searches, fulltext or vector) that found them, and assembles them with `context`.
 
-## Documentation
+<!-- readme-test -->
+```python
+import asyncio
 
-Full documentation at **[neo4j.com/labs/agent-memory](https://neo4j.com/labs/agent-memory/)**
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.stores import RelateStore
 
-- [Tutorials](https://neo4j.com/labs/agent-memory/tutorials/) -- Build your first memory-enabled agent
-- [How-To Guides](https://neo4j.com/labs/agent-memory/how-to/) -- Entity extraction, deduplication, enrichment, integrations
-- [API Reference](https://neo4j.com/labs/agent-memory/reference/) -- Configuration, CLI, MCP tools
-- [Concepts](https://neo4j.com/labs/agent-memory/explanation/) -- POLE+O model, memory types, extraction pipeline
+
+async def main() -> None:
+    memory = Memory(await RelateStore.open("./memory.rl"))
+    await memory.setup()  # creates the schema in an empty store, or checks an existing one
+
+    chat = Scope(user_id="alice", conversation_id="trip-planning")
+    await memory.remember(chat, [
+        {"role": "user", "content": "I'm planning a trip to Lisbon in May. My budget is $6,200."},
+        {"role": "assistant", "content": "Noted: Lisbon in May, with a budget of $6,200."},
+    ])
+
+    result = await memory.search("Lisbon budget", Scope("alice"), kinds=["message"])
+    for hit in result.hits:  # best match first
+        print(hit.legs, hit.item.content)
+    # ('fulltext',) Noted: Lisbon in May, with a budget of $6,200.
+    # ('fulltext',) I'm planning a trip to Lisbon in May. My budget is $6,200.
+    print(result.skipped())  # the vector leg: skipped, no embedder is configured
+
+    context = await memory.context("What is my budget for Lisbon?", Scope("alice"), token_budget=500)
+    print(context.text)
+    # [2026-12-03] user: I'm planning a trip to Lisbon in May. My budget is $6,200.
+    #
+    # [2026-12-03] assistant: Noted: Lisbon in May, with a budget of $6,200.
+
+    await memory.close()
+
+
+asyncio.run(main())
+```
+
+The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.connect("bolt://localhost:7687", auth=("neo4j", "<password>"), database="neo4j"))`, with `Neo4jStore` from `neo4j_agent_memory.stores`. That store creates its driver, and `memory.close()` closes it; `Neo4jStore(driver, database="neo4j")` takes an `AsyncDriver` you own instead and leaves closing it to you. Plain Neo4j is enough for everything that is on by default; the GDS plugin is needed only for the analytics features. `setup()` sizes the vector indexes from `embedding.dimensions` (1536 unless configured), so choose the embedding model before the first `setup()` on a store: a later mismatch raises `EmbeddingMismatchError` and changes nothing.
+
+## Concepts
+
+### Memory and the store
+
+`Memory(store, embedder=None, config=None, read_only=False, *, llm=None)` is the one object a caller uses. It holds no global connection: it is given a store, which is the only thing that touches a database, and optionally an embedder, an LLM and a configuration.
+
+| Store | Backend | Notes |
+|---|---|---|
+| `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |
+| `Neo4jStore.connect(uri, auth, database="neo4j", *, read_only=False)`, or `Neo4jStore(driver, database)` | Neo4j 2026.x or Aura, over Bolt | GDS is optional. The suites run against Neo4j 2026.10.2 in a container; Aura is not part of them. |
+
+Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (a draft until it is finalised; `reference/schema-changelog.adoc` in the documentation), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. Every method of `Memory` is `async`; `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
+
+### Scope
+
+Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=None, namespace=None)`, and every query filters on it.
+
+- `user_id` is the partition. An empty string means the shared scope, stored with no user.
+- `conversation_id` names one conversation. Writing messages or starting a trace needs one. Facts, preferences, entities and traces are user-level, and a search for them reads across the user's conversations; a message search with a conversation in the scope stays within it.
+- `workspace_id` is written as a property; isolation between workspaces comes from which database the store points at.
+- `namespace` is reserved and must be `None`: no query filters on it yet, so it is refused rather than ignored.
+
+### Three tiers
+
+| Tier | Give `Memory` | What it adds |
+|---|---|---|
+| No models | nothing | Storage of everything a caller writes explicitly; fulltext search; a context of message excerpts. No API key, no network. |
+| An embedder | `embedder=`: any neo4j-graphrag `Embedder`, with `embedding.dimensions` set to its vector size and `embedding.model` to its name, which the store records | Embeddings on every write; a vector leg in `search` and `context`; `reasoning.get_similar_traces` and `recall_traces`. |
+| An LLM | `llm=`: any neo4j-graphrag LLM with structured output, or a mapping from model names to LLMs | The write stages that `flush()` runs, and `learn()`, once they are switched on. |
+
+### The write path and the read path
+
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush()`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+
+`search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
+
+```mermaid
+flowchart LR
+    W1["remember()"] -->|messages| G[("Graph store")]
+    W2["flush()"] -->|"enabled stages only"| G
+    G --> L["Legs per kind: fulltext, vector"]
+    L --> S["search(): hits and leg reports"]
+    L --> C["context(): sections within a token budget"]
+```
+
+### Kinds of memory
+
+| Kind | Stored as | Written by | Read by |
+|---|---|---|---|
+| Short-term: conversations and messages | `Conversation`, `Message` | `remember`, `short_term.add_message(s)` | `search`, `context`, `short_term.get_conversation` |
+| Long-term: entities and their relationships | `Entity`, a typed relationship or `RELATED_TO` | `long_term.add_entity`, `add_relationship`; the extract stage | `search(kinds=["entity"])`, `long_term.get_related_entities` |
+| Long-term: facts and preferences | `Statement:Fact`, `Statement:Preference` | `long_term.add_fact`, `add_preference`; the distill stage | `search(kinds=["fact", "preference"])`; the Statements and Instructions sections of `context` |
+| Reasoning: traces, steps and tool calls | `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool` | `reasoning.*`, the `traced` decorator, the trace tools | `reasoning.list_traces`, `get_similar_traces`, `recall_traces`; the Traces section |
+| Reasoning: decisions | `Statement:Decision` | `reasoning.record_decision`; the distill stage | `reasoning.get_precedents` |
+| Procedural: skills and policy rules | `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `Statement:Rule` | `learn` | `recall_procedures` |
+| Summaries | `Observation`, `Reflection`, `Community` | the summarize and communities stages | the Outline and Communities sections |
+
+The stages and `context` sections named after a semicolon, `learn`, and the summaries are off by default (below); the explicit calls are always available.
+
+### What is on by default
+
+| On by default | Off by default, each behind its own value |
+|---|---|
+| Storing messages, entities, relationships, facts, preferences, traces and decisions as the caller writes them | The write stages: `distill.enabled`, `extract.enabled`, `resolve.enabled`, `reconcile.enabled`, `summarize.enabled`, `outcome.enabled` |
+| Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
+| `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
+| `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
+| | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
+
+The values on the right are built and tested with fake models; none is on in `MemoryConfig`'s defaults. One class runs a stage whatever these values say: `MemoryEntityResolver` (under "With neo4j-graphrag").
+
+## Architecture
+
+```mermaid
+flowchart TB
+    callers["Callers: agent frameworks, adapters, compliance kit, benchmark harnesses"]
+    facade["Memory: the verbs, and the short_term, long_term, reasoning and retention namespaces"]
+    stages["Stages: the write stages run by flush(), and search legs, fusion and context assembly"]
+    models["Models: a neo4j-graphrag Embedder and LLM, both optional"]
+    analytics["Analytics: GDS calls through the store's connection, Neo4j only, optional"]
+    store["Store: the GraphStore protocol, with Neo4jStore and RelateStore"]
+    callers --> facade --> stages
+    stages --> models
+    stages --> analytics
+    stages --> store
+    analytics --> store
+```
+
+Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); a store may also declare `read_only` and `fulltext_limits()`, which both shipped stores do.
+
+## Data model
+
+The main node labels and relationships of the schema (version 2, draft 1). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+
+```mermaid
+flowchart LR
+    Conversation -->|HAS_MESSAGE| Message
+    Message -.->|MENTIONS| Entity
+    Entity -->|"typed relation or RELATED_TO"| Entity
+    Statement["Statement: Fact, Preference, Decision, Rule"] -->|ABOUT| Entity
+    Statement -.->|EXTRACTED_FROM| Message
+    Statement -.->|SUPERSEDED_BY| Statement
+    Conversation -->|HAS_TRACE| ReasoningTrace
+    ReasoningTrace -->|HAS_STEP| AgentStep
+    AgentStep -->|USED_TOOL| ToolCall
+    ToolCall -->|INSTANCE_OF| Tool
+    Conversation -.->|HAS_OBSERVATION| Observation
+    Skill -.->|HAS_VERSION| SkillVersion
+    SkillVersion -.->|DISTILLED_FROM| ReasoningTrace
+    classDef optional stroke-dasharray: 5 5
+    class Observation,Skill,SkillVersion optional
+```
+
+With the default configuration, `ABOUT` is written only by `reasoning.record_decision(entities=...)`; `add_fact` and `add_preference` write none, and the write stages add more. The write stages also add `EXTRACTED_FROM` and `MENTIONS`, and reconciliation the `SUPERSEDED_BY` and `CONTRADICTS` links between statements. Property names in the store are camelCase (NAMS's), Python names snake_case. The executable schema is `src/neo4j_agent_memory/schema/v2.py`, declared as a difference from version 1's `v1.py`: a uniqueness constraint on the key of every label the library writes, and the indexes that remove a scan. Its history is `src/neo4j_agent_memory/schema/CHANGELOG.md`.
+
+## API
+
+Everything here is exported from `neo4j_agent_memory` unless a module is named.
+
+### Verbs
+
+| Call | Returns | What it does |
+|---|---|---|
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 1) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
+| `flush()` | `FlushResult` | Runs every enabled write stage until nothing is pending. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind (vector only). |
+| `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
+| `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
+| `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
+| `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. Needs an embedder. |
+| `forget(scope)` | `None` | Deletes a conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory. |
+| `close()` | `None` | Closes the store. |
+
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
+
+### Namespaces
+
+The namespaces use the compliance kit's method names. The signatures below give the main parameters; the docstrings in `src/neo4j_agent_memory/memory.py` give the rest.
+
+`memory.short_term`: conversations and messages.
+
+- `add_message(scope, role, content, *, metadata, created_at, message_id, session_id)`, `add_messages(scope, messages, *, session_id)`
+- `get_conversation(scope, *, limit=None)`, `list_sessions(scope, *, limit=100)`
+- `search_messages(scope, query, *, limit=10, threshold=None)`
+- `delete_message(scope, message_id)`, `clear_session(scope)`
+
+`memory.long_term`: entities, relationships, facts and preferences, all user-level.
+
+- `add_entity(scope, name, entity_type, *, description)`, `get_entity(scope, entity_id)`, `get_entity_by_name(scope, name)`, `search_entities(scope, query, *, limit=10)`
+- `add_relationship(scope, source_id, target_id, relationship_type, *, properties)`, `get_related_entities(scope, entity_id, *, relationship_type, depth=1)`, `merge_duplicate_entities(scope, source_id, target_id, *, canonical_name)`
+- `add_fact(scope, subject, predicate, obj, *, statement_id)`, `search_facts(scope, query, *, limit=10)`
+- `add_preference(scope, category, preference, *, context, statement_id)`, `search_preferences(scope, query, *, category, limit=10)`
+
+`memory.reasoning`: traces and decisions.
+
+- `start_trace(scope, task, *, session_id, trace_id, started_at)`, `add_step(scope, trace_id, *, thought, action, observation, step_id, created_at)`, `record_tool_call(scope, step_id, tool_name, arguments, *, result, status="success", duration_ms, error, tool_call_id, created_at)`, `complete_trace(scope, trace_id, *, outcome, success, completed_at)`
+- `get_trace_with_steps(scope, trace_id)`, `list_traces(scope, *, limit=100)`, `get_tool_stats(scope, tool_name=None)`, `get_similar_traces(scope, task, *, limit=5, success_only=True)`
+- `record_decision(scope, *, chosen, alternatives, reason, text, outcome, based_on, entities, rules, precedent, trace_id, decision_id)`, `set_decision_outcome(scope, decision_id, outcome)`, `get_precedents(scope, situation, *, k=5)`
+
+The ids and times a caller may supply (`trace_id`, `step_id`, `tool_call_id`, `statement_id`, `started_at`, `created_at`, `completed_at`) default to `None`, meaning the library makes them. An id the scope already holds with the same values returns the stored record and writes nothing; with other values it raises `IdConflictError`; one another user holds raises `ScopeError`. An id is text of at most 1,024 characters. `status` takes a `ToolCallStatus` or its string value. `get_tool_stats` and `list_traces` narrow to the scope's conversation when it names one.
+
+`memory.retention`: the audit and undo of retention, which deletes nothing.
+
+- `archived(scope, *, states=("archived", "demoted"), kinds=("message", "statement", "observation"), limit=100)`, `reinstate(scope, ids)`, `release(scope, ids)`, `clear(scope)`
+
+A relationship type on `long_term.allowed_relations` (by default NAMS's eight: `WORKS_AT`, `FOUNDED_BY`, `LIVES_IN`, `LOCATED_IN`, `MEMBER_OF`, `SUBSIDIARY_OF`, `PARTICIPATED_IN`, `KNOWS`) is written as that type; any other is written as `RELATED_TO` with the name in `predicate`.
+
+### Results
+
+All results are frozen dataclasses.
+
+| Type | Returned by | Main fields |
+|---|---|---|
+| `Message`, `Conversation` | `remember`, `short_term` | `id`, `role`, `content`, `created_at`, `metadata`; a conversation's `messages` and `message_count` |
+| `Entity`, `Relationship`, `Fact`, `Preference` | `long_term` | `Entity.aliases` and `merged_into`; `Relationship.type`, `predicate` and `name` |
+| `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
+| `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
+| `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
+| `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
+
+### Errors
+
+Store, schema, configuration and processing errors are `AgentMemoryError`s. A call with an invalid argument (an unknown role, a missing `conversation_id`, a `Scope` with a namespace, a bad `limit`) raises a plain `ValueError` or `TypeError`. Errors from the Neo4j driver or relate-db reach the caller unchanged. Every error class is exported.
+
+| Error | Raised when |
+|---|---|
+| `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
+| `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
+| `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
+| `NotFoundError` (also a `LookupError`) | A call refers to a trace, step, entity or decision that does not exist in the scope. |
+| `ReadOnlyError` | A write or a processing stage is attempted through a `Memory` opened with `read_only=True`, or through a store opened read-only. |
+| `ProcessingError` | `flush()` or `learn()` did what it could and some work failed; `error.result` is the `FlushResult`. |
+| `SchemaError`, `UpgradeRequiredError`, `EmbeddingMismatchError` | The store's schema, its version or draft, or its embedding model or dimension is not the one configured; `UpgradeRequiredError` also refuses a write into a store at another version or draft. |
+| `EmbeddingLengthError` | An embedding does not have the configured number of dimensions. Neither engine refuses one, so the core does. |
+| `StoreError` | The store is closed or unusable, for example a `RelateStore` whose connection could not be returned to autocommit after a batch, which refuses every later call until it is opened again. |
+| `SnapshotError` | A snapshot or restore (`neo4j_agent_memory.snapshot`) cannot be made or applied. |
+| `AnalyticsUnavailableError` | A job needs Graph Data Science and the store's database does not have it. |
+
+### Configuration
+
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+
+<!-- readme-test -->
+```python
+from neo4j_agent_memory import EmbeddingConfig, MemoryConfig
+
+config = MemoryConfig(embedding=EmbeddingConfig(model="text-embedding-3-small", dimensions=1536))
+config = config.with_values({"distill.enabled": True, "context.statements": True})
+
+assert config.distill.enabled
+assert config.to_dict()["context.statements"] is True  # every value under its dotted name
+```
+
+The comments in `src/neo4j_agent_memory/config.py` describe each value.
+
+## Usage
+
+### Explicit memory through the namespaces
+
+<!-- readme-test -->
+```python
+import asyncio
+
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.stores import RelateStore
+
+
+async def main() -> None:
+    memory = Memory(await RelateStore.open("./memory.rl"))
+    await memory.setup()
+    alice = Scope("alice")                                  # user-level
+    chat = Scope("alice", conversation_id="trip-planning")  # one conversation
+
+    await memory.short_term.add_message(chat, "user", "Book me something near the river.")
+    conversation = await memory.short_term.get_conversation(chat)
+    print([m.content for m in conversation.messages])
+
+    acme = await memory.long_term.add_entity(alice, "Acme Corp", "organization", description="Alice's employer")
+    bob = await memory.long_term.add_entity(alice, "Bob Smith", "person")
+    await memory.long_term.add_relationship(alice, bob.id, acme.id, "WORKS_AT")
+    print([e.name for e in await memory.long_term.get_related_entities(alice, bob.id)])  # ['Acme Corp']
+
+    await memory.long_term.add_fact(chat, "Alice", "PREFERS_AIRLINE", "TAP Air Portugal")
+    await memory.long_term.add_preference(alice, "travel", "Prefers window seats")
+    result = await memory.search("airline window seats", alice, kinds=["fact", "preference"])
+    print([(hit.kind, hit.item.text if hit.kind == "fact" else hit.item.preference) for hit in result.hits])
+
+    await memory.forget(chat)   # the conversation, its messages and the fact stored in it
+    await memory.forget(alice)  # everything else of the user, entities included
+    await memory.close()
+
+
+asyncio.run(main())
+```
+
+### Adding an embedder and an LLM
+
+Any neo4j-graphrag embedder works (`neo4j_graphrag.embeddings`: `OpenAIEmbeddings`, `SentenceTransformerEmbeddings`, `OllamaEmbeddings` and others). Most write stages need an LLM class that supports structured output (`neo4j_graphrag.llm`: in neo4j-graphrag 1.24, `OpenAILLM` and `AnthropicLLM` do and `OllamaLLM` does not); such a stage given one that does not is refused when `flush()` starts. The provider classes read their credentials as their SDKs do (for OpenAI, `OPENAI_API_KEY`). The lines after the configuration run inside an async function, as in the quickstart.
+
+```python
+from neo4j_graphrag.embeddings import OpenAIEmbeddings
+from neo4j_graphrag.llm import OpenAILLM
+
+from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
+from neo4j_agent_memory.stores import RelateStore
+
+config = MemoryConfig(embedding=EmbeddingConfig(model="text-embedding-3-small", dimensions=1536)).with_values({
+    "distill.enabled": True,       # turn user turns into facts, preferences, instructions and decisions
+    "context.statements": True,    # show the statements that match the query
+    "context.instructions": True,  # always show standing instructions and preferences
+})
+memory = Memory(
+    await RelateStore.open("./memory.rl"),
+    embedder=OpenAIEmbeddings(model="text-embedding-3-small"),
+    config=config,
+    llm=OpenAILLM(model_name="gpt-4.1-mini"),
+)
+await memory.setup()
+
+chat = Scope("alice", conversation_id="trip-planning")
+await memory.remember(chat, [{"role": "user", "content": "My budget for Lisbon is now $6,200."}])
+result = await memory.flush()             # one model call per window of user turns
+print(result.stage("distill").written)    # for example {'facts': 1}
+context = await memory.context("What is my budget?", Scope("alice"), token_budget=2000)
+print([section.name for section in context.sections])  # ['statements', 'excerpts']
+```
+
+`llm` may also be a mapping from model names to LLMs, each stage choosing its model through `<stage>.model`, so that extraction can run on a cheaper model than distillation.
+
+### Recording what an agent did
+
+The `reasoning` namespace records a run step by step. `neo4j_agent_memory.tracing` does it with decorators: each call of a `traced` function becomes one trace, and each call of a `tool`-wrapped function made during it becomes one step with one tool call. Arguments and results are stored as JSON; `tool(record_arguments=False, record_result=False)` keeps them out. A failure to record is logged as a warning and the function's result goes through unchanged, unless `strict=True`.
+
+<!-- readme-test -->
+```python
+import asyncio
+
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.tracing import tool, traced
+
+
+async def main() -> None:
+    memory = Memory(await RelateStore.open("./memory.rl"))
+    await memory.setup()
+    chat = Scope("alice", conversation_id="trip-planning")
+    # By hand
+    trace = await memory.reasoning.start_trace(chat, "Find a hotel in Lisbon under $200 a night")
+    step = await memory.reasoning.add_step(chat, trace.id, thought="Search near the river", action="hotel_search")
+    await memory.reasoning.record_tool_call(chat, step.id, "hotel_search", {"city": "Lisbon", "max_price": 200},
+                                            result=["Hotel A", "Hotel B"], duration_ms=120)
+    await memory.reasoning.complete_trace(chat, trace.id, outcome="Booked Hotel B", success=True)
+    await memory.reasoning.record_decision(chat, chosen="Hotel B", alternatives=["Hotel A"],
+                                           reason="closest to the river", trace_id=trace.id)
+
+    # With decorators
+    @tool
+    async def get_weather(city: str) -> dict:
+        return {"city": city, "summary": "sunny"}
+
+    @traced(memory, scope=chat)
+    async def answer(question: str) -> str:
+        weather = await get_weather("Lisbon")
+        return f"It is {weather['summary']} in Lisbon."
+
+    await answer("What is the weather in Lisbon?")
+    print([(t.task, t.outcome) for t in await memory.reasoning.list_traces(chat)])
+    print(await memory.reasoning.get_tool_stats(chat))  # calls per tool: hotel_search, get_weather
+    await memory.close()
+
+
+asyncio.run(main())
+```
+
+`scope` may also be a function of the decorated function's arguments that returns a `Scope`. For a plain (not `async`) function, pass a `SyncMemory`.
+
+### Synchronous code and memory tools
+
+`SyncMemory` runs one event loop on a daemon thread and exposes every verb and namespace method synchronously, with the same parameters and results. Closing it, or leaving its `with` block, closes the memory.
+
+`neo4j_agent_memory.tools` defines eight framework-neutral tools: `memory_remember`, `memory_search`, `memory_context` and `memory_recall_traces` by default (`MEMORY_TOOLS`; `default_tools(memory)`, the list the tool builders and both adapters use when given none, leaves out the last over a memory with no embedder, and named anyway it reports itself unavailable), and four trace tools on request (`memory_start_trace`, `memory_add_step`, `memory_record_tool_call`, `memory_complete_trace`). Each is a name, a description and a JSON Schema (`TOOL_SPECS`). The results of `memory_search` and `memory_recall_traces` always carry `unavailable`, the legs that could not run, empty when every leg ran. The caller binds the scope; no tool argument names a user or a conversation. A model's mistake comes back as `{"error": "..."}`.
+
+<!-- readme-test -->
+```python
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.sync import SyncMemory
+from neo4j_agent_memory.tools import call_tool_sync, memory_tools
+
+with SyncMemory(Memory(RelateStore("./memory.rl"))) as memory:
+    memory.setup()
+    chat = Scope("alice", conversation_id="trip-planning")
+    memory.remember(chat, [{"role": "user", "content": "My budget for Lisbon is $6,200."}])
+    print(memory.context("What is my budget?", Scope("alice")).text)
+
+    print(call_tool_sync(memory, chat, "memory_remember", {"note": "Alice is vegetarian."}))
+    print(call_tool_sync(memory, chat, "memory_search", {"query": "vegetarian", "limit": 3}))
+    print(call_tool_sync(memory, chat, "memory_search", {"query": "x", "user_id": "bob"}))  # {'error': ...}
+
+    tools = memory_tools(memory, chat)  # neo4j-graphrag Tool objects
+    print([t.get_name() for t in tools], tools[2].execute(question="What does Alice eat?"))
+```
+
+`call_tool` is the same over an async `Memory`. Reads run over the scope's user by default (`read="user"`), or within its conversation (`read="conversation"`).
+
+### With neo4j-graphrag
+
+`neo4j_agent_memory.graphrag` presents memory through neo4j-graphrag's extension points. Importing it loads neo4j-graphrag's base classes, and with them `neo4j`, numpy and pandas.
+
+| Class | neo4j-graphrag base | What it does |
+|---|---|---|
+| `MemoryMessageHistory(memory, scope, *, window=None)` | `MessageHistory` | A conversation, for `GraphRAG.search(message_history=...)`. `clear()` forgets the conversation. |
+| `MemoryContextRetriever(memory, scope, *, token_budget=None)` | `Retriever` | One result item per line of `context()`. |
+| `MemorySearchRetriever(memory, scope, *, kinds=None, top_k=10)` | `Retriever` | One result item per `search()` hit. |
+| `MemoryKGWriter(memory, scope)` | `KGWriter` | Writes a KG-builder pipeline's graph as one user's explicit entities and relationships. |
+| `MemoryEntityResolver(memory, scope)` | `EntityResolver` | Runs the core's entity resolution over one user's entities, and writes the merges it decides. |
+
+The writer and the resolver need a `Scope` with no conversation and the core's `Memory` (or a `SyncMemory` over one). **`MemoryEntityResolver` runs the resolve stage whether `resolve.enabled` is on or off**: constructing and running it is the choice to resolve. It uses the configuration's `resolve.*` values, by default the stage's default thresholds, which no paid benchmark run has validated, and the merges it decides are written to the store.
+
+The history and the retrievers take a synchronous memory:
+
+```python
+from neo4j_graphrag.generation import GraphRAG
+from neo4j_graphrag.llm import OpenAILLM
+
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.graphrag import MemoryContextRetriever, MemoryMessageHistory
+from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.sync import SyncMemory
+
+memory = SyncMemory(Memory(RelateStore("./memory.rl")))
+memory.setup()
+chat = Scope("alice", conversation_id="trip-planning")
+
+rag = GraphRAG(retriever=MemoryContextRetriever(memory, Scope("alice")), llm=OpenAILLM(model_name="gpt-4.1-mini"))
+result = rag.search(query_text="What is my budget?", message_history=MemoryMessageHistory(memory, chat))
+print(result.answer)
+memory.close()
+```
+
+With `message_history`, `GraphRAG` first makes one extra call of its LLM to summarise the history. It does not store the question or the answer.
+
+### Framework adapters
+
+Two adapters live in `integrations/`, each its own distribution (version 0.1.0.dev0, not published) with its own README, tests and lock file. Install one from the checkout together with the core:
+
+```bash
+pip install -e ".[relate]" -e integrations/pydantic-ai    # or -e integrations/langchain
+```
+
+Each calls a memory only through the protocol in `neo4j_agent_memory.api` (`MemoryAPI`, or `SyncMemoryAPI` for synchronous callers), so it also works over another implementation of it; the core must still be installed for its tool definitions. In the fragments below, `memory` and `scope` are as in the samples above.
+
+Pydantic AI, the reference adapter (`integrations/pydantic-ai/README.md`): one capability gives a run the memory context, the memory tools, storage of its new messages and a trace of its tool calls. It takes an async `Memory`.
+
+```python
+from pydantic_ai import Agent
+from neo4j_agent_memory_pydantic_ai import MemoryCapability, load_history
+
+agent = Agent("openai:gpt-5.1", capabilities=[MemoryCapability(memory, scope)])
+result = await agent.run("What is my budget?", message_history=await load_history(memory, scope))
+```
+
+LangChain (`integrations/langchain/README.md`): a chat message history, a retriever and the memory tools, over a `SyncMemory`.
+
+```python
+from neo4j_agent_memory_langchain import MemoryChatMessageHistory, MemoryRetriever, memory_tools
+
+history = MemoryChatMessageHistory(memory, Scope("alice", conversation_id="trip-planning"))
+retriever = MemoryRetriever(memory=memory, scope=Scope("alice"))
+tools = memory_tools(memory, Scope("alice", conversation_id="trip-planning"))
+```
+
+### Read-only mode and forgetting
+
+`Memory(..., read_only=True)` refuses every write and every processing stage in code, before anything reaches the store; reads work as usual. Its `setup()` verifies and writes nothing, and on an empty store raises `ReadOnlyError`. For the store itself to refuse writes, including Cypher you send through it, open it read-only: `RelateStore(path, read_only=True)` uses relate-db's read-only open, which never creates or writes the file, and `Neo4jStore.connect(..., read_only=True)` runs its sessions in read access mode, which binds that store object, not the credentials. A `Memory` over a store opened read-only is read-only.
+
+<!-- readme-test -->
+```python
+from neo4j_agent_memory import Memory, ReadOnlyError, Scope
+from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory.sync import SyncMemory
+
+with SyncMemory(Memory(RelateStore("./memory.rl"))) as writer:
+    writer.setup()
+    writer.remember(Scope("alice", conversation_id="c1"), [{"role": "user", "content": "I live in Porto."}])
+
+with SyncMemory(Memory(RelateStore("./memory.rl"), read_only=True)) as reader:  # after the writer closed the file
+    reader.setup()
+    print(reader.context("Where do I live?", Scope("alice")).text)
+    try:
+        reader.forget(Scope("alice"))
+    except ReadOnlyError as error:
+        print("refused:", error)
+```
+
+`forget(Scope(user, conversation))` deletes the conversation and everything recorded in it: its messages, traces, statements and summaries, and whatever any stage derived from it, whether that stage is on now or not. Entities and their relationships are user-level and stay, with their mention counts corrected. `forget(Scope(user))` deletes all of the user's memory. `short_term.delete_message` deletes one message and what was derived only from it; it does not erase the text, which an entity's description or another item may still carry.
+
+## Where to read more
+
+| Document | What it holds |
+|---|---|
+| `docs/modules/` (built from `docs/`; how to build and write it: `docs/README.md`) | The public developer documentation of 1.0, an Antora site organised as tutorials, how-to guides, reference and explanation, with live Cypher blocks over a sample graph. Built locally and in CI only; not published. |
+| `conformance/` | How to run the compliance kit against the core. |
+
+## Not on this branch yet
+
+- The TypeScript client is here, in `typescript/`, but its documentation is not: the TypeScript tutorials, how-to guides and API reference are in the documentation on the `main` branch.
+- The hosted service's documentation (its REST API, MCP server and authentication pages) is on `main` too.
+- Example applications for 1.0 are not written yet; the `examples/` folder on `main` holds 0.8's, which use the 0.8 API.
 
 ## Development
 
 ```bash
-git clone https://github.com/neo4j-labs/agent-memory.git
-cd agent-memory
-uv sync --group dev
-make test-unit    # Run unit tests
-make check        # Lint + format + typecheck
+uv sync --extra relate --extra tck
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest   # embedded Relate only; the Neo4j half skips
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide, CI pipeline, and documentation guidelines.
+Each store-level test runs on Neo4j and on embedded Relate. The suite reads Neo4j from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, and **wipes that database before every test**; unset, the URI defaults to the project's test container on port 17687. Point it only at a database you can lose. The password comes from `NAM_TEST_NEO4J_PASSWORD`: its default is a placeholder that no database accepts, so against a server that answers, the Neo4j tests fail with an authentication error until it is set. `tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
 
-## Requirements
+## Continuous integration
 
-- Python 3.11+
-- Neo4j 5.26+ (including 2025.x) or Neo4j AuraDB for the `bolt` backend; merging duplicate entities uses `CALL` subquery syntax that needs 5.23+
+GitHub Actions, in `.github/workflows/`. CI is advisory: no branch protection depends on it. No job calls a model or reads a repository secret: every key is the stub placeholder and every model endpoint a closed local port.
 
-## License
+| When | What runs |
+|---|---|
+| Every pull request into `main` | `ci.yml`: each suite on embedded Relate, one job per suite in parallel, Python 3.13: the library suite, the compliance kit, and the LangChain and Pydantic AI adapters. No Neo4j: the Neo4j half of each suite skips by design. Beside them, the job `docs / site` builds the documentation site (below). |
+| A pull request labelled `ci:neo4j` | `ci-neo4j.yml` as well: the library suite, the compliance kit and the two framework adapters against Neo4j 2026.10.2 with GDS in a service container, one suite after another, with `NAM_TEST_REQUIRE_NEO4J=1`. Without the label this job shows as skipped. |
+| Every push to `main` | Both workflows. |
+| Nightly (`nightly.yml`, 03:23 UTC) | Both workflows, plus the library suite on embedded Relate on Python 3.11 and 3.14, when `main` has had a commit in the last 24 hours; otherwise only the one-minute check that finds it idle. |
+| On demand | `nightly.yml` from the Actions tab (`workflow_dispatch`): both workflows; tick `pythons` to add 3.11 and 3.14. |
 
-Apache License 2.0
+To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` runs no CI.
 
----
+A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 
-This is a [Neo4j Labs](https://neo4j.com/labs/) project -- community supported, not officially backed by Neo4j. [Community Forum](https://community.neo4j.com) | [GitHub Issues](https://github.com/neo4j-labs/agent-memory/issues) | [Documentation](https://neo4j.com/labs/agent-memory/) | [TypeScript SDK](typescript/README.md)
+The same suites run locally with the same script, one at a time (each project's environment is built from its `uv.lock` with `uv sync --locked`):
+
+```bash
+UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate   # or tck, langchain, pydantic-ai
+```
+
+The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and from `nightly.yml`) installs the library with `uv sync --locked --extra relate` and the documentation's pinned Node packages with `npm ci`, builds the site with Antora, failing on any warning or broken cross-reference, prints the SHA-256 of the UI bundle it used, checks the built pages in headless Chrome (the runner's own), and uploads the site as the artifact `docs-site`. The UI bundle is Neo4j's unversioned "latest", so a new bundle from Neo4j can change or break this job with no change in this repository; the printed hash shows when it changed. The documentation's Python examples and its generated reference are checked by the library suite (`tests/test_docs_examples.py`, `tests/test_docs_site.py`), except the example groups that import a framework adapter (`requires` in their `group.toml`): the library suite skips those, with an allowance for each adapter's exact skip reason, and the LangChain and Pydantic AI jobs, in both workflows, run `tests/test_docs_examples.py` a second time in the adapter's own environment, after the adapter's tests, with a check of their own: every documentation group whose `requires` names the job's adapter must have a passing case (`check_junit.py --require-pass`, one pattern per group, which `tests/test_docs_examples.py --required-passes <module>` prints), the job fails when no group names its adapter, and the only skip allowed is the other adapter's. The documentation's conformance-kit example imports the kit, so the library suite needs the `tck` extra, which `run_suite.sh` syncs. The same build locally, from `docs/`:
+
+```bash
+npm ci && npm run build && npm run test:browser   # needs uv and Google Chrome; docs/README.md has the details
+```
+
+`relate` mode points `NAM_TEST_NEO4J_URI` at a closed port, so no database is touched. `neo4j` mode needs `NAM_TEST_NEO4J_URI` and `NAM_TEST_NEO4J_PASSWORD` to name a Neo4j with GDS that may be wiped (never the project's own test container on 17687 unless that is what you mean). Never run two suites against one database at the same time.
