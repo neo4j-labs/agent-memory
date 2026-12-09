@@ -66,6 +66,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import OUTCOME_PROMPTS
 from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
+from neo4j_agent_memory.write.discovery import conversation_rows, in_flush_scope
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
 from neo4j_agent_memory.write.llm import CallFailure, gather_calls, parse, with_retries
 from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_block, quote_block, quote_line
@@ -73,6 +74,7 @@ from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_blo
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import OutcomeConfig
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.write.discovery import _PassState
 
 OUTCOME_V1 = """\
 You review the record of a piece of work an AI assistant did for a user, and judge its outcome: by the end of the record, was what the user wanted actually done?
@@ -321,15 +323,6 @@ def _order(row: Mapping[str, Any]) -> tuple:
     return (row.get("userId") is None, row.get("userId") or "", row["id"])
 
 
-def _in_scope(run: Any, row: Mapping[str, Any]) -> bool:
-    scope = run.flush_scope
-    if scope is None:
-        return True
-    if (row.get("userId") or "") != scope.user_id:
-        return False
-    return scope.conversation_id is None or row.get("conversationId", row["id"]) == scope.conversation_id
-
-
 class OutcomeStage:
     """The `outcome` stage, as `write.runner` runs it: items (traces and conversations), not
     windows of messages (`write.runner.is_item_stage`)."""
@@ -353,18 +346,17 @@ class OutcomeStage:
     async def _traces(self, run: Any) -> list[_Unit]:
         rows = await run.memory._read(Q.OUTCOME_TRACES, {"prompt": self.prompt})
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
-                for row in sorted(rows, key=_order) if _in_scope(run, row)]
+                for row in sorted(rows, key=_order) if in_flush_scope(row, run.flush_scope)]
 
-    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[str]]:
+    async def _conversations(self, run: Any, pass_state: _PassState) -> tuple[list[_Unit], list[str]]:
         """The conversations due a judgement, and those whose judgement goes; counted over the
         messages of `outcome.roles` only, so a message of another role never triggers a call."""
         memory = run.memory
         roles = {"roles": list(self.config.roles)}
-        from neo4j_agent_memory.write.runner import conversation_rows  # one row per id, as every stage reads them
-
         counts = {row["id"]: row for row in conversation_rows(await memory._read(Q.OUTCOME_CONVERSATION_COUNTS, roles))
-                  if _in_scope(run, row)}
-        allowed = run.conversation_ids
+                  if in_flush_scope(row, run.flush_scope)}
+        allowed = ({row["id"] for row in await pass_state.conversations()}
+                   if run.flush_scope is not None else None)
         markers = {row["id"]: row for row in await memory._read(Q.OUTCOME_CONVERSATIONS, {})
                    if allowed is None or row["id"] in allowed}
         through = {row["id"]: int(row["through"]) for row in await memory._read(Q.OUTCOME_CONVERSATIONS_THROUGH, roles)
@@ -412,7 +404,7 @@ class OutcomeStage:
 
     # --- One pass ----------------------------------------------------------------------------
 
-    async def item_pass(self, run: Any, failed_call: set[str]) -> bool:
+    async def item_pass(self, run: Any, failed_call: set[str], pass_state: _PassState) -> bool:
         """Judge every item that needs it, `flush.batch_windows` at a time: the calls of a batch
         run together (at most `flush.concurrency` in flight), then their writes are applied one at
         a time in a fixed order (traces, then conversations, each by user and id). True when it
@@ -421,7 +413,7 @@ class OutcomeStage:
         units = await self._traces(run)
         clear: list[str] = []
         if self.config.conversations:
-            conversations, clear = await self._conversations(run)
+            conversations, clear = await self._conversations(run, pass_state)
             units += conversations
         units = [u for u in units if u.key not in failed_call]
         room = max(0, self.config.max_items - self.attempted)

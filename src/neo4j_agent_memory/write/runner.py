@@ -51,7 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Mapping, NamedTuple, Protocol, Sequence
 
@@ -62,6 +62,7 @@ from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.discovery import _PassState, discover_scope
 from neo4j_agent_memory.write.failures import (
     ERROR_CHARS,
     Evidence,
@@ -188,7 +189,7 @@ def is_unit_stage(stage: Any) -> bool:
 def is_item_stage(stage: Any) -> bool:
     """A stage that works on items of its own (the outcome stage's traces and conversations, ADR
     0144) rather than on windows or units of messages: it keeps its progress on the items, has no
-    cursor, and runs one `item_pass(run, failed_call)` per pass, which returns whether it did work."""
+    cursor, and runs one `item_pass(run, failed_call, pass_state)` per pass, which returns whether it did work."""
     return getattr(stage, "items", False) is True
 
 
@@ -234,8 +235,6 @@ class StageRun:
         self.stage = stage
         self.semaphore = semaphore
         self.flush_scope = flush_scope
-        # A scoped item stage reads only these conversations. Filled from the pass's discovery.
-        self.conversation_ids: set[str] | None = None
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -390,59 +389,6 @@ def check_stages(memory: Memory, stages: Sequence[WindowStage]) -> None:
 # --- flush() ----------------------------------------------------------------------------
 
 
-def _in_flush_scope(row: Mapping[str, Any], scope: Scope) -> bool:
-    """Whether a conversation or cursor row belongs to `scope` (shared rows have no userId)."""
-    if (row["userId"] or "") != scope.user_id:
-        return False
-    return scope.conversation_id is None or row.get("conversationId", row.get("id")) == scope.conversation_id
-
-
-class _PassState:
-    """One pass's conversation discovery and cursor reads, shared by its stages.
-
-    Cursor writes enter the cache with their store write, so a unit stage sees the cursor its
-    upstream stage wrote earlier in this same pass without reading it again.
-    """
-
-    def __init__(self, memory: Memory, scope: Scope | None,
-                 discovered: Sequence[Mapping[str, Any]] | None = None) -> None:
-        self.memory = memory
-        self.scope = scope
-        self._discovered = list(discovered) if discovered is not None else None
-        self._cursors: dict[str, dict[str, Mapping[str, Any]]] = {}
-
-    async def conversations(self) -> list[Mapping[str, Any]]:
-        if self._discovered is None:
-            if self.scope is None:
-                rows = await self.memory._read(Q.FLUSH_CONVERSATIONS, {})
-            else:
-                rows = await self.memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, self.scope.params())
-            self._discovered = conversation_rows(rows)
-        return self._discovered
-
-    async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:
-        if stage not in self._cursors:
-            rows = await self.memory._read(Q.STAGE_CURSORS, {"stage": stage})
-            if self.scope is not None:
-                rows = [row for row in rows if _in_flush_scope(row, self.scope)]
-            self._cursors[stage] = {row["conversationId"]: row for row in rows}
-        return self._cursors[stage]
-
-    def cursor_written(self, stage: str, cursor: CursorWrite) -> None:
-        params = cursor.op[1]
-        self._cursors.setdefault(stage, {})[params["cursor"]["conversationId"]] = {
-            "id": params["cursorId"], **params["cursor"],
-        }
-
-
-async def _discover_scope(memory: Memory, scope: Scope) -> list[Mapping[str, Any]]:
-    """The scope's conversations, or ScopeError for a missing or cross-user conversation."""
-    rows = conversation_rows(await memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, scope.params()))
-    if scope.conversation_id is not None and not rows:
-        raise ScopeError(f"no conversation {scope.conversation_id} in this scope")
-    return rows
-
-
 async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
                 scope: Scope | None = None) -> FlushResult:
     """Run the stages (by default, those the configuration enables) until nothing is
@@ -469,7 +415,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     runs = [StageRun(memory, stage, semaphore, scope) for stage in stages]
     # A conversation scope is validated even when only after-pass steps are enabled. A user
     # scope needs discovery only when a stage will use its conversations.
-    discovered = await _discover_scope(memory, scope) if scope is not None and (
+    discovered = await discover_scope(memory, scope) if scope is not None and (
         stages or scope.conversation_id is not None) else None
     if stages:
         unindexed_query = Q.UNINDEXED_MESSAGES if scope is None else Q.UNINDEXED_MESSAGES_IN_SCOPE
@@ -488,10 +434,8 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
         first_pass = False
         worked = False
         for run in runs:
-            if scope is not None:
-                run.conversation_ids = {row["id"] for row in await state.conversations()}
             if is_item_stage(run.stage):
-                worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
+                worked = await run.stage.item_pass(run, failed[run.stage.name], state) or worked
                 continue
             one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
             worked = await one_pass(run, failed[run.stage.name], state) or worked
@@ -523,20 +467,6 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     if not result.complete:
         raise ProcessingError(result)
     return result
-
-
-def conversation_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """FLUSH_CONVERSATIONS' rows with one row per conversation id. On Neo4j, concurrent first
-    writes from separate writers can leave two Conversation nodes with one id (no uniqueness
-    constraint in schema version 1); a second row would start from the cursor the pass read
-    before the first row's windows moved it, and process the same windows again in every pass."""
-    seen: set[str] = set()
-    out = []
-    for row in rows:
-        if row["id"] not in seen:
-            seen.add(row["id"])
-            out.append(row)
-    return out
 
 
 def _note_unmatched(run: StageRun, conversations: Sequence[Mapping[str, Any]],

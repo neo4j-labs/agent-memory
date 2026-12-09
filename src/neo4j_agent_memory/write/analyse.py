@@ -57,7 +57,6 @@ class AfterPass:
     users_run: set[str] = field(default_factory=set)
     pairs: dict[str, list[tuple[str, str, dict]]] = field(default_factory=dict)
     pairs_config: str = ""  # node_similarity's fingerprint, for the record resolve_structure writes for it
-    user_id: str | None = None  # a scoped flush's one user; None runs every user, as before
 
 
 def after_pass_steps(memory: Memory) -> list[Any]:
@@ -151,7 +150,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
     """
     from neo4j_agent_memory.write.runner import StageRun
 
-    after = AfterPass(user_id=scope.user_id if scope is not None else None)
+    after = AfterPass()
     reports = []
     for step in steps:
         run = StageRun(memory, step, semaphore, scope)
