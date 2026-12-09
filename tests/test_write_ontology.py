@@ -18,6 +18,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.schema.v1 import NAMS_DEFAULT_ALLOWED_RELATIONS
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore
 from write_fakes import store_without_evidence as dump  # the cache-served run writes no evidence record
@@ -143,7 +144,7 @@ async def test_template_is_the_core_template(store, tmp_path):
     # neo4j-graphrag's own template, by name.
     other = ScriptedLLM(graph_reply())
     memory = await make(store, cfg=ON.with_values({"extract.graphrag_prompt": "graphrag"}), llm=other)
-    await runner.reset_stage(memory, "extract", Scope("u1"))
+    await engine.reset_stage(memory, "extract", Scope("u1"))
     await memory.flush()
     assert other.calls == [ERExtractionTemplate().format(text=window, schema=schema.model_dump(exclude_none=True), examples="")]
 

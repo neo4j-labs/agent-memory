@@ -15,6 +15,7 @@ from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfi
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.stores import RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.windows import ACKNOWLEDGEMENTS, ConversationRef, WindowBuilder, WindowMessage, WindowSpec, trivial
 from support.recording import RecordingStore, dump
@@ -183,7 +184,7 @@ async def test_run_stage_follows_the_mapping(store):
     a, b = ScriptedLLM(distill_reply, model_name="a"), lisbon_llm(model_name="b")
     memory = await make(store, TWO, {"a": a, "b": b})
     await say(memory, "u1", "c1", *TRIP)
-    report = await runner.run_stage(memory, "distill", Scope("u1", conversation_id="c1"), ["c1-000", "c1-002"])
+    report = await engine.run_stage(memory, "distill", Scope("u1", conversation_id="c1"), ["c1-000", "c1-002"])
     assert report.written["facts"] == 2 and len(a.calls) == 1 and not b.calls
 
 

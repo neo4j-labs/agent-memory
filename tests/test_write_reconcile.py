@@ -20,6 +20,7 @@ from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfi
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, render_pairs, undo
 from support.w0_recordings import before_issue_61
@@ -206,7 +207,7 @@ async def test_property_rules_by_class(store):
             "subject: 'Ana', predicate: $p, object: $v, saidAt: m.createdAt}) "
             "CREATE (s)-[:ABOUT]->(e) CREATE (s)-[:EXTRACTED_FROM]->(m)",
             {"m": f"c-{i}", "id": f"pf-{i}", "text": f"Ana, {prop.replace('_', ' ')}: {value}", "p": prop, "v": value})
-    await runner.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), [f"c-{i}" for i in range(10)])
+    await engine.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), [f"c-{i}" for i in range(10)])
     found = {(a, b, kind, props["method"]) for a, b, kind, props in await links(store)}
     assert found == {
         ("Ana, employer: Acme", "Ana, employer: Globex", "SUPERSEDED_BY", "rule:property-change"),
@@ -241,7 +242,7 @@ async def test_reconciliation_classes_follow_resolution_when_its_two_values_are_
             "CREATE (s)-[:ABOUT]->(e) CREATE (s)-[:EXTRACTED_FROM]->(m)",
             {"m": f"c-{i}", "e": entity, "id": f"pf-{i}", "text": f"{subject}, {prop}: {value}", "subject": subject,
              "p": prop, "v": value})
-    await runner.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), [f"c-{i}" for i in range(4)])
+    await engine.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), [f"c-{i}" for i in range(4)])
     found = {(a, b, kind, props["method"]) for a, b, kind, props in await links(store)}
     assert found == {("Ana, employer: Acme", "Ana, employer: Globex", "SUPERSEDED_BY", "judge"),
                      ("Acme, website: a.example", "Acme, website: b.example", "SUPERSEDED_BY", "judge")}
@@ -273,7 +274,7 @@ async def test_a_changed_headquarters_is_still_a_rule_decided_change(store, valu
             "subject: 'Acme', predicate: 'headquarters', object: $v, saidAt: m.createdAt}) "
             "CREATE (s)-[:ABOUT]->(e) CREATE (s)-[:EXTRACTED_FROM]->(m)",
             {"m": f"c-{i}", "id": f"pf-{i}", "text": f"Acme, headquarters: {value}", "v": value})
-    await runner.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), ["c-0", "c-1"])
+    await engine.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), ["c-0", "c-1"])
     found = {(a, b, kind, props["method"]) for a, b, kind, props in await links(store)}
     assert found == {("Acme, headquarters: Lisbon", "Acme, headquarters: Porto", "SUPERSEDED_BY", method)}, values
 
@@ -448,7 +449,7 @@ async def test_flush_twice_changes_nothing_and_rerun_skips_decided(store):
     second = await memory.flush()
     assert await links(store) == before and len(model.of("Reconciled")) == calls
     assert report(second).model_calls == 0
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     await memory.flush()
     asked = [pair[1:] for call in model.of("Reconciled")[calls:] for pair in pairs_of(call[-1]["content"])]
     assert (a["text"], b["text"]) not in asked and asked  # the compatible pairs only are asked again
@@ -468,7 +469,7 @@ async def test_a_pair_judged_again_under_a_new_prompt_loses_its_old_link(store):
     # As if written under an earlier prompt's name.
     await store.write("MATCH (:Statement)-[r:SUPERSEDED_BY]->(:Statement) SET r.prompt = 'reconcile-v0'", {})
     memory.llm = model = llm(table)  # the judge now answers compatible
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     result = await memory.flush()
     [call] = model.of("Reconciled")
     assert [p[1:] for p in pairs_of(call[-1]["content"])] == [(a["text"], b["text"])]
@@ -633,7 +634,7 @@ async def test_resolve_messages_writes_what_flush_would(store):
     await say(memory, "u", "c", "x", "y")
     await memory.flush()
     memory.config = ON
-    stage_report = await runner.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), ["c-1"])
+    stage_report = await engine.run_stage(memory, "reconcile", Scope("u", conversation_id="c"), ["c-1"])
     assert stage_report.written["superseded_by"] == 1
     assert [(x, y) for x, y, _, _ in await links(store)] == [(a["text"], b["text"])]
     assert not await store.read("MATCH (p:PipelineMeta) WHERE p.stage = 'reconcile' RETURN p.id AS id", {})
@@ -811,7 +812,7 @@ async def test_an_unreadable_reply_is_judged_again_in_halves_with_the_scripted_l
     assert await link_set(store) == LINKS
     expected = await links(store)
     await store.write("MATCH (:Statement)-[r:SUPERSEDED_BY|CONTRADICTS]->(:Statement) DELETE r", {})
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     memory.llm = model = llm({}, failing_judge(lambda pairs: len(pairs) > 3, how))
     result = report(await memory.flush())
     assert _sizes(model) == [6] * TRIES + [3, 3]
@@ -1260,7 +1261,7 @@ async def test_the_kind_lane_gives_its_slots_to_pairs_not_yet_decided(store):
     await memory.flush()
     assert _offered(model, new["text"]) == [newer["text"]]
     calls = len(model.of("Reconciled"))
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     await memory.flush()
     again = [pair[1:] for call in model.of("Reconciled")[calls:] for pair in pairs_of(call[-1]["content"])]
     assert (older["text"], new["text"]) in again and (newer["text"], new["text"]) not in again
@@ -1422,7 +1423,7 @@ async def test_reconcile_v2_is_sent_when_selected_and_its_links_carry_its_name(s
     [(_, _, kind, props)] = await links(store)
     assert (kind, props["prompt"], props["closed"]) == ("SUPERSEDED_BY", "reconcile-v2", True)
     memory.config = ON
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     await memory.flush()
     assert model.of("Reconciled")[-1][0] == {"role": "system", "content": RECONCILE_V1}
     [(_, _, kind, props)] = await links(store)
@@ -1636,7 +1637,7 @@ async def test_reconcile_v3_is_sent_when_selected_and_its_links_carry_its_name(s
     [(_, _, kind, props)] = await links(store)
     assert (kind, props["prompt"], props["closed"]) == ("SUPERSEDED_BY", "reconcile-v3", True)
     memory.config = ON
-    await runner.reset_stage(memory, "reconcile", Scope("u"))
+    await engine.reset_stage(memory, "reconcile", Scope("u"))
     await memory.flush()
     assert model.of("Reconciled")[-1][0] == {"role": "system", "content": RECONCILE_V1}
     [(_, _, kind, props)] = await links(store)

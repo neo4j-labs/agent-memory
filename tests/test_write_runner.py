@@ -29,6 +29,7 @@ from neo4j_agent_memory import (
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.probe import ProbeStage
 from neo4j_agent_memory.write.windows import WindowSpec
@@ -418,7 +419,7 @@ async def test_an_unreadable_reply_is_ledgered_not_cached_and_asked_again(store)
     row, = [r for r in calls.ledger.rows() if r.model == "fake-model"]
     assert (row.requests, row.cache_hits, row.input_tokens) == (3, 0, 300)
     # The good reply is cached: processing the conversation again asks nothing.
-    await runner.reset_stage(memory, "probe", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(memory, "probe", Scope("u1", conversation_id="c1"))
     assert (await runner.flush(memory, [probe()])).complete and len(llm.calls) == 3
 
 
@@ -540,15 +541,15 @@ async def test_reset_stage_reprocesses(store):
         await memory.remember(Scope("u1", conversation_id=c), turns(2, prefix=c))
     await runner.flush(memory, [probe()])
     before = {row["id"]: row for row in await facts(memory)}
-    assert await runner.reset_stage(memory, "probe", Scope("u1", conversation_id="ca")) == 1
+    assert await engine.reset_stage(memory, "probe", Scope("u1", conversation_id="ca")) == 1
     llm.answer = lambda text: probe_notes(text, prefix="again")
     await runner.flush(memory, [probe()])
     assert len(llm.calls) == 3 and "ca message 0" in llm.windows[2]
     after = {row["id"]: row for row in await facts(memory)}
     assert set(after) == set(before)  # the same ids: replaced, not added to
     assert {row["conversationId"]: row["text"].split(":")[0] for row in after.values()} == {"ca": "again", "cb": "noted"}
-    assert await runner.reset_stage(memory, "probe", Scope("u1")) == 2
-    assert await runner.reset_stage(memory, "probe", Scope("u1")) == 0
+    assert await engine.reset_stage(memory, "probe", Scope("u1")) == 2
+    assert await engine.reset_stage(memory, "probe", Scope("u1")) == 0
 
 
 async def test_forget_removes_cursors_whatever_the_switches(store):
