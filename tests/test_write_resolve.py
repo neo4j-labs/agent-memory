@@ -17,6 +17,7 @@ from conftest import DIM, axis, wipe_neo4j
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import (
     EXTRACT_OFF,
@@ -439,7 +440,7 @@ async def test_judge_switched_on_later_decides_old_pending_pairs(store):
     assert (await same_as(memory))[0]["props"]["status"] == "pending"
     llm = judge_llm(judge_reply("yes", 0.95), *names)
     later = await make(store, cfg=JUDGE, llm=llm, embedder=Names(BAND))
-    await runner.reset_stage(later, "resolve", Scope("u1"))
+    await engine.reset_stage(later, "resolve", Scope("u1"))
     await later.flush()
     assert len(llm.of("Judgement")) == 1
     assert (await same_as(later))[0]["props"]["status"] == "confirmed"
@@ -452,7 +453,7 @@ async def test_decided_pairs_are_not_decided_again(store):
     await say(memory, "u1", "c1", "Lisbon is lovely.", "Lisboa in June.")
     await memory.flush()
     before = await same_as(memory)
-    await runner.reset_stage(memory, "resolve", Scope("u1"))
+    await engine.reset_stage(memory, "resolve", Scope("u1"))
     await say(memory, "u1", "c2", "Lisboa again.")
     await memory.flush()
     assert len(llm.of("Judgement")) == 1 and await same_as(memory) == before
@@ -595,7 +596,7 @@ async def test_unmerge_restores_the_source(store):
     (edge,) = await same_as(memory)
     assert (edge["props"]["status"], edge["props"]["reviewedBy"]) == ("rejected", "undo")
     # The resolver does not merge them again.
-    await runner.reset_stage(memory, "resolve", Scope("u1"))
+    await engine.reset_stage(memory, "resolve", Scope("u1"))
     await memory.flush()
     assert (await entities(memory))["Maria López"].get("mergedInto") is None
     with pytest.raises(ValueError, match="not a merged entity"):
@@ -622,7 +623,7 @@ async def test_run_stage_resolves_the_entities_of_those_messages(store):
     await say(memory, "u1", "c1", "Maria Lopez called.", "Maria Lopez again.", "Maria López wrote.")
     await memory.flush()
     on = await make(store, llm=ScriptedLLM(naming(*names)), embedder=Names(CLOSE))
-    report = await runner.run_stage(on, "resolve", Scope("u1", conversation_id="c1"), ["c1-2"])
+    report = await engine.run_stage(on, "resolve", Scope("u1", conversation_id="c1"), ["c1-2"])
     assert report.written.get("merges") == 1
     assert await store.read(Q.STAGE_CURSORS, {"stage": "resolve"}) == []  # no cursor read or written
 

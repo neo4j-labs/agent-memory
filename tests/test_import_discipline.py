@@ -417,6 +417,13 @@ def test_relate_path_imports_no_neo4j_graphrag_or_gds():
     assert report["graph"] == []
 
 
+def test_importing_the_package_does_not_load_the_engine():
+    script = "import sys; import neo4j_agent_memory; print('neo4j_agent_memory.engine' in sys.modules)"
+    result = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
 def test_a_write_stage_on_relate_imports_no_neo4j_graphrag_or_gds():
     result = subprocess.run([sys.executable, "-I", "-c", STAGE_SCRIPT], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr

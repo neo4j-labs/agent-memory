@@ -16,6 +16,7 @@ import pytest
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import ModelCaller
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from support.failure_policy import (  # noqa: F401 - no_backoff is an autouse fixture
     NOT_COUNTED,
@@ -115,7 +116,7 @@ async def test_evidence_replies_served_from_the_cache_write_or_refresh_no_record
     await memory.remember(Scope("u1", conversation_id="c1"), [said("hello", 0)])
     assert (await runner.flush(memory, [probe()])).complete
     first = await evidence(memory)
-    await runner.reset_stage(memory, "probe", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(memory, "probe", Scope("u1", conversation_id="c1"))
     assert (await runner.flush(memory, [probe()])).complete  # every reply from the cache
     assert await evidence(memory) == first
 

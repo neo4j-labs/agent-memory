@@ -17,6 +17,7 @@ from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfi
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.distill import DISTILL_V1, DISTILL_V2, Distilled, valid_date
 from support.recording import RecordingStore, dump
@@ -245,7 +246,7 @@ async def test_only_configured_roles_are_targets(store):
     # With both roles distilled, the assistant's message is a target.
     other = ScriptedLLM(distill_reply)
     both = await make(store, cfg=config(roles=["user", "assistant"]), llm=other)
-    await runner.reset_stage(both, "distill", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(both, "distill", Scope("u1", conversation_id="c1"))
     await both.flush()
     assert [n for n, _, _ in targets(other.windows[0])] == [1, 2]
     assert {r["source"] for r in await statements(both)} == {"turn-000", "turn-001"}
@@ -363,7 +364,7 @@ async def test_rerun_with_same_reply_changes_nothing(store):
     await memory.remember(Scope("u1", conversation_id="c1"), turns(4))
     await memory.flush()
     before = await dump(store)
-    assert await runner.reset_stage(memory, "distill", Scope("u1", conversation_id="c1")) == 1
+    assert await engine.reset_stage(memory, "distill", Scope("u1", conversation_id="c1")) == 1
     report = (await memory.flush()).stage("distill")
     assert report.windows == 1 and "pruned" not in report.written
     assert await dump(store) == before
@@ -380,7 +381,7 @@ async def test_rerun_with_different_reply_replaces_window_output(store):
     await memory.flush()
     other_before = [r for r in await statements(memory) if r["props"]["conversationId"] == "c2"]
     assert len([r for r in await statements(memory) if r["props"]["conversationId"] == "c1"]) == 4
-    await runner.reset_stage(memory, "distill", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(memory, "distill", Scope("u1", conversation_id="c1"))
     llm.answer = lambda text: json.dumps({"items": [said(1, "only this")]})
     report = (await memory.flush()).stage("distill")
     assert report.written == {"facts": 1, "pruned": 3}
@@ -396,7 +397,7 @@ async def test_explicit_statements_are_never_pruned(store):
     await memory.remember(scope, turns(2))
     explicit = await memory.long_term.add_fact(scope, "the user", "LIVES_IN", "Porto")
     await memory.flush()
-    await runner.reset_stage(memory, "distill", scope)
+    await engine.reset_stage(memory, "distill", scope)
     llm.answer = lambda text: json.dumps({"items": []})
     assert (await memory.flush()).stage("distill").written == {"pruned": 1}
     assert [r["id"] for r in await statements(memory)] == [explicit.id]
@@ -407,7 +408,7 @@ async def test_run_stage_distills_like_flush(store):
     memory = await make(store, llm=llm)
     scope = Scope("u1", conversation_id="c1")
     await memory.remember(scope, turns(4, roles=("user",)))
-    report = await runner.run_stage(memory, "distill", scope, ["turn-000", "turn-001", "turn-002", "turn-003"])
+    report = await engine.run_stage(memory, "distill", scope, ["turn-000", "turn-001", "turn-002", "turn-003"])
     assert report.written == {"facts": 4}
     first = await statements(memory)
     await memory.flush()  # processes the same messages as one window, so it writes the same ids
@@ -554,7 +555,7 @@ async def test_malformed_and_refused_replies_fail_the_window_and_write_nothing(s
     # neo4j-graphrag's OpenAILLM returns "" as the content of a refusal.
     for content in ("not json", "", json.dumps({"items": [{"kind": "fact"}]}), json.dumps({"items": [], "note": "x"})):
         memory = await make(store, cfg=config().with_values({"flush.attempts": 1}), llm=ScriptedLLM(lambda text: content))
-        await runner.reset_stage(memory, "distill", Scope("u1"))
+        await engine.reset_stage(memory, "distill", Scope("u1"))
         await memory.remember(Scope("u1", conversation_id="c1"), turns(2))
         with pytest.raises(ProcessingError, match="not a valid Distilled"):
             await memory.flush()
@@ -647,7 +648,7 @@ async def test_distill_v2_is_sent_when_selected_and_validation_is_unchanged(stor
     # The default sends v1, as before.
     v1 = ScriptedLLM(reply)
     default = await make(store, llm=v1)
-    await runner.reset_stage(default, "distill", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(default, "distill", Scope("u1", conversation_id="c1"))
     await default.flush()
     assert v1.calls[0][0] == {"role": "system", "content": DISTILL_V1}
     assert [r["id"] for r in await statements(default)] == [derived_id("statement", "distill", "distill-v1", "turn-000", "fact", "0")]

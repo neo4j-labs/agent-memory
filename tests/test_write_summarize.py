@@ -18,6 +18,7 @@ from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfi
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.summarize import OBSERVE_V1, PERIOD_V1, RECURRING_V1, REFLECT_V1
 from support.recording import RecordingStore
@@ -407,7 +408,7 @@ async def test_resolve_messages_writes_what_flush_would(store):
     llm = model()
     memory = await make(store, llm, cfg=ON.with_values({"summarize.levels": ["observation"]}))
     await say(memory, "u", "c", 3)
-    report = await runner.run_stage(memory, "summarize", Scope("u", conversation_id="c"), ["c-u001"])
+    report = await engine.run_stage(memory, "summarize", Scope("u", conversation_id="c"), ["c-u001"])
     by_run = await observations(store)
     assert report.written == {"observations": 1}
     assert not await store.read("MATCH (p:PipelineMeta) WHERE p.stage = 'summarize' RETURN p.id AS id", {})
