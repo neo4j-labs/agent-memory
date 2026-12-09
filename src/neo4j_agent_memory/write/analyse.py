@@ -35,6 +35,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
+from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -56,6 +57,7 @@ class AfterPass:
     users_run: set[str] = field(default_factory=set)
     pairs: dict[str, list[tuple[str, str, dict]]] = field(default_factory=dict)
     pairs_config: str = ""  # node_similarity's fingerprint, for the record resolve_structure writes for it
+    user_id: str | None = None  # a scoped flush's one user; None runs every user, as before
 
 
 def after_pass_steps(memory: Memory) -> list[Any]:
@@ -140,13 +142,19 @@ async def preflight(memory: Memory, steps: Sequence[Any]) -> None:
             await check(memory)
 
 
-async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore) -> list[StageReport]:
+async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore,
+                         scope: Scope | None = None) -> list[StageReport]:
+    """Run the after-pass steps for every user, or only a scoped flush's user.
+
+    The same AfterPass hands communities and node-similarity results to their consumers;
+    per-step currentness is still decided by each selected user's own analysis record.
+    """
     from neo4j_agent_memory.write.runner import StageRun
 
-    after = AfterPass()
+    after = AfterPass(user_id=scope.user_id if scope is not None else None)
     reports = []
     for step in steps:
-        run = StageRun(memory, step, semaphore)
+        run = StageRun(memory, step, semaphore, scope)
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities
@@ -223,7 +231,9 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
     memory = run.memory
     sizes = await user_sizes(memory)
     known = await records(memory, step)
-    for user in sorted(sizes):
+    scope = run.flush_scope
+    users = sorted(sizes) if scope is None else ([scope.user_id] if scope.user_id in sizes else [])
+    for user in users:
         try:
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")

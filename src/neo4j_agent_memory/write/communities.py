@@ -101,6 +101,7 @@ class AfterPass:
     """What the steps of one flush hand on: the users the `communities` step ran."""
 
     users_run: set[str] = field(default_factory=set)
+    user_id: str | None = None
 
 
 async def require_gds(memory: Memory, value: str = "communities.enabled") -> None:
@@ -231,6 +232,9 @@ async def _communities(run: StageRun, after: AfterPass) -> None:
     runs: dict[str, list[dict[str, Any]]] = {}
     for row in await memory._read(Q.COMMUNITY_RUNS, {}):
         runs.setdefault(row["userId"], []).append(row)
+    if after.user_id is not None:
+        sizes = {after.user_id: sizes[after.user_id]} if after.user_id in sizes else {}
+        runs = {after.user_id: runs[after.user_id]} if after.user_id in runs else {}
     fingerprint = run_config(memory)
     if not any(int(row["live"] or 0) >= 2 for row in sizes.values()):
         run.notes.append("nothing to analyse: no user has two entities")
@@ -572,6 +576,8 @@ async def _summaries(run: StageRun, after: AfterPass) -> None:
             found[(user, row["id"])] = _Candidate.of(user, row)
     for row in await memory._read(Q.COMMUNITY_SUMMARY_TARGETS, {"minSize": config.summary_min_size}):
         found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
+    if after.user_id is not None:
+        found = {key: candidate for key, candidate in found.items() if key[0] == after.user_id}
     run.count("below_min_size", below)
     by_user: dict[str, list[_Candidate]] = {}
     for candidate in found.values():

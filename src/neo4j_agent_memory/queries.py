@@ -894,7 +894,7 @@ class Gds:
 # A stage's progress through a conversation is a cursor: a PipelineMeta node with id "stage:<stage>:<conversationId>" and
 # workspaceId '' (schema/v1.py, STAGE_CURSOR_PROPERTIES). Messages are ordered by
 # (index, id), compared written out, never as a tuple; a message with no index
-# is in no window. Stages run over the whole store, every user.
+# is in no window. Stages run over the whole store, or over one flush's selected scope.
 
 _CURSOR = "p.workspaceId = '' AND p.id STARTS WITH 'stage:'"
 
@@ -905,6 +905,14 @@ FLUSH_CONVERSATIONS = (
     "MATCH (c:Conversation {id: conversationId}) "
     "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt, "
     "lastIndex, messages ORDER BY id"
+)
+# The conversations of one flush scope, including one with no indexed message so a conversation
+# scope can be validated. The unscoped discovery above stays unchanged for an unscoped flush.
+FLUSH_SCOPED_CONVERSATIONS = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) WHERE m.index IS NOT NULL "
+    "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt, "
+    "max(m.index) AS lastIndex, count(m) AS messages ORDER BY id"
 )
 # A conversation id held by more than one Conversation node (concurrent first writes from
 # separate writers on Neo4j, which has no uniqueness on Conversation.id) gives FLUSH_CONVERSATIONS
@@ -923,6 +931,10 @@ STAGE_CONVERSATION = scoped(
 )
 
 UNINDEXED_MESSAGES = "MATCH (m:Message) WHERE m.index IS NULL RETURN count(m) AS n"
+UNINDEXED_MESSAGES_IN_SCOPE = scoped(
+    f"MATCH (m:Message) WHERE m.index IS NULL AND {_in_user('m')} AND {_in_conversation('m')} "
+    "RETURN count(m) AS n"
+)
 
 STAGE_CURSORS = (
     f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "

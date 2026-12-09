@@ -228,10 +228,14 @@ class _Sent:
 class StageRun:
     """One stage's view of one flush: its model calls, embeddings and report."""
 
-    def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore) -> None:
+    def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore,
+                 flush_scope: Scope | None = None) -> None:
         self.memory = memory
         self.stage = stage
         self.semaphore = semaphore
+        self.flush_scope = flush_scope
+        # A scoped item stage reads only these conversations. Filled from the pass's discovery.
+        self.conversation_ids: set[str] | None = None
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -386,10 +390,67 @@ def check_stages(memory: Memory, stages: Sequence[WindowStage]) -> None:
 # --- flush() ----------------------------------------------------------------------------
 
 
-async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None) -> FlushResult:
+def _in_flush_scope(row: Mapping[str, Any], scope: Scope) -> bool:
+    """Whether a conversation or cursor row belongs to `scope` (shared rows have no userId)."""
+    if (row["userId"] or "") != scope.user_id:
+        return False
+    return scope.conversation_id is None or row.get("conversationId", row.get("id")) == scope.conversation_id
+
+
+class _PassState:
+    """One pass's conversation discovery and cursor reads, shared by its stages.
+
+    Cursor writes enter the cache with their store write, so a unit stage sees the cursor its
+    upstream stage wrote earlier in this same pass without reading it again.
+    """
+
+    def __init__(self, memory: Memory, scope: Scope | None,
+                 discovered: Sequence[Mapping[str, Any]] | None = None) -> None:
+        self.memory = memory
+        self.scope = scope
+        self._discovered = list(discovered) if discovered is not None else None
+        self._cursors: dict[str, dict[str, Mapping[str, Any]]] = {}
+
+    async def conversations(self) -> list[Mapping[str, Any]]:
+        if self._discovered is None:
+            if self.scope is None:
+                rows = await self.memory._read(Q.FLUSH_CONVERSATIONS, {})
+            else:
+                rows = await self.memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, self.scope.params())
+            self._discovered = conversation_rows(rows)
+        return self._discovered
+
+    async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:
+        if stage not in self._cursors:
+            rows = await self.memory._read(Q.STAGE_CURSORS, {"stage": stage})
+            if self.scope is not None:
+                rows = [row for row in rows if _in_flush_scope(row, self.scope)]
+            self._cursors[stage] = {row["conversationId"]: row for row in rows}
+        return self._cursors[stage]
+
+    def cursor_written(self, stage: str, cursor: CursorWrite) -> None:
+        params = cursor.op[1]
+        self._cursors.setdefault(stage, {})[params["cursor"]["conversationId"]] = {
+            "id": params["cursorId"], **params["cursor"],
+        }
+
+
+async def _discover_scope(memory: Memory, scope: Scope) -> list[Mapping[str, Any]]:
+    """The scope's conversations, or ScopeError for a missing or cross-user conversation."""
+    rows = conversation_rows(await memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, scope.params()))
+    if scope.conversation_id is not None and not rows:
+        raise ScopeError(f"no conversation {scope.conversation_id} in this scope")
+    return rows
+
+
+async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
+                scope: Scope | None = None) -> FlushResult:
     """Run the stages (by default, those the configuration enables) until nothing is
-    pending. Raises ProcessingError, after finishing what it can, when a window failed
-    or the store holds messages without an index. `Memory.flush()` holds the flush lock."""
+    pending in `scope` (the whole store when it is None). Raises ProcessingError, after
+    finishing what it can, when a window failed or the scope holds messages without an
+    index. `Memory.flush()` holds the flush lock."""
+    if scope is not None and not isinstance(scope, Scope):
+        raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
     after = _after_pass_steps(memory) if stages is None else []
@@ -401,25 +462,39 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None) -> 
     if after:
         from neo4j_agent_memory.write import analyse  # imported only when one of its steps is on
 
-        await analyse.preflight(memory, after)
+        if scope is None or scope.conversation_id is None:
+            await analyse.preflight(memory, after)
     settings = memory.config.flush
     semaphore = asyncio.Semaphore(settings.concurrency)
-    runs = [StageRun(memory, stage, semaphore) for stage in stages]
-    unindexed = int((await memory._read(Q.UNINDEXED_MESSAGES, {}))[0]["n"]) if stages else 0
+    runs = [StageRun(memory, stage, semaphore, scope) for stage in stages]
+    # A conversation scope is validated even when only after-pass steps are enabled. A user
+    # scope needs discovery only when a stage will use its conversations.
+    discovered = await _discover_scope(memory, scope) if scope is not None and (
+        stages or scope.conversation_id is not None) else None
+    if stages:
+        unindexed_query = Q.UNINDEXED_MESSAGES if scope is None else Q.UNINDEXED_MESSAGES_IN_SCOPE
+        unindexed = int((await memory._read(unindexed_query, {} if scope is None else scope.params()))[0]["n"])
+    else:
+        unindexed = 0
     failed: dict[str, set[str]] = {stage.name: set() for stage in stages}  # conversations left alone for this call
     for run in runs:
         begin = getattr(run.stage, "begin", None)
         if callable(begin):
             await begin(run)
     passes = 0
-    while passes < settings.max_passes:
+    first_pass = True
+    while runs and passes < settings.max_passes:
+        state = _PassState(memory, scope, discovered if first_pass else None)
+        first_pass = False
         worked = False
         for run in runs:
+            if scope is not None:
+                run.conversation_ids = {row["id"] for row in await state.conversations()}
             if is_item_stage(run.stage):
                 worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
                 continue
             one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
-            worked = await one_pass(run, failed[run.stage.name]) or worked
+            worked = await one_pass(run, failed[run.stage.name], state) or worked
         if not worked:
             break
         passes += 1
@@ -434,7 +509,16 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None) -> 
     await write_evidence(memory._write, [run.evidence for run in runs])
     reports = tuple(run.report() for run in runs)
     if after:
-        reports += tuple(await analyse.run_after_pass(memory, after, semaphore))
+        if scope is not None and scope.conversation_id is not None:
+            for step in after:
+                run = StageRun(memory, step, semaphore, scope)
+                run.notes.append(
+                    "conversation scope: this per-user after-pass step did no work; "
+                    "call flush with a user scope to run it"
+                )
+                reports += (run.report(),)
+        else:
+            reports += tuple(await analyse.run_after_pass(memory, after, semaphore, scope=scope))
     result = FlushResult(reports, passes, unindexed)
     if not result.complete:
         raise ProcessingError(result)
@@ -643,12 +727,12 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
     return _Failed(error)
 
 
-async def _window_pass(run: StageRun, failed_call: set[str]) -> bool:
-    """One pass of a window stage over every conversation. True when it did any work."""
+async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
+    """One pass of a window stage over the pass's conversations. True when it did any work."""
     memory, stage = run.memory, run.stage
     settings = memory.config.flush
-    conversations = conversation_rows(await memory._read(Q.FLUSH_CONVERSATIONS, {}))
-    cursors = {row["conversationId"]: row for row in await memory._read(Q.STAGE_CURSORS, {"stage": stage.name})}
+    conversations = await state.conversations()
+    cursors = await state.cursors(stage.name)
     _note_unmatched(run, conversations, cursors)
     states: dict[str, _Cursor] = {}
     blocked: set[str] = set()  # given up on a window in this pass: resumes in the next pass
@@ -668,13 +752,13 @@ async def _window_pass(run: StageRun, failed_call: set[str]) -> bool:
 
     windows = every_window()
     try:
-        return await _rounds(run, windows, states, failed_call, blocked)
+        return await _rounds(run, windows, states, failed_call, blocked, state)
     finally:
         await windows.aclose()
 
 
 async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[str, _Cursor],
-                  failed_call: set[str], blocked: set[str]) -> bool:
+                  failed_call: set[str], blocked: set[str], pass_state: _PassState) -> bool:
     memory, stage = run.memory, run.stage
     settings = memory.config.flush
     worked = False
@@ -704,13 +788,14 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             worked = True
             state = states[key]
             if isinstance(outcome, _Failed):
-                states[key] = await _record_failure(run, window, state, outcome.error, failed_call, blocked)
+                states[key] = await _record_failure(run, window, state, outcome.error, failed_call, blocked, pass_state)
                 continue
             ops = [] if outcome is _EMPTY else list(await stage.write(run, window, outcome.output))
             moved = replace(state, position=(window.last.index, window.last.id), through_count=window.through_count,
                             failures=0, last_error=None)
             cursor = _cursor_op(memory, stage, moved)
             await memory._write([*ops, cursor.op])
+            pass_state.cursor_written(stage.name, cursor)
             states[key] = moved
             run.count("trivial_targets", window.trivial)  # messages the skip rule showed as context
             if outcome is not _EMPTY:
@@ -795,7 +880,7 @@ async def _unit_end(memory: Memory, row: Mapping[str, Any], conversation: Conver
     return min(ends)
 
 
-async def _unit_pass(run: StageRun, failed_call: set[str]) -> bool:
+async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassState) -> bool:
     """One pass of a unit stage: users in id order (shared last), each user's
     conversations in id order, one unit each, up to the upstream stages' cursors.
 
@@ -803,11 +888,10 @@ async def _unit_pass(run: StageRun, failed_call: set[str]) -> bool:
     `(index, id)` within the range (the cursor moves there), True (work was done and the
     cursor stays) or False (nothing to do: no cursor write, and not counted as work)."""
     memory, stage = run.memory, run.stage
-    conversations = conversation_rows(await memory._read(Q.FLUSH_CONVERSATIONS, {}))
-    own = {row["conversationId"]: row for row in await memory._read(Q.STAGE_CURSORS, {"stage": stage.name})}
+    conversations = await pass_state.conversations()
+    own = await pass_state.cursors(stage.name)
     _note_unmatched(run, conversations, own)
-    upstream = {name: {row["conversationId"]: row for row in await memory._read(Q.STAGE_CURSORS, {"stage": name})}
-                for name in _upstreams(stage)}
+    upstream = {name: await pass_state.cursors(name) for name in _upstreams(stage)}
     worked = False
     for row in sorted(conversations, key=lambda r: (r["userId"] is None, r["userId"] or "", r["id"])):
         if row["id"] in failed_call:
@@ -833,7 +917,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str]) -> bool:
                 done = await stage.resolve_unit(run, unit, state.position, end)
         except (ModelCallError, OutputError) as error:
             worked = True
-            await _record_failure(run, unit, state, error, failed_call, set())
+            await _record_failure(run, unit, state, error, failed_call, set(), pass_state)
             continue
         if done is False:
             continue  # nothing to do in this conversation: no cursor write, no work
@@ -850,12 +934,13 @@ async def _unit_pass(run: StageRun, failed_call: set[str]) -> bool:
             moved = replace(state, position=end, through_count=through, failures=0, last_error=None)
         cursor = _cursor_op(memory, stage, moved)
         await memory._write([cursor.op])
+        pass_state.cursor_written(stage.name, cursor)
         run.evidence.written(fresh, cursor.at)
     return worked
 
 
 async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, error: BaseException,
-                          failed_call: set[str], blocked: set[str]) -> _Cursor:
+                          failed_call: set[str], blocked: set[str], pass_state: _PassState) -> _Cursor:
     memory, stage = run.memory, run.stage
     message = str(error)
     # A window comes closer to being given up on only when the failure is its own (`write.failures`):
@@ -875,7 +960,9 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
     else:
         moved = replace(state, failures=failures, last_error=message[:ERROR_CHARS])
         failed_call.add(window.conversation.id)
-    await memory._write([_cursor_op(memory, stage, moved).op])
+    cursor = _cursor_op(memory, stage, moved)
+    await memory._write([cursor.op])
+    pass_state.cursor_written(stage.name, cursor)
     return moved
 
 

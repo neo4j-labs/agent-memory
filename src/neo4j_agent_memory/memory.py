@@ -113,18 +113,26 @@ class Memory:
         beyond the embedder; processing is a later, separate step."""
         return await self.short_term.add_messages(scope, messages)
 
-    async def flush(self) -> FlushResult:
+    async def flush(self, scope: Scope | None = None) -> FlushResult:
         """Run every enabled write stage until nothing is pending: the "processing
-        complete" barrier. With every stage off (the default) it returns an empty
-        FlushResult at once. Raises ProcessingError, after doing what it can, when a
-        window failed or some messages cannot be processed (`neo4j_agent_memory.write`)."""
+        complete" barrier. `None` processes the whole store; a Scope processes one
+        user's conversations, one conversation, or the shared scope. A conversation
+        scope must name an existing conversation of its user. After-pass analyses are
+        per user, so a conversation scope only reports them with a note. With every
+        stage off (the default) it returns an empty FlushResult at once without touching
+        the store. Raises ProcessingError, after doing what it can, when a window failed
+        or some messages in the selected scope cannot be processed (`neo4j_agent_memory.write`)."""
         self._writable()
+        if scope is not None and not isinstance(scope, Scope):
+            raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
         if not any_flush_work(self.config):
             return FlushResult((), 0, 0)
         from neo4j_agent_memory.write import runner  # nothing of the write path is imported otherwise
 
         async with self._flush_lock():
-            return await runner.flush(self)
+            if scope is None:
+                return await runner.flush(self)
+            return await runner.flush(self, scope=scope)
 
     async def search(
         self,

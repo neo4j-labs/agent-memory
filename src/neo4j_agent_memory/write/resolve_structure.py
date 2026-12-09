@@ -82,7 +82,10 @@ class ResolveStructureStep:
         resolver = ResolveStage(memory)
         sizes = await analyse.user_sizes(memory)
         known = await analyse.records(memory, RESOLVE_STRUCTURE)
-        for user in sorted(set(sizes) | set(after.pairs)):
+        users = set(sizes) | set(after.pairs)
+        if after.user_id is not None:
+            users &= {after.user_id}
+        for user in sorted(users):
             if user not in after.pairs and analyse.is_current(known.get(user), config, sizes.get(user, 0), 0.0):
                 run.count("users_current")
                 continue
