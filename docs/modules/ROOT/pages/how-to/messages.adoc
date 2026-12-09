@@ -16,7 +16,7 @@ For the rationale, see xref:explanation/memory-types.adoc[Understanding the thre
 
 [NOTE]
 ====
-This recipe targets Bolt. The Python NAMS client stores and reads conversations with these differences in 0.7.0:
+This recipe targets Bolt. The Python NAMS client stores and reads conversations with these differences since 0.7.0:
 
 * Create the conversation with `create_conversation(label)`, then pass `str(conversation.id)` as `session_id` to later calls. NAMS issues conversation IDs; your label is not sent to the service and cannot address the conversation.
 * `add_message` sends only `role` and `content`; metadata is dropped. For batches, use `bulk_add_messages(session_id, messages)` (at most 100 per call). `add_messages_batch` is not defined on NAMS and raises `AttributeError`.
@@ -34,7 +34,7 @@ include::partial$python-tutorial-setup.adoc[]
 
 [source,bash]
 ----
-python -m pip install 'neo4j-agent-memory[openai]==0.7.0'
+python -m pip install 'neo4j-agent-memory[openai]==0.8.0'
 ----
 
 include::partial$python-core-recipe-intro.adoc[]
@@ -74,7 +74,7 @@ anchor:_filter_by_session[]anchor:_search_messages[]anchor:_semantic_search[]anc
 `short_term.search_messages` accepts a `session_id` keyword, but on the current Bolt implementation the underlying Cypher (`SEARCH_MESSAGES_BY_EMBEDDING`) never filters on it, so results can cross sessions. Do not use it to enforce user isolation. Authorize the caller's session ID yourself before passing it to `get_conversation`. The example's semantic search is explicitly database-wide and runs only on the disposable example data.
 ====
 
-`get_conversation` accepts `limit` and `since`; `limit=None` currently fetches at most 1,000 messages, then applies the timestamp filter in Python. For larger histories, specify the intended bound or implement a scoped Cypher pagination query. See xref:reference/api/short-term.adoc[exact message contracts].
+`get_conversation` accepts `limit` and `since`; `limit` keeps the most recent messages and returns them oldest first. `limit=None` currently fetches at most the newest 1,000 messages, then applies the timestamp filter in Python. For larger histories, specify the intended bound or implement a scoped Cypher pagination query. See xref:reference/api/short-term.adoc[exact message contracts].
 
 == Choose the related operation
 

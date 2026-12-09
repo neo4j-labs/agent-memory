@@ -157,6 +157,59 @@ class TestMemoryTools:
         assert isinstance(result, str)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("memory_types", "expected"),
+        [
+            (["episodic"], ["[user] Waypoint 21"]),
+            (["short_term"], ["[user] Waypoint 21"]),
+            (["semantic"], ["[LOCATION] Waypoint 21"]),
+            (["long_term"], ["[LOCATION] Waypoint 21"]),
+            (
+                ["episodic", "short_term", "semantic", "long_term"],
+                ["[user] Waypoint 21", "[LOCATION] Waypoint 21"],
+            ),
+        ],
+    )
+    async def test_search_memory_accepts_memory_type_aliases(
+        self, memory_client, session_id, memory_types, expected
+    ):
+        """The registered tool accepts its advertised names and the existing keys."""
+        pytest.importorskip("pydantic_ai")
+        from pydantic_ai import Agent
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+        from pydantic_ai.models.function import FunctionModel
+
+        from neo4j_agent_memory.integrations.pydantic_ai import create_memory_tools
+
+        await memory_client.short_term.add_message(
+            session_id, MessageRole.USER, "Waypoint 21", extract_entities=False
+        )
+        await memory_client.long_term.add_entity("Waypoint 21", "LOCATION")
+
+        def model(messages, _info):
+            if len(messages) == 1:
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            "search_memory",
+                            {"query": "Waypoint 21", "memory_types": memory_types},
+                        )
+                    ]
+                )
+            return ModelResponse(parts=[TextPart("Search complete")])
+
+        agent = Agent(FunctionModel(model), tools=create_memory_tools(memory_client))
+        result = await agent.run("Find Waypoint 21")
+        tool_results = [
+            part.content
+            for message in result.all_messages()
+            for part in message.parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == "search_memory"
+        ]
+
+        assert tool_results == ["\n".join(expected)]
+
+    @pytest.mark.asyncio
     async def test_save_preference_tool(self, memory_client):
         """Test save_preference tool."""
         from neo4j_agent_memory.integrations.pydantic_ai import create_memory_tools
