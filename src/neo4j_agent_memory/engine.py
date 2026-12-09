@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Sequence
 
-from neo4j_agent_memory.errors import ProcessingError
+from neo4j_agent_memory.errors import ConfigError, ProcessingError
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write import runner
+from neo4j_agent_memory.write import analyse, runner
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
+
+
+_ANALYSIS_VALUES = {
+    "entity_structure": "resolve.structure",
+    "node_similarity": "resolve.node_similarity",
+    "resolve_structure": "resolve.structure, resolve.clusters, or resolve.node_similarity (with resolve.enabled)",
+    "communities": "communities.enabled",
+    "community_summaries": "communities.summaries",
+    "salience": "salience.enabled",
+    "structural": "structural.enabled",
+    "path_embeddings": "path_embeddings.enabled",
+    "link_prediction": "link_prediction.enabled",
+    "betweenness": "betweenness.enabled",
+    "retention": "retention.enabled",
+}
+assert tuple(_ANALYSIS_VALUES) == analyse.ORDER
 
 
 def _stage_processing_error(stage: str, error: ModelCallError | OutputError | WindowAbandoned) -> ProcessingError:
@@ -35,3 +52,43 @@ async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Seque
         return await runner.run_stage(memory, stage, scope, message_ids)
     except (ModelCallError, OutputError, WindowAbandoned) as error:
         raise _stage_processing_error(stage, error) from error
+
+
+async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
+    """Run one enabled after-pass analysis step for one user or the shared scope.
+
+    A step that consumes another step's in-memory handoff cannot run alone while that
+    prerequisite is enabled: an earlier flush's record is not a same-pass handoff.
+    """
+    if not isinstance(step, str):
+        raise TypeError("run_analysis needs a step name; step objects are internal to write.analyse")
+    if not isinstance(scope, Scope):
+        raise TypeError(f"scope must be a Scope, got {type(scope).__name__}")
+    if scope.conversation_id is not None:
+        raise ValueError("run_analysis needs a user or shared Scope, not a conversation scope")
+    if step not in analyse.ORDER:
+        values = ", ".join(_ANALYSIS_VALUES.values())
+        raise ConfigError(f"no analysis step named {step!r}; the steps' configuration values are: {values}")
+    chosen = next((candidate for candidate in analyse.after_pass_steps(memory) if candidate.name == step), None)
+    if chosen is None:
+        raise ConfigError(f"analysis step {step!r} is disabled; enable {_ANALYSIS_VALUES[step]}")
+    if step == "resolve_structure" and memory.config.resolve.node_similarity:
+        raise ConfigError(
+            "resolve_structure needs node_similarity's same-pass pairs; "
+            "run flush() with resolve.node_similarity instead of running resolve_structure alone"
+        )
+    if step == "community_summaries" and memory.config.communities.enabled:
+        raise ConfigError(
+            "community_summaries needs communities' same-pass users_run; "
+            "run flush() with communities.enabled instead of running community_summaries alone"
+        )
+    memory._writable()
+    runner.check_stages(memory, [chosen])
+    try:
+        await analyse.preflight(memory, [chosen])
+        reports = await analyse.run_after_pass(
+            memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), scope=scope
+        )
+        return reports[0]
+    except (ModelCallError, OutputError, WindowAbandoned) as error:
+        raise _stage_processing_error(step, error) from error
