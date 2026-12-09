@@ -142,7 +142,13 @@ class TestOpenAIEmbedderTruncation:
 
         embedder = OpenAIEmbedder(model="text-embedding-3-small", api_key="test-key")
 
+        # A bare MagicMock response would leak auto-mocked ``model``/``usage``
+        # attributes into the process-wide LLM usage ledger (recorded by
+        # ``embed()``), where MagicMock arithmetic breaks ``usage.since()``
+        # for later tests. Give the response real values instead.
         mock_response = MagicMock()
+        mock_response.model = "text-embedding-3-small"
+        mock_response.usage = None
         mock_response.data = [MagicMock(embedding=[0.1, 0.2, 0.3])]
         mock_client = MagicMock()
         mock_client.embeddings = MagicMock()
@@ -174,6 +180,8 @@ class TestOpenAIEmbedderTruncation:
         embedder = OpenAIEmbedder(model="text-embedding-3-small", api_key="test-key")
 
         mock_response = MagicMock()
+        mock_response.model = "text-embedding-3-small"
+        mock_response.usage = None
         mock_response.data = [
             MagicMock(index=0, embedding=[0.1]),
             MagicMock(index=1, embedding=[0.2]),
