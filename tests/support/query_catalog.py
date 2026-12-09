@@ -294,6 +294,7 @@ OVERRIDES = {
     # step is a name, and each write's rows have the shape its statement reads.
     "ANALYSIS_LOCK": {"step": "salience"},
     "ANALYSIS_RECORDS": {"step": "salience"},
+    "ANALYSIS_RECORD": {"step": "salience"},
     "SALIENCE_WRITE_MESSAGE": {"rows": [{"id": "m1", "salience": 0.5}]},
     "SALIENCE_WRITE_STATEMENT": {"rows": [{"id": "st-1", "salience": 1.0}]},
     "SALIENCE_WRITE_ENTITY": {"rows": [{"id": "e3", "salience": 0.25}]},

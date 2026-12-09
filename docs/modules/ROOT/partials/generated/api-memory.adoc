@@ -864,7 +864,7 @@ Runs one enabled after-pass analysis step for one user or the shared scope, with
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. A user scope or the shared scope; a conversation scope is refused. Only the selected user's analysis and currentness record are read or written.
+*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. A user scope or the shared scope; a conversation scope is refused. Graph-size reads and currentness reads through the shared analysis helpers are limited to the selected user. A step's own candidate discovery may read store-wide rows before selecting that user; only the selected user's derived items and currentness record are written.
 
 *Needs.* The analysis step enabled by its configuration value, plus whatever that step needs, such as Graph Data Science or an `llm`.
 

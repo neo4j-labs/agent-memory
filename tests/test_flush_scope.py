@@ -222,7 +222,12 @@ async def test_discovery_is_shared_and_same_pass_cursor_writes_are_visible(store
     for scope in (Scope("alice"), Scope("alice", conversation_id="c1")):
         recording.calls.clear()
         await memory.flush(scope)
-        assert not any(call[0] == "read" and call[1] == Q.FLUSH_CONVERSATIONS for call in recording.calls)
+        reads = [call for call in recording.calls if call[0] == "read"]
+        assert not any(call[1] in (Q.FLUSH_CONVERSATIONS, Q.STAGE_CURSORS) for call in reads)
+        cursor_reads = [call for call in reads if call[1] == Q.STAGE_CURSORS_IN_SCOPE]
+        assert [call[2]["stage"] for call in cursor_reads][:3] == ["distill", "extract", "resolve"]
+        assert all(call[2]["userId"] == "alice" and call[2]["conversationId"] == scope.conversation_id
+                   for call in cursor_reads)
 
     extraction = await make(recording, EXTRACT_RESOLVE, ScriptedLLM(extract_reply([ent("Grace")])))
     await extraction.remember(Scope("alice", conversation_id="extract"), [message("extract")])
@@ -233,8 +238,10 @@ async def test_discovery_is_shared_and_same_pass_cursor_writes_are_visible(store
         rows = await store.read(Q.STAGE_CURSORS, {"stage": stage})
         assert {row["conversationId"]: row for row in rows}["extract"]["throughId"] == "extract-m0"
     first_pass_cursor_reads = [call for call in recording.calls
-                               if call[0] == "read" and call[1] == Q.STAGE_CURSORS]
+                               if call[0] == "read" and call[1] == Q.STAGE_CURSORS_IN_SCOPE]
     assert [call[2]["stage"] for call in first_pass_cursor_reads] == ["extract", "resolve"]
+    assert all(call[2]["userId"] == "alice" and call[2]["conversationId"] == "extract"
+               for call in first_pass_cursor_reads)
 
 
 async def test_scoped_summarize_finish_uses_scoped_discovery(store):
@@ -244,7 +251,12 @@ async def test_scoped_summarize_finish_uses_scoped_discovery(store):
     for scope in (Scope("alice"), Scope("alice", conversation_id="empty"), Scope("")):
         recording.calls.clear()
         assert (await memory.flush(scope)).complete
-        assert not any(call[0] == "read" and call[1] == Q.FLUSH_CONVERSATIONS for call in recording.calls)
+        reads = [call for call in recording.calls if call[0] == "read"]
+        assert not any(call[1] in (Q.FLUSH_CONVERSATIONS, Q.USER_REFLECTIONS) for call in reads)
+        reflections = [call for call in reads if call[1] == Q.USER_REFLECTIONS_IN_SCOPE]
+        assert len(reflections) == 1
+        assert reflections[0][2]["userId"] == scope.params()["userId"]
+        assert reflections[0][2]["conversationId"] == scope.conversation_id
 
 
 async def test_scoped_item_work_leaves_other_users_items_untouched(store):
@@ -252,12 +264,25 @@ async def test_scoped_item_work_leaves_other_users_items_untouched(store):
         "outcome.enabled": True, "outcome.conversations": True, "outcome.min_messages": 1,
     })
     answer = lambda text: json.dumps({"verdict": "succeeded", "score": 1.0, "reason": "Done."})
-    memory = await make(store, config, ScriptedLLM(answer))
+    recording = RecordingStore(store)
+    memory = await make(recording, config, ScriptedLLM(answer))
     await memory.remember(Scope("alice", conversation_id="c1"), [message("c1")])
     await memory.remember(Scope("bob", conversation_id="c3"), [message("c3")])
+    recording.calls.clear()
     await memory.flush(Scope("alice"))
     rows = await store.read("MATCH (c:Conversation) RETURN c.id AS id, c.judgedVerdict AS verdict ORDER BY id", {})
     assert [(row["id"], row["verdict"]) for row in rows] == [("c1", "succeeded"), ("c3", None)]
+
+    reads = [call for call in recording.calls if call[0] == "read"]
+    unscoped = {Q.OUTCOME_TRACES, Q.OUTCOME_CONVERSATION_COUNTS, Q.OUTCOME_CONVERSATIONS,
+                Q.OUTCOME_CONVERSATIONS_THROUGH}
+    assert not any(call[1] in unscoped for call in reads)
+    scoped = {Q.OUTCOME_TRACES_IN_SCOPE, Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE,
+              Q.OUTCOME_CONVERSATIONS_IN_SCOPE, Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE}
+    discovery = [call for call in reads if call[1] in scoped]
+    assert {call[1] for call in discovery} == scoped
+    assert all(call[2]["userId"] == "alice" and call[2]["conversationId"] is None for call in discovery)
+    assert Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE.startswith("MATCH (c:Conversation)")
 
 
 async def test_conversation_scope_reports_after_pass_steps_without_running_them(store):

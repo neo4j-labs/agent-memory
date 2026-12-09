@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from graph_seed import RecordingStore, entity, say
+from graph_seed import entity, say
 from neo4j_agent_memory import ConfigError, FlushResult, Memory, MemoryConfig, ProcessingError, Scope, StageReport, engine
+from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
+from support.recording import RecordingStore
 
 
 class NoStore:
@@ -79,8 +81,8 @@ async def test_run_analysis_accepts_every_enabled_step(monkeypatch, step, values
     async def preflight(mem, steps):
         seen["preflight"] = [s.name for s in steps]
 
-    async def run(mem, steps, semaphore, scope=None):
-        seen["run"] = ([s.name for s in steps], scope)
+    async def run(mem, steps, semaphore, selection=None):
+        seen["run"] = ([s.name for s in steps], selection.scope)
         return [StageReport(steps[0].name)]
 
     monkeypatch.setattr(engine.runner, "check_stages", check)
@@ -160,10 +162,20 @@ async def test_run_analysis_scopes_salience_to_one_user_on_relate(tmp_path):
             "CREATE (:PipelineMeta {id: 'analysis:salience:u2', workspaceId: '', step: 'salience', userId: 'u2', "
             "runConfig: 'untouched', runSize: 1, runHash: 'untouched'})", {}
         )
-        recording.reset()
+        recording.calls.clear()
 
         report = await engine.run_analysis(memory, "salience", Scope("u1"))
         assert report.written["users_run"] == 1
+        reads = [call for call in recording.calls if call[0] == "read"]
+        unscoped = {Q.COMMUNITY_USER_SIZES, Q.ANALYSIS_MESSAGE_COUNTS, Q.ANALYSIS_STATEMENT_COUNTS,
+                    Q.ANALYSIS_SAME_AS_COUNTS, Q.ANALYSIS_RECORDS}
+        assert not any(call[1] in unscoped for call in reads)
+        scoped = {Q.COMMUNITY_USER_SIZES_IN_SCOPE, Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE,
+                  Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE, Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE}
+        assert {call[1] for call in reads if call[1] in scoped} == scoped
+        assert all(call[2]["userId"] == "u1" for call in reads if call[1] in scoped)
+        record_reads = [call for call in reads if call[1] == Q.ANALYSIS_RECORD]
+        assert len(record_reads) == 1 and record_reads[0][2]["recordId"] == "analysis:salience:u1"
         records = await memory.store.read(
             "MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'analysis:' RETURN p.id AS id, p.runConfig AS config ORDER BY id",
             {},
@@ -178,10 +190,10 @@ async def test_run_analysis_scopes_salience_to_one_user_on_relate(tmp_path):
         assert {(row["id"], row["user"]) for row in scores} == {(ana, "u1"), (bruno, "u2")}
         assert next(row["score"] for row in scores if row["id"] == bruno) == 0.25
 
-        recording.reset()
+        recording.calls.clear()
         current = await engine.run_analysis(memory, "salience", Scope("u1"))
         assert current.written == {"users_current": 1}
-        assert recording.writes == []
+        assert not [call for call in recording.calls if call[0] != "read"]
 
         disabled = Memory(recording, config=MemoryConfig())
         with pytest.raises(ConfigError, match="salience.enabled"):

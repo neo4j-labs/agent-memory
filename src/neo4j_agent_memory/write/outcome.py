@@ -66,7 +66,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import OUTCOME_PROMPTS
 from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
-from neo4j_agent_memory.write.discovery import conversation_rows, in_flush_scope
+from neo4j_agent_memory.write.discovery import conversation_rows
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
 from neo4j_agent_memory.write.llm import CallFailure, gather_calls, parse, with_retries
 from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_block, quote_block, quote_line
@@ -344,23 +344,26 @@ class OutcomeStage:
     # --- What needs a judgement -------------------------------------------------------------
 
     async def _traces(self, run: Any) -> list[_Unit]:
-        rows = await run.memory._read(Q.OUTCOME_TRACES, {"prompt": self.prompt})
+        scope = run.selection.scope
+        query = Q.OUTCOME_TRACES if scope is None else Q.OUTCOME_TRACES_IN_SCOPE
+        params = {"prompt": self.prompt} if scope is None else {**scope.params(), "prompt": self.prompt}
+        rows = await run.memory._read(query, params)
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
-                for row in sorted(rows, key=_order) if in_flush_scope(row, run.flush_scope)]
+                for row in sorted(rows, key=_order)]
 
-    async def _conversations(self, run: Any, pass_state: _PassState) -> tuple[list[_Unit], list[str]]:
+    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[str]]:
         """The conversations due a judgement, and those whose judgement goes; counted over the
         messages of `outcome.roles` only, so a message of another role never triggers a call."""
         memory = run.memory
+        scope = run.selection.scope
+        params = {} if scope is None else scope.params()
         roles = {"roles": list(self.config.roles)}
-        counts = {row["id"]: row for row in conversation_rows(await memory._read(Q.OUTCOME_CONVERSATION_COUNTS, roles))
-                  if in_flush_scope(row, run.flush_scope)}
-        allowed = ({row["id"] for row in await pass_state.conversations()}
-                   if run.flush_scope is not None else None)
-        markers = {row["id"]: row for row in await memory._read(Q.OUTCOME_CONVERSATIONS, {})
-                   if allowed is None or row["id"] in allowed}
-        through = {row["id"]: int(row["through"]) for row in await memory._read(Q.OUTCOME_CONVERSATIONS_THROUGH, roles)
-                   if allowed is None or row["id"] in allowed}
+        count_query = Q.OUTCOME_CONVERSATION_COUNTS if scope is None else Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE
+        marker_query = Q.OUTCOME_CONVERSATIONS if scope is None else Q.OUTCOME_CONVERSATIONS_IN_SCOPE
+        through_query = Q.OUTCOME_CONVERSATIONS_THROUGH if scope is None else Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE
+        counts = {row["id"]: row for row in conversation_rows(await memory._read(count_query, {**params, **roles}))}
+        markers = {row["id"]: row for row in await memory._read(marker_query, params)}
+        through = {row["id"]: int(row["through"]) for row in await memory._read(through_query, {**params, **roles})}
         due: list[_Unit] = []
         clear: list[str] = []
         for cid in sorted(set(counts) | set(markers), key=lambda c: _order(counts.get(c) or {"id": c})):
@@ -413,7 +416,7 @@ class OutcomeStage:
         units = await self._traces(run)
         clear: list[str] = []
         if self.config.conversations:
-            conversations, clear = await self._conversations(run, pass_state)
+            conversations, clear = await self._conversations(run)
             units += conversations
         units = [u for u in units if u.key not in failed_call]
         room = max(0, self.config.max_items - self.attempted)

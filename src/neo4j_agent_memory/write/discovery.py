@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ScopeError
@@ -13,13 +14,27 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.write.runner import CursorWrite
 
 
-def in_flush_scope(row: Mapping[str, Any], scope: Scope | None) -> bool:
-    """Whether a conversation, trace or cursor row belongs to `scope` (shared rows have no userId)."""
-    if scope is None:
-        return True
-    if (row.get("userId") or "") != scope.user_id:
-        return False
-    return scope.conversation_id is None or row.get("conversationId", row.get("id")) == scope.conversation_id
+@dataclass(frozen=True, slots=True)
+class FlushSelection:
+    """The rows and non-shared users selected by one flush (all of them when `scope` is None)."""
+
+    scope: Scope | None = None
+
+    def includes(self, row: Mapping[str, Any]) -> bool:
+        """Whether a conversation, trace, cursor or per-user row belongs to this selection."""
+        if self.scope is None:
+            return True
+        if (row.get("userId") or "") != self.scope.user_id:
+            return False
+        return (self.scope.conversation_id is None
+                or row.get("conversationId", row.get("id")) == self.scope.conversation_id)
+
+    def users(self, rows: Iterable[str | Mapping[str, Any] | None]) -> list[str]:
+        """The selected, non-shared user ids named by rows or by an iterable of ids, sorted."""
+        users = {row if row is None or isinstance(row, str) else row.get("userId") for row in rows}
+        if self.scope is not None:
+            users &= {self.scope.user_id}
+        return sorted(user for user in users if isinstance(user, str) and user)
 
 
 def conversation_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
@@ -43,10 +58,11 @@ class _PassState:
     upstream stage wrote earlier in this same pass without reading it again.
     """
 
-    def __init__(self, memory: Memory, scope: Scope | None,
+    def __init__(self, memory: Memory, selection: FlushSelection | None = None,
                  discovered: Sequence[Mapping[str, Any]] | None = None) -> None:
         self.memory = memory
-        self.scope = scope
+        self.selection = selection or FlushSelection()
+        self.scope = self.selection.scope
         self._discovered = list(discovered) if discovered is not None else None
         self._cursors: dict[str, dict[str, Mapping[str, Any]]] = {}
 
@@ -61,8 +77,10 @@ class _PassState:
 
     async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:
         if stage not in self._cursors:
-            rows = await self.memory._read(Q.STAGE_CURSORS, {"stage": stage})
-            rows = [row for row in rows if in_flush_scope(row, self.scope)]
+            if self.scope is None:
+                rows = await self.memory._read(Q.STAGE_CURSORS, {"stage": stage})
+            else:
+                rows = await self.memory._read(Q.STAGE_CURSORS_IN_SCOPE, {**self.scope.params(), "stage": stage})
             self._cursors[stage] = {row["conversationId"]: row for row in rows}
         return self._cursors[stage]
 

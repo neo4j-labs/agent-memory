@@ -362,16 +362,16 @@ class SummarizeStage:
         if "period" not in self.config.levels:
             return
         memory = run.memory
-        scope = run.flush_scope
+        scope = run.selection.scope
         stored: dict[str, list[dict[str, Any]]] = {}
-        for row in await memory._read(Q.USER_REFLECTIONS, {}):
-            if scope is None or (row["userId"] or "") == scope.user_id:
-                stored.setdefault(row["userId"], []).append(row)
+        reflections = Q.USER_REFLECTIONS if scope is None else Q.USER_REFLECTIONS_IN_SCOPE
+        for row in await memory._read(reflections, {} if scope is None else scope.params()):
+            stored.setdefault(row["userId"], []).append(row)
         if scope is None:
             conversations = await memory._read(Q.FLUSH_CONVERSATIONS, {})
         else:
             conversations = await memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, scope.params())
-        users = sorted({row["userId"] for row in conversations if row["userId"]} | set(stored))
+        users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
         plans = [await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}) for user in users]
         for plan in plans:
             await self._apply(run, plan)
