@@ -3,9 +3,10 @@
 
 include::partial$unreleased.adoc[]
 
-Every call that reads or writes memory takes a `Scope`, and every query such a call sends filters on its user, so the call never reads or changes another user's items.
-The exceptions are what takes no scope: `flush()`, which processes every user's pending messages, and the `Tool` nodes, one per tool name, shared by every user.
-It is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
+Calls that read or write memory take a `Scope`, and their queries filter on its user, so they never read or change another user's items.
+`flush()` also accepts `None` to process every user's pending messages; with a `Scope`, it processes only that user, conversation, or the shared items.
+The `Tool` nodes are the other exception to user partitioning: there is one per tool name, shared by every user.
+A scope is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
 xref:explanation/scope-and-isolation.adoc[] explains the design.
 
 include::partial$generated/api-scope.adoc[tag=Scope.head]
@@ -23,7 +24,7 @@ Each entry on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] 
 
 * *Required* by the calls that write into a conversation or read one: `remember()`, `short_term.add_message()`, `add_messages()`, `get_conversation()`, `clear_session()` and `reasoning.start_trace()`. Without it they raise `ValueError`.
 * *Refused* by `learn()`, which reads a user's traces across conversations.
-* *Narrows* the call to the conversation: message search in `search()` and `context()`, `short_term.delete_message()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()`, `forget()` and `retention.archived()`.
+* *Narrows* the call to the conversation: `flush()` (with per-user analyses reported but not run), message search in `search()` and `context()`, `short_term.delete_message()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()`, `forget()` and `retention.archived()`.
 * *Recorded* but not a filter: `long_term.add_fact()` and `add_preference()` record where the statement was said; `reasoning.record_decision()` records the conversation the decision was made in, the trace's when it is given a `trace_id`.
 * *Not used* by the rest, which read or write the user's items: `short_term.list_sessions()`, the entity, fact and preference methods, `reasoning.get_similar_traces()`, `get_precedents()`, `recall_procedures()` and `recall_traces()`.
 

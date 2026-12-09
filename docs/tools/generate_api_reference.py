@@ -8,6 +8,7 @@ What the public API is (the line this script draws, in `inventory()`):
 
 - `Memory`: its constructor, the attributes its constructor sets without a leading underscore,
   and its methods without a leading underscore;
+- the public functions of `neo4j_agent_memory.engine`, on the Memory page;
 - the namespaces: each attribute of `Memory` that its constructor sets to an object of a class
   of `neo4j_agent_memory.namespaces` (`short_term`, `long_term`, `reasoning`, `retention`),
   and that class's methods without a leading underscore;
@@ -53,6 +54,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 import neo4j_agent_memory as nam
+from neo4j_agent_memory import engine as nam_engine
 from neo4j_agent_memory import errors as nam_errors
 from neo4j_agent_memory import memory as nam_memory
 from neo4j_agent_memory import models as nam_models
@@ -327,6 +329,14 @@ def inventory() -> dict[str, list[Entry]]:
         memory.members.append(Entry(f"Memory.{name}", "method", "memory", anchor("memory", name),
                                     getattr(nam.Memory, name), "Memory", f"{name}()", access="memory"))
     pages["memory"].append(memory)
+
+    # engine: the public single-stage entries, reached by their module rather than as Memory methods.
+    for name, obj in vars(nam_engine).items():
+        if name.startswith("_") or not inspect.isfunction(obj) or obj.__module__ != nam_engine.__name__:
+            continue
+        key = f"engine.{name}"
+        pages["memory"].append(Entry(key, "function", "memory", anchor(name), obj, title=f"{name}()",
+                                     access="neo4j_agent_memory.engine"))
 
     # namespaces: each attribute of Memory set to an object of a class of neo4j_agent_memory.namespaces.
     for attribute, cls in _namespaces().items():

@@ -47,7 +47,8 @@ Store messages as usual; `remember()` calls no LLM:
 include::example$enable-write-stage/distill.py[tags=remember]
 ----
 
-Then run the stage with `flush()`, and read what it wrote:
+Then run the stage with `flush(chat)`, bounding the work to that conversation, and read what it wrote.
+Omit the scope to flush the whole store instead:
 
 [source,python]
 ----
@@ -115,11 +116,32 @@ Two other processing steps call a model and are off by default too.
 `learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
 Entity communities and their summaries, which `flush()` runs after the stages, are covered in xref:how-to/graph-legs.adoc[].
 
+== Run or reset one stage directly
+
+A worker that keeps its own progress can call `neo4j_agent_memory.engine.run_stage()` with one conversation scope and explicit message ids.
+It runs the named message-processing stage as one window and writes the same items as `flush()`, but reads and writes no cursor:
+
+[source,python]
+----
+include::example$flush/engine.py[tags=run-stage]
+----
+
+To make the next scoped flush start a stage from the beginning, delete its cursors with `reset_stage()`; the return value is the number deleted:
+
+[source,python]
+----
+include::example$flush/engine.py[tags=reset-stage]
+----
+
+The same module's `run_analysis()` runs one enabled after-pass analysis at user or shared scope, with flush's currentness checks.
+All three functions require a writable `Memory`; `run_stage()` and `run_analysis()` turn model and output failures into `ProcessingError` with a one-stage result.
+See xref:how-to/flush.adoc#_run_or_reset_one_stage_directly[] for the complete tested example, analysis prerequisites, and error behavior.
+
 == Conditions and pitfalls
 
 * *The checks run when `flush()` starts.* A stage that calls a model and a `Memory` without an LLM, or with one that does not support structured output, make `flush()` raise `ConfigError` before it reads anything. See xref:how-to/add-llm.adoc[].
 * *Ollama.* neo4j-graphrag's `OllamaLLM` does not report structured output, so every stage that needs it refuses it. The Ollama tab above reaches the same local model through `OpenAILLM` and Ollama's OpenAI-compatible endpoint. This combination is constructed in the library's tests, but has not been run against a real Ollama server. See xref:how-to/local-models.adoc[].
-* *Turning a stage on over a store that holds messages.* The next `flush()` processes every message already stored, for every user, in model calls.
+* *Turning a stage on over a store that holds messages.* The next `flush()` processes every message already stored in its scope, for every user when unscoped, in model calls.
 * *Order.* A stage that needs another (resolve needs extract, reconcile needs distill) does nothing while that one is off; `flush()` says so in the stage's report.
 * *Stored text in the prompts.* Each stage quotes the stored text it sends, so it cannot pass for a line of the prompt's own. In the outcome stage, a trace step's labelled lines (`Thought:`, `Action:`, `Tool call:`, `Status:`, `Result:`, `Then:`) are indented once and a stored value's later lines twice, so a tool's output cannot add a line that looks like one of them. Quoting does not make the text trustworthy: it can still address the model (xref:how-to/security-hardening.adoc[]).
 * *Flushing after every message.* Each `flush()` processes the last, partial window of each conversation as it stands, so flushing after every turn makes about one model call per turn, each with the stage's full instructions, where flushing after many messages makes one call per window of up to `distill.window_size` messages. The two also give different statements.
