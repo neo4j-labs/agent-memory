@@ -27,11 +27,13 @@ async def main() -> None:
     memory = Memory(await RelateStore.open("./memory.rl"), embedder=embedder, llm=llm, config=config)
     await memory.setup()
 
-    await memory.remember(Scope("alice", conversation_id="trip-planning"), [
+    alice = Scope("alice", conversation_id="trip-planning")
+    bob = Scope("bob", conversation_id="day-trip")
+    await memory.remember(alice, [
         {"role": "user", "content": "Our budget for Lisbon is $6,200."},
         {"role": "assistant", "content": "Noted: $6,200 for the trip."},
     ])
-    await memory.remember(Scope("bob", conversation_id="day-trip"), [
+    await memory.remember(bob, [
         {"role": "user", "content": "I prefer an aisle seat on the train."},
     ])
 
@@ -42,7 +44,7 @@ async def main() -> None:
 
     # tag::flush[]
     try:
-        result = await memory.flush()
+        result = await memory.flush(alice)
     except ProcessingError as error:
         result = error.result  # what was done; the failed windows are tried again by the next flush()
         for report in result.stages:
@@ -55,10 +57,16 @@ async def main() -> None:
     # end::flush[]
 
     # tag::again[]
-    again = await memory.flush()
+    again = await memory.flush(alice)
     print("again: windows", again.stage("distill").windows, "| passes", again.passes)
     print("pending:", await memory.store.read(PENDING, {"stage": "distill"}))
     # end::again[]
+
+    # tag::remainder[]
+    rest = await memory.flush()  # no scope: the whole store, including Bob's pending message
+    print("rest: windows", rest.stage("distill").windows, "| passes", rest.passes)
+    print("pending:", await memory.store.read(PENDING, {"stage": "distill"}))
+    # end::remainder[]
 
     await memory.close()
 

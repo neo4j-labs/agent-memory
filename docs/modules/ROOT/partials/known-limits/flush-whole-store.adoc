@@ -1,9 +1,13 @@
 // One wording of this known limit for every page that states it. Change it here when the behaviour changes.
 [NOTE]
-.Known limit: `flush()` covers the whole store
+.Known limit: unscoped `flush()` covers the whole store
 ====
-`flush()` takes no scope.
-With every write stage and analysis step off, the default, it reads nothing; once one is on, each pass reads every message in the store to find what is pending, processes every user's pending work, and, when one user's window fails, raises `ProcessingError` for the whole call after finishing the rest.
-The lock that keeps `flush()`, `learn()` and `forget()` from overlapping belongs to one `Memory`: two `Memory` objects or two processes flushing the same store are not coordinated and send the same windows to the model, so run one flushing process per store.
-A store per user, such as one Relate file each, keeps all of this to that user.
+A scope bounds the work: `flush(Scope("alice"))` processes only Alice's conversations, a scope with a `conversation_id` processes only that conversation, and `Scope("")` selects shared items.
+The unindexed count and any `ProcessingError` for unindexed messages likewise cover only the selected scope.
+Per-user after-pass analyses run for a user scope, but not for a conversation scope; the conversation result instead carries a no-work report with a note to flush at user scope.
+`flush()` or `flush(None)` remains unscoped: with every write stage and analysis step off, the default, it reads nothing; once one is on, each pass scans every message in the store to find what is pending and processes every user's pending work.
+When one user's window fails, it raises `ProcessingError` for the whole call after finishing the rest.
+The lock that keeps scoped and unscoped `flush()`, `learn()` and `forget()` from overlapping belongs to one `Memory`: two `Memory` objects or two processes flushing the same store are not coordinated, even when their scopes differ, and can send the same windows to the model.
+Run one flushing process per store.
+A store per user, such as one Relate file each, keeps an unscoped flush to that user.
 ====

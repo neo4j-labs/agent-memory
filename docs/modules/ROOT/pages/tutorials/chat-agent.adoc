@@ -163,7 +163,7 @@ This store is too small to show what the vector leg adds: with a few messages it
 
 So far the memory holds messages only.
 The *distill* write stage reads the stored messages with the LLM and writes statements from them: facts, preferences, instructions and decisions.
-It is off by default, it calls the model once for each group of messages it reads, and it runs only when you call `flush()`.
+It is off by default and calls the model once for each group of messages it reads; nothing runs in the background, so this tutorial starts it with `flush()`.
 
 Save this as `distill.py`:
 

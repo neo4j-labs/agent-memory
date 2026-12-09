@@ -25,7 +25,7 @@ async def main() -> None:
     # end::remember[]
 
     # tag::flush[]
-    result = await memory.flush()
+    result = await memory.flush(chat)
     report = result.stage("distill")
     print(report.windows, "window,", report.model_calls, "model call, wrote", report.written)
     # end::flush[]

@@ -1,0 +1,5 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+run_stage: distill | windows: 1 | model calls: 1 | wrote: {'facts': 1}
+reset_stage: cursors deleted: 1
+run_analysis: salience | wrote: {'statement': 3, 'message': 3, 'users_run': 1}
+run_analysis again: {'users_current': 1}

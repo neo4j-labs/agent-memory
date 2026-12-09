@@ -3,7 +3,7 @@
 
 include::partial$unreleased.adoc[]
 
-Every read and write in {product} takes a `Scope`, which says whose memory the call is about.
+Reads and writes in {product} take a `Scope`, which says whose memory the call is about; `flush()` may instead take `None` to select the whole store.
 It is the library's only notion of ownership, and it is easy to read more into it than it gives.
 This page explains what a scope does, what it leaves shared between the users of one database, and when the answer is a separate database.
 
@@ -22,7 +22,7 @@ Two more fields exist.
 include::partial$known-limits/workspace-isolates-nothing.adoc[]
 
 Every call that takes a scope filters on its user, and every write records it.
-`flush()` takes no scope: once a write stage is on, it reads every user's pending messages.
+A scoped `flush()` reads only the selected user's, conversation's, or shared pending messages; an unscoped `flush()`, once a write stage is on, reads every user's pending messages.
 A write that would touch another user's memory, such as adding a message to a conversation another user owns, raises `ScopeError` before anything is written: a batch of messages in which one id belongs to another conversation stores none of them.
 Every write that names a conversation follows one rule: messages, traces, facts, preferences and decisions create the conversation when it does not exist yet, and refuse one that belongs to another user.
 An id you give to a trace, step, tool call or statement that another user already holds is refused the same way.
@@ -88,7 +88,7 @@ include::partial$known-limits/fulltext-scores.adoc[]
 
 include::partial$known-limits/listing-cost.adoc[]
 
-`flush`, once a write stage is on, also works over every user's messages (xref:explanation/write-and-read-paths.adoc[]).
+An unscoped `flush`, once a write stage is on, also works over every user's messages; give it a scope to bound that work (xref:explanation/write-and-read-paths.adoc[]).
 
 include::partial$known-limits/names-shared-across-users.adoc[]
 

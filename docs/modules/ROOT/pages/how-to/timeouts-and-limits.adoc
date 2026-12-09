@@ -59,8 +59,8 @@ What a timeout then does depends on where the call was made:
 [NOTE]
 .Known limit
 ====
-`flush()` has no deadline: it runs until nothing is pending, over every user's messages.
-Turning a stage on over a store that holds many messages makes the next `flush()` process all of them.
+`flush()` has no deadline: it runs until nothing is pending in its scope, over every user's messages when unscoped.
+Turning a stage on over a store that holds many messages makes the next `flush()` process all of them in the selected scope.
 ====
 
 Wrap the call in `asyncio.timeout()`.

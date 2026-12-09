@@ -84,10 +84,10 @@ Written with `long_term.add_fact()`, or by the distill stage.
 A <<glossary-leg,leg>> of `context()` that adds no candidates of its own: it reorders the candidates of the legs before it by a score an <<glossary-after-pass-step,after-pass step>> wrote. It needs `context.fusion` set to `rrf`.
 
 [[glossary-flush]]flush (`Memory.flush()`)::
-The call that runs every enabled <<glossary-write-stage,write stage>>, and the after-pass steps, until nothing is <<glossary-pending,pending>>.
+The call that runs every enabled <<glossary-write-stage,write stage>>, and the after-pass steps, until nothing is <<glossary-pending,pending>> in the selected scope, or in the whole store with `None`.
 It returns a `FlushResult`, with one `StageReport` per enabled stage, and raises `ProcessingError` after doing what it can when some work failed.
 With every stage off, the default, it does nothing.
-`remember()` never processes what it stores; processing happens only in `flush()`.
+`remember()` never processes what it stores; processing happens in `flush()` or through the explicit `neo4j_agent_memory.engine` entries, never in the background.
 
 [[glossary-forget]]forget (`Memory.forget()`)::
 Deleting memory at the caller's request: one conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory.
@@ -193,8 +193,8 @@ While version 2 is in development the store also records the draft of it that it
 xref:reference/schema-changelog.adoc[] lists the versions.
 
 [[glossary-scope]]scope (`Scope`)::
-Whose memory a read or write is about, given on every call that reads or writes memory: a `user_id`, and optionally a `conversation_id` and a `workspace_id`.
-Every call that takes a scope filters on its user. `flush()` takes none and processes every user's pending messages; the `Tool` nodes are shared by every user; and a fulltext index's word statistics cover every user's text (xref:explanation/scope-and-isolation.adoc[]).
+Whose memory a read or write is about, given on the calls that read or write memory: a `user_id`, and optionally a `conversation_id` and a `workspace_id`.
+Every call that takes a scope filters on its user. `flush()` may instead take `None` to process every user's pending messages; the `Tool` nodes are shared by every user; and a fulltext index's word statistics cover every user's text (xref:explanation/scope-and-isolation.adoc[]).
 
 [[glossary-section]]section (`ContextSection`)::
 A named part of a <<glossary-context,context>>, such as `excerpts`, the messages search found, or `timeline`, a user's turns across conversations.
