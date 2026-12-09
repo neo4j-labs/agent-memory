@@ -916,7 +916,7 @@ FLUSH_SCOPED_CONVERSATIONS = scoped(
 )
 # A conversation id held by more than one Conversation node (concurrent first writes from
 # separate writers on Neo4j, which has no uniqueness on Conversation.id) gives FLUSH_CONVERSATIONS
-# a row per node; the runner keeps the first row of each id (`write.runner.conversation_rows`).
+# a row per node; the runner keeps the first row of each id (`write.discovery.conversation_rows`).
 
 # Whether any Conversation node has this id. Read by the runner for a stage cursor whose
 # conversation FLUSH_CONVERSATIONS did not return: a cursor with no conversation is what a
