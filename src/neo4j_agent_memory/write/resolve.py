@@ -388,7 +388,10 @@ class ResolveStage:
             run.notes.append(NO_EMBEDDER)
         if not memory.config.extract.enabled:
             run.notes.append(EXTRACT_OFF)
-            if not await memory._read(Q.STAGE_CURSORS, {"stage": self.upstream}):
+            scope = run.selection.scope
+            query = Q.STAGE_CURSORS if scope is None else Q.STAGE_CURSORS_IN_SCOPE
+            params = {"stage": self.upstream} if scope is None else {**scope.params(), "stage": self.upstream}
+            if not await memory._read(query, params):
                 run.notes.append(NOTHING_EXTRACTED)
 
     # --- A unit ---------------------------------------------------------------------

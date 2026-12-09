@@ -10,6 +10,24 @@
 # entries (src/neo4j_agent_memory/schema/CHANGELOG.md, "Version 2 (draft)").
 
 [[scan]]
+statement = "ANALYSIS_MESSAGE_COUNTS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "ANALYSIS_STATEMENT_COUNTS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "ANALYSIS_SAME_AS_COUNTS_IN_SCOPE"
+engines = ["neo4j"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index, so Neo4j starts from SAME_AS"
+
+[[scan]]
 statement = "ANCHORED_MESSAGES_SHARED"
 engines = ["relate"]
 shapes = ["shared+conversation", "shared+any conversation"]
@@ -56,6 +74,12 @@ statement = "CONTEXT_STATEMENTS_BY_ID"
 engines = ["relate"]
 shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
+
+[[scan]]
+statement = "COMMUNITY_USER_SIZES_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
 statement = "CONVERSATIONS_LIST"
@@ -346,6 +370,30 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
 
 [[scan]]
+statement = "OUTCOME_CONVERSATIONS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE"
+engines = ["relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "OUTCOME_CONVERSATION_COUNTS_IN_SCOPE"
+engines = ["relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "OUTCOME_TRACES_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
 statement = "PRECEDENTS_WRITE"
 engines = ["relate"]
 shapes = ["user"]
@@ -480,6 +528,12 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
 
 [[scan]]
+statement = "STAGE_CURSORS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
 statement = "STANDING_KIND_PAGE_USER"
 engines = ["relate"]
 shapes = ["as written"]
@@ -525,6 +579,12 @@ reason = "the shared scope's `userId IS NULL` uses no index"
 statement = "UNINDEXED_MESSAGES_IN_SCOPE"
 engines = ["neo4j", "relate"]
 shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "USER_REFLECTIONS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]

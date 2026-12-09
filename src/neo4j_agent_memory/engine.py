@@ -9,6 +9,7 @@ from neo4j_agent_memory.errors import ConfigError, ProcessingError
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write import analyse, runner
+from neo4j_agent_memory.write.discovery import FlushSelection
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
 
 if TYPE_CHECKING:
@@ -87,7 +88,7 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
     try:
         await analyse.preflight(memory, [chosen])
         reports = await analyse.run_after_pass(
-            memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), scope=scope
+            memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
         )
         return reports[0]
     except (ModelCallError, OutputError, WindowAbandoned) as error:

@@ -943,6 +943,17 @@ STAGE_CURSORS = (
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
     "p.prompt AS prompt ORDER BY conversationId"
 )
+# The selected conversations' cursors. Anchoring on Conversation uses its userId or id index; the
+# cursor's deterministic id then uses PipelineMeta's (id, workspaceId) key on both engines.
+STAGE_CURSORS_IN_SCOPE = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "MATCH (p:PipelineMeta {id: 'stage:' + $stage + ':' + c.id, workspaceId: ''}) "
+    f"WHERE {_CURSOR} AND p.stage = $stage "
+    "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
+    "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
+    "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
+    "p.prompt AS prompt ORDER BY conversationId"
+)
 
 _AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $afterIndex AND m.id > $afterId))"
 
@@ -1800,6 +1811,10 @@ USER_REFLECTIONS = (
     "MATCH (r:Reflection) WHERE r.conversationId IS NULL AND r.userId IS NOT NULL "
     f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY userId, id"
 )
+USER_REFLECTIONS_IN_SCOPE = scoped(
+    f"MATCH (r:Reflection) WHERE r.conversationId IS NULL AND {_in_user('r')} "
+    f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY userId, id"
+)
 
 # A user's user-level reflections reachable from the summaries of the user's conversations.
 OUTLINE_USER_SUMMARIES = (
@@ -1855,6 +1870,13 @@ DELETE_SCOPE_USER_REFLECTIONS = (
 # user's entities, and typed relations between live entities.
 COMMUNITY_USER_SIZES = (
     "MATCH (e:Entity) WHERE e.userId IS NOT NULL "
+    "RETURN e.userId AS userId, sum(CASE WHEN e.mergedInto IS NULL THEN 1 ELSE 0 END) AS live, "
+    "sum(COUNT { (e)<-[:MENTIONS]-(:Message) }) AS mentions, sum(COUNT { (e)<-[:ABOUT]-(:Statement) }) AS about, "
+    "sum(CASE WHEN e.mergedInto IS NULL THEN COUNT { (e)-[r]->(o:Entity) WHERE type(r) IN $relationTypes "
+    "AND o.mergedInto IS NULL } ELSE 0 END) AS relations ORDER BY userId"
+)
+COMMUNITY_USER_SIZES_IN_SCOPE = scoped(
+    f"MATCH (e:Entity) WHERE {_in_user('e')} "
     "RETURN e.userId AS userId, sum(CASE WHEN e.mergedInto IS NULL THEN 1 ELSE 0 END) AS live, "
     "sum(COUNT { (e)<-[:MENTIONS]-(:Message) }) AS mentions, sum(COUNT { (e)<-[:ABOUT]-(:Statement) }) AS about, "
     "sum(CASE WHEN e.mergedInto IS NULL THEN COUNT { (e)-[r]->(o:Entity) WHERE type(r) IN $relationTypes "
@@ -2227,16 +2249,32 @@ ANALYSIS_RECORDS = (
     f"MATCH (p:PipelineMeta) WHERE {_ANALYSIS} AND p.step = $step "
     "RETURN p.userId AS userId, p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash ORDER BY userId"
 )
+# One selected user's record, by the same deterministic id analyse.record_id writes.
+ANALYSIS_RECORD = (
+    f"MATCH (p:PipelineMeta {{id: $recordId, workspaceId: ''}}) WHERE {_ANALYSIS} AND p.step = $step "
+    "RETURN p.userId AS userId, p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
+)
 # The size S of each user's graph beyond COMMUNITY_USER_SIZES.
 ANALYSIS_MESSAGE_COUNTS = (
     "MATCH (m:Message) WHERE m.userId IS NOT NULL RETURN m.userId AS userId, count(m) AS messages ORDER BY userId"
+)
+ANALYSIS_MESSAGE_COUNTS_IN_SCOPE = scoped(
+    f"MATCH (m:Message) WHERE {_in_user('m')} RETURN m.userId AS userId, count(m) AS messages ORDER BY userId"
 )
 ANALYSIS_STATEMENT_COUNTS = (
     "MATCH (s:Statement) WHERE s.userId IS NOT NULL "
     "RETURN s.userId AS userId, count(s) AS statements, sum(COUNT { (s)-[:RESTATES]-() }) AS restates ORDER BY userId"
 )
+ANALYSIS_STATEMENT_COUNTS_IN_SCOPE = scoped(
+    f"MATCH (s:Statement) WHERE {_in_user('s')} "
+    "RETURN s.userId AS userId, count(s) AS statements, sum(COUNT { (s)-[:RESTATES]-() }) AS restates ORDER BY userId"
+)
 ANALYSIS_SAME_AS_COUNTS = (
     "MATCH (a:Entity)-[r:SAME_AS]->(:Entity) WHERE a.userId IS NOT NULL "
+    "RETURN a.userId AS userId, count(r) AS sameAs ORDER BY userId"
+)
+ANALYSIS_SAME_AS_COUNTS_IN_SCOPE = scoped(
+    f"MATCH (a:Entity)-[r:SAME_AS]->(:Entity) WHERE {_in_user('a')} "
     "RETURN a.userId AS userId, count(r) AS sameAs ORDER BY userId"
 )
 # forget(): the scope user's analysis records, for a user and for one of its conversations (whose
@@ -2374,6 +2412,15 @@ OUTCOME_TRACES = (
     "rt.outcome AS outcome, toString(coalesce(rt.updatedAt, rt.completedAt)) AS version, "
     "rt.judgedFailures AS judgedFailures ORDER BY id"
 )
+OUTCOME_TRACES_IN_SCOPE = scoped(
+    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} "
+    "AND rt.completedAt IS NOT NULL AND rt.success IS NULL "
+    "AND (rt.judgedPrompt IS NULL OR rt.judgedPrompt <> $prompt OR rt.judgedTraceUpdatedAt IS NULL "
+    "OR rt.judgedTraceUpdatedAt <> toString(coalesce(rt.updatedAt, rt.completedAt))) "
+    "RETURN rt.id AS id, rt.userId AS userId, rt.conversationId AS conversationId, rt.task AS task, "
+    "rt.outcome AS outcome, toString(coalesce(rt.updatedAt, rt.completedAt)) AS version, "
+    "rt.judgedFailures AS judgedFailures ORDER BY id"
+)
 
 # Each of these traces' steps with their tool calls, as TRACES_STEPS reads them, for any user.
 OUTCOME_TRACE_STEPS = (
@@ -2397,11 +2444,23 @@ OUTCOME_CONVERSATION_COUNTS = (
     "MATCH (c:Conversation {id: conversationId}) "
     "RETURN c.id AS id, c.userId AS userId, shown ORDER BY id"
 )
+# Start from the selected Conversation so its userId or id index bounds the message read.
+OUTCOME_CONVERSATION_COUNTS_IN_SCOPE = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+    "RETURN c.id AS id, c.userId AS userId, count(m) AS shown ORDER BY id"
+)
 
 # The conversations the stage has judged, tried or given up on, with what each judgement saw.
 OUTCOME_CONVERSATIONS = (
     "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
     "OR c.judgedVerdict IS NOT NULL "
+    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
+)
+OUTCOME_CONVERSATIONS_IN_SCOPE = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "AND (c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL OR c.judgedVerdict IS NOT NULL) "
     "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
@@ -2411,6 +2470,14 @@ OUTCOME_CONVERSATIONS = (
 # replaced or added behind it). A conversation whose last judged message is gone has no row.
 OUTCOME_CONVERSATIONS_THROUGH = (
     "MATCH (c:Conversation) WHERE c.judgedLastMessageId IS NOT NULL "
+    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
+    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+    "AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
+    "RETURN c.id AS id, count(m) AS through ORDER BY id"
+)
+OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "AND c.judgedLastMessageId IS NOT NULL "
     "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
     "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
     "AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "

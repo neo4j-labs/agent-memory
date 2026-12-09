@@ -399,9 +399,8 @@ class ReconcileStage:
         await self._repair(run, scope)
         # Read at the start of every unit, so a conversation finished earlier in
         # this pass counts as processed.
-        user = unit.conversation.user_id
-        cursors = {row["conversationId"]: row for row in await memory._read(Q.STAGE_CURSORS, {"stage": self.name})
-                   if row["userId"] == user}
+        rows = await memory._read(Q.STAGE_CURSORS_IN_SCOPE, {**scope.params(), "stage": self.name})
+        cursors = {row["conversationId"]: row for row in rows}
         await self.reconcile(run, scope, news, cursors)
         return None
 

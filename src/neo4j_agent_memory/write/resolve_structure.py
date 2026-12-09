@@ -80,20 +80,18 @@ class ResolveStructureStep:
         memory = run.memory
         config = self.run_config(memory)
         resolver = ResolveStage(memory)
-        sizes = await analyse.user_sizes(memory)
-        known = await analyse.records(memory, RESOLVE_STRUCTURE)
-        users = set(sizes) | set(after.pairs)
-        if run.flush_scope is not None:
-            users &= {run.flush_scope.user_id}
-        for user in sorted(users):
+        sizes = await analyse.user_sizes(memory, run.selection)
+        known = await analyse.records(memory, RESOLVE_STRUCTURE, run.selection)
+        users = run.selection.users([*sizes, *after.pairs])
+        for user in users:
             if user not in after.pairs and analyse.is_current(known.get(user), config, sizes.get(user, 0), 0.0):
                 run.count("users_current")
                 continue
             # The judge's calls and the names' embeddings are the `resolve` stage's.
-            inner = Run(memory, resolver, run.semaphore)
+            inner = Run(memory, resolver, run.semaphore, run.selection)
             try:
                 await decide_user(inner, resolver, user, after.pairs.get(user, []))
-                size = (await analyse.user_sizes(memory)).get(user, 0)  # after the decisions
+                size = (await analyse.user_sizes(memory, run.selection)).get(user, 0)  # after the decisions
                 ops = [analyse.lock_op(memory, RESOLVE_STRUCTURE, user),
                        analyse.record_op(memory, RESOLVE_STRUCTURE, user, config, size, _digest(inner.written))]
                 if user in after.pairs and after.pairs_config:  # node_similarity's pairs are decided now

@@ -299,10 +299,7 @@ class RetentionStep:
                      if self.config.reference == "clock" else None)
         users = {row["userId"]: row["reference"] for row in await memory._read(Q.RETENTION_REFERENCES, {})
                  if isinstance(row["userId"], str) and row["userId"]}
-        if run.flush_scope is not None:
-            users = ({run.flush_scope.user_id: users[run.flush_scope.user_id]}
-                     if run.flush_scope.user_id in users else {})
-        for user in sorted(users):
+        for user in run.selection.users(users):
             latest = users[user]
             if not isinstance(latest, datetime):
                 run.count("users_without_time")

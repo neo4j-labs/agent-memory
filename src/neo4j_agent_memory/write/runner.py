@@ -62,7 +62,7 @@ from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.discovery import _PassState, discover_scope
+from neo4j_agent_memory.write.discovery import FlushSelection, _PassState, discover_scope
 from neo4j_agent_memory.write.failures import (
     ERROR_CHARS,
     Evidence,
@@ -230,11 +230,11 @@ class StageRun:
     """One stage's view of one flush: its model calls, embeddings and report."""
 
     def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore,
-                 flush_scope: Scope | None = None) -> None:
+                 selection: FlushSelection | None = None) -> None:
         self.memory = memory
         self.stage = stage
         self.semaphore = semaphore
-        self.flush_scope = flush_scope
+        self.selection = selection or FlushSelection()
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -412,7 +412,8 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
             await analyse.preflight(memory, after)
     settings = memory.config.flush
     semaphore = asyncio.Semaphore(settings.concurrency)
-    runs = [StageRun(memory, stage, semaphore, scope) for stage in stages]
+    selection = FlushSelection(scope)
+    runs = [StageRun(memory, stage, semaphore, selection) for stage in stages]
     # A conversation scope is validated even when only after-pass steps are enabled. A user
     # scope needs discovery only when a stage will use its conversations.
     discovered = await discover_scope(memory, scope) if scope is not None and (
@@ -430,7 +431,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     passes = 0
     first_pass = True
     while runs and passes < settings.max_passes:
-        state = _PassState(memory, scope, discovered if first_pass else None)
+        state = _PassState(memory, selection, discovered if first_pass else None)
         first_pass = False
         worked = False
         for run in runs:
@@ -455,14 +456,14 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     if after:
         if scope is not None and scope.conversation_id is not None:
             for step in after:
-                run = StageRun(memory, step, semaphore, scope)
+                run = StageRun(memory, step, semaphore, selection)
                 run.notes.append(
                     "conversation scope: this per-user after-pass step did no work; "
                     "call flush with a user scope to run it"
                 )
                 reports += (run.report(),)
         else:
-            reports += tuple(await analyse.run_after_pass(memory, after, semaphore, scope=scope))
+            reports += tuple(await analyse.run_after_pass(memory, after, semaphore, selection=selection))
     result = FlushResult(reports, passes, unindexed)
     if not result.complete:
         raise ProcessingError(result)

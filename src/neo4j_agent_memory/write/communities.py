@@ -231,14 +231,11 @@ async def _communities(run: StageRun, after: AfterPass) -> None:
     runs: dict[str, list[dict[str, Any]]] = {}
     for row in await memory._read(Q.COMMUNITY_RUNS, {}):
         runs.setdefault(row["userId"], []).append(row)
-    if run.flush_scope is not None:
-        user_id = run.flush_scope.user_id
-        sizes = {user_id: sizes[user_id]} if user_id in sizes else {}
-        runs = {user_id: runs[user_id]} if user_id in runs else {}
     fingerprint = run_config(memory)
-    if not any(int(row["live"] or 0) >= 2 for row in sizes.values()):
+    selected = run.selection.users([*sizes, *runs])
+    if not any(int(sizes[user]["live"] or 0) >= 2 for user in selected if user in sizes):
         run.notes.append("nothing to analyse: no user has two entities")
-    for user in sorted(set(sizes) | {u for u in runs if isinstance(u, str)}):
+    for user in selected:
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
@@ -575,13 +572,14 @@ async def _summaries(run: StageRun, after: AfterPass) -> None:
                 continue
             found[(user, row["id"])] = _Candidate.of(user, row)
     for row in await memory._read(Q.COMMUNITY_SUMMARY_TARGETS, {"minSize": config.summary_min_size}):
-        found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
-    if run.flush_scope is not None:
-        found = {key: candidate for key, candidate in found.items() if key[0] == run.flush_scope.user_id}
+        if run.selection.includes(row):
+            found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
     run.count("below_min_size", below)
     by_user: dict[str, list[_Candidate]] = {}
+    selected = set(run.selection.users(candidate.user for candidate in found.values()))
     for candidate in found.values():
-        by_user.setdefault(candidate.user, []).append(candidate)
+        if candidate.user in selected:
+            by_user.setdefault(candidate.user, []).append(candidate)
     work: list[_Target] = []
     for user in sorted(by_user):
         for target in await _render_user(run, user, sorted(by_user[user], key=lambda c: (-c.size, c.id))):
