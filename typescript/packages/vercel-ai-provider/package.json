@@ -1,0 +1,86 @@
+{
+  "name": "@neo4j-labs/nams-ai-provider",
+  "version": "0.5.1",
+  "description": "Neo4j Agent Memory (NAMS) for the Vercel AI SDK and eve — persistent cross-session memory backed by Neo4j",
+  "keywords": [
+    "ai",
+    "ai-sdk",
+    "vercel-ai",
+    "provider",
+    "eve",
+    "neo4j",
+    "memory",
+    "agent-memory",
+    "nams",
+    "langchain",
+    "llm"
+  ],
+  "homepage": "https://github.com/neo4j-labs/agent-memory/tree/main/typescript/packages/vercel-ai-provider",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/neo4j-labs/agent-memory.git",
+    "directory": "typescript/packages/vercel-ai-provider"
+  },
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./eve": {
+      "types": "./dist/eve.d.ts",
+      "import": "./dist/eve.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "@ai-sdk/mcp": "^2.0.0",
+    "@neo4j-labs/agent-memory": "~0.6.0",
+    "ai": "^7.0.0",
+    "eve": ">=0.84.0 <1.0.0 || ^1.0.0-rc.0",
+    "zod": "^3.25.76 || ^4.1.8"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/mcp": {
+      "optional": true
+    },
+    "eve": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@ai-sdk/mcp": "^2.0.99",
+    "@ai-sdk/openai": "^4.0.118",
+    "@neo4j-labs/agent-memory": "file:../..",
+    "@types/node": "^22",
+    "ai": "^7.0.173",
+    "eve": "~1.1.0",
+    "tsup": "^9.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.12",
+    "zod": "^4.4.3"
+  }
+}

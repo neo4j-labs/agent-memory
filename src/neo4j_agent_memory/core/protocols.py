@@ -90,8 +90,9 @@ class ShortTermProtocol(Protocol):
     ) -> Conversation:
         """Return the conversation (header + messages) for a session.
 
-        ``limit`` bounds the number of messages returned; ``since``
-        restricts to messages after a given time.
+        ``limit`` bounds the number of messages returned, keeping the most
+        recent ones; ``since`` restricts to messages after a given time.
+        Messages come back oldest first.
         """
         ...
 
@@ -187,8 +188,22 @@ class ShortTermProtocol(Protocol):
         self,
         session_id: str,
         messages: list[dict[str, Any]],
+        *,
+        generate_embeddings: bool = True,
+        extract_entities: bool = False,
+        extract_relations: bool = True,
+        user_identifier: str | None = None,
     ) -> list[Message]:
-        """Bulk-insert messages for a session in one round-trip, preserving order."""
+        """Bulk-insert messages for a session in one round-trip, preserving order.
+
+        The portable subset: honoured on bolt (including tenant scoping via
+        ``user_identifier``, enforced when ``multi_tenant=True``); ignored on
+        NAMS (extraction is server-side there, and tenancy comes from the API
+        key/workspace, not a per-call argument). Bolt-only tuning
+        (``batch_size``) and the progress callbacks are intentionally off
+        this protocol — reach for ``BoltMemoryClient.add_messages_batch``
+        when you need those.
+        """
         ...
 
     async def get_observations(
@@ -307,11 +322,34 @@ class LongTermProtocol(Protocol):
         """
         ...
 
-    async def wait_for_extraction(self) -> bool:
+    async def wait_for_extraction(
+        self,
+        *,
+        query: str | None = None,
+        expected_names: list[str] | None = None,
+        min_results: int = 1,
+        predicate: Callable[[list[Entity]], bool] | None = None,
+        timeout: float = 30.0,
+        interval: float = 1.0,
+        session_id: str | None = None,
+        **kwargs: Any,
+    ) -> bool:
         """Wait for any pending asynchronous entity extraction to complete.
 
         Returns True once extraction has settled (or immediately if there
         is nothing to await).
+
+        Every parameter is optional and keyword-only so that portable code
+        can pass the NAMS readiness arguments through ``client.long_term``
+        on either backend. On bolt, extraction is synchronous and the call
+        returns ``True`` immediately, ignoring all arguments. On NAMS they
+        select the readiness signal: ``session_id`` (alias
+        ``conversation_id``, accepted via ``**kwargs``) polls the
+        conversation's extraction status, while ``query`` /
+        ``expected_names`` / ``min_results`` / ``predicate`` confirm the
+        extracted entities are searchable. ``timeout`` and ``interval``
+        bound the polling. See
+        :meth:`neo4j_agent_memory.nams.long_term.NamsLongTermMemory.wait_for_extraction`.
         """
         ...
 
