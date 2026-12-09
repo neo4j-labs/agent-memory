@@ -1818,7 +1818,7 @@ wheels = [
 
 [[package]]
 name = "neo4j-agent-memory"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "../../../../" }
 dependencies = [
     { name = "neo4j" },
@@ -1892,9 +1892,10 @@ requires-dist = [
     { name = "spacy", marker = "extra == 'extraction'", specifier = ">=3.7.0" },
     { name = "spacy", marker = "extra == 'spacy'", specifier = ">=3.7.0" },
     { name = "strands-agents", marker = "extra == 'strands'", specifier = ">=1.52,<2" },
+    { name = "typesafe-sdk", marker = "extra == 'typesafe'", specifier = ">=0.7,<1" },
     { name = "typing-extensions", specifier = ">=4.4" },
 ]
-provides-extras = ["openai", "anthropic", "sentence-transformers", "vertex-ai", "bedrock", "litellm", "instructor", "google", "aws", "strands", "spacy", "gliner2", "gliner", "extraction", "fuzzy", "cli", "opentelemetry", "opik", "observability", "langchain", "langchain-agents", "llamaindex", "pydantic-ai", "crewai", "openai-agents", "microsoft-agent", "mcp", "google-adk", "nams", "all", "full"]
+provides-extras = ["openai", "anthropic", "sentence-transformers", "vertex-ai", "bedrock", "litellm", "instructor", "google", "aws", "strands", "spacy", "gliner2", "gliner", "typesafe", "extraction", "fuzzy", "cli", "opentelemetry", "opik", "observability", "langchain", "langchain-agents", "llamaindex", "pydantic-ai", "crewai", "openai-agents", "microsoft-agent", "mcp", "google-adk", "nams", "all", "full"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1911,6 +1912,7 @@ dev = [
     { name = "respx", specifier = ">=0.21.0" },
     { name = "ruff", specifier = ">=0.3.0" },
     { name = "testcontainers", extras = ["neo4j"], specifier = ">=4.0.0" },
+    { name = "tiktoken", specifier = ">=0.7" },
     { name = "ty", specifier = "==0.0.13" },
     { name = "types-pyyaml", specifier = "==6.0.12.20260906" },
 ]

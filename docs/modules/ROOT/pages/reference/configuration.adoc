@@ -38,6 +38,7 @@ Import configuration classes from `neo4j_agent_memory.config.settings`; `MemoryS
 | `search` | SearchConfig or dictionary | Declared search values; see xref:reference/configuration-operations.adoc#search[Search configuration].
 | `geocoding` | GeocodingConfig or dictionary | Disabled.
 | `enrichment` | EnrichmentConfig or dictionary | Disabled.
+| `judge` | `Judge` instance, `"llm"`, `"typesafe"`, `"typesafe/<model>"`, or None | None. A judge answers the closed questions of session distillation and hybrid context assembly with a probability. `"llm"` asks the configured `llm` through structured output; `"typesafe"` asks TypeSafe's Jev decision model (needs the `typesafe` extra and `TYPESAFE_API_KEY`). Bolt only.
 |===
 
 `MemorySettings.from_dict(config)` is equivalent to passing the dictionary as keyword arguments. The field is `schema_config`, not `schema`. All child config models reject unknown fields, as does direct MemorySettings construction.
@@ -50,7 +51,7 @@ anchor:_embedding_and_llm_three_accepted_shapes[]
 
 The runnable examples use Aura connection values exported by xref:tutorials/first-agent-memory.adoc#_step_2_set_up_neo4j[the Aura connection setup]. The Default columns in the field tables on the subpages describe the SDK defaults, not these values.
 
-Provider strings resolve immediately through `from_provider`. Pass a constructed provider for constructor-specific options such as API base URL, timeout, or custom dimensions. Explicit legacy EmbeddingConfig/LLMConfig inputs still work in 0.7.0 and emit DeprecationWarning; prefer provider strings/instances for new code. The warning's historical removal date does not describe current availability.
+Provider strings resolve immediately through `from_provider`. Pass a constructed provider for constructor-specific options such as API base URL, timeout, or custom dimensions. Explicit legacy EmbeddingConfig/LLMConfig inputs still work in 0.8.0 and emit DeprecationWarning; prefer provider strings/instances for new code. The warning's historical removal date does not describe current availability.
 
 [source,python]
 ----
