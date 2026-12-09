@@ -321,6 +321,15 @@ def _order(row: Mapping[str, Any]) -> tuple:
     return (row.get("userId") is None, row.get("userId") or "", row["id"])
 
 
+def _in_scope(run: Any, row: Mapping[str, Any]) -> bool:
+    scope = run.flush_scope
+    if scope is None:
+        return True
+    if (row.get("userId") or "") != scope.user_id:
+        return False
+    return scope.conversation_id is None or row.get("conversationId", row["id"]) == scope.conversation_id
+
+
 class OutcomeStage:
     """The `outcome` stage, as `write.runner` runs it: items (traces and conversations), not
     windows of messages (`write.runner.is_item_stage`)."""
@@ -344,7 +353,7 @@ class OutcomeStage:
     async def _traces(self, run: Any) -> list[_Unit]:
         rows = await run.memory._read(Q.OUTCOME_TRACES, {"prompt": self.prompt})
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
-                for row in sorted(rows, key=_order)]
+                for row in sorted(rows, key=_order) if _in_scope(run, row)]
 
     async def _conversations(self, run: Any) -> tuple[list[_Unit], list[str]]:
         """The conversations due a judgement, and those whose judgement goes; counted over the
@@ -353,9 +362,13 @@ class OutcomeStage:
         roles = {"roles": list(self.config.roles)}
         from neo4j_agent_memory.write.runner import conversation_rows  # one row per id, as every stage reads them
 
-        counts = {row["id"]: row for row in conversation_rows(await memory._read(Q.OUTCOME_CONVERSATION_COUNTS, roles))}
-        markers = {row["id"]: row for row in await memory._read(Q.OUTCOME_CONVERSATIONS, {})}
-        through = {row["id"]: int(row["through"]) for row in await memory._read(Q.OUTCOME_CONVERSATIONS_THROUGH, roles)}
+        counts = {row["id"]: row for row in conversation_rows(await memory._read(Q.OUTCOME_CONVERSATION_COUNTS, roles))
+                  if _in_scope(run, row)}
+        allowed = run.conversation_ids
+        markers = {row["id"]: row for row in await memory._read(Q.OUTCOME_CONVERSATIONS, {})
+                   if allowed is None or row["id"] in allowed}
+        through = {row["id"]: int(row["through"]) for row in await memory._read(Q.OUTCOME_CONVERSATIONS_THROUGH, roles)
+                   if allowed is None or row["id"] in allowed}
         due: list[_Unit] = []
         clear: list[str] = []
         for cid in sorted(set(counts) | set(markers), key=lambda c: _order(counts.get(c) or {"id": c})):

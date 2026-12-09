@@ -162,8 +162,11 @@ EXPECTED = {
     "SNAPSHOT_COUNT_RELATIONSHIPS": lambda r: first(r)["n"] > 0,
     # The write path. m1 to m3 were seeded without an index; only m9 has one.
     "FLUSH_CONVERSATIONS": lambda r: [(x["id"], x["userId"], x["lastIndex"], x["messages"]) for x in r] == [("c-alice", "alice", 0, 1)],
+    "FLUSH_SCOPED_CONVERSATIONS": lambda r: [(x["id"], x["userId"], x["lastIndex"], x["messages"]) for x in r]
+    == [("c-alice", "alice", 0, 1)],
     "STAGE_CONVERSATION": lambda r: [(x["id"], x["userId"]) for x in r] == [("c-alice", "alice")],
     "UNINDEXED_MESSAGES": lambda r: r == [{"n": 3}],
+    "UNINDEXED_MESSAGES_IN_SCOPE": lambda r: r == [{"n": 2}],
     "STAGE_CURSORS": lambda r: [(x["id"], x["userId"], x["throughId"], x["skipped"]) for x in r]
     == [("stage:probe:c-alice", "alice", "m9", ["0:m0 to 0:m0: an error"]), ("stage:probe:c-shared", None, "m3", None)],
     "PENDING_MESSAGES": lambda r: [(x["id"], x["index"]) for x in r] == [("m9", 0)],

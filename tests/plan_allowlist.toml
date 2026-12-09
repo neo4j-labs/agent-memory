@@ -202,6 +202,12 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
 
 [[scan]]
+statement = "FLUSH_SCOPED_CONVERSATIONS"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
 statement = "FORGET_CONVERSATION_RULES"
 engines = ["neo4j"]
 shapes = ["shared"]
@@ -511,6 +517,12 @@ reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
 statement = "TRACES_LIST"
+engines = ["neo4j", "relate"]
+shapes = ["shared+any conversation"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "UNINDEXED_MESSAGES_IN_SCOPE"
 engines = ["neo4j", "relate"]
 shapes = ["shared+any conversation"]
 reason = "the shared scope's `userId IS NULL` uses no index"

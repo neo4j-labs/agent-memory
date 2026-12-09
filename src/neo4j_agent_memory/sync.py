@@ -101,8 +101,8 @@ class SyncMemory:
     def remember(self, scope: Any, messages: Sequence[Mapping[str, Any]]) -> Any:
         return self._call(self._memory.remember, scope, messages)
 
-    def flush(self) -> Any:
-        return self._call(self._memory.flush)
+    def flush(self, scope: Any = None) -> Any:
+        return self._call(self._memory.flush, scope)
 
     def search(
         self,
