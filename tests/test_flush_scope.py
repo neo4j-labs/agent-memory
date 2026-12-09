@@ -33,6 +33,9 @@ THREE_STAGES = MemoryConfig().with_values({
     "distill.enabled": True, "extract.enabled": True, "resolve.enabled": True,
 })
 DISTILL_SALIENCE = MemoryConfig().with_values({"distill.enabled": True, "salience.enabled": True})
+SUMMARIZE_PERIOD = MemoryConfig().with_values({
+    "summarize.enabled": True, "summarize.levels": ("observation", "conversation", "period"),
+})
 
 
 def message(conversation: str, n: int = 0, role: str = "user") -> dict[str, Any]:
@@ -104,10 +107,15 @@ def test_sync_flush_forwards_every_scope(kind, tmp_path):
         sync.close()
 
 
-def user_nodes(state: dict[str, Any], user: str) -> list[Any]:
-    return [node for node in state["nodes"]
-            if (node["props"].get("userId") or "") == user
-            and ("PipelineMeta" not in node["labels"] or node["props"].get("stage") or node["props"].get("step"))]
+def user_dump(state: dict[str, Any], user: str) -> dict[str, Any]:
+    """One user's part of a whole-store dump, including every relationship that touches it."""
+    nodes = [node for node in state["nodes"]
+             if (node["props"].get("userId") or "") == user
+             and ("PipelineMeta" not in node["labels"] or node["props"].get("stage") or node["props"].get("step"))]
+    keys = {(tuple(node["labels"]), node["props"].get("id", node["props"].get("toolName"))) for node in nodes}
+    relationships = [rel for rel in state["relationships"]
+                     if (tuple(rel["a"]), rel["aid"]) in keys or (tuple(rel["b"]), rel["bid"]) in keys]
+    return {"nodes": nodes, "relationships": relationships}
 
 
 @pytest.mark.parametrize("scope_kind", ["user", "conversation"])
@@ -119,12 +127,15 @@ async def test_scoped_then_unscoped_equals_unscoped_alone(store, monkeypatch, sc
     monkeypatch.setattr(keys, "new_id", lambda: f"fixed-{next(counter):04d}")
     memory = await make(store, DISTILL_SALIENCE)
     await seed(memory)
+    # Existing derived items and cursors of unrelated users must survive, not merely stay absent.
+    await memory.flush(Scope("bob"))
+    await memory.flush(Scope(""))
     before = await dump(store)
     scope = Scope("alice") if scope_kind == "user" else Scope("alice", conversation_id="c1")
     await memory.flush(scope)
     scoped = await dump(store)
-    assert user_nodes(scoped, "bob") == user_nodes(before, "bob")
-    assert user_nodes(scoped, "") == user_nodes(before, "")
+    assert user_dump(scoped, "bob") == user_dump(before, "bob")
+    assert user_dump(scoped, "") == user_dump(before, "")
     await memory.flush()
     combined = await dump(store)
 
@@ -133,6 +144,8 @@ async def test_scoped_then_unscoped_equals_unscoped_alone(store, monkeypatch, sc
     monkeypatch.setattr(keys, "new_id", lambda: f"fixed-{next(counter):04d}")
     plain = await make(store, DISTILL_SALIENCE)
     await seed(plain)
+    await plain.flush(Scope("bob"))
+    await plain.flush(Scope(""))
     await plain.flush()
     assert combined == await dump(store)
 
@@ -222,6 +235,16 @@ async def test_discovery_is_shared_and_same_pass_cursor_writes_are_visible(store
     first_pass_cursor_reads = [call for call in recording.calls
                                if call[0] == "read" and call[1] == Q.STAGE_CURSORS]
     assert [call[2]["stage"] for call in first_pass_cursor_reads] == ["extract", "resolve"]
+
+
+async def test_scoped_summarize_finish_uses_scoped_discovery(store):
+    recording = RecordingStore(store)
+    memory = await make(recording, SUMMARIZE_PERIOD)
+    await store.write("CREATE (:Conversation {id: 'empty', userId: 'alice'})", {})
+    for scope in (Scope("alice"), Scope("alice", conversation_id="empty"), Scope("")):
+        recording.calls.clear()
+        assert (await memory.flush(scope)).complete
+        assert not any(call[0] == "read" and call[1] == Q.FLUSH_CONVERSATIONS for call in recording.calls)
 
 
 async def test_scoped_item_work_leaves_other_users_items_untouched(store):
