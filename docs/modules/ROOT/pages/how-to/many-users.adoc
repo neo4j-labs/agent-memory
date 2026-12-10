@@ -39,7 +39,7 @@ What some calls *read* to get there depends on every user in the database, becau
 | One transaction. For a user, the user's nodes are found through the user's index. With the shared scope, most of its statements read every node of their label.
 
 | `flush()`, once a write stage is on
-| Every message in the store is read on each pass, and every user's pending work is processed.
+| With no scope, every message in the store is read on each pass and every user's pending work is processed. A user, conversation, or shared scope bounds discovery, processing, and the unindexed count to that selection.
 
 | `reasoning.record_tool_call()`
 | Every user's calls of one tool update the one shared `Tool` node for that name.
@@ -56,6 +56,31 @@ include::partial$known-limits/flush-whole-store.adoc[]
 include::partial$known-limits/fulltext-scores.adoc[]
 
 include::partial$known-limits/names-shared-across-users.adoc[]
+
+== Scope processing to the work you own
+
+Pass the authenticated user's scope to `flush()` when a worker should process only that user, or add a conversation id to bound it further.
+This example flushes Alice's conversation while Bob's pending message stays untouched:
+
+[source,python]
+----
+include::example$flush/flush.py[tags=flush]
+----
+
+Use `Scope("")` only for the shared partition, not as a substitute for omitting the scope: the former processes shared items, while the latter processes the whole store.
+A conversation must exist and belong to the scope's user; missing and cross-user conversations raise `ScopeError`.
+Per-user analyses do not run for a conversation scope, so flush at user scope when those analyses are due.
+
+For a worker that manages progress itself, `neo4j_agent_memory.engine.run_stage()` processes explicit message ids in one conversation without a cursor, and `reset_stage()` clears one stage's cursors in the selected scope.
+`run_analysis()` bounds an enabled after-pass analysis to one user and leaves other users' analysis records untouched:
+
+[source,python]
+----
+include::example$flush/engine.py[tags=run-analysis]
+----
+
+The second call reports `users_current` and writes nothing when the selected user's analysis is already current.
+These entry points do not coordinate separate `Memory` objects or processes; the one-flusher-per-store rule still applies.
 
 == Measure crowding on your own data
 
@@ -106,7 +131,7 @@ Before a store holds as many users as you expect, measure these with that many u
 * *Listing.* The time of `short_term.list_sessions()` for a user with a handful of conversations. When it grows with the number of users rather than staying flat, the listing cost above is the reason.
 * *Forgetting.* The time of `forget()` for your largest user, and whether it succeeds within your database's transaction limits.
 * *Search quality.* The share of searches that come back empty for questions you know the answer to, and the share with a `crowded` fulltext leg, as above.
-* *Processing.* With a write stage on, how long each `flush()` takes when little is pending; that time is the cost of reading the whole store.
+* *Processing.* With a write stage on, how long each unscoped `flush()` takes when little is pending; that time includes the cost of reading the whole store. Measure a scoped flush separately against the selected user's data.
 * *The database.* On Neo4j, its own query log and metrics show which statements read the most; they are the library's, not yours to tune, but they tell you when one database has outgrown its users.
 
 == Give a tenant its own database

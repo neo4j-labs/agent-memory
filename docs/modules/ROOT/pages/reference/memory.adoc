@@ -141,6 +141,20 @@ include::partial$known-limits/forget-one-transaction.adoc[]
 
 include::partial$generated/api-memory.adoc[tag=Memory.close]
 
+== Individual write stages and analyses
+
+The public `neo4j_agent_memory.engine` module holds the coroutine functions for running or resetting one write stage and running one after-pass analysis.
+Importing `neo4j_agent_memory` does not load it; import the module explicitly.
+Each function takes a writable `Memory` and raises `ReadOnlyError` when that memory is read-only.
+For `run_stage()` and `run_analysis()`, model and output failures raise `ProcessingError` from the original error, with a one-stage `FlushResult` on the error.
+xref:how-to/flush.adoc#_run_or_reset_one_stage_directly[] shows all three in a tested example.
+
+include::partial$generated/api-memory.adoc[tag=engine.reset_stage]
+
+include::partial$generated/api-memory.adoc[tag=engine.run_stage]
+
+include::partial$generated/api-memory.adoc[tag=engine.run_analysis]
+
 == Model calls
 
 include::partial$known-limits/no-timeouts.adoc[]

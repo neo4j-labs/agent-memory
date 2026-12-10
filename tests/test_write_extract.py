@@ -15,6 +15,7 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.schema.v1 import NAMS_DEFAULT_ALLOWED_RELATIONS
 from neo4j_agent_memory.stores import Neo4jStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.extract import EXTRACT_V1, Extracted, system_prompt
 from support.recording import RecordingStore, dump
@@ -307,7 +308,7 @@ async def test_rewriting_a_window_changes_nothing(store):
     await memory.remember(Scope("u1", conversation_id="c1"), said("Ana lives in Lisbon.", "Ana is great."))
     await memory.flush()
     before = await dump(store)
-    assert await runner.reset_stage(memory, "extract", Scope("u1", conversation_id="c1")) == 1
+    assert await engine.reset_stage(memory, "extract", Scope("u1", conversation_id="c1")) == 1
     assert (await memory.flush()).stage("extract").windows == 1
     assert await dump(store) == before
 

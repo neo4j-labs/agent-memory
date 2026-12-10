@@ -33,6 +33,24 @@ class RecordingStore:
         await self.inner.close()
 
 
+def assert_scoped_discovery(
+    calls: Sequence[Sequence[Any]],
+    unscoped: set[str],
+    scoped: set[str],
+    user_id: str,
+    conversation_id: str | None = None,
+) -> None:
+    """Assert that discovery used every expected scoped query, with only the selected scope's parameters."""
+    reads = [call for call in calls if call[0] == "read"]
+    assert not any(call[1] in unscoped for call in reads)
+    discovery = [call for call in reads if call[1] in scoped]
+    assert {call[1] for call in discovery} == scoped
+    assert all(
+        call[2]["userId"] == user_id and call[2]["conversationId"] == conversation_id
+        for call in discovery
+    )
+
+
 def plain(value: Any) -> Any:
     """JSON-ready, with datetimes as ISO text and floats rounded."""
     if isinstance(value, datetime):

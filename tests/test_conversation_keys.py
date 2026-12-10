@@ -17,6 +17,7 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.keys import derived_id
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import (
     _DATA_RULE,
@@ -251,7 +252,7 @@ async def test_rewriting_a_window_changes_nothing_with_conversation_keys(store):
     await say(memory, "u1", "b", "Ana wrote.", start=1)
     await memory.flush()
     before = await dump(store)
-    assert await runner.reset_stage(memory, "extract", Scope("u1", conversation_id="a")) == 1
+    assert await engine.reset_stage(memory, "extract", Scope("u1", conversation_id="a")) == 1
     assert (await memory.flush()).stage("extract").windows == 1
     assert await dump(store) == before
 
@@ -609,8 +610,8 @@ async def test_unattributed_entities_are_examined_and_shown(store):
     # run_stage reads the work list over EXTRACTED_FROM too.
     await say(memory, "u1", "c", "NYC again.", start=2)
     scope = Scope("u1", conversation_id="c")
-    await runner.run_stage(memory, "extract", scope, ["c-2"])
-    await runner.run_stage(memory, "resolve", scope, ["c-2"])
+    await engine.run_stage(memory, "extract", scope, ["c-2"])
+    await engine.run_stage(memory, "resolve", scope, ["c-2"])
     assert [entries for _, entries in calls(model) if "NYC again." in entry(entries, "A")]
 
 

@@ -53,7 +53,7 @@ A store no step has run on holds only the schema's own record:
 
 live-cypher::example$cypher/write-and-read-paths-records.cypher[]
 
-`flush` runs every step that is on until nothing is pending.
+`flush` runs every step that is on until nothing is pending in its scope: one user, one conversation, shared items, or the whole store when no scope is given.
 A step such as distillation reads its pending messages in windows, asks the language model about the windows of one round at the same time, then writes the results one window at a time, each window together with its progress record in one transaction.
 So a flush can stop anywhere, from an error, a crash or a cancelled task, and the next flush resumes where it stopped; a second flush with nothing new does nothing.
 A window whose model call fails is tried again, then left for the next flush; after `flush.max_failures` failing flushes it is given up on, which means that step moves past it and never processes those messages, and records them in its progress record's `skipped` list.
@@ -65,7 +65,7 @@ Three consequences are easy to miss:
 * *The library runs nothing in the background.*
 If your code never calls `flush`, nothing is ever processed; where processing happens, after a batch of conversations, in a worker or on a schedule, is your application's choice.
 * *Turning a step on processes the backlog.*
-A step's progress records start at the beginning, so the first `flush` after you turn it on sends the model every message already stored that the step reads.
+A step's progress records start at the beginning, so the first `flush` after you turn it on sends the model every message already stored in the selected scope that the step reads.
 * *Flushing after every turn costs more than flushing in batches.*
 Each flush processes the last, partial window too, so flushing after every turn sends one model call per turn, each with the step's whole prompt.
 

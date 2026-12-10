@@ -29,7 +29,7 @@ import asyncio
 import hashlib
 import json
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
@@ -48,6 +48,7 @@ from neo4j_agent_memory.write.llm import CallFailure, gather_calls, with_retries
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import CommunitiesConfig
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.write import analyse
     from neo4j_agent_memory.write.runner import StageRun
 
 COMMUNITIES = "communities"
@@ -96,13 +97,6 @@ def after_pass_steps(memory: Memory) -> list[Any]:
     return steps
 
 
-@dataclass
-class AfterPass:
-    """What the steps of one flush hand on: the users the `communities` step ran."""
-
-    users_run: set[str] = field(default_factory=set)
-
-
 async def require_gds(memory: Memory, value: str = "communities.enabled") -> None:
     """Raise ConfigError when the store has no Graph Data Science (one `gds.version()` read)."""
     from neo4j_agent_memory.analytics import GdsAnalytics
@@ -121,21 +115,6 @@ async def preflight(memory: Memory, steps: Sequence[Any]) -> None:
     """Checks that read the store, before anything else is read or written."""
     if any(step.name == COMMUNITIES for step in steps):
         await require_gds(memory)
-
-
-async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore) -> list[StageReport]:
-    from neo4j_agent_memory.write.runner import StageRun
-
-    after = AfterPass()
-    reports = []
-    for step in steps:
-        run = StageRun(memory, step, semaphore)
-        if step.name == COMMUNITIES:
-            await _communities(run, after)
-        else:
-            await _summaries(run, after)
-        reports.append(run.report())
-    return reports
 
 
 # --- The graph ---------------------------------------------------------------------------
@@ -221,20 +200,25 @@ def _size(row: Mapping[str, Any]) -> int:
     return int(row["live"] or 0) + int(row["mentions"] or 0) + int(row["about"] or 0) + int(row["relations"] or 0)
 
 
-async def _communities(run: StageRun, after: AfterPass) -> None:
+async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
     memory = run.memory
     config = memory.config.communities
     if not memory.config.extract.enabled:
         run.notes.append("extract.enabled is off: communities cover only entities already in the store")
-    sizes = {row["userId"]: row for row in await memory._read(Q.COMMUNITY_USER_SIZES,
-                                                               {"relationTypes": relation_types(memory)})}
+    scope = run.selection.scope
+    params = {} if scope is None else scope.params()
+    size_query = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
+    sizes = {row["userId"]: row for row in await memory._read(
+        size_query, {**params, "relationTypes": relation_types(memory)})}
     runs: dict[str, list[dict[str, Any]]] = {}
-    for row in await memory._read(Q.COMMUNITY_RUNS, {}):
+    run_query = Q.COMMUNITY_RUNS if scope is None else Q.COMMUNITY_RUNS_IN_SCOPE
+    for row in await memory._read(run_query, params):
         runs.setdefault(row["userId"], []).append(row)
     fingerprint = run_config(memory)
-    if not any(int(row["live"] or 0) >= 2 for row in sizes.values()):
+    selected = run.selection.users([*sizes, *runs])
+    if not any(int(sizes[user]["live"] or 0) >= 2 for user in selected if user in sizes):
         run.notes.append("nothing to analyse: no user has two entities")
-    for user in sorted(set(sizes) | {u for u in runs if isinstance(u, str)}):
+    for user in selected:
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
@@ -254,7 +238,7 @@ async def _communities(run: StageRun, after: AfterPass) -> None:
 
 
 async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapping[str, Any]],
-                    after: AfterPass, fingerprint: str) -> None:
+                    after: analyse.AfterPass, fingerprint: str) -> None:
     """Step 5.4 for one user: read, build, project, partition, write."""
     memory = run.memory
     config = memory.config.communities
@@ -322,6 +306,7 @@ async def run_user_communities(memory: Memory, user_id: str, *, force: bool = Fa
     """Compute one user's communities as `flush()` would (step 5.4), for tests and for NAMS's
     engine service; `force` skips the check of whether the user is current. Not a public
     verb; takes no flush lock."""
+    from neo4j_agent_memory.write import analyse
     from neo4j_agent_memory.write.runner import StageRun
 
     memory._writable()
@@ -337,7 +322,7 @@ async def run_user_communities(memory: Memory, user_id: str, *, force: bool = Fa
     current = (state is not None and state["runConfig"] == fingerprint and isinstance(state["runSize"], int)
                and abs(size - state["runSize"]) < max(1, memory.config.communities.rerun_fraction * state["runSize"]))
     if force or not current:
-        await _run_user(run, user_id, size, existing, AfterPass(), fingerprint)
+        await _run_user(run, user_id, size, existing, analyse.AfterPass(), fingerprint)
     else:
         run.count("users_current")
     return run.report()
@@ -559,7 +544,7 @@ async def _summarise(run: StageRun, target: _Target) -> CommunitySummary:
     return await with_retries(ask, run.memory.config.flush.attempts, RETRY_BACKOFF_SECONDS, dropped)
 
 
-async def _summaries(run: StageRun, after: AfterPass) -> None:
+async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
     memory = run.memory
     config = memory.config.communities
     found: dict[tuple[str, str], _Candidate] = {}
@@ -570,7 +555,10 @@ async def _summaries(run: StageRun, after: AfterPass) -> None:
                 below += 1
                 continue
             found[(user, row["id"])] = _Candidate.of(user, row)
-    for row in await memory._read(Q.COMMUNITY_SUMMARY_TARGETS, {"minSize": config.summary_min_size}):
+    scope = run.selection.scope
+    params = {} if scope is None else scope.params()
+    targets = Q.COMMUNITY_SUMMARY_TARGETS if scope is None else Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE
+    for row in await memory._read(targets, {**params, "minSize": config.summary_min_size}):
         found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
     run.count("below_min_size", below)
     by_user: dict[str, list[_Candidate]] = {}

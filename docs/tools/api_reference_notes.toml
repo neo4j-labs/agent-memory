@@ -5,7 +5,7 @@
 # return type, field, the error hierarchy, each tool's schema, and the exceptions each callable's
 # source raises, from the code. The words come from here, keyed by the object's qualified name:
 # the class name for what `neo4j_agent_memory` exports (and for the namespace classes),
-# `stores.`, `snapshot.`, `tools.` or `errors.` before the name for the other modules, and
+# `engine.`, `stores.`, `snapshot.`, `tools.` or `errors.` before the name for the other modules, and
 # `tool:<name>` for a tool's schema.
 #
 # Each entry has `text` (what it is or does, in one or two sentences), and, as they apply:
@@ -20,7 +20,7 @@
 # --- Memory ----------------------------------------------------------------------------------
 
 [Memory]
-text = "The memory of an agent, over one graph store. Every read and write goes through it, and every call that reads or writes takes a `Scope` that says whose memory it is about."
+text = "The memory of an agent, over one graph store. Every read and write goes through it, and the calls that select memory take a `Scope` that says whose memory it is about; `flush()` may instead select the whole store with `None`."
 [Memory.attributes]
 store = "The store given to the constructor."
 embedder = "The embedder given to the constructor, or `None`."
@@ -78,13 +78,62 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
-text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once and calls no model."
+text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model."
+scope = "`None` selects the whole store. A `Scope` selects one user, one conversation, or the shared items (`user_id` `''`). A conversation must exist and belong to the scope's user. Per-user after-pass steps do not run for a conversation scope: each returns a no-work report with a note directing the caller to flush at user scope."
 needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
-returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages no stage can reach."
+returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach."
+["Memory.flush".params]
+scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
-ProcessingError = "After doing everything it could: a window of messages failed, or some messages have no `index`. The error's `result` holds the `FlushResult`."
+ProcessingError = "After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
+ScopeError = "A conversation scope names a conversation that does not exist or belongs to another user."
+TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access."
+
+# --- Individual write stages and analyses ---------------------------------------------------
+
+["engine.reset_stage"]
+text = "Deletes one named write stage's cursors in the scope and returns how many were deleted. The next `flush()` of those conversations processes them from the beginning; other stages and scopes keep their cursors."
+scope = "One conversation, one user's conversations, or the shared conversations."
+returns = "The number of cursors deleted."
+["engine.reset_stage".params]
+memory = "The writable `Memory` whose stage cursors to reset."
+stage = "The stage's name, such as `distill`."
+scope = "The conversation, user, or shared scope whose cursors to delete."
+["engine.reset_stage".raises]
+TypeError = "`stage` is not a string; stage objects are internal."
+
+["engine.run_stage"]
+text = "Runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
+scope = "A conversation scope is required. The conversation and every listed message must belong to it."
+needs = "The named stage's model, embedder, or other configuration requirements, as for `flush()`."
+returns = "The one stage's report. A model or output failure instead raises `ProcessingError` whose result contains this one report."
+["engine.run_stage".params]
+memory = "The writable `Memory` with the stage's configuration and models."
+stage = "The name of a stage that processes messages. The outcome stage judges traces and conversations and cannot run here."
+scope = "The conversation to read and write."
+message_ids = "The target message ids, in any order; duplicates are ignored. At least one is required."
+["engine.run_stage".raises]
+ConfigError = "The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met."
+ScopeError = "The scope has no `conversation_id`, the conversation does not exist in the scope, or a listed message is not in that conversation."
+TypeError = "`stage` is not a string; stage objects are internal."
+ValueError = "`message_ids` is empty."
+
+["engine.run_analysis"]
+text = "Runs one enabled after-pass analysis step for one user or the shared scope, with the same configuration checks, currentness record and model-error behavior as `flush()`. A current user is reported as `users_current` without rewriting the analysis."
+scope = "A user scope or the shared scope; a conversation scope is refused. Graph-size, currentness and candidate-discovery reads are limited to the selected user, and only that user's derived items and currentness record are written."
+needs = "The analysis step enabled by its configuration value, plus whatever that step needs, such as Graph Data Science or an `llm`."
+returns = "The analysis step's report, including `users_current` when no rewrite was needed."
+["engine.run_analysis".params]
+memory = "The writable `Memory` with the analysis step enabled."
+step = "The analysis step's name, such as `salience`."
+scope = "The user or shared scope to analyse."
+["engine.run_analysis".raises]
+ConfigError = "The step is unknown or disabled; its configuration is unusable; `resolve_structure` lacks same-pass `node_similarity` pairs while that step is enabled; or `community_summaries` lacks same-pass `communities` results while that step is enabled. A dependent step refuses to run rather than substituting an empty handoff."
+ProcessingError = "The analysis step failed. The error's `result` holds a `FlushResult` containing only this step's report."
+TypeError = "`step` is not a string, or `scope` is not a `Scope`."
+ValueError = "The scope has a `conversation_id`; analysis runs at user or shared scope."
 
 ["Memory.search"]
 text = "Searches the memory for items that match a query: each kind is searched by a fulltext leg and, with an embedder, a vector leg, and the legs' hits are merged rank by rank."

@@ -170,7 +170,7 @@ include::partial$known-limits/no-timeouts.adoc[]
 
 * Set a timeout and a retry count on each model client when you build it (xref:how-to/timeouts-and-limits.adoc[]).
 * Set a spending limit with your provider, on the key the memory uses.
-* Keep write stages off until you need them, and turn one on knowing that the next `flush()` processes every user's backlog. Every stage is off by default.
+* Keep write stages off until you need them, and turn one on knowing that the next unscoped `flush()` processes every user's backlog; pass a scope to process only the selected user or conversation. Every stage is off by default.
 
 == Erase completely
 

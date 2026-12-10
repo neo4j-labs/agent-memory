@@ -36,7 +36,7 @@ They share its indexes, its capacity and its names, and that sharing has effects
 
 A `Scope` names whose memory a call is about.
 Every read and write of a user's memory filters on the scope's user, and every write records it, so a call with Alice's scope returns Alice's memory and nothing of Bob's.
-Two things are not per user: `flush()`, which takes no scope and processes every user's pending messages, and the `Tool` nodes, one per tool name, shared by all users' tool calls (xref:how-to/many-users.adoc[] lists what is shared).
+Two things are not inherently per user: `flush()` called with `None`, which processes every user's pending messages rather than a selected scope, and the `Tool` nodes, one per tool name, shared by all users' tool calls (xref:how-to/many-users.adoc[] lists what is shared).
 
 What a scope is not:
 

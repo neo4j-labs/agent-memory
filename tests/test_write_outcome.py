@@ -17,6 +17,7 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory.errors import ConfigError
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.outcome import (
     OUTCOME_V1, OUTCOME_V2, OUTCOME_V3, Judged, conversation_due, keep_ends, render_conversation, render_trace,
@@ -379,7 +380,7 @@ async def test_a_cut_or_refused_reply_is_an_unreadable_reply(store):
 async def test_run_stage_refuses_the_outcome_stage(store):
     memory = await make(store, llm=model())
     with pytest.raises(ConfigError, match="flush\\(\\) runs it"):
-        await runner.run_stage(memory, "outcome", Scope("u1", conversation_id="c1"), ["m1"])
+        await engine.run_stage(memory, "outcome", Scope("u1", conversation_id="c1"), ["m1"])
 
 
 # --- The readers ---------------------------------------------------------------------------------------

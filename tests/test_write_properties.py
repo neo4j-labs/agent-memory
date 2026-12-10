@@ -19,6 +19,7 @@ from conftest import DIM, axis, wipe_neo4j
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import JUDGE_PROPERTIES_V1, JUDGE_PROPERTIES_V2, unmerge
 from support.recording import RecordingStore, dump
@@ -224,7 +225,7 @@ async def test_a_second_flush_writes_nothing(store):
     assert [call[0] for call in recording.calls if call[0] != "read"] == []
     assert await dump(store) == before
     # The window run again with the same reply writes the same nodes.
-    await runner.reset_stage(memory, "extract", Scope("u1", conversation_id="c1"))
+    await engine.reset_stage(memory, "extract", Scope("u1", conversation_id="c1"))
     await memory.flush()
     after = await dump(store)
     strip = lambda d: [n for n in d["nodes"] if "PipelineMeta" not in n["labels"]]  # noqa: E731
@@ -243,13 +244,13 @@ async def test_a_changed_reply_prunes_only_property_facts(store):
     distilled = "MATCH (s:Statement) WHERE s.kind IS NULL RETURN s.text AS text"
     assert len(await store.read(distilled, {})) == 1
     employer["value"] = "Globex"
-    await runner.reset_stage(memory, "extract", scope)
+    await engine.reset_stage(memory, "extract", scope)
     report = (await memory.flush()).stage("extract")
     assert report.written["property_facts_pruned"] == 1
     assert [f["props"]["object"] for f in await property_facts(store)] == ["Globex"]
     assert len(await store.read(distilled, {})) == 1  # distillation's own statement stays
     # Distillation run again leaves the property facts alone.
-    await runner.reset_stage(memory, "distill", scope)
+    await engine.reset_stage(memory, "distill", scope)
     await memory.flush()
     assert [f["props"]["object"] for f in await property_facts(store)] == ["Globex"]
     assert len(await store.read(distilled, {})) == 1
@@ -466,7 +467,7 @@ async def test_facts_written_with_properties_on_survive_a_rerun_with_them_off(st
     off = both.with_values({"extract.properties": False, "resolve.properties": False})
     again = await make(store, off, reply, llm=ScriptedLLM(reply, by_format={"Distilled": lambda text: json.dumps({"items": []})}))
     for stage in ("distill", "extract"):
-        await runner.reset_stage(again, stage, Scope("u1"))
+        await engine.reset_stage(again, stage, Scope("u1"))
     await again.flush()
     assert len(await property_facts(store)) == 1
 
@@ -478,7 +479,7 @@ async def test_a_window_with_no_entity_prunes_its_property_facts(store):
     await memory.flush()
     assert len(await property_facts(store)) == 1
     answer["value"] = lambda text: json.dumps({"nodes": [], "relationships": []})
-    await runner.reset_stage(memory, "extract", Scope("u1"))
+    await engine.reset_stage(memory, "extract", Scope("u1"))
     report = (await memory.flush()).stage("extract")
     assert await property_facts(store) == [] and report.written["property_facts_pruned"] == 1
 
@@ -495,7 +496,7 @@ async def test_entities_keyed_apart_stay_apart_when_the_conflicting_facts_are_pr
     await say(memory, "u1", "c2", "John Smith was born in 1991.", start=1)
     assert (await memory.flush()).stage("extract").written["split_on_conflict"] == 1
     answer["second"] = {}
-    await runner.reset_stage(memory, "extract", Scope("u1", conversation_id="c2"))
+    await engine.reset_stage(memory, "extract", Scope("u1", conversation_id="c2"))
     report = (await memory.flush()).stage("extract")
     assert report.written["property_facts_pruned"] == 1
     assert [f["props"]["object"] for f in await property_facts(store)] == ["1980-01-01"]

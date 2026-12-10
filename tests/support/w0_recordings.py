@@ -625,6 +625,50 @@ def _recorded_call(item: Any) -> tuple[str, list[tuple[str, dict[str, Any]]]] | 
     return item[0], [(cypher, params) for cypher, params in pairs]
 
 
+def _share_flush_discovery(items: list[Any]) -> list[Any]:
+    """The old recordings' stage-by-stage discovery reads as the shared pass now sends them.
+
+    A pass used to read FLUSH_CONVERSATIONS for every window or unit stage, and a unit stage
+    reread its upstream cursors. The stage order in the old calls marks where each pass wraps.
+    Reports, writes, translated results and stored cursors are not altered here.
+    """
+    from neo4j_agent_memory.config import WRITE_STAGES
+
+    out = []
+    previous: str | None = None
+    seen: set[str] = set()
+    for i, item in enumerate(items):
+        call = _recorded_call(item)
+        if call is None:
+            out.append(item)
+            continue
+        tag, ops = call
+        if not ops:
+            out.append(item)
+            continue
+        cypher, params = ops[0]
+        if tag == "read" and cypher == Q.FLUSH_CONVERSATIONS:
+            following = _recorded_call(items[i + 1]) if i + 1 < len(items) else None
+            stage = following[1][0][1].get("stage") if following is not None and following[0] == "read" \
+                and following[1][0][0] == Q.STAGE_CURSORS else previous
+            known = stage in WRITE_STAGES and previous in WRITE_STAGES
+            new_pass = previous is None or stage == previous or (
+                known and WRITE_STAGES.index(stage) <= WRITE_STAGES.index(previous)
+            )
+            if new_pass:
+                seen = set()
+                out.append(item)
+            previous = stage
+        elif tag == "read" and cypher == Q.STAGE_CURSORS and previous is not None:
+            stage = params["stage"]
+            if stage not in seen:
+                out.append(item)
+                seen.add(stage)
+        else:
+            out.append(item)
+    return out
+
+
 def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     """`expected` (a recording, or the part of one at `at`) with what W0 adds put in (`W0_ADDED`,
     `W0_STORE`), the stored items it alters altered (`W0_CHANGED`), what it sends before a recorded
@@ -653,7 +697,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
-        return out
+        return _share_flush_discovery(out)
 
     return _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)
 

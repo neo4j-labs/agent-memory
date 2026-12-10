@@ -128,7 +128,8 @@ All three work whatever the configuration says, and are refused on a read-only m
 
 include::partial$known-limits/flush-whole-store.adoc[]
 
-While retention is on, every `flush()` computes the states of every user's messages, statements and observations, one transaction per user, and writes only what changed: on a large store with many users, flush when that pass can be afforded, not after every turn.
+While retention is on, an unscoped `flush()` computes the states of every user's messages, statements and observations, one transaction per user, and writes only what changed; a user-scoped flush computes only that user's states, and a conversation-scoped flush reports the per-user retention step without running it.
+On a large store with many users, flush when that pass can be afforded, not after every turn.
 
 [NOTE]
 .Known limit

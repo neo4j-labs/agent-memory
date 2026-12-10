@@ -1,11 +1,12 @@
 = Process pending messages with flush()
-:description: Run the write stages that are on over everything pending, read what flush() did, see what is still pending, and handle a failed window.
+:description: Run the write stages that are on over the pending work in a scope or the whole store, read what flush() did, see what is still pending, and handle a failed window.
 
 include::partial$unreleased.adoc[]
 
-`flush()` runs every write stage that is on over the work pending for it, and returns when nothing is left.
+`flush()` runs every write stage that is on over the work pending for it, and returns when nothing is left in the selected scope.
 Call it after storing messages when you want them processed: at the end of a conversation, on a schedule, or before reading what the stages write.
-With every stage off, as by default, it returns an empty result at once.
+Pass a `Scope` to process one user, one conversation, or shared items; omit it (or pass `None`) to process the whole store.
+With every stage off, as by default, it returns an empty result at once without touching the store.
 To turn a stage on, see xref:how-to/enable-write-stage.adoc[].
 
 == What is pending, and when it runs
@@ -14,12 +15,12 @@ Each stage keeps, for each conversation, a cursor in the graph: the last message
 A message is pending for a stage when it comes after that stage's cursor.
 The outcome stage instead keeps its progress on the traces and conversations it judges.
 
-Stages run only in `flush()`: `remember()` stores messages and returns, and nothing runs in the background.
-`learn()` is separate, and `flush()` never runs it.
+Stages run in `flush()`, or one at a time through `neo4j_agent_memory.engine.run_stage()` when your code keeps the progress: `remember()` stores messages and returns, and nothing runs in the background.
+`learn()` is separate, and neither entry point runs it.
 
 == Run flush()
 
-The example stores messages for two users with the distill stage on, then lists what is pending, flushes, and flushes again.
+The example stores messages for two users with the distill stage on, lists what is pending, flushes only Alice's conversation, flushes it again, and finally flushes the whole store.
 Save one of these as `models.py`:
 
 [.tabbed-example]
@@ -56,18 +57,26 @@ include::example$flush/flush.py[tags=pending]
 ----
 
 `flush()` returns a `FlushResult`: one `StageReport` per stage that is on, the number of passes that found work, and `complete`.
-A report counts the windows the stage wrote, its model calls (calls answered from a call cache included), the items it wrote and dropped by kind, the windows that failed or were given up on in this call, and notes:
+A report counts the windows the stage wrote, its model calls (calls answered from a call cache included), the items it wrote and dropped by kind, the windows that failed or were given up on in this call, and notes.
+Here the scope bounds the call to Alice's existing conversation:
 
 [source,python]
 ----
 include::example$flush/flush.py[tags=flush]
 ----
 
-Running it again with nothing new changes nothing:
+Running it again with nothing new in Alice's conversation changes nothing; Bob's message is still pending:
 
 [source,python]
 ----
 include::example$flush/flush.py[tags=again]
+----
+
+An unscoped call processes what remains in the whole store:
+
+[source,python]
+----
+include::example$flush/flush.py[tags=remainder]
 ----
 
 The output below comes from scripted stand-ins for the models, which the library's tests use; real models give other counts and statements.
@@ -77,9 +86,43 @@ The output below comes from scripted stand-ins for the models, which the library
 include::example$flush/flush.out[]
 ----
 
-One `flush()` works in passes: each stage that is on, in order, goes over every conversation with pending messages, for every user in the database, and passes repeat until one finds nothing to do or `flush.max_passes` is reached.
+A conversation scope must name an existing conversation of its user; a missing or cross-user conversation raises `ScopeError` before processing.
+Any argument other than a `Scope` or `None` raises `TypeError` before store access.
+Messages without an `index` make the result incomplete and raise `ProcessingError` after the work that can finish; `result.unindexed` counts only messages in the selected scope.
+
+One `flush()` works in passes: each stage that is on, in order, goes over the selected conversations with pending messages, and passes repeat until one finds nothing to do or `flush.max_passes` is reached.
+Without a scope, that is every conversation for every user in the database; scoped discovery never reads the whole-store conversation list.
 A stage works in windows of messages; with `flush.concurrency` model calls at most in flight, `flush.batch_windows` windows at a time, and writes each window with its cursor in one transaction, so a `flush()` stopped part way loses nothing and the next one resumes.
+Cursor writes are visible to later stages in the same pass.
 The values are in xref:reference/configuration.adoc#config-flush[the `flush` section].
+
+== Run or reset one stage directly
+
+The public `neo4j_agent_memory.engine` module provides three coroutine functions for callers that manage individual processing steps.
+Importing `neo4j_agent_memory` does not load this module; import `neo4j_agent_memory.engine` explicitly.
+All three require a writable `Memory` and raise `ReadOnlyError` on a read-only one.
+
+* `run_stage(memory, stage, scope, message_ids)` runs one message-processing stage over explicit targets in one conversation, as one window, without reading or writing a cursor. Listed messages are targets whatever their roles; overlap and unlisted messages between targets provide context. The outcome stage cannot run this way.
+* `reset_stage(memory, stage, scope)` deletes the named stage's cursors in a conversation, user, or shared scope and returns how many were deleted. The next flush of those conversations starts that stage from the beginning.
+* `run_analysis(memory, step, scope)` runs one enabled after-pass analysis for a user or the shared scope, never a conversation scope. It uses the same currentness record as `flush()`: an unchanged user reports `users_current` without rewriting the analysis.
+
+The next example continues the same model-backed setup in a separate store.
+It first creates a cursor and analysis with a scoped flush, then runs the distill stage on a new message, resets that cursor, and runs salience twice:
+
+[source,python]
+----
+include::example$flush/engine.py[tags=**]
+----
+
+[source,text]
+----
+include::example$flush/engine.out[]
+----
+
+Unknown or disabled analysis steps raise `ConfigError` naming the configuration value to enable.
+`resolve_structure` refuses to run alone while `resolve.node_similarity` is enabled, because it needs that step's same-pass pairs; `community_summaries` likewise refuses to run alone while `communities.enabled` is on.
+No earlier step runs and no empty handoff is written.
+For `run_stage()` and `run_analysis()`, a model call failure, unreadable output, or abandoned window raises `ProcessingError` from the original error; its `result` contains one failed stage report.
 
 == When a window fails
 
@@ -115,7 +158,7 @@ An embedding of the wrong length is different: it means `embedding.dimensions` d
 
 == Pitfalls
 
-* *One flusher per database.* The lock that keeps `flush()`, `learn()`, `forget()` and `delete_message()` from overlapping covers one `Memory`. Two processes, or two `Memory` objects, flushing the same database both send the model calls for the same windows. Run `flush()` from one place.
+* *One flusher per database.* The lock that keeps scoped and unscoped `flush()`, `learn()`, `forget()` and `delete_message()` from overlapping covers one `Memory`. Two processes, or two `Memory` objects, flushing the same database can both send model calls for the same windows, even with different scopes. Run `flush()` from one place.
 * *Deletion waits.* In the same `Memory`, `forget()` and `delete_message()` wait until a running `flush()` ends.
 * *Read-only memory.* On a `Memory` opened with `read_only=True`, or over a store opened read-only, `flush()` raises `ReadOnlyError`, even with every stage off.
 * *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError`; call `migrate()` first.

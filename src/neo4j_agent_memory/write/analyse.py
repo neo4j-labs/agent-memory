@@ -35,6 +35,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
+from neo4j_agent_memory.write.discovery import FlushSelection
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -140,13 +141,19 @@ async def preflight(memory: Memory, steps: Sequence[Any]) -> None:
             await check(memory)
 
 
-async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore) -> list[StageReport]:
+async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore,
+                         selection: FlushSelection | None = None) -> list[StageReport]:
+    """Run the after-pass steps for every user, or only a scoped flush's user.
+
+    The same AfterPass hands communities and node-similarity results to their consumers;
+    per-step currentness is still decided by each selected user's own analysis record.
+    """
     from neo4j_agent_memory.write.runner import StageRun
 
     after = AfterPass()
     reports = []
     for step in steps:
-        run = StageRun(memory, step, semaphore)
+        run = StageRun(memory, step, semaphore, selection)
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities
@@ -181,32 +188,42 @@ def record_op(memory: Memory, step: str, user: str, config: str, size: int, dige
                                      "runHash": digest, "now": memory._now()}
 
 
-async def user_sizes(memory: Memory) -> dict[str, int]:
-    """`S` for every user: messages, statements, live entities, MENTIONS, ABOUT, typed
-    relations, RESTATES and SAME_AS, read once for all users."""
+async def user_sizes(memory: Memory, selection: FlushSelection | None = None) -> dict[str, int]:
+    """`S` for every selected user: messages, statements, live entities, MENTIONS, ABOUT, typed
+    relations, RESTATES and SAME_AS, read once for all of them."""
     from neo4j_agent_memory.write.communities import relation_types
 
+    scope = selection.scope if selection is not None else None
+    params = {} if scope is None else scope.params()
     sizes: dict[str, int] = {}
 
     def add(user: Any, n: Any) -> None:
         if isinstance(user, str):
             sizes[user] = sizes.get(user, 0) + int(n or 0)
 
-    for row in await memory._read(Q.COMMUNITY_USER_SIZES, {"relationTypes": relation_types(memory)}):
+    community = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
+    for row in await memory._read(community, {**params, "relationTypes": relation_types(memory)}):
         add(row["userId"], int(row["live"] or 0) + int(row["mentions"] or 0) + int(row["about"] or 0)
             + int(row["relations"] or 0))
-    for row in await memory._read(Q.ANALYSIS_MESSAGE_COUNTS, {}):
+    messages = Q.ANALYSIS_MESSAGE_COUNTS if scope is None else Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE
+    for row in await memory._read(messages, params):
         add(row["userId"], row["messages"])
-    for row in await memory._read(Q.ANALYSIS_STATEMENT_COUNTS, {}):
+    statements = Q.ANALYSIS_STATEMENT_COUNTS if scope is None else Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE
+    for row in await memory._read(statements, params):
         add(row["userId"], int(row["statements"] or 0) + int(row["restates"] or 0))
-    for row in await memory._read(Q.ANALYSIS_SAME_AS_COUNTS, {}):
+    same_as = Q.ANALYSIS_SAME_AS_COUNTS if scope is None else Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE
+    for row in await memory._read(same_as, params):
         add(row["userId"], row["sameAs"])
     return sizes
 
 
-async def records(memory: Memory, step: str) -> dict[str, dict[str, Any]]:
-    return {row["userId"]: row for row in await memory._read(Q.ANALYSIS_RECORDS, {"step": step})
-            if isinstance(row["userId"], str)}
+async def records(memory: Memory, step: str, selection: FlushSelection | None = None) -> dict[str, dict[str, Any]]:
+    scope = selection.scope if selection is not None else None
+    if scope is not None:
+        rows = await memory._read(Q.ANALYSIS_RECORD, {"step": step, "recordId": record_id(step, scope.user_id)})
+    else:
+        rows = await memory._read(Q.ANALYSIS_RECORDS, {"step": step})
+    return {row["userId"]: row for row in rows if isinstance(row["userId"], str)}
 
 
 def is_current(record: Mapping[str, Any] | None, config: str, size: int, fraction: float) -> bool:
@@ -221,9 +238,9 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
     user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
-    sizes = await user_sizes(memory)
-    known = await records(memory, step)
-    for user in sorted(sizes):
+    sizes = await user_sizes(memory, run.selection)
+    known = await records(memory, step, run.selection)
+    for user in run.selection.users(sizes):
         try:
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
