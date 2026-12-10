@@ -70,6 +70,32 @@ Python with Bolt::: The `long_term` accessor's `wait_for_extraction` is a compat
 Python with NAMS::: Conversation status, and a bounded `wait_for_extraction` call on `long_term`
 TypeScript with NAMS REST::: Check the selected SDK's `waitForExtraction` availability
 
+=== Session distillation and communities
+
+[horizontal]
+Python with Bolt:: Session distillation is supported. Community detection additionally requires a self-managed Neo4j DBMS with the Neo4j Graph Data Science plugin
+Python with NAMS:: Session distillation, including communities, is unavailable
+TypeScript with NAMS REST:: Session distillation, including communities, is unavailable
+
+Session distillation with communities is Python Bolt-only. Community detection requires the Neo4j Graph Data Science plugin and is unavailable on AuraDB and NAMS. Without the plugin, `detect_communities` raises `GraphDataScienceUnavailable`; the other memory operations do not require Graph Data Science.
+
+For a self-managed Neo4j Docker deployment, install the plugin and allow its procedures. For example:
+
+[source,yaml]
+----
+environment:
+  NEO4J_PLUGINS: '["graph-data-science"]'
+  NEO4J_dbms_security_procedures_allowlist: 'gds.*'
+----
+
+Append `graph-data-science` and `gds.*` to existing plugin and procedure allow-list values rather than removing entries such as `apoc`. Use a Graph Data Science version compatible with the Neo4j server and restart the server after changing this configuration. Community detection calls `gds.version`, `gds.graph.project`, `gds.louvain.stream`, `gds.util.asNode` and `gds.graph.drop`.
+
+Run community detection after statement extraction. Each detection run replaces that session's communities: after clustering succeeds, it deletes the session's existing `Community` nodes and their relationships, then writes the new hierarchy and summaries. Communities of other sessions are not changed.
+
+Plan for model usage when distilling. Outline summarization makes one LLM completion request for each new or rewritten message stretch and, when an embedder is configured, one embedding request for each summary written. The shorter and per-exchange outlines are separate summary sets. Community detection itself uses Graph Data Science rather than an LLM; with the default `summarize=True`, each eligible community then costs one LLM completion request and, when an embedder is configured, one embedding request. `summarize=False` avoids those community-summary model costs, but `get_context` cannot search the unsummarized communities.
+
+Summaries written before outline embeddings were introduced, or written without an embedder, are not found by `summary_search`. For a session with such pre-existing summaries, run `await client.distillation.embed_summaries(session_id)` before calling `get_context` with `summary_search=N`. This backfills the missing embeddings in bounded batches and incurs embedding requests for those summaries.
+
 === Custom Cypher and platform accessors
 
 Custom Cypher::
