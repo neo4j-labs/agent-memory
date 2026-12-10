@@ -22,6 +22,7 @@ from neo4j_agent_memory.memory.context import (
     select_pairs,
     to_pair_ranking,
 )
+from neo4j_agent_memory.memory.context_details import build_details
 from neo4j_agent_memory.memory.context_ranking import fuse_rows
 from neo4j_agent_memory.memory.context_types import (
     AssembledContext,
@@ -35,9 +36,18 @@ from neo4j_agent_memory.memory.context_types import (
     OutlineResults,
     PreferenceResults,
     QueryAnalysis,
+    Relation,
     RetrievalPlan,
+    Session,
+    Span,
 )
-from tests.unit.context_support import FakeClient, FakeEmbedder, _decision_rows, _session_rows
+from tests.unit.context_support import (
+    FakeClient,
+    FakeEmbedder,
+    FakeJudge,
+    _decision_rows,
+    _session_rows,
+)
 
 ROLES = ["user", "assistant"] * 4
 
@@ -585,3 +595,204 @@ class TestDecisionsAndProbabilities:
             facts, {"d": ["a", "b"]}, per_denial=1
         )
         assert "Deployed with Docker." in text and "Asked about Docker." not in text
+
+
+def test_details_builder_preserves_context_keys_and_values() -> None:
+    distilled, exchanges, graph, judged = _empty_stage_artifacts()
+    relation = Relation(a="e1", b="e2", type="USES")
+    distilled = dataclasses.replace(
+        distilled,
+        query=dataclasses.replace(
+            distilled.query,
+            clauses=["Docker", "deployment"],
+            words='"Docker"',
+            breadth="summary",
+        ),
+        preferences=dataclasses.replace(
+            distilled.preferences,
+            instructions=[{"text": "Include versions."}],
+            preferences=[{"text": "Use Docker."}],
+        ),
+        facts=dataclasses.replace(
+            distilled.facts,
+            shown={"f2": {"message_index": 4}, "f1": {"message_index": 0}},
+            replaced_by={"f1": "f2"},
+            keyword=[{"id": "f2"}],
+        ),
+        outline=dataclasses.replace(
+            distilled.outline,
+            summaries=[{"text": "Deployment."}],
+            detail="exchange",
+        ),
+        entities=dataclasses.replace(
+            distilled.entities,
+            question={
+                "e2": {"source": "expanded", "relevance": 0.5},
+                "e1": {"source": "question", "relevance": 0.98766},
+            },
+            facts={"e1": [{"id": "ef1"}], "e2": []},
+            relations=[relation],
+            neighbours=["e2"],
+        ),
+    )
+    exchanges = dataclasses.replace(
+        exchanges,
+        summary_hits=[{"start_index": 2, "end_index": 3}],
+        threads=[
+            {
+                "title": "Deployment",
+                "level": 1,
+                "score": 0.98766,
+                "messages": [0, 1],
+                "summary": "- Planned at #1\n- Followed up at #7",
+            }
+        ],
+        feedback={"e1": 0.98766},
+    )
+    graph = dataclasses.replace(graph, entities=["e1"], relations=[relation])
+    judged = dataclasses.replace(
+        judged,
+        gate=dataclasses.replace(
+            judged.gate,
+            shape="summary",
+            enumerated={
+                "kind": "tool",
+                "judged": True,
+                "items": [{"name": "Docker"}, {"name": "Kubernetes"}],
+            },
+            reported={"f1": ["f2"], "f2": []},
+            closest=[{"text": "Include versions."}],
+            decisions=[{"message_index": 2}],
+            candidate_conflicts=["f1"],
+            applied=True,
+        ),
+        pair_probabilities={(0, 1): 0.98766},
+        span=Span(
+            events=[{"event_date": "2024-03-01"}, {"event_date": "2024-03-18"}],
+            days=17,
+            probabilities=[0.9, 0.8],
+        ),
+    )
+    session = Session(
+        messages=[],
+        position={},
+        roles=[],
+        entities={
+            "e1": {"name": "Docker", "type": "Tool", "mentions": [0, 2]},
+            "e2": {"name": "Kubernetes", "type": "Tool", "mentions": [4]},
+        },
+    )
+    assembler = ContextAssembler(None, None, FakeJudge())  # type: ignore[arg-type]
+
+    details = build_details(
+        assembler,
+        RetrievalPlan(query="How was it deployed?", session_id="s"),
+        session,
+        distilled,
+        exchanges,
+        graph,
+        judged,
+        chosen=[{"pair": (0, 1), "ranks": {"vector": 1}, "recent": False}],
+        estimated_tokens=42,
+    )
+
+    assert details == {
+        "strategy": "hybrid",
+        "top_k": 10,
+        "estimated_tokens": 42,
+        "instructions": 1,
+        "preferences": 1,
+        "clauses": ["Docker", "deployment"],
+        "statements": 2,
+        "statement_messages": [1, 5],
+        "replaced": 1,
+        "conflicts": 1,
+        "decisions": 1,
+        "decision_messages": [3],
+        "summaries": 1,
+        "outline_detail": "exchange",
+        "question_entities": [
+            {
+                "name": "Docker",
+                "type": "Tool",
+                "source": "question",
+                "relevance": 0.9877,
+                "mentions": 2,
+            },
+            {
+                "name": "Kubernetes",
+                "type": "Tool",
+                "source": "expanded",
+                "relevance": 0.5,
+                "mentions": 1,
+            },
+        ],
+        "relations": 1,
+        "keyword": '"Docker"',
+        "keyword_statements": 1,
+        "summary_stretches": [[3, 4]],
+        "breadth": "summary",
+        "threads": [
+            {
+                "title": "Deployment",
+                "level": 1,
+                "score": 0.9877,
+                "exchanges": 2,
+                "messages": [1, 7],
+            }
+        ],
+        "graph_entities": 1,
+        "graph_relations": 1,
+        "entity_neighbours": ["Kubernetes"],
+        "feedback_entities": {"Docker": 0.988},
+        "graph_walk": "hop",
+        "entity_statements": {"Docker": 1, "Kubernetes": 0},
+        "enumerated": {
+            "kind": "tool",
+            "judged": True,
+            "listed": ["Docker", "Kubernetes"],
+        },
+        "pairs": [
+            {
+                "messages": [1, 2],
+                "ranks": {"vector": 1},
+                "recent": False,
+                "judged": 0.988,
+            }
+        ],
+        "judge": {
+            "name": "fake-judge",
+            "shape": "summary",
+            "candidate_conflicts": 1,
+            "applicable_instructions": 1,
+            "pairs_judged": 1,
+            "span": {
+                "days": 17,
+                "from": "2024-03-01",
+                "to": "2024-03-18",
+                "probabilities": [0.9, 0.8],
+            },
+        },
+    }
+
+
+def test_details_builder_omits_judge_metadata_without_a_judge() -> None:
+    distilled, exchanges, graph, judged = _empty_stage_artifacts()
+    assembler = ContextAssembler(None, None)  # type: ignore[arg-type]
+
+    details = build_details(
+        assembler,
+        RetrievalPlan(query="anything", session_id="s"),
+        Session(messages=[], position={}, roles=[], entities={}),
+        distilled,
+        exchanges,
+        graph,
+        judged,
+        chosen=[],
+        estimated_tokens=0,
+    )
+
+    assert "judge" not in details
+    assert details["enumerated"] is None
+    assert details["outline_detail"] is None
+    assert details["pairs"] == []
