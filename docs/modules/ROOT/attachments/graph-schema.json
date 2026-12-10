@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 1,
+  "schemaDraft": 2,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -4636,6 +4636,18 @@
       "on": "Alias",
       "properties": [
         "userId"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_task_fulltext",
+      "type": "fulltext",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "task"
       ],
       "filters": [],
       "options": {},

@@ -491,7 +491,7 @@ Entities and their relationships, written by `memory.long_term`.
 |`context.traces`
 |`False`
 |true or false
-|Turns on the Traces section: the user's most similar completed reasoning traces, successful ones first, a failed one only as a warning. Needs an embedder.
+|Turns on the Traces section: the user's completed reasoning traces that match the query by keywords or embedding, successful ones first, a failed one only as a warning. An embedder adds vector matches; keyword search runs without one.
 
 |`context.traces_max`
 |`3`

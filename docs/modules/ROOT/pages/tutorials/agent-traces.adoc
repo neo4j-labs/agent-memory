@@ -139,9 +139,8 @@ With `Scope("alice")` it covers all of Alice's conversations; with a conversatio
 The arguments and results come back as the Python values you recorded.
 * `get_tool_stats()` counts the calls of each tool in the same traces as `list_traces()`: the user's, or only the conversation's when the scope names one.
 The timed-out call counts as failed.
-* `search()` with `kinds=["trace"]` found nothing, and its report says why.
-Traces have only a vector leg, which compares the meaning of the query with the trace's task and needs an embedder; the fulltext leg reports itself skipped, because the schema has no fulltext index on a trace's task.
-To find past traces without an embedder, list them as this program does.
+* `search()` with `kinds=["trace"]` found the run by the words in its task.
+The fulltext leg matches those words without a model; the vector leg, which compares the query's meaning with the task's, is skipped because this program has no embedder.
 
 include::partial$known-limits/listing-cost.adoc[]
 

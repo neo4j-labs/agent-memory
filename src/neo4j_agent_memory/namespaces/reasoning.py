@@ -264,8 +264,8 @@ class ReasoningMemory:
     async def get_similar_traces(
         self, scope: Scope, task: str, *, limit: int = 5, success_only: bool = True
     ) -> SearchResult:
-        """Traces whose task is near this one. Needs an embedder; without one
-        the result has no hits and names the legs that could not run."""
+        """Traces whose task matches this one by keywords or embedding. Without an
+        embedder the vector leg is skipped and the fulltext leg still runs."""
         return await self._m._search("trace", task, scope, limit=limit, success_only=success_only)
 
     async def record_decision(

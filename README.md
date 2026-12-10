@@ -93,7 +93,7 @@ Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=
 | Tier | Give `Memory` | What it adds |
 |---|---|---|
 | No models | nothing | Storage of everything a caller writes explicitly; fulltext search; a context of message excerpts. No API key, no network. |
-| An embedder | `embedder=`: any neo4j-graphrag `Embedder`, with `embedding.dimensions` set to its vector size and `embedding.model` to its name, which the store records | Embeddings on every write; a vector leg in `search` and `context`; `reasoning.get_similar_traces` and `recall_traces`. |
+| An embedder | `embedder=`: any neo4j-graphrag `Embedder`, with `embedding.dimensions` set to its vector size and `embedding.model` to its name, which the store records | Embeddings on every write; a vector leg in `search` and `context`; vector matching in `reasoning.get_similar_traces` and `recall_traces` beside their keyword search. |
 | An LLM | `llm=`: any neo4j-graphrag LLM with structured output, or a mapping from model names to LLMs | The write stages that `flush()` runs, and `learn()`, once they are switched on. |
 
 ### The write path and the read path
@@ -158,7 +158,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 1). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 2). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -189,14 +189,14 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 1) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 2) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
 | `flush()` | `FlushResult` | Runs every enabled write stage until nothing is pending. Raises `ProcessingError`, carrying the result, after doing what it can. |
-| `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind (vector only). |
+| `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
 | `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
-| `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. Needs an embedder. |
+| `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
 | `forget(scope)` | `None` | Deletes a conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory. |
 | `close()` | `None` | Closes the store. |
 
@@ -263,7 +263,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ProcessingError` | `flush()` or `learn()` did what it could and some work failed; `error.result` is the `FlushResult`. |
 | `SchemaError`, `UpgradeRequiredError`, `EmbeddingMismatchError` | The store's schema, its version or draft, or its embedding model or dimension is not the one configured; `UpgradeRequiredError` also refuses a write into a store at another version or draft. |
 | `EmbeddingLengthError` | An embedding does not have the configured number of dimensions. Neither engine refuses one, so the core does. |
-| `StoreError` | The store is closed or unusable, for example a `RelateStore` whose connection could not be returned to autocommit after a batch, which refuses every later call until it is opened again. |
+| `StoreError` | The store is closed or unusable, for example a `RelateStore` whose connection could not be returned to autocommit after a batch, which refuses every later call until it is opened again. If the batch committed, the error has `committed=True` and the write must not be sent again. |
 | `SnapshotError` | A snapshot or restore (`neo4j_agent_memory.snapshot`) cannot be made or applied. |
 | `AnalyticsUnavailableError` | A job needs Graph Data Science and the store's database does not have it. |
 

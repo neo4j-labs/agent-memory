@@ -456,7 +456,7 @@ Any other argument is refused.
 
 In the default set (`MEMORY_TOOLS`); it reads.
 
-Runs `recall_traces()` with the model's task, `limit` as `k`: the user's past runs most like the task, successful ones first, then any warning of a failed one. It reads the user's traces across conversations, with either `read`. The task is matched only by its embedding, so the memory needs an embedder.
+Runs `recall_traces()` with the model's task, `limit` as `k`: the user's past runs most like the task, successful ones first, then any warning of a failed one. It reads the user's traces across conversations, with either `read`. The task is matched by keywords and, with an embedder, by embedding. The default tool list includes it only with an embedder.
 
 The description the model sees:
 

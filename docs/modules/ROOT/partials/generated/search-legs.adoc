@@ -31,7 +31,7 @@ fulltext `idx_entity_fulltext`
 
 |`trace`, items `Trace`; not searched by default
 a|vector `idx_reasoningtrace_task_embedding` +
-no fulltext index: "schema version 1 has no fulltext index on ReasoningTrace.task"
+fulltext `idx_reasoningtrace_task_fulltext`
 |user
 |yes
 |===
@@ -74,10 +74,10 @@ no fulltext index: "schema version 1 has no fulltext index on ReasoningTrace.tas
 [cols="1,4"]
 |===
 |Reported as
-|leg `fulltext`; kinds: In `search()`, every kind asked for except `trace`. In `context()`, `message` and `statement`.
+|leg `fulltext`; kinds: In `search()`, every kind asked for. In `context()`, `message`, `statement` and `trace`.
 
 |Used by
-|`search()` and the namespace searches; `context()` (messages and the Statements section)
+|`search()` and the namespace searches; `context()` (messages, the Statements section and the Traces section)
 
 |Searches
 |The fulltext index of the kind (table above), for the query's words: letters and digits are kept, everything else becomes a space, and the words are lower-cased; a query longer than `search.fulltext_max_terms` words, or than its index accepts on the engine in use (on Neo4j, 1,024 divided by the number of properties the index covers, in distinct words), has its repeated words dropped and is cut to that many. The index is asked for `k` times `search.fulltext_overfetch` rows over every user of the database, and the scope is filtered after that. A leg that keeps fewer than `k` rows although the index returned every row asked for is reported `crowded` (status still `ran`); with `search.fulltext_max_fetch` set it first asks again for ten times as many rows, up to that many.
@@ -100,8 +100,7 @@ a|"search.fulltext is off" +
 "context.fulltext_weight is 0"
 
 |Status `skipped` when
-a|"the query has no letters or digits" +
-"schema version 1 has no fulltext index on ReasoningTrace.task"
+|"the query has no letters or digits"
 
 |Reasons when it ran
 a|"query cut to … of … terms" +

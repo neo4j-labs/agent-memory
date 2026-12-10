@@ -6,7 +6,7 @@
 # no longer scans fails the gate: remove it. `scans` (1 when absent) is how many scanning operators
 # the plan has, so a second scan in an allowed statement fails the gate too.
 # Measured on relate-db 1.2.0 and Neo4j 2026.10 on the gate's seeded store (2026-12-05), and again
-# on schema version 2, draft 1 (2026-12-06), whose keys and indexes removed 62 engine and shape
+# on schema version 2, draft 2 (2026-12-10), whose keys and indexes removed 62 engine and shape
 # entries (src/neo4j_agent_memory/schema/CHANGELOG.md, "Version 2 (draft)").
 
 [[scan]]

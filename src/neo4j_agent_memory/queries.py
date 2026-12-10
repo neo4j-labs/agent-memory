@@ -141,11 +141,11 @@ _CONVERSATION_ROW = (
     "c.updatedAt AS updatedAt, COUNT { (c)-[:HAS_MESSAGE]->(:Message) } AS messageCount"
 )
 
-_TRACE_ROW = (
-    "rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, "
-    "rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, "
-    "rt.completedAt AS completedAt"
+_TRACE_FIELDS: Fields = (
+    *_props("rt", "id", "conversationId"), ("sessionId", "c.sessionId"),
+    *_props("rt", "userId", "task", "outcome", "success", "startedAt", "completedAt"),
 )
+_TRACE_ROW = _returns(_TRACE_FIELDS)
 
 _STEP_ROW = (
     "s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, "
@@ -628,16 +628,18 @@ TOOL_STATS = scoped(
 
 
 
-def _fulltext_paged(v: str, label: str, index: str, where: str, fields: Fields, order: str) -> str:
+def _fulltext_paged(v: str, label: str, index: str, where: str, fields: Fields, order: str,
+                    join: str = "") -> str:
     """One read-path fulltext statement: the index's page for $text and $fetch, and the first
     $k rows of it that pass `where` by `order`, with their `fields` and score. The kept rows
     are filtered, ordered and cut exactly as a one-row-per-hit statement cuts them (`WHERE`,
     then `ORDER BY ... LIMIT $k` over the index's rows in its own order), so
-    rows of equal score come out in the same order on each engine."""
-    return _paged(v, label, f"FULLTEXT INDEX {index} FOR $text", where, fields, order)
+    rows of equal score come out in the same order on each engine. `join` adds a read a row's
+    fields need, after the cut."""
+    return _paged(v, label, f"FULLTEXT INDEX {index} FOR $text", where, fields, order, join)
 
 
-def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: str) -> str:
+def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: str, join: str = "") -> str:
     """A statement in the paged shape: the page `source` (an index and what it is searched for)
     gives for $fetch, and the first $k rows of it that pass `where` by `order`."""
     return (
@@ -646,6 +648,7 @@ def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: s
         f"WITH collect({{{v}: {v}, score: score}}) AS page "
         f"CALL (page) {{ UNWIND page AS hit WITH hit.{v} AS {v}, hit.score AS score WHERE {where} "
         f"WITH {v}, score ORDER BY {order} LIMIT $k "
+        f"{join}"
         f"RETURN collect({_as_map((*fields, ('score', 'score')))}) AS rows }} "
         "RETURN size(page) AS pageSize, rows"
     )
@@ -751,8 +754,7 @@ ENTITY_FULLTEXT_PAGED = scoped(_fulltext_paged(
     _by_score("e"),
 ))
 
-# Schema version 1 has no fulltext index on ReasoningTrace.task, so traces
-# have a vector leg only.
+# Trace tasks have vector and fulltext legs (schema version 2, draft 2).
 _TRACE_VECTOR_SEARCH = (
     "CYPHER 25 MATCH (rt:ReasoningTrace) "
     "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
@@ -762,6 +764,11 @@ _TRACE_VECTOR_SEARCH = (
 )
 TRACE_VECTOR_SEARCH_USER = _TRACE_VECTOR_SEARCH.format(where="rt.userId = $userId")
 TRACE_VECTOR_SEARCH_SHARED = _TRACE_VECTOR_SEARCH.format(where="rt.userId IS NULL")
+TRACE_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND ($successOnly = false OR rt.success = true)", _TRACE_FIELDS, _by_score("rt"),
+    join="OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) ",
+))
 
 
 def for_scope(scope: Scope, *, user: str, shared: str, user_conversation: str, shared_conversation: str) -> str:
@@ -2400,15 +2407,33 @@ def connecting_paths(max_hops: int) -> str:
 # conversation still reads the user's traces from every conversation. The "completed"
 # filter runs after the index, so the leg over-fetches ($fetch).
 
+_CONTEXT_TRACE_FIELDS: Fields = (*_props("rt", "id", "task", "outcome", "success", "completedAt"),)
 _CONTEXT_TRACES = (
     "CYPHER 25 MATCH (rt:ReasoningTrace) "
     "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
     "SCORE AS score WHERE rt.completedAt IS NOT NULL "
-    "RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, "
-    "rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k"
+    f"RETURN {_returns(_CONTEXT_TRACE_FIELDS)}, score ORDER BY score DESC, id LIMIT $k"
 )
 CONTEXT_TRACES_USER = _CONTEXT_TRACES.format(where="rt.userId = $userId")
 CONTEXT_TRACES_SHARED = _CONTEXT_TRACES.format(where="rt.userId IS NULL")
+
+# A verdict is returned only while the trace is as it was judged (the text of its `updatedAt`, else
+# `completedAt`, is `judgedTraceUpdatedAt`): a trace changed since has none, whatever its failures.
+_JUDGED_CURRENT = "rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt))"
+_CONTEXT_TRACE_JUDGED_FIELDS: Fields = (
+    *_CONTEXT_TRACE_FIELDS,
+    ("judgedVerdict", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END"),
+    ("judgedScore", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedScore ELSE null END"),
+    ("judgedReason", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedReason ELSE null END"),
+)
+CONTEXT_TRACES_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND rt.completedAt IS NOT NULL", _CONTEXT_TRACE_FIELDS, _by_score("rt"),
+))
+CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND rt.completedAt IS NOT NULL", _CONTEXT_TRACE_JUDGED_FIELDS, _by_score("rt"),
+))
 
 # Each of these traces' steps with their tool calls, in TRACE_STEPS's pattern.
 TRACES_STEPS = scoped(
@@ -2422,11 +2447,8 @@ TRACES_STEPS = scoped(
     "ORDER BY traceKey, stepNumber, createdAt"
 )
 
-# The same read with the verdict the outcome stage judged (ADR 0144), sent in its place only while
-# `outcome.enabled` is on, so that with it off the statement is the one above, unchanged. A verdict
-# is returned only while the trace is as it was judged (the text of its `updatedAt`, else
-# `completedAt`, is `judgedTraceUpdatedAt`): a trace changed since has none, whatever its failures.
-_JUDGED_CURRENT = "rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt))"
+# The same vector read with the verdict the outcome stage judged (ADR 0144), sent in its place only
+# while `outcome.enabled` is on, so that with it off the statement is the one above, unchanged.
 _CONTEXT_TRACES_JUDGED = _CONTEXT_TRACES.replace(
     "rt.completedAt AS completedAt, score",
     f"rt.completedAt AS completedAt, CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
@@ -2904,6 +2926,9 @@ FULLTEXT_INDEX_OF: dict[str, str] = {
     CURRENT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     CONTEXT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     ENTITY_FULLTEXT_PAGED: "idx_entity_fulltext",
+    TRACE_FULLTEXT_PAGED: "idx_reasoningtrace_task_fulltext",
+    CONTEXT_TRACES_FULLTEXT_PAGED: "idx_reasoningtrace_task_fulltext",
+    CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED: "idx_reasoningtrace_task_fulltext",
     RECALL_SKILL_FULLTEXT_PAGED: "idx_skill_fulltext",
     DECISION_FULLTEXT_PAGED: "idx_statement_fulltext",
     # The write stages' lookups, one row per hit: resolve's candidates, learn's decision entities,

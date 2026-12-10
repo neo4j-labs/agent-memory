@@ -53,6 +53,10 @@ include::partial$not-run/clusters.adoc[]
 |Not available: features that need it raise `ConfigError` when they would start.
 |===
 
+If a `RelateStore` commits a batch but then cannot return its connection to autocommit, `write_batch()` raises `StoreError` with `committed=True`.
+The store is broken and refuses later calls until it is closed and opened again.
+`Memory` passes that error on unchanged: the write is stored, so do not send the batch again.
+
 Opening a Relate store and giving it to `Memory`:
 
 [source,python]

@@ -14,7 +14,7 @@ from typing import Any, Callable, NamedTuple
 import pytest
 from relate.connection import Connection
 
-from neo4j_agent_memory import ReadOnlyError, StoreError
+from neo4j_agent_memory import Memory, ReadOnlyError, Scope, StoreError
 from neo4j_agent_memory._scope_filter import in_user, scoped
 from neo4j_agent_memory.stores import RelateStore
 
@@ -287,23 +287,49 @@ async def _probe_ids(path) -> list[str]:
         await store.close()
 
 
-async def test_relate_a_committed_batch_whose_autocommit_cannot_be_restored_returns_and_breaks_the_store(
+async def test_relate_a_committed_batch_whose_autocommit_cannot_be_restored_raises_committed_and_breaks_the_store(
         tmp_path, platform):
-    """The batch is committed, so it returns as done, and is not applied again even when the failure
-    is marked retryable; every later call refuses, so no later write is acknowledged and lost."""
+    """The caller can tell that the batch was committed, so it is not applied again even when the
+    failure is marked retryable; every later call refuses, so no later write is acknowledged and lost."""
     store = await RelateStore.open(tmp_path / "committed.rl")
     _restore_fails(store, _Conflict(retryable=True))
     try:
-        await store.write_batch([("CREATE (:Probe {id: 'b'})", {})])
+        with pytest.raises(StoreError, match="the batch was committed.*could not be returned to autocommit") as raised:
+            await store.write_batch([("CREATE (:Probe {id: 'b'})", {})])
+        assert raised.value.committed is True and isinstance(raised.value.__cause__, _Conflict)
         with pytest.raises(StoreError, match="could not be returned to autocommit; close the store") as refused:
             await store.write("CREATE (:Probe {id: 'w'})", {})
-        assert isinstance(refused.value.__cause__, _Conflict)
+        assert refused.value.committed is False and isinstance(refused.value.__cause__, _Conflict)
         with pytest.raises(StoreError, match="could not be returned to autocommit"):
             await store.read("RETURN 1 AS x", {})
     finally:
         await store.close()
     assert store._conn.closed  # close() closes a broken store's connection
     assert await _probe_ids(tmp_path / "committed.rl") == ["b"]
+
+
+async def test_memory_passes_on_a_committed_store_error_and_the_messages_are_stored(tmp_path):
+    """Issue 411, decision 1(b): remember() does not turn the committed write into a retry or a
+    successful return; the same StoreError reaches its caller, and reopening proves the write stored."""
+    store = await RelateStore.open(tmp_path / "remember-committed.rl")
+    memory = Memory(store)
+    await memory.setup()
+    _restore_fails(store, _Conflict(retryable=True))
+    try:
+        with pytest.raises(StoreError, match="the batch was committed") as raised:
+            await memory.remember(Scope("u1", conversation_id="c1"), [
+                {"id": "m1", "role": "user", "content": "stored before the failure"},
+            ])
+        assert raised.value.committed is True
+    finally:
+        await memory.close()
+    reopened = await RelateStore.open(tmp_path / "remember-committed.rl")
+    try:
+        assert await reopened.read("MATCH (m:Message {id: 'm1'}) RETURN m.content AS content", {}) == [
+            {"content": "stored before the failure"},
+        ]
+    finally:
+        await reopened.close()
 
 
 async def test_relate_a_rolled_back_batch_whose_autocommit_cannot_be_restored_raises_its_own_error(tmp_path,

@@ -1286,7 +1286,7 @@ A coroutine: call it with `await`.
 
 *Scope.* `conversation_id` is required: without it the call raises `ValueError`. The trace belongs to the scope's conversation and user. `workspace_id` is written on it.
 
-*Needs.* Nothing. With an embedder, the task is embedded, which `get_similar_traces()` and `recall_traces()` need.
+*Needs.* Nothing. With an embedder, the task is embedded, adding vector matches to `get_similar_traces()` and `recall_traces()`.
 
 .Parameters of `start_trace()`
 [cols="2,3,2,6",options="header"]
@@ -1806,7 +1806,7 @@ A coroutine: call it with `await`.
 
 *Scope.* The user's traces, across conversations.
 
-*Needs.* An embedder. Traces have no fulltext leg, so without one the result has no hits and both legs are reported as skipped.
+*Needs.* Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs.
 
 .Parameters of `get_similar_traces()`
 [cols="2,3,2,6",options="header"]

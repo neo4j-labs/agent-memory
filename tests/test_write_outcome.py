@@ -201,6 +201,25 @@ async def test_completed_traces_with_no_recorded_success_are_judged_and_nothing_
     assert stage(again).model_calls == 0 and len(llm.calls) == 2
 
 
+async def test_an_unnamed_tool_and_a_multiline_result_are_rendered_safely(store):
+    """Issue 411, decisions 2(a) and 3(a): an unnamed call is unknown(...), as in context(), and
+    every later line of Then: keeps the same second indent as the step's other stored values."""
+    llm = model()
+    memory = await make(store, llm=llm)
+    trace_id = await trace(memory, "u1", "c1", "water the garden")
+    full = await memory.reasoning.get_trace_with_steps(Scope("u1", conversation_id="c1"), trace_id)
+    step = full.steps[0]
+    await store.write("MATCH (s:AgentStep {id: $id}) SET s.result = $result",
+                      {"id": step.id, "result": "first line\nsecond line"})
+    await store.write("MATCH (tc:ToolCall {id: $id}) SET tc.toolName = NULL", {"id": step.tool_calls[0].id})
+
+    await memory.flush()
+
+    run = llm.of("Judged")[0][1]["content"]
+    assert '    Tool call: unknown({"n":0})\n' in run and "None(" not in run
+    assert "    Then: first line\n        second line\n" in run
+
+
 async def test_a_trace_is_judged_again_when_it_changes_or_the_prompt_name_differs(store):
     llm = model()
     memory = await make(store, llm=llm)
