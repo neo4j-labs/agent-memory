@@ -519,7 +519,7 @@ class CommunityDetector:
 
             async def replace(tx: AsyncManagedTransaction) -> None:
                 for query, parameters in writes:
-                    result = await tx.run(query, parameters)
+                    result = await tx.run(query, parameters)  # ty: ignore[invalid-argument-type]  # neo4j stubs type the query as LiteralString; ours is a runtime str (pre-built Cypher, never raw user input)
                     await result.consume()
 
             await session.execute_write(replace)

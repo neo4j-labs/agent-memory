@@ -172,10 +172,11 @@ _RELATIONS = """
 MATCH (a:Entity)-[r:RELATED_TO]->(b:Entity)
 WHERE a.id IN $ids OR b.id IN $ids
 WITH a, r, b,
-     CASE WHEN a.id IN $ids AND b.id IN $ids THEN 1 ELSE 0 END AS both_named
-RETURN a.id AS a, b.id AS b, r.type AS type, coalesce(r.support, 1) AS support
+     CASE WHEN a.id IN $ids AND b.id IN $ids THEN 1 ELSE 0 END AS both_named,
+     coalesce(r.support, 1) AS support
 ORDER BY both_named DESC, support DESC, a.name ASC, b.name ASC
 LIMIT $limit
+RETURN a.id AS a, b.id AS b, r.type AS type, support
 """
 
 _SESSION_RELATIONS = """
