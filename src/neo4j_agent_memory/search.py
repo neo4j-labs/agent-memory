@@ -217,7 +217,8 @@ async def query_embedding(embedder: Any, config: MemoryConfig, query: str, calls
     if not config.search.vector or embedder is None:
         return None
     return (await embed_texts(embedder, [query], config.embedding.dimensions, calls=calls, model=config.embedding.model,
-                              stage="search", max_bytes=config.embedding.max_input_bytes))[0]
+                              stage="search", max_bytes=config.embedding.max_input_bytes,
+                              timeout=config.embedding.timeout_seconds))[0]
 
 
 async def run_legs(

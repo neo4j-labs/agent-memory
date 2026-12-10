@@ -1091,6 +1091,7 @@ text = "What `flush()` or `learn()` did."
 stages = "One report per stage that ran, in run order."
 passes = "How many passes found work."
 unindexed = "Messages with no `index`, which no stage can process."
+deferred = "`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure."
 
 ["FlushResult.failed"]
 text = "`True` when a window of some stage failed."

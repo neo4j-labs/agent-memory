@@ -1062,6 +1062,10 @@ What `flush()` or `learn()` did.
 |`+int+`
 |Messages with no `index`, which no stage can process.
 
+|[[api-flushresult-deferred]]`deferred`
+|`+bool+`
+|`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure.
+
 |===
 
 // end::FlushResult.head[]

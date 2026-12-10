@@ -297,7 +297,7 @@ class Memory:
         vectors = await embed_texts(
             self.embedder, [texts[i] for i in wanted], self.config.embedding.dimensions,
             calls=self.calls, model=self.config.embedding.model, stage="ingest",
-            max_bytes=self.config.embedding.max_input_bytes,
+            max_bytes=self.config.embedding.max_input_bytes, timeout=self.config.embedding.timeout_seconds,
         )
         out: list[list[float] | None] = [None] * len(texts)
         for i, vector in zip(wanted, vectors):

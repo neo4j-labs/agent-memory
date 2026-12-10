@@ -245,7 +245,7 @@ All results are frozen dataclasses.
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
 | `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
 | `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
-| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
 | `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
 | `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
 
