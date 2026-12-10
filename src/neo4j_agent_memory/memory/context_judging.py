@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from neo4j_agent_memory.judge import OneOf, Question, YesNo, judge_safely
 from neo4j_agent_memory.memory.context_queries import _MESSAGE_CONTENT
 from neo4j_agent_memory.memory.context_ranking import _days_between, kind_of
-from neo4j_agent_memory.memory.context_types import Session
+from neo4j_agent_memory.memory.context_types import Session, Span
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.judge import Judge
@@ -330,7 +330,7 @@ def _span(
     candidates: list[dict[str, Any]],
     judged: dict[str, Any] | None,
     threshold: float,
-) -> dict[str, Any] | None:
+) -> Span | None:
     """The days between the two entries the judge is sure of.
 
     The pair with the highest joint probability is taken, among entries
@@ -361,11 +361,11 @@ def _span(
     days = _days_between(candidates[i]["event_date"], candidates[j]["event_date"])
     if days is None:
         return None
-    return {
-        "events": [candidates[i], candidates[j]],
-        "days": days,
-        "probabilities": [
+    return Span(
+        events=[candidates[i], candidates[j]],
+        days=days,
+        probabilities=[
             round(judged[f"a{i}"].probability, 3),
             round(judged[f"b{j}"].probability, 3),
         ],
-    }
+    )

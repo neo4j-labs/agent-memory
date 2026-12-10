@@ -43,7 +43,22 @@ from neo4j_agent_memory.memory.context_ranking import (
     walk_message_scores,
 )
 from neo4j_agent_memory.memory.context_retrieval import deduplicate_threads
-from neo4j_agent_memory.memory.context_types import AssembledContext, Relation, RetrievalPlan
+from neo4j_agent_memory.memory.context_types import (
+    AssembledContext,
+    DistilledMemory,
+    EntityResults,
+    ExchangeRanking,
+    FactResults,
+    GateDecisions,
+    GraphResults,
+    JudgedContext,
+    OutlineResults,
+    PreferenceResults,
+    QueryAnalysis,
+    Relation,
+    RetrievalPlan,
+    Session,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory.context import ContextAssembler
@@ -93,98 +108,44 @@ OUTLINE_HOLDS = (
 )
 
 
-async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> AssembledContext:
-    """Build and render the context described by ``plan``."""
+async def _distilled_memory(
+    self: ContextAssembler, plan: RetrievalPlan, session: Session
+) -> DistilledMemory:
+    """Retrieve the facts, decisions, preferences, outline, and question entities."""
+    options = plan.options
     query = plan.query
     session_id = plan.session_id
-    options = plan.options
-    token_budget = options.token_budget
-    chars_per_token = options.chars_per_token
-    top_k = options.top_k
-    vector_floor = options.vector_floor
-    recent_pairs = options.recent_pairs
-    max_entities = options.max_entities
-    max_statements = options.max_statements
-    max_preferences = options.max_preferences
-    max_instructions = options.max_instructions
-    max_relations = options.max_relations
-    max_decisions = options.max_decisions
-    conflict_depth = options.conflict_depth
-    max_timeline = options.max_timeline
-    relevant_instructions = options.relevant_instructions
-    min_update_probability = options.min_update_probability
-    min_conflict_probability = options.min_conflict_probability
-    include_guidance = options.include_guidance
-    include_outline = options.include_outline
-    gate = options.gate
-    gate_threshold = options.gate_threshold
-    rerank = options.rerank
-    rerank_candidates = options.rerank_candidates
-    rerank_weight = options.rerank_weight
-    rerank_chars = options.rerank_chars
-    resolve_dates = options.resolve_dates
-    date_threshold = options.date_threshold
-    route = options.route
-    broad_top_k = options.broad_top_k
-    broad_message_chars = options.broad_message_chars
-    graph_walk = options.graph_walk
-    entity_statements = options.entity_statements
-    judge_entities = options.judge_entities
-    enumerate_entities = options.enumerate_entities
-    max_enumerated = options.max_enumerated
-    keyword = options.keyword
-    summary_search = options.summary_search
-    preference_search = options.preference_search
-    communities = options.communities
-    thread_scope = options.thread_scope
-    outline_detail = options.outline_detail
-    outline_share = options.outline_share
-    feedback_entities = options.feedback_entities
-    feedback_pairs = options.feedback_pairs
-    near_match = options.near_match
-    chunk_entities = options.chunk_entities
-    related_match = options.related_match
-    max_graph_relations = options.max_graph_relations
-    entity_neighbours = options.entity_neighbours
-    entity_communities = options.entity_communities
-
-    session = await self._session(session_id, include_relations=plan.needs_session_relations)
-    count = len(session.messages)
-    if count == 0 or self._embedder is None:
-        return AssembledContext(text="", details={"strategy": "hybrid", "messages": count})
-    judge = self._judge
-
-    def tokens(text: str) -> float:
-        return len(text) / chars_per_token
+    assert self._embedder is not None  # execute_plan rejects an embedder-less run
 
     clauses = clauses_of(query)
     embeddings = await self._embedder.embed_batch([query, *clauses])
     embedding = embeddings[0]
+    words = keyword_query(query) if options.keyword else ""
+    breadth = breadth_of(query)
 
-    # --- what the memory knows that bears on the question -----------------
     preference_rows = await self._client.execute_read(
         _PREFERENCES, {"session_id": session_id, "embedding": embedding}
     )
     instructions = sorted(
         (p for p in preference_rows if p["kind"] == "instruction"),
         key=lambda p: -p["score"],
-    )[:max_instructions]
+    )[: options.max_instructions]
     preferences = sorted(
         (p for p in preference_rows if p["kind"] != "instruction"),
         key=lambda p: -p["score"],
-    )[:max_preferences]
+    )[: options.max_preferences]
 
     fact_hits = await self._client.execute_read(
         _VECTOR_FACTS,
         {
             "embedding": embedding,
             "session_id": session_id,
-            "fetch": (max_statements + 2 * CANDIDATES) * 4,
-            "limit": max_statements + 2 * CANDIDATES,
+            "fetch": (options.max_statements + 2 * CANDIDATES) * 4,
+            "limit": options.max_statements + 2 * CANDIDATES,
         },
     )
-    # Statements are also searched for each part of the question, and by
-    # keyword when asked, and the rankings fused, so that each is represented.
+    # Search each part of the question, and by keyword when asked, then fuse
+    # the rankings so that each part is represented.
     rankings_of_facts = [fact_hits]
     for clause_embedding in embeddings[1:]:
         rankings_of_facts.append(
@@ -198,7 +159,6 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 },
             )
         )
-    words = keyword_query(query) if keyword else ""
     keyword_facts: list[dict[str, Any]] = []
     if words:
         keyword_facts = await self._search(
@@ -215,7 +175,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             rankings_of_facts.append(keyword_facts)
     if len(rankings_of_facts) > 1:
         fact_hits = fuse_rows(rankings_of_facts)
-    shown_facts = {f["id"]: dict(f) for f in fact_hits[:max_statements]}
+    shown_facts = {f["id"]: dict(f) for f in fact_hits[: options.max_statements]}
     fact_rank = {f["id"]: rank for rank, f in enumerate(fact_hits)}
 
     decision_rows = sorted(
@@ -224,32 +184,29 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             {
                 "session_id": session_id,
                 "embedding": embedding,
-                "min_probability": min_update_probability,
+                "min_probability": options.min_update_probability,
             },
         ),
         key=lambda d: -d["score"],
     )
 
-    # The timeline also takes dated statements from further down the
-    # ranking: a question about the time between two events rarely
-    # resembles both of them equally.
-    # It is kept short: the closest few dated statements, whichever part
-    # of the ranking they come from. Every extra entry is one more date
-    # the reader can pick by mistake.
+    # The timeline also takes dated statements from further down the ranking:
+    # a question about two events rarely resembles both of them equally.
     dated_hits = [dict(f) for f in fact_hits if f.get("event_date")]
-    timeline_facts = dated_hits[:max_timeline]
+    timeline_facts = dated_hits[: options.max_timeline]
     links = (
         await self._client.execute_read(_FACT_LINKS, {"ids": list(shown_facts)})
         if shown_facts
         else []
     )
     replaced_by: dict[str, str] = {}
-    # A denial ("has never ...") and the statements it conflicts with.
     conflicts: dict[str, list[str]] = {}
     conflict_probability: dict[str, float] = {}
     for link in links:
         threshold = (
-            min_update_probability if link["type"] == "SUPERSEDED_BY" else min_conflict_probability
+            options.min_update_probability
+            if link["type"] == "SUPERSEDED_BY"
+            else options.min_conflict_probability
         )
         if link.get("probability", 1.0) < threshold:
             continue
@@ -273,11 +230,10 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 conflict_probability.get(link["target"], 0.0), link.get("probability", 1.0)
             )
 
-    breadth = breadth_of(query)
-    detail = "stretch" if outline_detail == "auto" else outline_detail
+    detail = "stretch" if options.outline_detail == "auto" else options.outline_detail
     summaries: list[dict[str, Any]] = []
-    if include_outline:
-        if outline_detail == "auto" and breadth == "summary":
+    if options.include_outline:
+        if options.outline_detail == "auto" and breadth == "summary":
             summaries = await self._client.execute_read(
                 _SUMMARIES, {"session_id": session_id, "detail": "exchange"}
             )
@@ -287,21 +243,21 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             summaries = await self._client.execute_read(
                 _SUMMARIES, {"session_id": session_id, "detail": detail}
             )
+    outline_share = options.outline_share
     if outline_share is None:
         outline_share = 0.5 if detail == "exchange" else 0.25
 
-    # --- the question's entities ------------------------------------------
     question_entities: dict[str, dict[str, Any]] = {}
     # A vector query for no neighbours is an error, so none is made.
     entity_rows = (
         await self._client.execute_read(
-            _VECTOR_ENTITIES, {"embedding": embedding, "fetch": max_entities * 3}
+            _VECTOR_ENTITIES, {"embedding": embedding, "fetch": options.max_entities * 3}
         )
-        if max_entities > 0
+        if options.max_entities > 0
         else []
     )
     for row in entity_rows:
-        if row["id"] in session.entities and len(question_entities) < max_entities:
+        if row["id"] in session.entities and len(question_entities) < options.max_entities:
             question_entities[row["id"]] = {
                 "relevance": float(row["score"]),
                 "source": "vector",
@@ -310,16 +266,16 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
     for entity_id in entities_named_in(query, names):
         source = "name+vector" if entity_id in question_entities else "name"
         question_entities[entity_id] = {"relevance": 1.0, "source": source}
-    if judge_entities and judge is not None and question_entities:
+    if options.judge_entities and self._judge is not None and question_entities:
         question_entities = await self._judge_entities(query, session, question_entities)
 
     # What the user said about those entities, beyond what resembles the
     # question: the statements are reached through the graph.
     entity_facts: dict[str, list[dict[str, Any]]] = {}
-    if entity_statements > 0 and any("name" in e["source"] for e in question_entities.values()):
-        # Only the entities the question names, the least mentioned first:
-        # an entity that is merely near the question in embedding space
-        # leads to statements that have nothing to do with it.
+    if options.entity_statements > 0 and any(
+        "name" in e["source"] for e in question_entities.values()
+    ):
+        # Only named entities lead to statements, least mentioned first.
         seeds = sorted(
             (eid for eid, e in question_entities.items() if "name" in e["source"]),
             key=lambda eid: (len(session.entities[eid]["mentions"]), eid),
@@ -330,7 +286,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 "ids": seeds,
                 "session_id": session_id,
                 "embedding": embedding,
-                "min_probability": min_update_probability,
+                "min_probability": options.min_update_probability,
             },
         )
         taken: set[str] = set(shown_facts)
@@ -338,15 +294,15 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             about = sorted(
                 (r for r in rows if r["entity"] == seed and r["id"] not in taken),
                 key=lambda r: -r["score"],
-            )[:entity_statements]
+            )[: options.entity_statements]
             if about:
                 entity_facts[seed] = sorted(about, key=lambda r: (r["message_index"], r["id"]))
                 taken.update(r["id"] for r in about)
     relation_rows = (
         await self._client.execute_read(
-            _RELATIONS, {"ids": list(question_entities), "limit": max_relations}
+            _RELATIONS, {"ids": list(question_entities), "limit": options.max_relations}
         )
-        if question_entities and max_relations > 0
+        if question_entities and options.max_relations > 0
         else []
     )
     relations = [
@@ -360,7 +316,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
     ]
     # The entities most connected to the question's, and what connects them.
     neighbours: list[str] = []
-    if entity_neighbours > 0 and question_entities:
+    if options.entity_neighbours > 0 and question_entities:
         ties: dict[str, int] = {}
         for relation in session.relations:
             inside = (relation.a in question_entities, relation.b in question_entities)
@@ -368,7 +324,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 other = relation.b if inside[0] else relation.a
                 ties[other] = ties.get(other, 0) + 1
         neighbours = sorted(ties, key=lambda e: (-ties[e], session.entities[e]["name"]))[
-            :entity_neighbours
+            : options.entity_neighbours
         ]
         around = set(question_entities) | set(neighbours)
         listed = {(r.a, r.type, r.b) for r in relations}
@@ -378,14 +334,57 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 if relation_key not in listed:
                     listed.add(relation_key)
                     relations.append(relation)
-        relations = relations[: max_relations + 2 * entity_neighbours]
+        relations = relations[: options.max_relations + 2 * options.entity_neighbours]
 
-    # --- rank the exchanges -----------------------------------------------
+    return DistilledMemory(
+        query=QueryAnalysis(
+            clauses=clauses,
+            embeddings=embeddings,
+            words=words,
+            breadth=breadth,
+            elapsed=asks_for_elapsed_time(query),
+        ),
+        preferences=PreferenceResults(
+            rows=preference_rows, instructions=instructions, preferences=preferences
+        ),
+        facts=FactResults(
+            hits=fact_hits,
+            shown=shown_facts,
+            rank=fact_rank,
+            dated=dated_hits,
+            timeline=timeline_facts,
+            replaced_by=replaced_by,
+            conflicts=conflicts,
+            conflict_probability=conflict_probability,
+            keyword=keyword_facts,
+        ),
+        decisions=decision_rows,
+        outline=OutlineResults(summaries=summaries, detail=detail, share=outline_share),
+        entities=EntityResults(
+            question=question_entities,
+            facts=entity_facts,
+            relations=relations,
+            neighbours=neighbours,
+        ),
+    )
+
+
+async def _rank_exchanges(
+    self: ContextAssembler, plan: RetrievalPlan, session: Session, distilled: DistilledMemory
+) -> ExchangeRanking:
+    """Rank exchanges from messages, distilled memory, entities, and threads."""
+    options = plan.options
+    count = len(session.messages)
+    embedding = distilled.query.embeddings[0]
+    question_entities = distilled.entities.question
+    fact_hits = distilled.facts.hits
+    decision_rows = distilled.decisions
+
     vector_rows = await self._client.execute_read(
         _VECTOR_MESSAGES,
         {
             "embedding": embedding,
-            "session_id": session_id,
+            "session_id": plan.session_id,
             "fetch": CANDIDATES * 4,
             "limit": CANDIDATES,
         },
@@ -393,7 +392,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
     vector_positions = [
         session.position[r["id"]] for r in vector_rows if r["id"] in session.position
     ]
-    if graph_walk == "walk":
+    if options.graph_walk == "walk":
         graph_scores = walk_message_scores(
             {eid: e["relevance"] for eid, e in question_entities.items()},
             {eid: e["mentions"] for eid, e in session.entities.items()},
@@ -411,12 +410,12 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
         for f in fact_hits[:CANDIDATES]
         if f["message_index"] is not None and 0 <= f["message_index"] < count
     ]
-    # Statements reached through the question's entities rank their
-    # messages too, nearest to the question first.
+    # Statements reached through the question's entities rank their messages too.
     entity_statement_positions = [
         f["message_index"]
         for f in sorted(
-            (f for facts in entity_facts.values() for f in facts), key=lambda f: -f["score"]
+            (f for facts in distilled.entities.facts.values() for f in facts),
+            key=lambda f: -f["score"],
         )
         if 0 <= f["message_index"] < count
     ]
@@ -428,14 +427,13 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
     ]
     vector_ranking = to_pair_ranking(vector_positions, session.roles)
 
-    # Messages that have the question's words.
     keyword_positions: list[int] = []
-    if words:
+    if distilled.query.words:
         rows = await self._search(
             _KEYWORD_MESSAGES,
             {
-                "query": words,
-                "session_id": session_id,
+                "query": distilled.query.words,
+                "session_id": plan.session_id,
                 "fetch": CANDIDATES * 8,
                 "limit": CANDIDATES,
             },
@@ -443,19 +441,19 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
         )
         keyword_positions = [session.position[r["id"]] for r in rows if r["id"] in session.position]
 
-    # The stretches of the conversation whose summary is nearest the
-    # question, each stretch's exchanges nearest the question first.
+    # The stretches whose summary is nearest the question, each stretch's
+    # exchanges nearest the question first.
     summary_hits: list[dict[str, Any]] = []
     summary_positions: list[int] = []
-    if summary_search > 0:
+    if options.summary_search > 0:
         summary_hits = await self._search(
             _VECTOR_SUMMARIES,
             {
                 "embedding": embedding,
-                "session_id": session_id,
-                "detail": detail,
-                "fetch": summary_search * 16,
-                "limit": summary_search,
+                "session_id": plan.session_id,
+                "detail": distilled.outline.detail,
+                "fetch": options.summary_search * 16,
+                "limit": options.summary_search,
             },
             what="vector search over summaries",
         )
@@ -471,47 +469,51 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             limit=CANDIDATES,
         )
 
-    # The messages in which the nearest preferences and instructions were given.
     preference_positions = (
         [
             p["message_index"]
-            for p in sorted(preference_rows, key=lambda p: -p["score"])[:preference_search]
+            for p in sorted(distilled.preferences.rows, key=lambda p: -p["score"])[
+                : options.preference_search
+            ]
             if p["score"] >= 0.72
             and p["message_index"] is not None
             and 0 <= p["message_index"] < count
         ]
-        if preference_search > 0
+        if options.preference_search > 0
         else []
     )
 
-    # The threads of the conversation nearest the question, and the
-    # messages their bullet points refer to.
+    # The threads nearest the question, and the messages their bullets refer to.
     threads: list[dict[str, Any]] = []
     thread_positions: list[int] = []
-    if communities > 0 and (
-        thread_scope == "all"
-        or (thread_scope == "broad" and breadth is not None)
-        or (thread_scope == "summary" and breadth == "summary")
+    breadth = distilled.query.breadth
+    if options.communities > 0 and (
+        options.thread_scope == "all"
+        or (options.thread_scope == "broad" and breadth is not None)
+        or (options.thread_scope == "summary" and breadth == "summary")
     ):
-        threads = await self._threads(session_id, embedding, words, communities)
+        threads = await self._threads(
+            plan.session_id, embedding, distilled.query.words, options.communities
+        )
         thread_positions = interleave(
             [[p for p in positions_in(thread["summary"]) if 0 <= p < count] for thread in threads],
             limit=CANDIDATES,
         )
 
-    # The communities the question's entities belong to: the local view,
-    # found through the graph and not by what resembles the question.
-    if entity_communities > 0 and question_entities:
+    # Entity-local communities are found through the graph, not similarity.
+    if options.entity_communities > 0 and question_entities:
         local = await self._search(
             _ENTITY_COMMUNITIES,
             {
                 "ids": list(question_entities),
-                "session_id": session_id,
-                "limit": entity_communities,
+                "session_id": plan.session_id,
+                "limit": options.entity_communities,
             },
             what="the communities of the question's entities",
         )
-        threads = deduplicate_threads([*threads, *local], limit=len(threads) + entity_communities)
+        threads = deduplicate_threads(
+            [*threads, *local], limit=len(threads) + options.entity_communities
+        )
         thread_positions = interleave(
             [[p for p in positions_in(thread["summary"]) if 0 <= p < count] for thread in threads],
             limit=CANDIDATES,
@@ -531,17 +533,15 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
     rankings = {name: r for name, r in rankings.items() if r}
     ranked = fuse_rankings(rankings)
 
-    # Entities that the best exchanges keep mentioning lead to the other
-    # exchanges about the same things: a second pass over the graph, from
-    # what the first pass found and not from what resembles the question.
+    # Entities in the best exchanges lead to other exchanges about them.
     feedback: dict[str, float] = {}
-    if feedback_entities > 0 and ranked:
+    if options.feedback_entities > 0 and ranked:
         feedback = await self._feedback_entities(
             session,
-            [entry["pair"] for entry in ranked[:feedback_pairs]],
+            [entry["pair"] for entry in ranked[: options.feedback_pairs]],
             embedding,
-            limit=feedback_entities,
-            near_match=near_match,
+            limit=options.feedback_entities,
+            near_match=options.near_match,
             exclude=set(question_entities),
         )
         if feedback:
@@ -554,15 +554,33 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             rankings["feedback"] = to_pair_ranking(feedback_positions, session.roles)
             ranked = fuse_rankings(rankings)
 
-    # The graph around what was retrieved: the entities of the best
-    # exchanges, each followed along its relationships as far as it is
-    # near the question.
+    return ExchangeRanking(
+        rankings=rankings,
+        ranked=ranked,
+        vector=vector_ranking,
+        summary_hits=summary_hits,
+        threads=threads,
+        feedback=feedback,
+    )
+
+
+async def _expand_graph(
+    self: ContextAssembler,
+    plan: RetrievalPlan,
+    session: Session,
+    distilled: DistilledMemory,
+    exchanges: ExchangeRanking,
+) -> GraphResults:
+    """Expand the graph around the entities of the best-ranked exchanges."""
+    options = plan.options
+    rankings = {name: list(ranking) for name, ranking in exchanges.rankings.items()}
+    ranked = list(exchanges.ranked)
     graph_entities: list[str] = []
     graph_relations: list[Relation] = []
-    if chunk_entities > 0 and ranked:
+    if options.chunk_entities > 0 and ranked:
         shown = {
             p
-            for entry in ranked[:feedback_pairs]
+            for entry in ranked[: options.feedback_pairs]
             for p in range(entry["pair"][0], entry["pair"][1] + 1)
         }
         in_chunks = {
@@ -571,10 +589,12 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             if entity["mentions"] & shown
         }
         seeds = sorted(in_chunks, key=lambda e: (-in_chunks[e], session.entities[e]["name"]))[
-            :chunk_entities
+            : options.chunk_entities
         ]
         rows = (
-            await self._client.execute_read(_ENTITY_SCORES, {"ids": seeds, "embedding": embedding})
+            await self._client.execute_read(
+                _ENTITY_SCORES, {"ids": seeds, "embedding": distilled.query.embeddings[0]}
+            )
             if seeds
             else []
         )
@@ -582,117 +602,141 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
         # An entity without an embedding is followed one relationship out.
         hops = {
             e: 2
-            if nearness_of_entity.get(e, related_match) >= near_match
+            if nearness_of_entity.get(e, options.related_match) >= options.near_match
             else 1
-            if nearness_of_entity.get(e, related_match) >= related_match
+            if nearness_of_entity.get(e, options.related_match) >= options.related_match
             else 0
             for e in seeds
         }
         graph_entities, graph_relations = expand_entities(hops, session.relations)
-        graph_relations = graph_relations[:max_graph_relations]
+        graph_relations = graph_relations[: options.max_graph_relations]
         relation_positions = interleave(
             [list(r.positions) for r in graph_relations if r.positions], limit=CANDIDATES
         )
         if relation_positions:
             rankings["relations"] = to_pair_ranking(relation_positions, session.roles)
             ranked = fuse_rankings(rankings)
+    return GraphResults(
+        entities=graph_entities, relations=graph_relations, rankings=rankings, ranked=ranked
+    )
 
-    # --- ask the judge ----------------------------------------------------
-    # Contradictions that could be reported: those with a statement among
-    # the ones shown, nearest the question first.
+
+async def _judge_context(
+    self: ContextAssembler,
+    plan: RetrievalPlan,
+    session: Session,
+    distilled: DistilledMemory,
+    graph: GraphResults,
+) -> JudgedContext:
+    """Judge gate candidates and exchanges, decode answers, and resolve a date span."""
+    options = plan.options
+    query = plan.query
+    facts = distilled.facts
+    instructions = distilled.preferences.instructions
+
+    # Contradictions that could be reported: those with a statement among the
+    # ones shown, nearest the question first.
     def nearness(denial: str) -> int:
-        ids = [denial, *conflicts[denial]]
-        return min(fact_rank.get(i, len(fact_hits)) for i in ids)
+        ids = [denial, *facts.conflicts[denial]]
+        return min(facts.rank.get(i, len(facts.hits)) for i in ids)
 
     candidate_conflicts = sorted(
-        (d for d, others in conflicts.items() if d in shown_facts and others), key=nearness
-    )[:conflict_depth]
-    candidate_decisions = decision_rows[: max(max_decisions, 15)]
-    elapsed = asks_for_elapsed_time(query)
+        (d for d, others in facts.conflicts.items() if d in facts.shown and others), key=nearness
+    )[: options.conflict_depth]
+    candidate_decisions = distilled.decisions[: max(options.max_decisions, 15)]
     date_candidates: list[dict[str, Any]] = []
-    if elapsed:
-        # The two things asked about are searched for among the dated
-        # statements only, one search per part of the question: in the
-        # ranking of all statements a dated one is easily crowded out.
+    timeline_facts = list(facts.timeline)
+    if distilled.query.elapsed:
+        # Search the two things asked about among dated statements only, one
+        # search per part of the question.
         dated_rankings = [
             await self._client.execute_read(
                 _VECTOR_DATED_FACTS,
                 {
                     "embedding": part,
-                    "session_id": session_id,
+                    "session_id": plan.session_id,
                     "fetch": 400,
                     "limit": 8,
                 },
             )
-            for part in (embeddings[1:] or [embedding])
+            for part in (distilled.query.embeddings[1:] or distilled.query.embeddings[:1])
         ]
-        date_candidates = self._date_candidates([*dated_rankings, dated_hits], decision_rows)
-        # The timeline shows the same statements the judge chooses among.
-        timeline_facts = date_candidates[:max_timeline]
+        date_candidates = self._date_candidates([*dated_rankings, facts.dated], distilled.decisions)
+        timeline_facts = date_candidates[: options.max_timeline]
+
     judged_gate, judged_pairs, judged_dates = await asyncio.gather(
         self._judge_gate(
             query,
-            instructions if gate else [],
-            [(shown_facts[d], [shown_facts[o] for o in conflicts[d]]) for d in candidate_conflicts]
-            if gate
+            instructions if options.gate else [],
+            [
+                (facts.shown[d], [facts.shown[o] for o in facts.conflicts[d]])
+                for d in candidate_conflicts
+            ]
+            if options.gate
             else [],
-            candidate_decisions if gate else [],
-            route=route,
+            candidate_decisions if options.gate else [],
+            route=options.route,
             kinds=self._kinds(session)
-            if enumerate_entities and asks_to_count_or_list(query)
+            if options.enumerate_entities and asks_to_count_or_list(query)
             else {},
         ),
         self._judge_pairs(
-            query, session, [e["pair"] for e in ranked[:rerank_candidates]], rerank_chars
+            query,
+            session,
+            [e["pair"] for e in graph.ranked[: options.rerank_candidates]],
+            options.rerank_chars,
         )
-        if rerank
+        if options.rerank
         else _nothing(),
         self._judge_dates(query, date_candidates)
-        if resolve_dates and len(date_candidates) >= 2
+        if options.resolve_dates and len(date_candidates) >= 2
         else _nothing(),
     )
 
+    # All synthetic judge-answer keys are decoded here, at the stage boundary.
     shape = "lookup"
     if judged_gate is not None and "shape" in judged_gate:
         shape = judged_gate["shape"].choice or "lookup"
 
-    # Things of one kind that the question wants counted or listed.
     enumerated: dict[str, Any] | None = None
     if judged_gate is not None and "kind" in judged_gate:
         answer = judged_gate["kind"]
-        if (answer.choice or "none") != "none" and answer.probability >= gate_threshold:
+        if (answer.choice or "none") != "none" and answer.probability >= options.gate_threshold:
             enumerated = await self._enumerate(
-                query, session, str(answer.choice), max_enumerated, gate_threshold
+                query,
+                session,
+                str(answer.choice),
+                options.max_enumerated,
+                options.gate_threshold,
             )
-    broad = shape in ("order", "summary")
 
-    # Contradictions: with a judge, those it says the question is about;
+    # With a judge, report contradictions it says the question is about;
     # without, those next to the question in the statement ranking.
-    if judged_gate is not None and gate:
+    if judged_gate is not None and options.gate:
         reported_denials = [
             d
             for k, d in enumerate(candidate_conflicts)
-            if judged_gate[f"c{k}"].probability >= gate_threshold
+            if judged_gate[f"c{k}"].probability >= options.gate_threshold
         ]
     else:
-        near_question = {f["id"] for f in fact_hits[:conflict_depth]}
+        near_question = {f["id"] for f in facts.hits[: options.conflict_depth]}
         reported_denials = [
             d
             for d in candidate_conflicts
-            if d in near_question or near_question & set(conflicts[d])
+            if d in near_question or near_question & set(facts.conflicts[d])
         ]
-    reported = {d: [o for o in conflicts[d] if o in shown_facts] for d in reported_denials}
-    for fact_id, probability in conflict_probability.items():
-        if fact_id in shown_facts:
-            shown_facts[fact_id]["conflict_probability"] = probability
+    reported = {d: [o for o in facts.conflicts[d] if o in facts.shown] for d in reported_denials}
+    for fact_id, probability in facts.conflict_probability.items():
+        if fact_id in facts.shown:
+            facts.shown[fact_id]["conflict_probability"] = probability
 
     # Instructions repeated at the end: those that apply, or the closest.
-    if judged_gate is not None and gate:
+    if judged_gate is not None and options.gate:
         applicable = sorted(
             (
                 (judged_gate[f"i{k}"].probability, item)
                 for k, item in enumerate(instructions)
-                if judged_gate[f"i{k}"].probability >= gate_threshold
+                if judged_gate[f"i{k}"].probability >= options.gate_threshold
             ),
             key=lambda x: -x[0],
         )
@@ -702,131 +746,174 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
             "Follow each of them in the answer:"
         )
     else:
-        closest = sorted(instructions, key=lambda p: -p["score"])[:relevant_instructions]
+        closest = sorted(instructions, key=lambda p: -p["score"])[: options.relevant_instructions]
         closing = (
             "The user's standing instructions closest to this question. "
             "Apply each one that fits it:"
         )
 
-    # Decisions: those that bear on the question.
-    if judged_gate is not None and gate:
+    if judged_gate is not None and options.gate:
         decisions = [
             d
             for k, d in enumerate(candidate_decisions)
-            if judged_gate[f"d{k}"].probability >= gate_threshold
-        ][:max_decisions]
+            if judged_gate[f"d{k}"].probability >= options.gate_threshold
+        ][: options.max_decisions]
     else:
-        decisions = [d for d in candidate_decisions if d["score"] >= 0.72][:max_decisions]
+        decisions = [d for d in candidate_decisions if d["score"] >= 0.72][: options.max_decisions]
 
     # Exchanges the judge finds useful join the fusion as a ranking.
-    pair_probability: dict[tuple[int, int], float] = judged_pairs or {}
-    if pair_probability:
+    pair_probabilities: dict[tuple[int, int], float] = judged_pairs or {}
+    rankings = {name: list(ranking) for name, ranking in graph.rankings.items()}
+    ranked = list(graph.ranked)
+    if pair_probabilities:
         rankings["judge"] = [
             pair
             for pair, probability in sorted(
-                pair_probability.items(), key=lambda kv: (-kv[1], kv[0])
+                pair_probabilities.items(), key=lambda kv: (-kv[1], kv[0])
             )
             if probability >= 0.3
         ]
         if rankings["judge"]:
-            ranked = fuse_rankings(rankings, {"judge": rerank_weight})
+            ranked = fuse_rankings(rankings, {"judge": options.rerank_weight})
 
-    # The span between the two events a question asks about.
-    span = self._span(date_candidates, judged_dates, date_threshold)
+    span = self._span(date_candidates, judged_dates, options.date_threshold)
     if span is not None:
         on_timeline = {f["id"] for f in timeline_facts}
-        timeline_facts += [e for e in span["events"] if e["id"] not in on_timeline]
+        timeline_facts += [e for e in span.events if e["id"] not in on_timeline]
 
-    # --- render what is fixed, then spend the rest on excerpts ------------
-    # The excerpts come first and the distilled memory after them, closest
-    # to the question: what must not be missed goes last.
-    sections = [
-        self._render_entities(session, question_entities, relations, neighbours),
-        self._render_graph(session, graph_entities, graph_relations),
-        self._render_enumeration(enumerated),
-        self._render_outline(
-            summaries,
-            count,
-            max_chars=outline_share * token_budget * chars_per_token,
-            # In a conversation too long to outline in full, the stretches
-            # shown are those around what the rankings point at.
-            near=[p for entry in ranked[:CANDIDATES] for p in entry["pair"]]
-            + [f["message_index"] for f in shown_facts.values()]
-            + [d["message_index"] for d in decisions],
+    return JudgedContext(
+        gate=GateDecisions(
+            shape=shape,
+            enumerated=enumerated,
+            reported=reported,
+            closest=closest,
+            closing=closing,
+            decisions=decisions,
+            candidate_conflicts=candidate_conflicts,
+            applied=judged_gate is not None,
         ),
-        self._render_statements(shown_facts, replaced_by),
-        self._render_entity_statements(session, entity_facts),
-        self._render_decisions(decisions),
-        self._render_timeline(timeline_facts, replaced_by, span, between=elapsed),
-        self._render_preferences(instructions, preferences),
-        self._render_conflicts(shown_facts, reported),
+        pair_probabilities=pair_probabilities,
+        rankings=rankings,
+        ranked=ranked,
+        timeline_facts=timeline_facts,
+        span=span,
+    )
+
+
+async def _render_context(
+    self: ContextAssembler,
+    plan: RetrievalPlan,
+    session: Session,
+    distilled: DistilledMemory,
+    exchanges: ExchangeRanking,
+    graph: GraphResults,
+    judged: JudgedContext,
+) -> AssembledContext:
+    """Render fixed sections, then spend the remaining budget on excerpts."""
+    options = plan.options
+    count = len(session.messages)
+    facts = distilled.facts
+    preferences = distilled.preferences
+    entities = distilled.entities
+    gate = judged.gate
+
+    def tokens(text: str) -> float:
+        return len(text) / options.chars_per_token
+
+    # Excerpts come first and distilled memory after them, closest to the
+    # question: what must not be missed goes last.
+    sections = [
+        self._render_entities(session, entities.question, entities.relations, entities.neighbours),
+        self._render_graph(session, graph.entities, graph.relations),
+        self._render_enumeration(gate.enumerated),
+        self._render_outline(
+            distilled.outline.summaries,
+            count,
+            max_chars=distilled.outline.share * options.token_budget * options.chars_per_token,
+            # In a conversation too long to outline in full, show stretches
+            # around what the rankings point at.
+            near=[p for entry in judged.ranked[:CANDIDATES] for p in entry["pair"]]
+            + [f["message_index"] for f in facts.shown.values()]
+            + [d["message_index"] for d in gate.decisions],
+        ),
+        self._render_statements(facts.shown, facts.replaced_by),
+        self._render_entity_statements(session, entities.facts),
+        self._render_decisions(gate.decisions),
+        self._render_timeline(
+            judged.timeline_facts,
+            facts.replaced_by,
+            judged.span,
+            between=distilled.query.elapsed,
+        ),
+        self._render_preferences(preferences.instructions, preferences.preferences),
+        self._render_conflicts(facts.shown, gate.reported),
         # Last of the memory, nearest the question it was chosen for.
-        self._render_threads(threads),
+        self._render_threads(exchanges.threads),
     ]
-    if include_guidance:
-        # A question about a whole thread is told where its steps are: in the
-        # threads when they are shown, else in an outline that has every exchange.
+    if options.include_guidance:
+        # A question about a whole thread is told where its steps are.
         where = (
             THREADS_HOLD
-            if threads
+            if exchanges.threads
             else OUTLINE_HOLDS
-            if summaries and detail == "exchange"
+            if distilled.outline.summaries and distilled.outline.detail == "exchange"
             else None
         )
         broad_note = (
-            BROAD_GUIDANCE[breadth].format(where=where)
-            if breadth is not None and where is not None
+            BROAD_GUIDANCE[distilled.query.breadth].format(where=where)
+            if distilled.query.breadth is not None and where is not None
             else ""
         )
         sections.append(GUIDANCE + broad_note)
-    if closest:
-        sections.append("\n".join([closing] + [f"- {item['text']}" for item in closest]))
+    if gate.closest:
+        sections.append("\n".join([gate.closing] + [f"- {item['text']}" for item in gate.closest]))
     fixed = "\n\n".join(s for s in sections if s)
 
-    # A question about the order of things, or for a summary, is better
-    # served by many exchanges cut short than by a few in full.
-    message_chars = broad_message_chars if broad else None
+    # Order and summary questions are better served by many exchanges cut
+    # short than by a few in full.
+    broad = gate.shape in ("order", "summary")
+    message_chars = options.broad_message_chars if broad else None
 
     def pair_tokens(pair: tuple[int, int]) -> float:
         chars = sum(
             min(session.messages[p]["chars"], message_chars or session.messages[p]["chars"])
             for p in range(pair[0], pair[1] + 1)
         )
-        return float((chars + 120) / chars_per_token)  # header and role labels
+        return float((chars + 120) / options.chars_per_token)  # header and role labels
 
     recent: list[tuple[int, int]] = []
     position = count - 1
-    while position >= 0 and len(recent) < recent_pairs:
+    while position >= 0 and len(recent) < options.recent_pairs:
         pair = pair_of(position, session.roles)
         recent.append(pair)
         position = pair[0] - 1
 
     chosen = select_pairs(
-        ranked,
-        vector_ranking[:vector_floor],
+        judged.ranked,
+        exchanges.vector[: options.vector_floor],
         recent,
         pair_tokens,
-        top_k=max(top_k, broad_top_k) if broad else top_k,
-        budget=token_budget - tokens(fixed) - 200,
+        top_k=max(options.top_k, options.broad_top_k) if broad else options.top_k,
+        budget=options.token_budget - tokens(fixed) - 200,
     )
     excerpts = await self._render_excerpts(session, chosen, message_chars)
     text = "\n\n".join(part for part in (excerpts, fixed) if part)
 
     details: dict[str, Any] = {
         "strategy": "hybrid",
-        "top_k": top_k,
+        "top_k": options.top_k,
         "estimated_tokens": round(tokens(text)),
-        "instructions": len(instructions),
-        "preferences": len(preferences),
-        "clauses": clauses,
-        "statements": len(shown_facts),
-        "statement_messages": sorted({f["message_index"] + 1 for f in shown_facts.values()}),
-        "replaced": len(replaced_by),
-        "conflicts": sum(1 for others in reported.values() if others),
-        "decisions": len(decisions),
-        "decision_messages": sorted({d["message_index"] + 1 for d in decisions}),
-        "summaries": len(summaries),
-        "outline_detail": detail if summaries else None,
+        "instructions": len(preferences.instructions),
+        "preferences": len(preferences.preferences),
+        "clauses": distilled.query.clauses,
+        "statements": len(facts.shown),
+        "statement_messages": sorted({f["message_index"] + 1 for f in facts.shown.values()}),
+        "replaced": len(facts.replaced_by),
+        "conflicts": sum(1 for others in gate.reported.values() if others),
+        "decisions": len(gate.decisions),
+        "decision_messages": sorted({d["message_index"] + 1 for d in gate.decisions}),
+        "summaries": len(distilled.outline.summaries),
+        "outline_detail": distilled.outline.detail if distilled.outline.summaries else None,
         "question_entities": [
             {
                 "name": session.entities[eid]["name"],
@@ -835,15 +922,15 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 "relevance": round(e["relevance"], 4),
                 "mentions": len(session.entities[eid]["mentions"]),
             }
-            for eid, e in sorted(question_entities.items(), key=lambda kv: -kv[1]["relevance"])
+            for eid, e in sorted(entities.question.items(), key=lambda kv: -kv[1]["relevance"])
         ],
-        "relations": len(relations),
-        "keyword": words,
-        "keyword_statements": len(keyword_facts),
+        "relations": len(entities.relations),
+        "keyword": distilled.query.words,
+        "keyword_statements": len(facts.keyword),
         "summary_stretches": [
-            [hit["start_index"] + 1, hit["end_index"] + 1] for hit in summary_hits
+            [hit["start_index"] + 1, hit["end_index"] + 1] for hit in exchanges.summary_hits
         ],
-        "breadth": breadth,
+        "breadth": distilled.query.breadth,
         "threads": [
             {
                 "title": thread["title"],
@@ -852,25 +939,27 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 "exchanges": len(thread["messages"] or []),
                 "messages": sorted({p + 1 for p in positions_in(thread["summary"])}),
             }
-            for thread in threads
+            for thread in exchanges.threads
         ],
-        "graph_entities": len(graph_entities),
-        "graph_relations": len(graph_relations),
-        "entity_neighbours": [session.entities[e]["name"] for e in neighbours],
+        "graph_entities": len(graph.entities),
+        "graph_relations": len(graph.relations),
+        "entity_neighbours": [session.entities[e]["name"] for e in entities.neighbours],
         "feedback_entities": {
-            session.entities[eid]["name"]: round(weight, 3) for eid, weight in feedback.items()
+            session.entities[eid]["name"]: round(weight, 3)
+            for eid, weight in exchanges.feedback.items()
         },
-        "graph_walk": graph_walk,
+        "graph_walk": options.graph_walk,
         "entity_statements": {
-            session.entities[eid]["name"]: len(facts) for eid, facts in entity_facts.items()
+            session.entities[eid]["name"]: len(entity_facts)
+            for eid, entity_facts in entities.facts.items()
         },
         "enumerated": (
             {
-                "kind": enumerated["kind"],
-                "judged": enumerated["judged"],
-                "listed": [item["name"] for item in enumerated["items"]],
+                "kind": gate.enumerated["kind"],
+                "judged": gate.enumerated["judged"],
+                "listed": [item["name"] for item in gate.enumerated["items"]],
             }
-            if enumerated is not None
+            if gate.enumerated is not None
             else None
         ),
         "pairs": [
@@ -879,30 +968,43 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
                 "ranks": p["ranks"],
                 "recent": p["recent"],
                 **(
-                    {"judged": round(pair_probability[p["pair"]], 3)}
-                    if p["pair"] in pair_probability
+                    {"judged": round(judged.pair_probabilities[p["pair"]], 3)}
+                    if p["pair"] in judged.pair_probabilities
                     else {}
                 ),
             }
             for p in chosen
         ],
     }
-    if judge is not None:
+    if self._judge is not None:
         details["judge"] = {
-            "name": judge.name,
-            "shape": shape,
-            "candidate_conflicts": len(candidate_conflicts),
-            "applicable_instructions": len(closest) if judged_gate is not None else None,
-            "pairs_judged": len(pair_probability),
+            "name": self._judge.name,
+            "shape": gate.shape,
+            "candidate_conflicts": len(gate.candidate_conflicts),
+            "applicable_instructions": len(gate.closest) if gate.applied else None,
+            "pairs_judged": len(judged.pair_probabilities),
             "span": (
                 {
-                    "days": span["days"],
-                    "from": span["events"][0]["event_date"],
-                    "to": span["events"][1]["event_date"],
-                    "probabilities": span["probabilities"],
+                    "days": judged.span.days,
+                    "from": judged.span.events[0]["event_date"],
+                    "to": judged.span.events[1]["event_date"],
+                    "probabilities": judged.span.probabilities,
                 }
-                if span is not None
+                if judged.span is not None
                 else None
             ),
         }
     return AssembledContext(text=text, details=details)
+
+
+async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> AssembledContext:
+    """Build and render the context described by ``plan``."""
+    session = await self._session(plan.session_id, include_relations=plan.needs_session_relations)
+    count = len(session.messages)
+    if count == 0 or self._embedder is None:
+        return AssembledContext(text="", details={"strategy": "hybrid", "messages": count})
+    distilled = await _distilled_memory(self, plan, session)
+    exchanges = await _rank_exchanges(self, plan, session, distilled)
+    graph = await _expand_graph(self, plan, session, distilled, exchanges)
+    judged = await _judge_context(self, plan, session, distilled, graph)
+    return await _render_context(self, plan, session, distilled, exchanges, graph, judged)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import textwrap
 from typing import Any, get_args
@@ -10,6 +11,7 @@ from typing import Any, get_args
 import pytest
 
 from neo4j_agent_memory.memory import context as ctx
+from neo4j_agent_memory.memory import context_assembly
 from neo4j_agent_memory.memory.context import (
     ContextAssembler,
     clauses_of,
@@ -21,9 +23,68 @@ from neo4j_agent_memory.memory.context import (
     to_pair_ranking,
 )
 from neo4j_agent_memory.memory.context_ranking import fuse_rows
+from neo4j_agent_memory.memory.context_types import (
+    AssembledContext,
+    DistilledMemory,
+    EntityResults,
+    ExchangeRanking,
+    FactResults,
+    GateDecisions,
+    GraphResults,
+    JudgedContext,
+    OutlineResults,
+    PreferenceResults,
+    QueryAnalysis,
+    RetrievalPlan,
+)
 from tests.unit.context_support import FakeClient, FakeEmbedder, _decision_rows, _session_rows
 
 ROLES = ["user", "assistant"] * 4
+
+
+def _empty_stage_artifacts() -> tuple[
+    DistilledMemory, ExchangeRanking, GraphResults, JudgedContext
+]:
+    distilled = DistilledMemory(
+        query=QueryAnalysis(clauses=[], embeddings=[[0.0]], words="", breadth=None, elapsed=False),
+        preferences=PreferenceResults(rows=[], instructions=[], preferences=[]),
+        facts=FactResults(
+            hits=[],
+            shown={},
+            rank={},
+            dated=[],
+            timeline=[],
+            replaced_by={},
+            conflicts={},
+            conflict_probability={},
+            keyword=[],
+        ),
+        decisions=[],
+        outline=OutlineResults(summaries=[], detail="stretch", share=0.25),
+        entities=EntityResults(question={}, facts={}, relations=[], neighbours=[]),
+    )
+    exchanges = ExchangeRanking(
+        rankings={}, ranked=[], vector=[], summary_hits=[], threads=[], feedback={}
+    )
+    graph = GraphResults(entities=[], relations=[], rankings={}, ranked=[])
+    judged = JudgedContext(
+        gate=GateDecisions(
+            shape="lookup",
+            enumerated=None,
+            reported={},
+            closest=[],
+            closing="",
+            decisions=[],
+            candidate_conflicts=[],
+            applied=False,
+        ),
+        pair_probabilities={},
+        rankings={},
+        ranked=[],
+        timeline_facts=[],
+        span=None,
+    )
+    return distilled, exchanges, graph, judged
 
 
 class TestRanking:
@@ -319,6 +380,122 @@ def test_assemble_only_builds_and_executes_a_typed_plan() -> None:
     }
     assert "expand_entities" not in calls
     assert len(inspect.getsource(ctx).splitlines()) < 1000
+
+
+def test_execute_plan_is_only_typed_stage_orchestration() -> None:
+    source = inspect.getsource(context_assembly.execute_plan)
+    tree = ast.parse(textwrap.dedent(source))
+    calls = {
+        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+    }
+    assert len(source.splitlines()) < 200
+    assert {
+        "_distilled_memory",
+        "_rank_exchanges",
+        "_expand_graph",
+        "_judge_context",
+        "_render_context",
+    } <= calls
+    assert not {"execute_read", "_search", "_threads", "expand_entities"} & calls
+    assert "judged_gate" not in source
+    assert "options.max_statements" not in source
+
+
+def test_stage_artifacts_are_frozen_and_expose_named_fields() -> None:
+    artifacts = _empty_stage_artifacts()
+    for artifact in artifacts:
+        assert dataclasses.is_dataclass(artifact)
+        assert type(artifact).__dataclass_params__.frozen
+
+    assert {"facts", "decisions", "preferences"} <= {
+        field.name for field in dataclasses.fields(DistilledMemory)
+    }
+    assert {"rankings", "ranked", "threads", "vector"} <= {
+        field.name for field in dataclasses.fields(ExchangeRanking)
+    }
+    assert {"entities", "relations", "rankings", "ranked"} <= {
+        field.name for field in dataclasses.fields(GraphResults)
+    }
+    assert {"gate", "pair_probabilities", "timeline_facts", "span"} <= {
+        field.name for field in dataclasses.fields(JudgedContext)
+    }
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        artifacts[0].decisions = []
+
+
+@pytest.mark.asyncio
+async def test_execute_plan_passes_each_stage_artifact_to_the_next_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    distilled, exchanges, graph, judged = _empty_stage_artifacts()
+    calls: list[str] = []
+
+    async def distilled_stage(*_args: Any) -> DistilledMemory:
+        calls.append("distilled")
+        return distilled
+
+    async def exchange_stage(
+        _self: ContextAssembler, _plan: RetrievalPlan, _session: Any, actual: DistilledMemory
+    ) -> ExchangeRanking:
+        assert actual is distilled
+        calls.append("ranking")
+        return exchanges
+
+    async def graph_stage(
+        _self: ContextAssembler,
+        _plan: RetrievalPlan,
+        _session: Any,
+        actual_distilled: DistilledMemory,
+        actual_exchanges: ExchangeRanking,
+    ) -> GraphResults:
+        assert actual_distilled is distilled
+        assert actual_exchanges is exchanges
+        calls.append("graph")
+        return graph
+
+    async def judged_stage(
+        _self: ContextAssembler,
+        _plan: RetrievalPlan,
+        _session: Any,
+        actual_distilled: DistilledMemory,
+        actual_graph: GraphResults,
+    ) -> JudgedContext:
+        assert actual_distilled is distilled
+        assert actual_graph is graph
+        calls.append("judged")
+        return judged
+
+    async def render_stage(
+        _self: ContextAssembler,
+        _plan: RetrievalPlan,
+        _session: Any,
+        actual_distilled: DistilledMemory,
+        actual_exchanges: ExchangeRanking,
+        actual_graph: GraphResults,
+        actual_judged: JudgedContext,
+    ) -> AssembledContext:
+        assert actual_distilled is distilled
+        assert actual_exchanges is exchanges
+        assert actual_graph is graph
+        assert actual_judged is judged
+        calls.append("render")
+        return AssembledContext(text="rendered")
+
+    monkeypatch.setattr(context_assembly, "_distilled_memory", distilled_stage)
+    monkeypatch.setattr(context_assembly, "_rank_exchanges", exchange_stage)
+    monkeypatch.setattr(context_assembly, "_expand_graph", graph_stage)
+    monkeypatch.setattr(context_assembly, "_judge_context", judged_stage)
+    monkeypatch.setattr(context_assembly, "_render_context", render_stage)
+    assembler = ContextAssembler(FakeClient(_session_rows()), FakeEmbedder())  # type: ignore[arg-type]
+
+    result = await context_assembly.execute_plan(
+        assembler, RetrievalPlan(query="Have I used Docker?", session_id="s")
+    )
+
+    assert result.text == "rendered"
+    assert calls == ["distilled", "ranking", "graph", "judged", "render"]
 
 
 def test_closed_context_vocabularies_are_typed() -> None:
