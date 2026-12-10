@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from neo4j_agent_memory.llm.types import Completion
+from neo4j_agent_memory.memory.communities import is_unknown_function
 from neo4j_agent_memory.memory.distillation import DistillationMemory
 
 pytestmark = pytest.mark.integration
@@ -157,8 +158,10 @@ class TestSummarySearch:
 async def gds(clean_memory_client: Any) -> None:
     try:
         await clean_memory_client._client.execute_read("RETURN gds.version() AS version")
-    except Exception:  # noqa: BLE001 - any failure means the plugin is not usable
-        pytest.skip("Neo4j Graph Data Science is not installed on the test server")
+    except Exception as exc:  # noqa: BLE001 - database drivers expose different error types
+        if is_unknown_function(exc):
+            pytest.skip("Neo4j Graph Data Science is not installed on the test server")
+        raise
 
 
 class TestCommunities:

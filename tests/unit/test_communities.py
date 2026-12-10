@@ -64,9 +64,19 @@ class TestGraphToCluster:
     def test_a_relationship_adds_to_a_link_and_can_make_one(self) -> None:
         occurrences = {"a": {0, 2}, "b": {0, 2}, "c": {4, 6}}
         links = cooccurrence(
-            occurrences, unit_count=10, related=[("b", "a"), ("c", "a"), ("a", "missing")]
+            occurrences,
+            unit_count=10,
+            related=[("b", "a", 1), ("c", "a", 1), ("a", "missing", 1)],
         )
         assert links == [("a", "b", 1.5), ("a", "c", 0.5)]
+
+    def test_relationships_require_a_support_triple(self) -> None:
+        with pytest.raises(ValueError):
+            cooccurrence(
+                {"a": {0, 2}, "b": {0, 2}},
+                unit_count=10,
+                related=[("a", "b")],  # type: ignore[list-item]
+            )
 
 
 class TestLevels:
@@ -120,12 +130,49 @@ class TestThreadText:
 # --- the detector, against a fake client -----------------------------------
 
 
+class FakeResult:
+    async def consume(self) -> None:
+        return None
+
+
+class FakeTransaction:
+    def __init__(self, client: FakeClient) -> None:
+        self.client = client
+
+    async def run(self, query: str, parameters: dict[str, Any]) -> FakeResult:
+        self.client.writes.append((query, parameters))
+        return FakeResult()
+
+
+class FakeSession:
+    def __init__(self, client: FakeClient) -> None:
+        self.client = client
+
+    async def __aenter__(self) -> FakeSession:
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    async def execute_write(self, work: Any) -> Any:
+        start = len(self.client.writes)
+        result = await work(FakeTransaction(self.client))
+        self.client.managed_transactions.append(
+            [query for query, _ in self.client.writes[start:]]
+        )
+        return result
+
+
 class FakeClient:
     """Reads answer from canned rows by a marker in the query; writes are recorded."""
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]]) -> None:
         self.rows = rows
         self.writes: list[tuple[str, dict[str, Any]]] = []
+        self.managed_transactions: list[list[str]] = []
+
+    def session(self) -> FakeSession:
+        return FakeSession(self)
 
     async def execute_read(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
         for marker, rows in self.rows.items():
@@ -202,6 +249,14 @@ class TestDetect:
             await detector.detect("s")
 
     @pytest.mark.asyncio
+    async def test_other_database_errors_propagate(self) -> None:
+        rows = _session()
+        rows["RETURN gds.version()"] = [RuntimeError("database unavailable")]  # type: ignore[list-item]
+        detector = CommunityDetector(FakeClient(rows), None, None)  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            await detector.detect("s")
+
+    @pytest.mark.asyncio
     async def test_the_weighted_graph_is_projected_clustered_and_dropped(self) -> None:
         client = FakeClient(_session())
         detector = CommunityDetector(client, None, None)  # type: ignore[arg-type]
@@ -214,12 +269,29 @@ class TestDetect:
         assert stats == {"entities": 4, "links": 2, "communities": 2, "levels": 1}
 
     @pytest.mark.asyncio
+    async def test_clustering_failure_leaves_existing_communities_untouched(self) -> None:
+        rows = _session()
+        rows["gds.louvain.stream"] = [RuntimeError("clustering failed")]  # type: ignore[list-item]
+        client = FakeClient(rows)
+        with pytest.raises(RuntimeError, match="clustering failed"):
+            await CommunityDetector(client, None, None).detect("s")  # type: ignore[arg-type]
+        assert not client.written("DETACH DELETE c")
+        assert client.managed_transactions == []
+
+    @pytest.mark.asyncio
     async def test_communities_are_written_with_their_exchanges(self) -> None:
         client = FakeClient(_session())
         await CommunityDetector(client, None, None).detect("s")  # type: ignore[arg-type]
 
         # The communities the session had are replaced.
         assert client.written("DETACH DELETE c") == [{"session_id": "s"}]
+        assert len(client.managed_transactions) == 1
+        transaction = client.managed_transactions[0]
+        assert len(transaction) == 4
+        assert "DETACH DELETE c" in transaction[0]
+        assert "CREATE (c:Community" in transaction[1]
+        assert "MERGE (e)-[:IN_COMMUNITY]->(c)" in transaction[2]
+        assert "MERGE (child)-[:PARENT_COMMUNITY]->(parent)" in transaction[3]
         stored = sorted(
             client.written("CREATE (c:Community")[0]["rows"], key=lambda r: r["messages"]
         )

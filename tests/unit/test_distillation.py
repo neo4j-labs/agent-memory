@@ -30,16 +30,26 @@ class FakeClient:
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]] | None = None) -> None:
         self.rows = rows or {}
+        self.reads: list[tuple[str, dict[str, Any]]] = []
         self.writes: list[tuple[str, dict[str, Any]]] = []
 
     async def execute_read(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
+        self.reads.append((query, parameters or {}))
         for marker, rows in self.rows.items():
             if marker in query:
+                if marker == "s.embedding IS NULL" and "limit" in (parameters or {}):
+                    rows = rows[: parameters["limit"]]
                 return [dict(row) for row in rows]
         return []
 
     async def execute_write(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
-        self.writes.append((query, parameters or {}))
+        parameters = parameters or {}
+        self.writes.append((query, parameters))
+        if "SET s.embedding = row.embedding" in query and "s.embedding IS NULL" in self.rows:
+            embedded = {row["id"] for row in parameters["rows"]}
+            self.rows["s.embedding IS NULL"] = [
+                row for row in self.rows["s.embedding IS NULL"] if row["id"] not in embedded
+            ]
         if "RETURN count(*) AS superseded" in query:
             return [{"superseded": 0}]
         return []
@@ -49,10 +59,14 @@ class FakeClient:
 
 
 class FakeEmbedder:
+    def __init__(self) -> None:
+        self.batches: list[list[str]] = []
+
     async def embed(self, text: str) -> list[float]:
         return [float(len(text))]
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        self.batches.append(texts)
         return [[float(len(text))] for text in texts]
 
 
@@ -468,6 +482,26 @@ class TestSummaries:
             {"id": "s1", "embedding": [6.0]},
             {"id": "s2", "embedding": [6.0]},
         ]
+
+    @pytest.mark.asyncio
+    async def test_embedding_backlog_is_processed_in_bounded_batches(self) -> None:
+        client = FakeClient(
+            {
+                "s.embedding IS NULL": [
+                    {"id": f"s{i}", "text": f"- Summary {i}."} for i in range(5)
+                ]
+            }
+        )
+        embedder = FakeEmbedder()
+        embedded = await DistillationMemory(client, embedder, None).embed_summaries(  # type: ignore[arg-type]
+            "s", batch_size=2
+        )
+        assert embedded == 5
+        assert [len(batch) for batch in embedder.batches] == [2, 2, 1]
+        reads = [params for query, params in client.reads if "s.embedding IS NULL" in query]
+        assert len(reads) == 4
+        assert all(params["limit"] == 2 for params in reads)
+        assert len(client.written("SET s.embedding = row.embedding")) == 3
 
     @pytest.mark.asyncio
     async def test_nothing_to_embed_writes_nothing(self) -> None:

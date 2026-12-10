@@ -63,10 +63,11 @@ from neo4j_agent_memory.judge import (
     judge_safely,
 )
 from neo4j_agent_memory.llm.types import ChatMessage
-from neo4j_agent_memory.memory.communities import CommunityDetector
+from neo4j_agent_memory.memory.async_utils import gather_bounded, retry_async
+from neo4j_agent_memory.memory.communities import CommunityDetector, CommunityLinks, SummarySource
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Callable, Sequence
 
     from neo4j_agent_memory.embeddings.base import Embedder
     from neo4j_agent_memory.graph.client import Neo4jClient
@@ -727,6 +728,8 @@ _SUMMARIES_WITHOUT_EMBEDDING = """
 MATCH (s:Summary {session_id: $session_id})
 WHERE s.embedding IS NULL AND s.text IS NOT NULL
 RETURN s.id AS id, s.text AS text
+ORDER BY s.id ASC
+LIMIT $limit
 """
 
 _SET_SUMMARY_EMBEDDINGS = """
@@ -946,45 +949,11 @@ class DistillationMemory:
             )
         return self._llm
 
-    async def _with_retries(self, call: Callable[[], Awaitable[Any]], what: str) -> Any:
-        """Run an LLM call, retrying transient failures. None when it never succeeds."""
-        for attempt in range(1, self._retries + 1):
-            try:
-                return await call()
-            except Exception as exc:  # noqa: BLE001 - provider errors vary; all are retried
-                if attempt == self._retries:
-                    logger.warning(
-                        "Distillation %s failed after %d attempts: %s", what, attempt, exc
-                    )
-                    return None
-                await asyncio.sleep(2.0 * attempt)
-        return None
-
     async def _session_messages(self, session_id: str) -> list[dict[str, Any]]:
         rows = await self._client.execute_read(_SESSION_MESSAGES, {"session_id": session_id})
         for position, row in enumerate(rows):
             row["position"] = position
         return rows
-
-    @staticmethod
-    async def _gather(
-        jobs: Sequence[Callable[[], Awaitable[Any]]],
-        max_concurrency: int,
-        on_progress: Callable[[int, int], None] | None,
-    ) -> list[Any]:
-        semaphore = asyncio.Semaphore(max(1, max_concurrency))
-        done = 0
-
-        async def run(job: Callable[[], Awaitable[Any]]) -> Any:
-            nonlocal done
-            async with semaphore:
-                result = await job()
-            done += 1
-            if on_progress is not None:
-                on_progress(done, len(jobs))
-            return result
-
-        return list(await asyncio.gather(*(run(job) for job in jobs)))
 
     # -- statements -----------------------------------------------------------
 
@@ -1115,11 +1084,12 @@ class DistillationMemory:
                 f"Message from the user:\n{message['content']}",
             ),
         ]
-        found = await self._with_retries(
+        found = await retry_async(
             lambda: self._require_llm().complete_structured(
                 prompt, MessageStatements, temperature=0.0
             ),
-            f"missed details (message {message['position'] + 1})",
+            f"Distillation missed details (message {message['position'] + 1})",
+            retries=self._retries,
         )
         if found is None:
             return []
@@ -1222,9 +1192,10 @@ class DistillationMemory:
                 ChatMessage(role="system", content=system),
                 ChatMessage(role="user", content=content),
             ]
-            found = await self._with_retries(
+            found = await retry_async(
                 lambda: llm.complete_structured(prompt, payload, temperature=0.0),
-                f"statement extraction (message {message['position'] + 1})",
+                f"Distillation statement extraction (message {message['position'] + 1})",
+                retries=self._retries,
             )
             if found is None:
                 stats["failures"] += 1
@@ -1353,7 +1324,7 @@ class DistillationMemory:
             stats["instructions"] += sum(p["kind"] == "instruction" for p in preference_rows)
             stats["decisions"] += len(decision_rows)
 
-        await self._gather([partial(one, m) for m in messages], max_concurrency, on_progress)
+        await gather_bounded([partial(one, m) for m in messages], max_concurrency, on_progress)
         if stats["decisions"]:
             await self._link_decisions_to_entities(session_id)
         if stats["facts"] or stats["preferences"] or stats["decisions"]:
@@ -1611,9 +1582,10 @@ class DistillationMemory:
                 ChatMessage(role="system", content=RECONCILE_PROMPT),
                 ChatMessage(role="user", content="\n".join(lines)),
             ]
-            decided = await self._with_retries(
+            decided = await retry_async(
                 lambda: llm.complete_structured(prompt, FactRelations, temperature=0.0),
-                f"fact reconciliation (message {first['message_index'] + 1})",
+                f"Distillation fact reconciliation (message {first['message_index'] + 1})",
+                retries=self._retries,
             )
             if decided is None:
                 stats["failures"] += 1
@@ -1675,9 +1647,10 @@ class DistillationMemory:
                 ChatMessage(role="system", content=DENIAL_PROMPT),
                 ChatMessage(role="user", content="\n".join(lines)),
             ]
-            decided = await self._with_retries(
+            decided = await retry_async(
                 lambda: llm.complete_structured(prompt, DenialConflicts, temperature=0.0),
-                f"denial check (message {denial['message_index'] + 1})",
+                f"Distillation denial check (message {denial['message_index'] + 1})",
+                retries=self._retries,
             )
             if decided is None:
                 stats["failures"] += 1
@@ -1728,10 +1701,10 @@ class DistillationMemory:
         # Denials first: the general pass marks the facts as reconciled.
         denials = [row for row in pending if row["denial"]]
         stats["denials"] = len(denials)
-        await self._gather([partial(check_denial, d) for d in denials], max_concurrency, None)
+        await gather_bounded([partial(check_denial, d) for d in denials], max_concurrency, None)
 
         groups = [by_message[index] for index in sorted(by_message)]
-        await self._gather([partial(one, g) for g in groups], max_concurrency, on_progress)
+        await gather_bounded([partial(one, g) for g in groups], max_concurrency, on_progress)
         return stats
 
     async def _reconcile_facts_with_judge(
@@ -1911,7 +1884,7 @@ class DistillationMemory:
                 )
                 if answers is None or answers["conflict"].probability < 0.5:
                     return
-                written = await self._with_retries(
+                written = await retry_async(
                     lambda: self._require_llm().complete(
                         [
                             ChatMessage(role="system", content=CONFLICT_SENTENCE_PROMPT),
@@ -1923,7 +1896,8 @@ class DistillationMemory:
                         temperature=0.0,
                         max_tokens=80,
                     ),
-                    f"conflict sentence (message {message['position'] + 1})",
+                    f"Distillation conflict sentence (message {message['position'] + 1})",
+                    retries=self._retries,
                 )
                 said = written.content.strip() if written is not None else ""
                 # A conflicting statement is something the user did, not
@@ -1957,8 +1931,8 @@ class DistillationMemory:
         # the general pass marks the facts as reconciled.
         denials = [row for row in pending if row["denial"]]
         stats["denials"] = len(denials)
-        await self._gather([partial(check_denial, d) for d in denials], max_concurrency, None)
-        await self._gather([partial(one, f) for f in pending], max_concurrency, on_progress)
+        await gather_bounded([partial(check_denial, d) for d in denials], max_concurrency, None)
+        await gather_bounded([partial(one, f) for f in pending], max_concurrency, on_progress)
         return stats
 
     async def _reconcile_decisions(
@@ -2080,7 +2054,7 @@ class DistillationMemory:
             await self._client.execute_write(_MARK_DECISIONS_RECONCILED, {"ids": [decision["id"]]})
             stats["decisions_checked"] += 1
 
-        await self._gather([partial(one, d) for d in pending], max_concurrency, None)
+        await gather_bounded([partial(one, d) for d in pending], max_concurrency, None)
         return stats
 
     # -- summaries ------------------------------------------------------------
@@ -2132,7 +2106,7 @@ class DistillationMemory:
             for previous, message in zip(messages, messages[1:], strict=False)
             if message.get("topic_start") is None
         ]
-        await self._gather(jobs, max_concurrency, None)
+        await gather_bounded(jobs, max_concurrency, None)
         if rows:
             await self._client.execute_write(_SET_TOPIC_STARTS, {"rows": rows})
         return len(rows)
@@ -2239,9 +2213,10 @@ class DistillationMemory:
             ]
             # An exchange is two messages, and its bullet takes about 70 tokens.
             room = 120 + 40 * len(stretch) if by_exchange else 260
-            completion = await self._with_retries(
+            completion = await retry_async(
                 lambda: llm.complete(prompt, temperature=0.0, max_tokens=room),
-                f"summary (messages {start + 1}-{stretch[-1]['position'] + 1})",
+                f"Distillation summary (messages {start + 1}-{stretch[-1]['position'] + 1})",
+                retries=self._retries,
             )
             text = completion.content.strip() if completion is not None else ""
             if not text:
@@ -2264,34 +2239,35 @@ class DistillationMemory:
             )
             stats["summaries"] += 1
 
-        await self._gather([partial(one, s) for s in stretches], max_concurrency, on_progress)
+        await gather_bounded([partial(one, s) for s in stretches], max_concurrency, on_progress)
         return stats
 
-    async def embed_summaries(self, session_id: str) -> int:
+    async def embed_summaries(self, session_id: str, *, batch_size: int = 100) -> int:
         """Embed the summaries of a session that have no embedding yet.
 
         Summaries written before they were embedded are not found by
-        ``summary_search``; this brings them up to date. Returns how many
-        were embedded.
+        ``summary_search``; this brings them up to date in bounded batches.
+        Returns how many were embedded.
         """
         if self._embedder is None:
             return 0
-        rows = await self._client.execute_read(
-            _SUMMARIES_WITHOUT_EMBEDDING, {"session_id": session_id}
-        )
-        if not rows:
-            return 0
-        embeddings = await self._embedder.embed_batch([row["text"] for row in rows])
-        await self._client.execute_write(
-            _SET_SUMMARY_EMBEDDINGS,
-            {
-                "rows": [
-                    {"id": row["id"], "embedding": embedding}
-                    for row, embedding in zip(rows, embeddings, strict=True)
-                ]
-            },
-        )
-        return len(rows)
+        embedded = 0
+        limit = max(1, batch_size)
+        while rows := await self._client.execute_read(
+            _SUMMARIES_WITHOUT_EMBEDDING, {"session_id": session_id, "limit": limit}
+        ):
+            embeddings = await self._embedder.embed_batch([row["text"] for row in rows])
+            await self._client.execute_write(
+                _SET_SUMMARY_EMBEDDINGS,
+                {
+                    "rows": [
+                        {"id": row["id"], "embedding": embedding}
+                        for row, embedding in zip(rows, embeddings, strict=True)
+                    ]
+                },
+            )
+            embedded += len(rows)
+        return embedded
 
     # -- communities ----------------------------------------------------------
 
@@ -2300,8 +2276,8 @@ class DistillationMemory:
         session_id: str,
         *,
         summarize: bool = True,
-        summary_source: str = "exchanges",
-        links: str = "both",
+        summary_source: SummarySource = "exchanges",
+        links: CommunityLinks = "both",
         relation_weight: float = 0.5,
         max_levels: int = 4,
         min_units: int = 2,
