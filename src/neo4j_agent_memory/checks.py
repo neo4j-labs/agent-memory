@@ -36,6 +36,20 @@ def check_count(
     raise ValueError(f"{name} must be {rule}{' or None' if optional else ''}, got {value!r}")
 
 
+# The most rows either engine asks an index for: past it, Neo4j refuses the parameter and Relate its
+# own, each with an error of its own, after the query has reached the store.
+MAX_INDEX_ROWS = 2_147_483_647
+
+
+def check_fetch(count: int, overfetch: int, *, name: str = "k") -> None:
+    """That a leg's fetch, `count` times `search.fulltext_overfetch` index rows, stays within
+    `MAX_INDEX_ROWS`: past it each engine raises its own error, so this raises a plain `ValueError`
+    before any query is sent (`search.run_legs`, `search.fulltext_leg`)."""
+    if count * overfetch > MAX_INDEX_ROWS:
+        raise ValueError(f"{name} * search.fulltext_overfetch must be at most {MAX_INDEX_ROWS:,} index rows, "
+                         f"got {count:,} * {overfetch:,}")
+
+
 def check_embedding(embedding: Sequence[float], dimensions: int) -> list[float]:
     """Return the embedding as a list of floats, or raise EmbeddingLengthError.
 

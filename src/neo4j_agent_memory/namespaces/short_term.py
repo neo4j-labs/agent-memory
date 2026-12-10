@@ -201,7 +201,7 @@ class ShortTermMemory:
     async def search_messages(
         self, scope: Scope, query: str, *, limit: int = 10, threshold: float | None = None
     ) -> SearchResult:
-        return await self._m._search(query, scope, "message", limit, threshold=threshold)
+        return await self._m._search("message", query, scope, limit=limit, threshold=threshold)
 
     async def delete_message(self, scope: Scope, message_id: str) -> bool:
         """Delete one of the scope's messages and what was derived only from it; True if the

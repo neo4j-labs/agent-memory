@@ -174,7 +174,8 @@ class MemoryContextRetriever(Retriever):
             "tokens": ctx.tokens,
             "token_budget": ctx.token_budget,
             "sections": [section.name for section in ctx.sections],
-            # Never the crowded flag or a ran fulltext leg's reason (ADR 0228; search.shown_reason).
+            # Never a leg's application-only state (ADR 0228; search.shown_reason): the crowded and
+            # cut flags, and the reason of a leg that carries either.
             "legs": [{"kind": leg.kind, "leg": leg.leg, "status": leg.status, "hits": leg.hits,
                       "reason": shown_reason(leg)} for leg in ctx.legs],
         }

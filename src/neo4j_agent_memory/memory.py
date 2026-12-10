@@ -304,23 +304,14 @@ class Memory:
             out[i] = vector
         return out
 
-    async def _search(
-        self,
-        query: str,
-        scope: Scope,
-        kind: str,
-        limit: int,
-        *,
-        threshold: float | None = None,
-        category: str | None = None,
-        success_only: bool = False,
-    ) -> SearchResult:
-        """One kind's search, for the namespaces' search calls, whose count is `limit`."""
+    async def _search(self, kind: str, query: str, scope: Scope, *, limit: int, **options: Any) -> SearchResult:
+        """One kind's search, the namespaces' and `get_precedents`' seam: the kind's own options
+        (`threshold`, `category`, `success_only`) are passed by the caller that has them."""
         check_count(limit, "limit")
-        return await _search.search(
-            self.store, self.embedder, self.config, query, scope, (kind,), limit, threshold,
-            category=category, success_only=success_only, calls=self.calls,
-        )
+        embedding = await _search.query_embedding(self.embedder, self.config, query, self.calls)
+        hits, reports = await _search.search_kind(self.store, self.config, query, scope, kind, limit, embedding,
+                                                  **options)
+        return SearchResult(tuple(hits), tuple(reports))
 
 
 def _check_llm(llm: Any) -> Any:

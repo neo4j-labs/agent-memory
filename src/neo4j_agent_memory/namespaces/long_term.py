@@ -102,7 +102,7 @@ class LongTermMemory:
         return Entity.from_row(rows[0]) if rows else None
 
     async def search_entities(self, scope: Scope, query: str, *, limit: int = 10) -> SearchResult:
-        return await self._m._search(query, scope, "entity", limit)
+        return await self._m._search("entity", query, scope, limit=limit)
 
     async def add_relationship(
         self,
@@ -256,10 +256,10 @@ class LongTermMemory:
     async def search_preferences(
         self, scope: Scope, query: str, *, category: str | None = None, limit: int = 10
     ) -> SearchResult:
-        return await self._m._search(query, scope, "preference", limit, category=category)
+        return await self._m._search("preference", query, scope, limit=limit, category=category)
 
     async def search_facts(self, scope: Scope, query: str, *, limit: int = 10) -> SearchResult:
-        return await self._m._search(query, scope, "fact", limit)
+        return await self._m._search("fact", query, scope, limit=limit)
 
     async def _add_statement(
         self, scope: Scope, rule: IdRule, props: dict[str, Any], statement_id: str | None

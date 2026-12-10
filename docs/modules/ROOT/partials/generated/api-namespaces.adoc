@@ -1472,7 +1472,7 @@ async def memory.reasoning.record_tool_call(
     arguments: Any,
     *,
     result: Any = None,
-    status: ToolCallStatus | str = 'success',
+    status: ToolCallStatus | str | _Valued = 'success',
     duration_ms: int | None = None,
     error: str | None = None,
     tool_call_id: str | None = None,
@@ -1517,7 +1517,7 @@ A coroutine: call it with `await`.
 |What it returned; anything JSON can hold.
 
 |`+status+` (keyword only)
-|`+ToolCallStatus \| str+`
+|`+ToolCallStatus \| str \| _Valued+`
 |`+'success'+`
 |How the call ended: a `ToolCallStatus`, or its value as a string (`success`, `failure`, `error`, `timeout`, `pending` or `cancelled`). The member of another enumeration whose value is one of these is accepted. The value is what is stored.
 

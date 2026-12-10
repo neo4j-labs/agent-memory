@@ -1,0 +1,6 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit
+====
+On embedded Relate, a vector search whose scope is applied inside the index is planned as a scan of the labelled nodes, so its time grows with the size of the store: about 188 ms at 100,000 rows of the label, against about 10 ms on Neo4j at depth 10. The results are correct; only the cost grows. Reported upstream: https://github.com/relatedb/relate/issues/1743[relatedb/relate#1743].
+====
