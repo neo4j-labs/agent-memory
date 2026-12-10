@@ -548,14 +548,14 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 text = "What an agent did: reasoning traces, their numbered steps, the tool calls made in each step, and the decisions an agent records."
 
 ["ReasoningMemory.start_trace"]
-text = "Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task and conversation (and start time, when given), the stored trace is returned as it is now and nothing is written."
+text = "Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task, conversation, `session_id` (when given) and start time, the stored trace is returned as it is now and nothing is written."
 scope = "The trace belongs to the scope's conversation and user. `workspace_id` is written on it."
 needs = "Nothing. With an embedder, the task is embedded, which `get_similar_traces()` and `recall_traces()` need."
 returns = "The new trace, with no steps."
 ["ReasoningMemory.start_trace".params]
 scope = "The conversation the trace belongs to."
 task = "The task, in words."
-session_id = "A lookup key recorded on the conversation, if it has none yet. It belongs to the conversation, not to the trace, so a replay does not compare it."
+session_id = "A lookup key recorded on the conversation, if it has none yet. It belongs to the conversation, not to the trace, but a replay gives the same one: a replay with a different `session_id` raises `IdConflictError`, and with none the conversation's stays as it is."
 trace_id = "The trace's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID."
 started_at = "When the trace started, timezone-aware. `None`: now. Compared, when given, with the stored start of a trace of the same id."
 ["ReasoningMemory.start_trace".raises]
@@ -564,7 +564,7 @@ UpgradeRequiredError = "The store is recorded at another schema version, or anot
 ValueError = "The scope has no `conversation_id`, `started_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
 TypeError = "`trace_id` is not a string."
 ScopeError = "The conversation belongs to another user, or `trace_id` is held by another user. Nothing is written."
-IdConflictError = "`trace_id` names a trace of the scope's user with another task, start time or conversation. Nothing is written."
+IdConflictError = "`trace_id` names a trace of the scope's user with another task, start time, `session_id` or conversation. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
@@ -597,7 +597,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 EmbeddingLengthError = "the length check runs on every write's parameters, and steps carry no embedding"
 
 ["ReasoningMemory.record_tool_call"]
-text = "Records a tool call made in a step, with its arguments and result stored as JSON. The tool's name is recorded on a tool node that every user shares."
+text = "Records a tool call made in a step, with its arguments and result stored as JSON. The tool's name is recorded on a tool node that every user shares; only the write that creates the call sets that node's `lastUsedAt`, so a writer that lost the race for the call's id leaves it as it is."
 scope = "The step must belong to the scope's user."
 returns = "The recorded call."
 ["ReasoningMemory.record_tool_call".params]
@@ -625,7 +625,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 EmbeddingLengthError = "the length check runs on every write's parameters, and tool calls carry no embedding"
 
 ["ReasoningMemory.complete_trace"]
-text = "Records that a trace has ended, with its outcome and whether it succeeded. Without `completed_at`, a trace completed before is completed again with these values. With it, a trace already completed with the same outcome, success and time is returned as stored and nothing is written."
+text = "Records that a trace has ended, with its outcome and whether it succeeded. Without `completed_at`, a trace completed before is completed again with these values. With it, a trace already completed with the same outcome, success and time is returned as stored and nothing is written. The write itself is conditional, so of two programs completing one trace at the same moment exactly one wins: the other reads the winner's values back and raises `IdConflictError`."
 scope = "The trace must belong to the scope's user."
 returns = "The completed trace, without its steps."
 ["ReasoningMemory.complete_trace".params]
@@ -710,11 +710,11 @@ entities = "Ids of the user's entities the decision is about."
 rules = "Ids of the user's policy rules that governed it."
 precedent = "The id of an earlier decision of the user it followed."
 trace_id = "The id of the trace it was made in."
-decision_id = "The decision's id, with the spaces around it stripped. `None`, or a blank string: a new UUID."
+decision_id = "The decision's id, used exactly as given, spaces included, like every other id you give. `None`: a new UUID; an empty or blank string raises `ValueError`."
 ["ReasoningMemory.record_decision".raises]
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
-ValueError = "`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`."
+ValueError = "`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`."
 TypeError = "A text argument is not a string, or a list argument is a string or holds something other than strings."
 ScopeError = "An id given is not the scope user's, the trace is not in the scope's conversation, `decision_id` belongs to another user, or, without `trace_id`, the scope's conversation belongs to another user. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
@@ -734,12 +734,12 @@ outcome = "What came of it. `None` clears it."
 ["ReasoningMemory.set_decision_outcome".raises]
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
-NotFoundError = "The scope's user has no statement with that id."
-ScopeError = "`decision_id` belongs to another user."
+NotFoundError = "No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists."
 ValueError = "`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`."
 TypeError = "`decision_id` or `outcome` is not a string."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.set_decision_outcome".ignore]
+ScopeError = "raised for a decision id another user's holds, but caught here and raised again as `NotFoundError`"
 EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"
 
 ["ReasoningMemory.get_precedents"]
