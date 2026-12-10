@@ -189,7 +189,7 @@ def is_unit_stage(stage: Any) -> bool:
 def is_item_stage(stage: Any) -> bool:
     """A stage that works on items of its own (the outcome stage's traces and conversations, ADR
     0144) rather than on windows or units of messages: it keeps its progress on the items, has no
-    cursor, and runs one `item_pass(run, failed_call, pass_state)` per pass, which returns whether it did work."""
+    cursor, and runs one `item_pass(run, failed_call)` per pass, which returns whether it did work."""
     return getattr(stage, "items", False) is True
 
 
@@ -436,7 +436,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
         worked = False
         for run in runs:
             if is_item_stage(run.stage):
-                worked = await run.stage.item_pass(run, failed[run.stage.name], state) or worked
+                worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
                 continue
             one_pass = _unit_pass if is_unit_stage(run.stage) else _window_pass
             worked = await one_pass(run, failed[run.stage.name], state) or worked

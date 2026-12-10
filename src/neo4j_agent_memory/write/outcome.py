@@ -74,7 +74,6 @@ from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_blo
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import OutcomeConfig
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.discovery import _PassState
 
 OUTCOME_V1 = """\
 You review the record of a piece of work an AI assistant did for a user, and judge its outcome: by the end of the record, was what the user wanted actually done?
@@ -407,7 +406,7 @@ class OutcomeStage:
 
     # --- One pass ----------------------------------------------------------------------------
 
-    async def item_pass(self, run: Any, failed_call: set[str], pass_state: _PassState) -> bool:
+    async def item_pass(self, run: Any, failed_call: set[str]) -> bool:
         """Judge every item that needs it, `flush.batch_windows` at a time: the calls of a batch
         run together (at most `flush.concurrency` in flight), then their writes are applied one at
         a time in a fixed order (traces, then conversations, each by user and id). True when it
