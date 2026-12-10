@@ -1,12 +1,76 @@
-<!-- OPENWIKI:START -->
+# AGENTS.md
 
-## OpenWiki
+Guidance for coding agents working in this repository. Source code and tests are authoritative; design notes and generated prose are not.
 
-This repository has a generated `openwiki/` evidence index. It is optional just-in-time context, not required startup reading.
+## Repository status
 
-- Treat source code and tests as authoritative. A brief's unknowns and review items are verification gaps, not automatic requirements.
-- Prefer the narrowest quiet validation that proves the changed behavior. Preserve complete failure output.
+This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and root `examples/` tree are not part of this implementation. Do not reintroduce them or cite their documentation.
 
-The scheduled OpenWiki GitHub Actions workflow refreshes the repository wiki. Do not hand-edit generated OpenWiki pages unless explicitly asked; prefer updating source code/docs and letting OpenWiki regenerate.
+Read `README.md` for the current API and behavior and `docs/README.md` before changing documentation.
 
-<!-- OPENWIKI:END -->
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/neo4j_agent_memory/` | Python 1.0 library |
+| `tests/` | Library, documentation and README tests |
+| `integrations/langchain/`, `integrations/pydantic-ai/` | Separate adapter distributions, each with its own tests and `uv.lock` |
+| `conformance/` | Agent-memory compliance-kit adapter and configuration |
+| `docs/` | Antora documentation source, executable examples and site tooling |
+| `typescript/` | Existing TypeScript client for the hosted Neo4j Agent Memory Service (NAMS), developed and released independently |
+| `.github/scripts/run_suite.sh` | Canonical CI test runner |
+
+The Python and TypeScript packages share no build environment. Do not describe the TypeScript client as a client of the Python 1.0 `Memory` API.
+
+## Setup and validation
+
+Use Python 3.13 (`.python-version`) and [uv](https://docs.astral.sh/uv/):
+
+```bash
+make install                 # uv sync --extra relate --extra tck
+make test                    # whole Python suite on embedded Relate
+make test-library            # library suite through the CI runner
+make test-tck                # compliance kit through the CI runner
+make test-langchain          # LangChain adapter and its documentation examples
+make test-pydantic-ai        # Pydantic AI adapter and its documentation examples
+```
+
+`make help` lists every supported target, including documentation and TypeScript commands. Prefer the narrowest test that proves a change. For example:
+
+```bash
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_memory.py
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_readme_examples.py
+```
+
+For Neo4j runs, set `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and optionally `NAM_TEST_NEO4J_DATABASE`. **Tests wipe the selected database before every test.** Use only a disposable Neo4j 2026.x database with GDS, and never run two suites against it concurrently. `run_suite.sh <suite> neo4j` also requires `NAM_TEST_REQUIRE_NEO4J=1` behavior and fails rather than silently skipping Neo4j.
+
+## Engineering invariants
+
+- **Two engines, one behavior.** Neo4j and Relate execute the same portable Cypher. Scope-filtered statements go through `src/neo4j_agent_memory/_scope_filter.py`; query changes must satisfy `tests/test_query_plans.py` and `tests/plan_allowlist.toml`.
+- **Off means unchanged.** Optional processing, context, procedural-memory, retention and analytics behavior is disabled in `MemoryConfig` by default. With a switch off, preserve existing results and the recordings in `tests/test_off_means_unchanged*.py` unless the requested change explicitly alters them.
+- **Public surface.** `Memory`, its namespaces, result types and configuration are described in `README.md`. Do not invent aliases or restore 0.8 names.
+- **Schema.** The executable version 2 draft is `src/neo4j_agent_memory/schema/v2.py`; record schema changes in `src/neo4j_agent_memory/schema/CHANGELOG.md`.
+- **Stored text is data.** Quote memory-derived text inserted into prompts or context with `src/neo4j_agent_memory/_quote.py`. Tests use the existing scripted models and must not make paid model calls.
+- **Errors and resources.** Preserve the documented error types and ownership rules: a store closes only the driver it created, and `Memory.close()` closes its store.
+
+## Documentation
+
+The site is Antora, organized with Diátaxis. Every code block is an include from `docs/modules/ROOT/examples/`; Python examples and their recorded output are tested, Cypher examples run during the site build, and generated reference partials must be regenerated from their tools. Public pages state that 1.0 is unreleased and contain no internal planning history. Follow all rules in `docs/README.md`.
+
+Useful checks:
+
+```bash
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q \
+  tests/test_docs_examples.py tests/test_docs_site.py \
+  tests/test_docs_api_reference.py tests/test_docs_schema_reference.py
+make docs
+make docs-browser             # also requires Google Chrome
+```
+
+## TypeScript
+
+The existing NAMS client remains under `typescript/` with Node 22.23.4 or later. Its `package.json` is the source of truth for scripts. From the root, use `make ts-install`, `make ts-test`, `make ts-lint`, `make ts-build` and the other `ts-*` targets listed by `make help`. TypeScript publishing and workflows are independent of the Python 1.0 release.
+
+## Continuous integration
+
+`ci.yml` runs all Relate suites and the documentation build for pull requests and pushes targeting `main` or `v1.0-graphrag-gds`. `ci-neo4j.yml` runs on those pushes and on pull requests carrying `ci:neo4j`; without that label its Neo4j job remains skipped. `nightly.yml` reuses both workflows. Do not weaken the JUnit skip/failure checks in `.github/scripts/check_junit.py` to make a suite pass.
