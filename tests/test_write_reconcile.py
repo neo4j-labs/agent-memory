@@ -1033,9 +1033,10 @@ async def test_with_the_kind_lane_off_every_request_and_write_is_unchanged(store
     assert _digest(await _state(store)) == LANE_OFF_DIGESTS["state"], _digest(await _state(store))
 
 
-# Scoped flush shares each pass's discovery and cursor reads across stages. Only the store digest
-# changed for those fewer unscoped reads; model requests and stored state keep their old digests.
-LANE_OFF_DIGESTS = {"judge": "298aa5e8567ac7b1c2ab8922db4b2cab4d753784237aaefdf5d615ed17b0be38", "store": "7746dc7dd9c9d2f89345c6fa7e4ec6ba1480ebf2e3ff9dd8f393891e1be23457", "state": "0e4c2a0360e9005d28021d51ceeb2d17186f6a4967d8d4c7a1bf53506ec17506"}
+# Scoped flush shares each pass's discovery and cursor reads across stages, and scoped cursor
+# discovery reads PipelineMeta directly. Only the store digest changed for those intentional read
+# changes; model requests and stored state keep their old digests.
+LANE_OFF_DIGESTS = {"judge": "298aa5e8567ac7b1c2ab8922db4b2cab4d753784237aaefdf5d615ed17b0be38", "store": "b13bc56bca06b9252cb19c036189cd0089f267df1917493bdfe2530e1b0e39d9", "state": "0e4c2a0360e9005d28021d51ceeb2d17186f6a4967d8d4c7a1bf53506ec17506"}
 # The assembled context text after the same flush, read under each existing value of
 # `context.statements_superseded` and `context.instructions_superseded` (recorded on both
 # backends at a84a091, before the reading option "flag" existed).
