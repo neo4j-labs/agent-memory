@@ -30,16 +30,26 @@ class FakeClient:
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]] | None = None) -> None:
         self.rows = rows or {}
+        self.reads: list[tuple[str, dict[str, Any]]] = []
         self.writes: list[tuple[str, dict[str, Any]]] = []
 
     async def execute_read(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
+        self.reads.append((query, parameters or {}))
         for marker, rows in self.rows.items():
             if marker in query:
+                if marker == "s.embedding IS NULL" and "limit" in (parameters or {}):
+                    rows = rows[: parameters["limit"]]
                 return [dict(row) for row in rows]
         return []
 
     async def execute_write(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
-        self.writes.append((query, parameters or {}))
+        parameters = parameters or {}
+        self.writes.append((query, parameters))
+        if "SET s.embedding = row.embedding" in query and "s.embedding IS NULL" in self.rows:
+            embedded = {row["id"] for row in parameters["rows"]}
+            self.rows["s.embedding IS NULL"] = [
+                row for row in self.rows["s.embedding IS NULL"] if row["id"] not in embedded
+            ]
         if "RETURN count(*) AS superseded" in query:
             return [{"superseded": 0}]
         return []
@@ -49,10 +59,14 @@ class FakeClient:
 
 
 class FakeEmbedder:
+    def __init__(self) -> None:
+        self.batches: list[list[str]] = []
+
     async def embed(self, text: str) -> list[float]:
         return [float(len(text))]
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        self.batches.append(texts)
         return [[float(len(text))] for text in texts]
 
 
@@ -279,7 +293,24 @@ class TestReconcile:
         assert stats["facts_checked"] == 1 and llm.prompts == []
 
     @pytest.mark.asyncio
-    async def test_a_denial_is_linked_to_what_it_conflicts_with(self) -> None:
+    async def test_a_denial_is_linked_to_what_it_conflicts_with(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        candidate_calls: list[tuple[Any, ...]] = []
+        write_calls: list[dict[str, Any]] = []
+        original_candidates = DistillationMemory._denial_candidates
+        original_store = DistillationMemory._store_conflicting_statement
+
+        async def spy_candidates(*args: Any, **kwargs: Any) -> Any:
+            candidate_calls.append(args)
+            return await original_candidates(*args, **kwargs)
+
+        async def spy_store(*args: Any, **kwargs: Any) -> bool:
+            write_calls.append(kwargs)
+            return await original_store(*args, **kwargs)
+
+        monkeypatch.setattr(DistillationMemory, "_denial_candidates", spy_candidates)
+        monkeypatch.setattr(DistillationMemory, "_store_conflicting_statement", spy_store)
         messages = _messages(8)
         messages[2]["content"] = "I'm implementing the homepage route with Flask."
         client = FakeClient(
@@ -334,6 +365,8 @@ class TestReconcile:
         stats = await DistillationMemory(client, FakeEmbedder(), llm).reconcile("s")  # type: ignore[arg-type]
 
         assert stats["denials"] == 1 and stats["contradictions"] == 1
+        assert len(candidate_calls) == 1
+        assert write_calls == [{"probability": None, "judge": None}]
         prompt = llm.prompts[0]
         assert "DENIAL: The user has never written a Flask route." in prompt
         assert "S1. The user set up Flask 2.3.1." in prompt
@@ -421,3 +454,94 @@ class TestSummaries:
             "s", span=2
         )
         assert stats == {"summaries": 0, "failures": 1}
+
+    @pytest.mark.asyncio
+    async def test_a_summary_is_embedded_and_marked_with_its_detail(self) -> None:
+        client = FakeClient({"statements_extracted": _messages(2)})
+        llm = FakeLLM(text="- The user asked about sprints.")
+        await DistillationMemory(client, FakeEmbedder(), llm).summarize_session("s", span=2)  # type: ignore[arg-type]
+        stored = client.written("MERGE (s:Summary")[0]
+        assert stored["embedding"] == [float(len("- The user asked about sprints."))]
+        assert stored["detail"] == "stretch"
+        # Summaries written before there were two levels are marked as the first.
+        assert client.written("SET s.detail = 'stretch'") == [{"session_id": "s"}]
+
+    @pytest.mark.asyncio
+    async def test_the_outline_can_have_a_line_per_exchange(self) -> None:
+        client = FakeClient(
+            {
+                "statements_extracted": _messages(4),
+                # The stretch outline is already there; this is another outline.
+                "detail: $detail": [],
+            }
+        )
+        llm = FakeLLM(text="- #1: Asked for a plan; got three phases.")
+        stats = await DistillationMemory(client, FakeEmbedder(), llm).summarize_session(  # type: ignore[arg-type]
+            "s", span=4, detail="exchange"
+        )
+        assert stats == {"summaries": 1, "failures": 0}
+        assert client.written("MERGE (s:Summary")[0]["detail"] == "exchange"
+        # The messages are numbered, so that a bullet can say where it is from.
+        assert llm.prompts[0].startswith("<transcript>\n[#1] USER: message 0")
+        assert "[#4] ASSISTANT: message 3" in llm.prompts[0]
+
+    @pytest.mark.asyncio
+    async def test_summaries_without_an_embedding_are_embedded(self) -> None:
+        client = FakeClient(
+            {
+                "s.embedding IS NULL": [
+                    {"id": "s1", "text": "- One."},
+                    {"id": "s2", "text": "- Two!"},
+                ]
+            }
+        )
+        embedded = await DistillationMemory(client, FakeEmbedder(), None).embed_summaries("s")  # type: ignore[arg-type]
+        assert embedded == 2
+        assert client.written("SET s.embedding = row.embedding")[0]["rows"] == [
+            {"id": "s1", "embedding": [6.0]},
+            {"id": "s2", "embedding": [6.0]},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_embedding_backlog_is_processed_in_bounded_batches(self) -> None:
+        client = FakeClient(
+            {"s.embedding IS NULL": [{"id": f"s{i}", "text": f"- Summary {i}."} for i in range(5)]}
+        )
+        embedder = FakeEmbedder()
+        embedded = await DistillationMemory(client, embedder, None).embed_summaries(  # type: ignore[arg-type]
+            "s", batch_size=2
+        )
+        assert embedded == 5
+        assert [len(batch) for batch in embedder.batches] == [2, 2, 1]
+        reads = [params for query, params in client.reads if "s.embedding IS NULL" in query]
+        assert len(reads) == 4
+        assert all(params["limit"] == 2 for params in reads)
+        assert len(client.written("SET s.embedding = row.embedding")) == 3
+
+    @pytest.mark.asyncio
+    async def test_nothing_to_embed_writes_nothing(self) -> None:
+        client = FakeClient()
+        assert await DistillationMemory(client, FakeEmbedder(), None).embed_summaries("s") == 0  # type: ignore[arg-type]
+        assert not client.writes
+
+
+class TestDistillSession:
+    @pytest.mark.asyncio
+    async def test_the_outline_per_exchange_is_written_when_asked_for(self) -> None:
+        client = FakeClient()
+        llm = FakeLLM(text="- #1: Asked for a plan; got three phases.")
+        memory = DistillationMemory(client, FakeEmbedder(), llm)  # type: ignore[arg-type]
+        plain = await memory.distill_session("s")
+        assert "exchange_outline" not in plain
+        both = await memory.distill_session("s", exchange_outline=True)
+        assert both["exchange_outline"] == {"summaries": 0, "failures": 0}
+
+
+class TestCommunities:
+    @pytest.mark.asyncio
+    async def test_detection_needs_the_graph_data_science_plugin(self) -> None:
+        from neo4j_agent_memory.memory.communities import GraphDataScienceUnavailable
+
+        memory = DistillationMemory(FakeClient(), FakeEmbedder(), FakeLLM())  # type: ignore[arg-type]
+        with pytest.raises(GraphDataScienceUnavailable):
+            await memory.detect_communities("s")

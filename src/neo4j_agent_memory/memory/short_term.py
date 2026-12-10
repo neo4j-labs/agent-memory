@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from enum import Enum
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -22,6 +22,7 @@ from neo4j_agent_memory.graph.query_builder import (
     build_add_ontology_label_query,
     build_create_entity_query,
 )
+from neo4j_agent_memory.memory.async_utils import gather_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -778,11 +779,14 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
 
         # Extract entities if enabled (done separately for performance)
         if extract_entities and self._extractor is not None:
+            extractor = self._extractor
             window = max(1, max_concurrency) * 4
             for start in range(0, len(all_created), window):
                 chunk = all_created[start : start + window]
-                extractions = await self._extract_concurrently(
-                    [msg.content for msg in chunk], max_concurrency
+                extractions = await gather_bounded(
+                    [partial(extractor.extract, msg.content) for msg in chunk],
+                    max_concurrency,
+                    None,
                 )
                 for msg, extraction in zip(chunk, extractions, strict=True):
                     await self._extract_and_link_entities(
@@ -794,20 +798,6 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
                     )
 
         return all_created
-
-    async def _extract_concurrently(
-        self, contents: list[str], max_concurrency: int
-    ) -> list[ExtractionResult]:
-        """Run the extractor over several texts, at most ``max_concurrency`` at once."""
-        assert self._extractor is not None
-        extractor = self._extractor
-        semaphore = asyncio.Semaphore(max(1, max_concurrency))
-
-        async def one(content: str) -> ExtractionResult:
-            async with semaphore:
-                return await extractor.extract(content)
-
-        return list(await asyncio.gather(*(one(content) for content in contents)))
 
     # ── Gold tier: explicit conversation lifecycle ──────────────────────
     #
@@ -1559,6 +1549,7 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
         """
         if self._extractor is None:
             return _extraction_stats()
+        extractor = self._extractor
 
         # Get messages to process
         if skip_existing:
@@ -1580,8 +1571,10 @@ class ShortTermMemory(BaseMemory[Message], ShortTermProtocol):
         # Process in batches
         for i in range(0, total, batch_size):
             batch = results[i : i + batch_size]
-            extractions = await self._extract_concurrently(
-                [row["content"] for row in batch], max_concurrency
+            extractions = await gather_bounded(
+                [partial(extractor.extract, row["content"]) for row in batch],
+                max_concurrency,
+                None,
             )
 
             for row, extraction_result in zip(batch, extractions, strict=True):

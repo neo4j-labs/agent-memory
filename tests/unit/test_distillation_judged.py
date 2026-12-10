@@ -459,7 +459,24 @@ class TestJudgedReconciliation:
         assert seen[0]["limit"] == 15 and seen[0]["min_score"] == 0.72
 
     @pytest.mark.asyncio
-    async def test_a_denial_is_checked_statement_by_statement(self) -> None:
+    async def test_a_denial_is_checked_statement_by_statement(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        candidate_calls: list[tuple[Any, ...]] = []
+        write_calls: list[dict[str, Any]] = []
+        original_candidates = DistillationMemory._denial_candidates
+        original_store = DistillationMemory._store_conflicting_statement
+
+        async def spy_candidates(*args: Any, **kwargs: Any) -> Any:
+            candidate_calls.append(args)
+            return await original_candidates(*args, **kwargs)
+
+        async def spy_store(*args: Any, **kwargs: Any) -> bool:
+            write_calls.append(kwargs)
+            return await original_store(*args, **kwargs)
+
+        monkeypatch.setattr(DistillationMemory, "_denial_candidates", spy_candidates)
+        monkeypatch.setattr(DistillationMemory, "_store_conflicting_statement", spy_store)
         messages = _messages(8, {2: "I'm implementing the homepage route with Flask."})
         client = FakeClient(
             {
@@ -495,6 +512,8 @@ class TestJudgedReconciliation:
         assert created[0]["probability"] == 0.9 and created[0]["judge"] == "fake-judge"
         assert created[0]["message_index"] == 2
         assert stats["denials"] == 1 and stats["contradictions"] == 1
+        assert len(candidate_calls) == 1
+        assert write_calls == [{"probability": 0.9, "judge": "fake-judge"}]
         # Only the message said before the denial was judged.
         message_states = [state for state, _ in judge.calls if "message" in state]
         assert [state["message"] for state in message_states] == [messages[2]["content"]]
@@ -603,7 +622,9 @@ class TestTopics:
             (w["start_index"], w["end_index"]) for w in client.written("MERGE (s:Summary")
         )
         assert spans == [(0, 5), (6, 11)]
-        assert client.written("DETACH DELETE s") == [{"session_id": "s", "starts": [0]}]
+        assert client.written("DETACH DELETE s") == [
+            {"session_id": "s", "starts": [0], "detail": "stretch"}
+        ]
 
     @pytest.mark.asyncio
     async def test_topic_starts_are_judged_once(self) -> None:
