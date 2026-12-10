@@ -29,17 +29,21 @@ raises :class:`GraphDataScienceUnavailable`; nothing else in the library needs i
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterable
+from functools import partial
+from itertools import combinations
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 from neo4j_agent_memory.llm.types import ChatMessage
+from neo4j_agent_memory.memory.async_utils import gather_bounded, retry_async
 
 if TYPE_CHECKING:
+    from neo4j import AsyncManagedTransaction
+
     from neo4j_agent_memory.embeddings.base import Embedder
     from neo4j_agent_memory.graph.client import Neo4jClient
     from neo4j_agent_memory.llm.protocol import LLMProvider
@@ -49,6 +53,26 @@ logger = logging.getLogger(__name__)
 
 class GraphDataScienceUnavailable(RuntimeError):
     """The Neo4j Graph Data Science plugin is not installed on the server."""
+
+
+CommunityLinks = Literal["cooccurrence", "relations", "both"]
+SummarySource = Literal["exchanges", "statements"]
+
+
+class Community(TypedDict):
+    """One Louvain community and the exchanges assigned to it."""
+
+    key: tuple[int, int]
+    level: int
+    entities: set[str]
+    parent: tuple[int, int] | None
+    units: NotRequired[list[int]]
+    duplicate: NotRequired[bool]
+
+
+def is_unknown_function(error: Exception) -> bool:
+    """Whether a database error specifically reports an unknown function."""
+    return "unknown function" in str(error).lower()
 
 
 COMMUNITY_PROMPT = """\
@@ -267,7 +291,7 @@ def cooccurrence(
     unit_count: int,
     min_units: int = 2,
     max_share: float = 0.4,
-    related: Iterable[tuple[str, str] | tuple[str, str, int]] = (),
+    related: Iterable[tuple[str, str, int]] = (),
     relation_weight: float = 0.5,
     shared_weight: float = 1.0,
 ) -> list[tuple[str, str, float]]:
@@ -280,8 +304,8 @@ def cooccurrence(
             that came up once ties nothing together.
         max_share: Entities in more than this share of the units are left out:
             the subject of the whole conversation belongs to every thread.
-        related: Pairs of entities with a relationship between them, each
-            optionally with how often the relationship was stated.
+        related: Triples of two entities with a relationship between them and
+            how often the relationship was stated.
         relation_weight: What a relationship adds to the weight of a pair,
             once for each time it was stated, up to three.
         shared_weight: What sharing all their units is worth. Zero links only
@@ -303,9 +327,8 @@ def cooccurrence(
     shared: dict[tuple[str, str], int] = {}
     for entities in by_unit.values():
         entities.sort()
-        for i, a in enumerate(entities):
-            for b in entities[i + 1 :]:
-                shared[(a, b)] = shared.get((a, b), 0) + 1
+        for a, b in combinations(entities, 2):
+            shared[(a, b)] = shared.get((a, b), 0) + 1
     weights = (
         {
             pair: shared_weight * count / math.sqrt(len(kept[pair[0]]) * len(kept[pair[1]]))
@@ -314,15 +337,15 @@ def cooccurrence(
         if shared_weight > 0
         else {}
     )
-    for a, b, *stated in related:
+    for a, b, support in related:
         if a in kept and b in kept and a != b:
             pair = (a, b) if a < b else (b, a)
-            times = min(int(stated[0]), 3) if stated else 1
+            times = min(int(support), 3)
             weights[pair] = weights.get(pair, 0.0) + relation_weight * times
     return sorted((a, b, round(weight, 6)) for (a, b), weight in weights.items() if weight > 0)
 
 
-def community_levels(assignments: dict[str, list[int]]) -> list[dict[str, Any]]:
+def community_levels(assignments: dict[str, list[int]]) -> list[Community]:
     """Communities of every level from each entity's Louvain assignments.
 
     ``assignments`` maps an entity to its community at each level, finest
@@ -350,7 +373,7 @@ def community_levels(assignments: dict[str, list[int]]) -> list[dict[str, Any]]:
                 continue
         kept_levels.append(level)
 
-    communities: list[dict[str, Any]] = []
+    communities: list[Community] = []
     for new_level, level in enumerate(kept_levels):
         above = kept_levels[new_level + 1] if new_level + 1 < len(kept_levels) else None
         for number, entities in sorted(members[level].items()):
@@ -380,7 +403,7 @@ def community_levels(assignments: dict[str, list[int]]) -> list[dict[str, Any]]:
 
 
 def assign_units(
-    communities: list[dict[str, Any]],
+    communities: list[Community],
     occurrences: dict[str, set[int]],
     unit_count: int,
 ) -> None:
@@ -452,8 +475,10 @@ class CommunityDetector:
         """The version of Graph Data Science on the server, or None without it."""
         try:
             rows = await self._client.execute_read(_GDS_VERSION)
-        except Exception:  # noqa: BLE001 - an unknown function is the expected failure
-            return None
+        except Exception as exc:  # noqa: BLE001 - database drivers expose different error types
+            if is_unknown_function(exc):
+                return None
+            raise
         return str(rows[0]["version"]) if rows else None
 
     async def _occurrences(
@@ -476,6 +501,29 @@ class CommunityDetector:
         unit_count = len({unit_of(p, roles) for p in range(len(roles))})
         return occurrences, names, unit_count
 
+    async def _replace_communities(
+        self,
+        session_id: str,
+        rows: list[dict[str, Any]],
+        entity_links: list[dict[str, str]],
+        parent_links: list[dict[str, str]],
+    ) -> None:
+        """Replace a session's communities atomically after clustering succeeds."""
+        writes: list[tuple[str, dict[str, Any]]] = [
+            (_DELETE_COMMUNITIES, {"session_id": session_id}),
+            (_STORE_COMMUNITIES, {"session_id": session_id, "rows": rows}),
+            (_LINK_ENTITIES, {"rows": entity_links}),
+            (_LINK_PARENTS, {"rows": parent_links}),
+        ]
+        async with self._client.session() as session:
+
+            async def replace(tx: AsyncManagedTransaction) -> None:
+                for query, parameters in writes:
+                    result = await tx.run(query, parameters)
+                    await result.consume()
+
+            await session.execute_write(replace)
+
     async def detect(
         self,
         session_id: str,
@@ -483,7 +531,7 @@ class CommunityDetector:
         max_levels: int = 4,
         min_units: int = 2,
         max_share: float = 0.4,
-        links: str = "both",
+        links: CommunityLinks = "both",
         relation_weight: float = 0.5,
         min_size: int = 2,
     ) -> dict[str, int]:
@@ -536,9 +584,9 @@ class CommunityDetector:
             relation_weight=relation_weight,
             shared_weight=0.0 if links == "relations" else 1.0,
         )
-        await self._client.execute_write(_DELETE_COMMUNITIES, {"session_id": session_id})
         stats = {"entities": 0, "links": len(pairs), "communities": 0, "levels": 0}
         if not pairs:
+            await self._replace_communities(session_id, [], [], [])
             return stats
 
         graph = f"agent-memory-communities-{uuid4().hex}"
@@ -567,48 +615,33 @@ class CommunityDetector:
         def frequency(entity: str) -> tuple[int, str]:
             return (-len(occurrences.get(entity, ())), names.get(entity, ""))
 
-        await self._client.execute_write(
-            _STORE_COMMUNITIES,
+        stored_rows = [
             {
-                "session_id": session_id,
-                "rows": [
-                    {
-                        "id": ids[c["key"]],
-                        "level": c["level"],
-                        "size": len(c["entities"]),
-                        "entity_names": list(
-                            dict.fromkeys(names[e] for e in sorted(c["entities"], key=frequency))
-                        )[:12],
-                        "messages": c["units"],
-                        "weight": len(c["units"]),
-                        "first_index": c["units"][0],
-                        "last_index": c["units"][-1],
-                    }
-                    for c in communities
-                ],
-            },
-        )
-        await self._client.execute_write(
-            _LINK_ENTITIES,
-            {
-                "rows": [
-                    {"entity": entity, "community": ids[c["key"]]}
-                    for c in communities
-                    if c["level"] == 0
-                    for entity in sorted(c["entities"])
-                ]
-            },
-        )
-        await self._client.execute_write(
-            _LINK_PARENTS,
-            {
-                "rows": [
-                    {"child": ids[c["key"]], "parent": ids[c["parent"]]}
-                    for c in communities
-                    if c["parent"] in ids
-                ]
-            },
-        )
+                "id": ids[c["key"]],
+                "level": c["level"],
+                "size": len(c["entities"]),
+                "entity_names": list(
+                    dict.fromkeys(names[e] for e in sorted(c["entities"], key=frequency))
+                )[:12],
+                "messages": c["units"],
+                "weight": len(c["units"]),
+                "first_index": c["units"][0],
+                "last_index": c["units"][-1],
+            }
+            for c in communities
+        ]
+        entity_links = [
+            {"entity": entity, "community": ids[c["key"]]}
+            for c in communities
+            if c["level"] == 0
+            for entity in sorted(c["entities"])
+        ]
+        parent_links = [
+            {"child": ids[c["key"]], "parent": ids[parent]}
+            for c in communities
+            if (parent := c["parent"]) is not None and parent in ids
+        ]
+        await self._replace_communities(session_id, stored_rows, entity_links, parent_links)
         stats["entities"] = len(assignments)
         stats["communities"] = len(communities)
         stats["levels"] = len({c["level"] for c in communities})
@@ -618,7 +651,7 @@ class CommunityDetector:
         self,
         session_id: str,
         *,
-        source: str = "exchanges",
+        source: SummarySource = "exchanges",
         min_statements: int = 3,
         max_statements: int = 80,
         min_exchanges: int = 2,
@@ -766,9 +799,10 @@ class CommunityDetector:
                     + "\n\nWrite the title and the bullet points for this thread.",
                 ),
             ]
-            completion = await self._with_retries(
+            completion = await retry_async(
                 lambda: llm.complete(prompt, temperature=0.0, max_tokens=80 + 80 * high),
                 f"community summary ({community['id']})",
+                retries=self._retries,
             )
             title, summary = parse_thread(completion.content if completion is not None else "")
             if not title or not summary:
@@ -790,28 +824,9 @@ class CommunityDetector:
             )
             stats["summaries"] += 1
 
-        semaphore = asyncio.Semaphore(max(1, max_concurrency))
-        done = 0
-
-        async def run(community: dict[str, Any]) -> None:
-            nonlocal done
-            async with semaphore:
-                await one(community)
-            done += 1
-            if on_progress is not None:
-                on_progress(done, len(communities))
-
-        await asyncio.gather(*(run(c) for c in communities))
+        await gather_bounded(
+            [partial(one, community) for community in communities],
+            max_concurrency,
+            on_progress,
+        )
         return stats
-
-    async def _with_retries(self, call: Callable[[], Awaitable[Any]], what: str) -> Any:
-        """Run an LLM call, retrying transient failures. None when it never succeeds."""
-        for attempt in range(1, self._retries + 1):
-            try:
-                return await call()
-            except Exception as exc:  # noqa: BLE001 - provider errors vary; all are retried
-                if attempt == self._retries:
-                    logger.warning("%s failed after %d attempts: %s", what, attempt, exc)
-                    return None
-                await asyncio.sleep(2.0 * attempt)
-        return None
