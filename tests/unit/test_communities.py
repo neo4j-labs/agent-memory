@@ -6,6 +6,7 @@ driven with a fake Neo4j client that answers each query from canned rows.
 
 from __future__ import annotations
 
+from itertools import product
 from typing import Any
 
 import pytest
@@ -22,6 +23,7 @@ from neo4j_agent_memory.memory.communities import (
     positions_in,
     unit_of,
 )
+from neo4j_agent_memory.memory.context_ranking import pair_of
 
 
 class TestGraphToCluster:
@@ -36,6 +38,13 @@ class TestGraphToCluster:
     def test_an_exchange_is_named_by_its_first_message(self) -> None:
         roles = ["user", "assistant", "user", "user", "assistant"]
         assert [unit_of(p, roles) for p in range(5)] == [0, 0, 2, 3, 3]
+
+    def test_unit_of_matches_pair_of_for_every_short_role_sequence(self) -> None:
+        for length in range(1, 9):
+            for role_sequence in product(("user", "assistant"), repeat=length):
+                roles = list(role_sequence)
+                for position in range(length):
+                    assert unit_of(position, roles) == pair_of(position, roles)[0]
 
     def test_entities_that_occur_together_are_linked_by_their_overlap(self) -> None:
         occurrences = {"a": {0, 2, 4}, "b": {0, 2}, "c": {4, 6}, "d": {6, 8}}
