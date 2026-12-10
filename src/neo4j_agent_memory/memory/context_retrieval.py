@@ -12,7 +12,7 @@ from neo4j_agent_memory.memory.context_queries import (
     _MESSAGE_SCORES,
     _VECTOR_COMMUNITIES,
 )
-from neo4j_agent_memory.memory.context_ranking import RRF_K
+from neo4j_agent_memory.memory.context_ranking import fuse_rows
 from neo4j_agent_memory.memory.context_types import Session
 
 if TYPE_CHECKING:
@@ -97,13 +97,7 @@ async def _threads(
             what="keyword search over communities",
         )
         if by_keyword:
-            fused: dict[str, float] = {}
-            rows: dict[str, dict[str, Any]] = {}
-            for ranking in (hits, by_keyword):
-                for rank, row in enumerate(ranking, start=1):
-                    rows.setdefault(row["id"], row)
-                    fused[row["id"]] = fused.get(row["id"], 0.0) + 1.0 / (RRF_K + rank)
-            hits = sorted(rows.values(), key=lambda r: -fused[r["id"]])
+            hits = fuse_rows([hits, by_keyword])
     return deduplicate_threads(hits, limit=limit)
 
 

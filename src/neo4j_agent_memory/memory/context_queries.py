@@ -184,6 +184,7 @@ MATCH (c:Conversation {session_id: $session_id})-[:HAS_MESSAGE]->(:Message)
       -[:MENTIONS]->(a:Entity)-[r:RELATED_TO]->(b:Entity)
 RETURN DISTINCT a.id AS a, b.id AS b, r.type AS type, coalesce(r.support, 1) AS support,
        coalesce(r.source_message_ids, []) AS message_ids
+ORDER BY support DESC, a ASC, b ASC, type ASC, message_ids ASC
 LIMIT $limit
 """
 

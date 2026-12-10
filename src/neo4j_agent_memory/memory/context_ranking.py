@@ -190,6 +190,18 @@ def to_pair_ranking(positions: list[int], roles: list[str]) -> list[tuple[int, i
     return ranking
 
 
+def fuse_rows(rankings: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Reciprocal rank fusion of rows, keyed by id with deterministic ties."""
+    rows: dict[str, dict[str, Any]] = {}
+    scores: dict[str, float] = {}
+    for ranking in rankings:
+        for rank, row in enumerate(ranking, start=1):
+            row_id = row["id"]
+            rows.setdefault(row_id, row)
+            scores[row_id] = scores.get(row_id, 0.0) + 1.0 / (RRF_K + rank)
+    return sorted(rows.values(), key=lambda row: (-scores[row["id"]], row["id"]))
+
+
 def fuse_rankings(
     rankings: dict[str, list[tuple[int, int]]],
     weights: dict[str, float] | None = None,
