@@ -528,14 +528,24 @@ STEP_HELD = f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}
 # re-sent write twice.
 def _tool_call_write(*, create_only: bool) -> str:
     on_create, after = _setting("tc += $toolCall", create_only=create_only)
+    if create_only:
+        # Only the writer whose MERGE creates the tool call updates the shared Tool node's
+        # `lastUsedAt`: a writer that lost the race for the id (its MERGE matched an existing
+        # call, or its guard filtered the row) changes nothing on the Tool. The read of the id
+        # before the MERGE tells the two apart, which the MERGE cannot.
+        fresh = "OPTIONAL MATCH (tc0:ToolCall {id: $toolCallId}) WITH s, tc0 IS NULL AS fresh "
+        last_used = "SET t.lastUsedAt = CASE WHEN fresh THEN $now ELSE t.lastUsedAt END "
+    else:
+        fresh, last_used = "", "SET t.lastUsedAt = $now "  # without a caller's id the call is new
     return scoped(
         f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) WHERE {_in_user('rt')} "
+        + fresh +
         "MERGE (tc:ToolCall {id: $toolCallId}) "
         f"ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId{on_create} "
-        f"WITH s, tc WHERE tc.stepId = s.id {after}"
+        f"WITH s, tc{', fresh' if fresh else ''} WHERE tc.stepId = s.id {after}"
         "MERGE (s)-[:USED_TOOL]->(tc) "
         "MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now "
-        "SET t.lastUsedAt = $now "
+        + last_used +
         "MERGE (tc)-[:INSTANCE_OF]->(t)"
     )
 
@@ -556,6 +566,21 @@ TOOL_CALL_HELD = (
 
 TRACE_COMPLETE = scoped(
     f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now"
+)
+
+# The replayable completion (`complete_trace` with `completed_at`). The first statement's no-op
+# SET takes the trace's write lock and writes nothing, so the second re-reads the trace under it:
+# of two writers completing one trace at the same moment on Neo4j, the second re-reads the
+# first's values and writes nothing, and its read back raises IdConflictError. Both statements
+# run in one transaction, so the lock is held to the end.
+TRACE_COMPLETE_LOCK = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} SET rt.updatedAt = rt.updatedAt"
+)
+TRACE_COMPLETE_REPLAY = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "WITH rt WHERE rt.completedAt IS NULL OR (rt.completedAt = $now AND rt.outcome = $outcome AND "
+    "(rt.success = $success OR (rt.success IS NULL AND $success IS NULL))) "
     "SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now"
 )
 

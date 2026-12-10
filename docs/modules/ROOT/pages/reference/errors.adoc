@@ -51,7 +51,9 @@ An id given again means one of three things, by what it names.
 A message sent again with its id, in its conversation, has its content and metadata replaced.
 A decision recorded again with its `decision_id` is replaced, every field and link.
 A trace, step, tool call, fact or preference given again with its id is the same record, which is returned and changes nothing, or, with other values, an `IdConflictError`.
-Completing a trace again with `completed_at` works the same way: the same outcome, success and time return the stored trace, and others raise `IdConflictError`.
+Completing a trace again with `completed_at` works the same way: the same outcome, success and time return the stored trace, and others raise `IdConflictError` — of two programs completing one trace at the same moment, exactly one wins.
+A trace replayed with a different `session_id` is a conflict too.
+`set_decision_outcome()` raises `NotFoundError` for a decision id nothing holds and for one another user's alike, so a caller cannot learn that another user's decision exists.
 
 include::partial$generated/api-errors.adoc[tag=AnalyticsUnavailableError]
 

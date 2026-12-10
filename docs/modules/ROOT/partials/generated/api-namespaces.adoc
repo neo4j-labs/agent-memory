@@ -1280,7 +1280,7 @@ async def memory.reasoning.start_trace(
 ) -> Trace
 ----
 
-Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task and conversation (and start time, when given), the stored trace is returned as it is now and nothing is written.
+Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task, conversation, `session_id` (when given) and start time, the stored trace is returned as it is now and nothing is written.
 
 A coroutine: call it with `await`.
 
@@ -1306,7 +1306,7 @@ A coroutine: call it with `await`.
 |`+session_id+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|A lookup key recorded on the conversation, if it has none yet. It belongs to the conversation, not to the trace, so a replay does not compare it.
+|A lookup key recorded on the conversation, if it has none yet. It belongs to the conversation, not to the trace, but a replay gives the same one: a replay with a different `session_id` raises `IdConflictError`, and with none the conversation's stays as it is.
 
 |`+trace_id+` (keyword only)
 |`+str \| None+`
@@ -1334,7 +1334,7 @@ A coroutine: call it with `await`.
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
-|`trace_id` names a trace of the scope's user with another task, start time or conversation. Nothing is written.
+|`trace_id` names a trace of the scope's user with another task, start time, `session_id` or conversation. Nothing is written.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -1480,7 +1480,7 @@ async def memory.reasoning.record_tool_call(
 ) -> ToolCall
 ----
 
-Records a tool call made in a step, with its arguments and result stored as JSON. The tool's name is recorded on a tool node that every user shares.
+Records a tool call made in a step, with its arguments and result stored as JSON. The tool's name is recorded on a tool node that every user shares; only the write that creates the call sets that node's `lastUsedAt`, so a writer that lost the race for the call's id leaves it as it is.
 
 A coroutine: call it with `await`.
 
@@ -1594,7 +1594,7 @@ async def memory.reasoning.complete_trace(
 ) -> Trace
 ----
 
-Records that a trace has ended, with its outcome and whether it succeeded. Without `completed_at`, a trace completed before is completed again with these values. With it, a trace already completed with the same outcome, success and time is returned as stored and nothing is written.
+Records that a trace has ended, with its outcome and whether it succeeded. Without `completed_at`, a trace completed before is completed again with these values. With it, a trace already completed with the same outcome, success and time is returned as stored and nothing is written. The write itself is conditional, so of two programs completing one trace at the same moment exactly one wins: the other reads the winner's values back and raises `IdConflictError`.
 
 A coroutine: call it with `await`.
 
@@ -1952,7 +1952,7 @@ A coroutine: call it with `await`.
 |`+decision_id+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The decision's id, with the spaces around it stripped. `None`, or a blank string: a new UUID.
+|The decision's id, used exactly as given, spaces included, like every other id you give. `None`: a new UUID; an empty or blank string raises `ValueError`.
 
 |===
 
@@ -1985,7 +1985,7 @@ A coroutine: call it with `await`.
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
 |`ValueError`
-|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
+|`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
 
 |===
 
@@ -2040,16 +2040,13 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The scope's user has no statement with that id.
+|No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
-
-|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|`decision_id` belongs to another user.
 
 |`TypeError`
 |`decision_id` or `outcome` is not a string.

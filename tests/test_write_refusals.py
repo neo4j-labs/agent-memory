@@ -15,11 +15,12 @@ from typing import Any
 
 import pytest
 
-from conftest import DIM, axis
+from conftest import DIM, NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI, axis
 from neo4j_agent_memory import (
     AgentMemoryError, EmbeddingConfig, Memory, MemoryConfig, NotFoundError, Scope, ScopeError, ToolCallStatus,
 )
 from neo4j_agent_memory.namespaces._ids import MAX_ID_CHARS
+from neo4j_agent_memory.stores import Neo4jStore
 from support.recording import dump, recording_memory, writes
 
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
@@ -76,7 +77,7 @@ async def test_set_decision_outcome_refuses_what_record_decision_refuses(store):
     before = await dump(store)
     with pytest.raises(NotFoundError, match="no decision d-none in this scope"):
         await r.set_decision_outcome(ALICE, "d-none", "booked")
-    with pytest.raises(ScopeError, match="cannot be recorded in this scope"):
+    with pytest.raises(NotFoundError, match="no decision d-1 in this scope"):  # another user's: not told from an unknown one
         await r.set_decision_outcome(Scope("bob"), "d-1", "booked")
     with pytest.raises(ValueError, match="written by a write stage"):
         await r.set_decision_outcome(ALICE, "d-stage", "booked")
@@ -167,11 +168,19 @@ async def test_a_message_id_the_stores_cannot_keep_as_given_is_refused(store, va
 
 
 async def test_message_ids_keep_what_they_accepted_before(store):
-    """An empty message id makes a new one, and a number is kept as given: unchanged."""
+    """An empty message id makes a new one, and a number, a datetime or True is kept as given;
+    `0` and `False`, empty values, make a new one: unchanged."""
     memory = await make(store)
-    first, second = await memory.remember(ALICE, [{"id": "", "role": "user", "content": "a"},
-                                                  {"id": 7, "role": "user", "content": "b"}])
-    assert first.id and first.id != "" and second.id == 7
+    first, second, third, fourth, fifth, sixth = await memory.remember(ALICE, [
+        {"id": "", "role": "user", "content": "a"},
+        {"id": 7, "role": "user", "content": "b"},
+        {"id": T0, "role": "user", "content": "c"},
+        {"id": True, "role": "user", "content": "d"},
+        {"id": 0, "role": "user", "content": "e"},
+        {"id": False, "role": "user", "content": "f"},
+    ])
+    assert first.id and first.id != "" and (second.id, third.id, fourth.id) == (7, T0, True)
+    assert fifth.id and fifth.id != 0 and sixth.id and sixth.id is not False
 
 
 async def test_another_users_message_id_is_refused_the_same_way(store):
@@ -203,6 +212,53 @@ async def test_a_trace_in_another_users_conversation_is_refused_before_the_embed
         await memory.reasoning.start_trace(BOB_IN_ALICES, "bob's task")
     assert writes(memory) == [] and memory.embedder.texts == embedded
     assert await dump(store) == before
+
+
+# --- Two Memory objects at once: the refusals after the first check -------------------------------
+
+
+@pytest.fixture
+async def two_writers(store):
+    """Two Memory objects over one store, the first with the slow embedder: on Neo4j each over
+    its own connection, as two processes would be; on Relate, which has one writer per file,
+    over the one store."""
+    other = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE) if isinstance(store, Neo4jStore) else store
+    first = await recording_memory(store, SlowEmbedder(), CONFIG, T0)
+    second = Memory(other, Embedder(), CONFIG, clock=lambda: T0)
+    try:
+        yield first, second
+    finally:
+        if other is not store:
+            await other.close()
+
+
+async def test_a_conversation_created_while_the_task_is_embedded_refuses_the_trace(store, two_writers):
+    """`start_trace` reads the conversation's owner before the task is embedded; when the other
+    user creates it meanwhile, the write's own guard refuses it too: nothing is written."""
+    first, second = two_writers
+    started = asyncio.gather(first.reasoning.start_trace(Scope("bob", conversation_id="c-race"), "bob's task"))
+    await asyncio.sleep(0.05)  # the refusal read has run; the embedding is still going
+    await second.short_term.add_message(Scope("alice", conversation_id="c-race"), "user", "alice's")
+    with pytest.raises(ScopeError, match="^conversation c-race belongs to another scope$"):
+        await started
+    assert await store.read("MATCH (rt:ReasoningTrace) RETURN rt.id AS id", {}) == []
+    row = (await store.read("MATCH (c:Conversation {id: 'c-race'}) RETURN c.userId AS user", {}))[0]
+    assert row["user"] == "alice"
+
+
+async def test_an_id_taken_while_the_batch_is_embedded_refuses_the_batch(store, two_writers):
+    """`add_message` reads the refusal before the batch is embedded, and MESSAGES_WRITE repeats
+    the check at the write: an id another writer took meanwhile writes nothing (the conversation
+    of the refused batch not created; the embedding is then spent)."""
+    first, second = two_writers
+    slow = asyncio.gather(first.short_term.add_message(Scope("alice", conversation_id="c1"), "user", "slow",
+                                                       message_id="m-race"))
+    await asyncio.sleep(0.05)  # the refusal read has run; the embedding is still going
+    await second.short_term.add_message(Scope("alice", conversation_id="c2"), "user", "fast", message_id="m-race")
+    with pytest.raises(ScopeError, match=r"messages \['m-race'\] were not written to conversation c1"):
+        await slow
+    stored = await store.read("MATCH (m:Message {id: 'm-race'}) RETURN m.conversationId AS conversation", {})
+    assert [row["conversation"] for row in stored] == ["c2"]
 
 
 async def test_a_message_resent_with_its_id_is_replaced(store):

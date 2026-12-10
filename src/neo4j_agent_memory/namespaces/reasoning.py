@@ -26,7 +26,7 @@ from neo4j_agent_memory.models import (
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _list_arg, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation, refuse_foreign_conversation
 from neo4j_agent_memory.namespaces._ids import (
-    STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, id_text, required_id, write_once,
+    STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, required_id, write_once,
 )
 from neo4j_agent_memory.schema.v1 import RULE_LABEL
 from neo4j_agent_memory.scope import Scope
@@ -72,12 +72,19 @@ class ReasoningMemory:
         With `trace_id`, a trace of the scope with that id, task, conversation and (when given)
         `started_at` is returned as stored and nothing is written; one with other values raises
         IdConflictError, and an id another scope holds raises ScopeError, before anything is
-        written. `session_id` belongs to the conversation, not to the trace: it is not compared.
+        written. `session_id` belongs to the conversation, not to the trace: on a replay it is
+        compared too, when one is given, and a different one raises IdConflictError (`None` is
+        compared with nothing, and leaves the conversation's as it is).
         `started_at` is when the trace started (now by default)."""
         self._m._writable()
         _conversation(scope)
         _aware(started_at, "started_at")
-        values = Values({"conversationId": scope.conversation_id, "task": task}, {"startedAt": started_at})
+        # The trace stores no session_id of its own: the conversation's is what a replay compares,
+        # when the caller gave one (`None` is not "clear it", so it is compared with nothing).
+        given = {"conversationId": scope.conversation_id, "task": task}
+        if session_id is not None:
+            given["sessionId"] = session_id
+        values = Values(given, {"startedAt": started_at})
 
         async def send(statement: str, new_id: str) -> None:
             # Another user's conversation is refused before the task is embedded; the write's own
@@ -202,9 +209,9 @@ class ReasoningMemory:
         Without `completed_at` (now), a trace completed before is completed again with these
         values. With it the completion is replayable: a trace completed with the same outcome,
         success and time is returned as stored and nothing is written; one completed with other
-        values raises IdConflictError before anything is written; and the read back after the
-        write raises IdConflictError when another writer, outside this Memory, completed it
-        with other values in between (the last write is then what is stored)."""
+        values raises IdConflictError before anything is written. The write is conditional, so
+        of two programs completing one trace at the same moment exactly one wins: the other
+        reads the winner's values back and raises IdConflictError."""
         self._m._writable()
         _aware(completed_at, "completed_at")
         replay = Values({"outcome": outcome, "success": success}, {"completedAt": completed_at})
@@ -219,8 +226,16 @@ class ReasoningMemory:
                     check_held(replay, IdKind.TRACE, trace_id, found)
                     return Trace.from_row(found)
             # The caller's time, when given, is the time of this write: the trace's updatedAt too.
+            # Then the write takes the trace's lock first (TRACE_COMPLETE_LOCK) and re-checks
+            # under it (TRACE_COMPLETE_REPLAY): only a trace that is not completed, or completed
+            # with these values, is written, so of two writers completing one trace at the same
+            # moment exactly one wins. Without a `completed_at` the write is the replace it was.
             now = completed_at or self._m._now()
-            await self._m._write([(Q.TRACE_COMPLETE, {**params, "outcome": outcome, "success": success, "now": now})])
+            completion = {**params, "outcome": outcome, "success": success, "now": now}
+            statements = [(Q.TRACE_COMPLETE, completion)]
+            if completed_at is not None:
+                statements = [(Q.TRACE_COMPLETE_LOCK, params), (Q.TRACE_COMPLETE_REPLAY, completion)]
+            await self._m._write(statements)
         row = await self._row(Q.TRACE_GET, params)
         if row is None:
             raise missing
@@ -284,9 +299,7 @@ class ReasoningMemory:
             raise ValueError("chosen must be a non-empty string")
         reason, text, outcome = (_text_arg(v, n) for v, n in ((reason, "reason"), (text, "text"), (outcome, "outcome")))
         precedent, trace_id = _text_arg(precedent, "precedent"), _text_arg(trace_id, "trace_id")
-        decision_id = _text_arg(decision_id, "decision_id")
-        if decision_id is not None:
-            id_text(decision_id, "decision_id")
+        decision_id = caller_id(decision_id, "decision_id")
         alternatives = _list_arg(alternatives, "alternatives", fold=True)
         based_on, entities, rules = (_list_arg(v, n) for v, n in ((based_on, "based_on"), (entities, "entities"), (rules, "rules")))
         if text is None:
@@ -351,11 +364,17 @@ class ReasoningMemory:
     async def set_decision_outcome(self, scope: Scope, decision_id: str, outcome: str | None) -> Decision:
         """Set the outcome of a decision the scope recorded with `record_decision`, and nothing
         else of it; `None` clears it. A decision a write stage wrote is refused, as
-        `record_decision` refuses it."""
+        `record_decision` refuses it. An id another user's decision holds is not told from an
+        unknown one: both raise NotFoundError."""
         self._m._writable()
         decision_id, outcome = required_id(decision_id, "decision_id"), _text_arg(outcome, "outcome")
-        if await self._recorded_decision(scope, decision_id) is None:
-            raise NotFoundError(f"no decision {decision_id} in this scope")
+        missing = NotFoundError(f"no decision {decision_id} in this scope")
+        try:
+            found = await self._recorded_decision(scope, decision_id)
+        except ScopeError:  # another user's decision: not told from an unknown one here
+            raise missing from None
+        if found is None:
+            raise missing
         params = {**scope.params(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
         await self._m._write([(Q.DECISION_OUTCOME_SET, params)])
         return (await self._decisions(scope, [decision_id]))[0]
