@@ -94,6 +94,7 @@ One `flush()` works in passes: each stage that is on, in order, goes over the se
 Without a scope, that is every conversation for every user in the database; scoped discovery never reads the whole-store conversation list.
 A stage works in windows of messages; with `flush.concurrency` model calls at most in flight, `flush.batch_windows` windows at a time, and writes each window with its cursor in one transaction, so a `flush()` stopped part way loses nothing and the next one resumes.
 Cursor writes are visible to later stages in the same pass.
+With `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` on, the flush also stops before the next window, unit, batch or after-pass step once a ceiling is reached: what was in flight is written, `result.deferred` is true, and the report of the stage that stopped names the ceiling. Loop until `result.deferred` is false. See xref:how-to/timeouts-and-limits.adoc[] for the ceilings and the call timeouts.
 The values are in xref:reference/configuration.adoc#config-flush[the `flush` section].
 
 == Run or reset one stage directly

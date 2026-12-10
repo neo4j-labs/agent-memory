@@ -142,18 +142,24 @@ async def preflight(memory: Memory, steps: Sequence[Any]) -> None:
 
 
 async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore,
-                         selection: FlushSelection | None = None) -> list[StageReport]:
+                         selection: FlushSelection | None = None,
+                         budget: Any = None) -> list[StageReport]:
     """Run the after-pass steps for every user, or only a scoped flush's user.
 
-    The same AfterPass hands communities and node-similarity results to their consumers;
+    The same AfterPass hands on communities and node-similarity results to their consumers;
     per-step currentness is still decided by each selected user's own analysis record.
+    With a `FlushBudget`, no step starts once a ceiling is reached: its report says so.
     """
     from neo4j_agent_memory.write.runner import StageRun
 
     after = AfterPass()
     reports = []
     for step in steps:
-        run = StageRun(memory, step, semaphore, selection)
+        run = StageRun(memory, step, semaphore, selection, budget)
+        if budget is not None and (ceiling := budget.reached()) is not None:
+            budget.defer(run, ceiling)
+            reports.append(run.report())
+            break
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities

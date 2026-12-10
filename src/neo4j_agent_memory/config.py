@@ -32,12 +32,15 @@ class EmbeddingConfig:
     # UTF-8 bytes of a text passed to the embedder; the rest is not embedded
     # but is stored and keyword-searchable (ADR 0047). None: no cut.
     max_input_bytes: int | None = 8000
+    # Seconds each embedding call may take. None: wait for the embedder.
+    timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.model is not None and not isinstance(self.model, str):
             raise ConfigError(f"embedding.model must be a string or None, got {self.model!r}")
         _check_positive("embedding", self, "dimensions")
         _check_optional_positive("embedding", self, "max_input_bytes")
+        _check_optional_positive_number("embedding", self, "timeout_seconds")
 
 
 # The most terms a fulltext query may hold on either engine (stores.base.FULLTEXT_CLAUSES).
@@ -568,6 +571,17 @@ def _check_optional_positive(section: str, obj: Any, *names: str) -> None:
             raise ConfigError(f"{section}.{name} must be a positive integer or None, got {value!r}")
 
 
+def _check_optional_positive_number(section: str, obj: Any, *names: str) -> None:
+    for name in names:
+        value = getattr(obj, name)
+        if value is None:
+            continue
+        number = not isinstance(value, bool) and isinstance(value, (int, float))
+        if not number or not 0 < value < float("inf"):
+            raise ConfigError(f"{section}.{name} must be a finite number above 0 or None, got {value!r}")
+        object.__setattr__(obj, name, float(value))
+
+
 def _check_model(section: str, value: Any) -> None:
     if value is not None and (not isinstance(value, str) or not value.strip()):
         raise ConfigError(f"{section}.model must be a model name or None, got {value!r}")
@@ -628,9 +642,21 @@ class FlushConfig:
     max_failures: int = 3
     # Upper bound on passes over the stages in one call.
     max_passes: int = 10
+    # Chat calls one flush() may send, fresh ones only (a cache hit is not one). None: no bound.
+    max_model_calls: int | None = None
+    # Input tokens one flush() may send: with a ModelCaller, the growth of its ledger's
+    # input_tokens over the chat calls of this flush; without, the estimate of each request's
+    # text. None: no bound.
+    max_input_tokens: int | None = None
+    # Seconds from the start of the flush() call. None: no deadline.
+    deadline_seconds: float | None = None
+    # Seconds each stage chat call may take (each try separately). None: wait for the LLM.
+    call_timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes")
+        _check_optional_positive("flush", self, "max_model_calls", "max_input_tokens")
+        _check_optional_positive_number("flush", self, "deadline_seconds", "call_timeout_seconds")
 
 
 @dataclass(frozen=True, slots=True)

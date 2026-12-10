@@ -57,8 +57,11 @@ async def embed_texts(
     model: str | None = None,
     stage: str = "embed",
     max_bytes: int | None = None,
+    timeout: float | None = None,
 ) -> list[list[float]]:
-    """Embed each text, cut to `max_bytes` (`cut_utf8`). With `calls`, each text
+    """Embed each text, cut to `max_bytes` (`cut_utf8`) and bounded by `timeout` seconds
+    (`_embed_query`; the timeout stops the wait, a blocking embedder's worker thread goes on).
+    With `calls`, each text
     is one ledgered request, keyed and counted on the text sent, and on the
     model name. Caching needs `model`: the embedder's class name, which the
     ledger uses when `model` is None, does not tell two models apart."""
@@ -68,7 +71,7 @@ async def embed_texts(
     texts = [cut_utf8(text, max_bytes) for text in texts]
 
     async def embed_one(text: str) -> list[float]:
-        return await _embed_query(embedder, text)
+        return await _embed_query(embedder, text, timeout=timeout)
 
     if calls is None:
         vectors = await asyncio.gather(*(embed_one(text) for text in texts))
@@ -99,13 +102,22 @@ def _embedding_name(embedder: Any, model: str | None, calls: ModelCaller | None)
     return model or type(embedder).__name__
 
 
-async def _embed_query(embedder: Any, text: str) -> list[float]:
+async def _embed_query(embedder: Any, text: str, timeout: float | None = None) -> list[float]:
     """One text through the embedder: its `async_embed_query` when it has one, else `embed_query`
-    on a worker thread, so a blocking embedder does not hold up the event loop."""
+    on a worker thread, so a blocking embedder does not hold up the event loop. `timeout`
+    seconds bounds the wait (once, here: a caller inside a guard does not add a second one);
+    the wait stops, a worker thread already started goes on."""
     own = getattr(embedder, "async_embed_query", None)
-    if callable(own):
-        return await own(text)
-    return await asyncio.to_thread(embedder.embed_query, text)
+
+    async def call() -> list[float]:
+        if callable(own):
+            return await own(text)
+        return await asyncio.to_thread(embedder.embed_query, text)
+
+    if timeout is None:
+        return await call()
+    async with asyncio.timeout(timeout):
+        return await call()
 
 
 async def _embed_checked(embed_one: Any, text: str, dimensions: int) -> list[float]:

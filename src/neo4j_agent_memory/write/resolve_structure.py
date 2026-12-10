@@ -88,7 +88,7 @@ class ResolveStructureStep:
                 run.count("users_current")
                 continue
             # The judge's calls and the names' embeddings are the `resolve` stage's.
-            inner = Run(memory, resolver, run.semaphore, run.selection)
+            inner = Run(memory, resolver, run.semaphore, run.selection, run.budget)
             try:
                 await decide_user(inner, resolver, user, after.pairs.get(user, []))
                 size = (await analyse.user_sizes(memory, run.selection)).get(user, 0)  # after the decisions

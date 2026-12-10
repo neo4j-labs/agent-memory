@@ -51,6 +51,8 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
+import time
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Mapping, NamedTuple, Protocol, Sequence
@@ -59,6 +61,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import WRITE_STAGES, any_analysis_enabled
 from neo4j_agent_memory.embedding import _embedding_name, embed_texts
 from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
+from neo4j_agent_memory.model_calls import Usage, estimate_tokens
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.scope import Scope
@@ -215,26 +218,81 @@ def cursor_id(stage: str, conversation_id: str) -> str:
 
 
 class _Sent:
-    """Whether one call's request went out: `metered_call` calls it at the point it sends."""
+    """Whether one call's request went out: `metered_call` calls it at the point it sends.
+    With a `FlushBudget`, the send is what the call and (without a `ModelCaller`) its
+    request's estimated tokens are counted at."""
 
-    __slots__ = ("done",)
+    __slots__ = ("budget", "done")
 
-    def __init__(self) -> None:
+    def __init__(self, budget: FlushBudget | None = None) -> None:
+        self.budget = budget
         self.done = False
 
-    def __call__(self) -> None:
+    def __call__(self, request: Mapping[str, Any] | None = None) -> None:
         self.done = True
+        if self.budget is not None and request is not None:
+            self.budget.sent(request)
+
+
+class FlushBudget:
+    """One flush()'s ceilings (`flush.max_model_calls`, `flush.max_input_tokens`,
+    `flush.deadline_seconds`): what its chat calls have spent so far, and whether a ceiling
+    has been reached. Only fresh chat calls count (a cache hit is not sent, an embedding
+    call is not a chat call); with a `ModelCaller` the tokens are what its ledger records
+    for them, without one the estimate of each request's text. A ceiling reached makes the
+    current flush stop between its work units: no further round, unit, batch or after-pass
+    step starts, the work in flight finishes and is written, and the rest waits for the
+    next flush(), whose cursors resume where this one stopped."""
+
+    def __init__(self, memory: Memory) -> None:
+        self.memory = memory
+        self.calls = 0
+        self.tokens = 0
+        self.count_tokens = memory.config.flush.max_input_tokens is not None
+        self.started = time.monotonic()
+        self.deferred = False
+
+    def sent(self, request: Mapping[str, Any]) -> None:
+        self.calls += 1
+        if self.count_tokens and self.memory.calls is None:
+            self.tokens += estimate_tokens(json.dumps(request, sort_keys=True))
+
+    def usage(self, usage: Usage) -> None:
+        """What a sent call answered with, as the ledger records it (a cache hit never runs)."""
+        if self.count_tokens and self.memory.calls is not None:
+            self.tokens += usage.input_tokens
+
+    def reached(self) -> str | None:
+        """The dotted key of the first ceiling reached, or None."""
+        settings = self.memory.config.flush
+        if settings.max_model_calls is not None and self.calls >= settings.max_model_calls:
+            return "flush.max_model_calls"
+        if settings.max_input_tokens is not None and self.tokens >= settings.max_input_tokens:
+            return "flush.max_input_tokens"
+        if settings.deadline_seconds is not None and time.monotonic() - self.started >= settings.deadline_seconds:
+            return "flush.deadline_seconds"
+        return None
+
+    def defer(self, run: StageRun, ceiling: str) -> None:
+        """Stop the flush after the work in flight: the report of the stage that stopped
+        names the ceiling, and `FlushResult.deferred` says so."""
+        if self.deferred:
+            return
+        self.deferred = True
+        limit = getattr(self.memory.config.flush, ceiling.removeprefix("flush."))
+        run.notes.append(f"{ceiling}={limit} reached; the remaining work is deferred to the next flush")
 
 
 class StageRun:
     """One stage's view of one flush: its model calls, embeddings and report."""
 
     def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore,
-                 selection: FlushSelection | None = None) -> None:
+                 selection: FlushSelection | None = None, budget: FlushBudget | None = None) -> None:
         self.memory = memory
         self.stage = stage
         self.semaphore = semaphore
         self.selection = selection or FlushSelection()
+        self.budget = budget
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -264,9 +322,10 @@ class StageRun:
         """One structured-output chat call, cached and ledgered under the stage's name."""
         if self.model is None:
             raise ConfigError(f"stage {self.stage.name} does not call a model")
-        sent = _Sent()
+        sent = _Sent(self.budget)
         return await self._counted(call_structured(self.memory, self.stage.name, self.model, messages, output,
-                                                   self.semaphore, _ABANDONED.get(), llm=self.llm, on_sent=sent),
+                                                   self.semaphore, _ABANDONED.get(), llm=self.llm, on_sent=sent,
+                                                   on_usage=self._usage if self.budget is not None and self.budget.count_tokens else None),
                                    sent)
 
     async def metered(self, request: Mapping[str, Any], invoke: Callable[[], Any],
@@ -276,9 +335,14 @@ class StageRun:
         and counted as `call` is. `salvage` is `metered_call`'s (ADR 0141)."""
         if self.model is None:
             raise ConfigError(f"stage {self.stage.name} does not call a model")
-        sent = _Sent()
+        sent = _Sent(self.budget)
         return await self._counted(metered_call(self.memory, self.stage.name, self.model, request, invoke, validate,
-                                                self.semaphore, _ABANDONED.get(), salvage, on_sent=sent), sent)
+                                                self.semaphore, _ABANDONED.get(), salvage, on_sent=sent,
+                                                on_usage=self._usage if self.budget is not None and self.budget.count_tokens else None), sent)
+
+    def _usage(self, usage: Usage) -> None:
+        if self.budget is not None:
+            self.budget.usage(usage)
 
     async def _counted(self, call: Any, sent: _Sent) -> ModelReply:
         """A call is made when it got a reply, from the model or the cache, or when its request was
@@ -312,7 +376,8 @@ class StageRun:
         config = memory.config.embedding
         # Named for the embedder itself: `embed_texts` would name the guard.
         model = _embedding_name(memory.embedder, config.model, memory.calls)
-        guarded = GuardedEmbedder(memory.embedder, self.stage.name, model, config.dimensions)
+        guarded = GuardedEmbedder(memory.embedder, self.stage.name, model, config.dimensions,
+                                  timeout=config.timeout_seconds)
         vectors = await embed_texts(
             guarded, [texts[i] for i in wanted], config.dimensions, calls=memory.calls, model=model,
             stage=self.stage.name, max_bytes=config.max_input_bytes,
@@ -397,6 +462,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     index. `Memory.flush()` holds the flush lock."""
     if scope is not None and not isinstance(scope, Scope):
         raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
+    budget = FlushBudget(memory)  # the deadline runs from the start of the call
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
     after = _after_pass_steps(memory) if stages is None else []
@@ -413,7 +479,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     settings = memory.config.flush
     semaphore = asyncio.Semaphore(settings.concurrency)
     selection = FlushSelection(scope)
-    runs = [StageRun(memory, stage, semaphore, selection) for stage in stages]
+    runs = [StageRun(memory, stage, semaphore, selection, budget) for stage in stages]
     # A conversation scope is validated even when only after-pass steps are enabled. A user
     # scope needs discovery only when a stage will use its conversations.
     discovered = await discover_scope(memory, scope) if scope is not None and (
@@ -430,11 +496,13 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
             await begin(run)
     passes = 0
     first_pass = True
-    while runs and passes < settings.max_passes:
+    while runs and passes < settings.max_passes and not budget.deferred:
         state = _PassState(memory, selection, discovered if first_pass else None)
         first_pass = False
         worked = False
         for run in runs:
+            if budget.deferred:
+                break
             if is_item_stage(run.stage):
                 worked = await run.stage.item_pass(run, failed[run.stage.name]) or worked
                 continue
@@ -443,7 +511,11 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
         if not worked:
             break
         passes += 1
+        if budget.deferred:
+            break
     for run in runs:  # a finishing step after every pass (the user-level summaries)
+        if budget.deferred:
+            break
         finish = getattr(run.stage, "finish", None)
         if callable(finish):
             try:
@@ -456,15 +528,19 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     if after:
         if scope is not None and scope.conversation_id is not None:
             for step in after:
-                run = StageRun(memory, step, semaphore, selection)
+                run = StageRun(memory, step, semaphore, selection, budget)
+                if budget is not None and (ceiling := budget.reached()) is not None:
+                    budget.defer(run, ceiling)
+                    reports += (run.report(),)
+                    break
                 run.notes.append(
                     "conversation scope: this per-user after-pass step did no work; "
                     "call flush with a user scope to run it"
                 )
                 reports += (run.report(),)
         else:
-            reports += tuple(await analyse.run_after_pass(memory, after, semaphore, selection=selection))
-    result = FlushResult(reports, passes, unindexed)
+            reports += tuple(await analyse.run_after_pass(memory, after, semaphore, selection=selection, budget=budget))
+    result = FlushResult(reports, passes, unindexed, deferred=budget.deferred)
     if not result.complete:
         raise ProcessingError(result)
     return result
@@ -704,6 +780,10 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                 break
         if not batch:
             break
+        budget = run.budget
+        if budget is not None and (ceiling := budget.reached()) is not None:
+            budget.defer(run, ceiling)  # the round about to start does not start
+            return worked
         failed_at: dict[str, int] = {}
         outcomes = await asyncio.gather(*(_attempt(run, window, seq, failed_at) for seq, window in enumerate(batch)),
                                         return_exceptions=True)
@@ -843,6 +923,10 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         params = {"conversationId": conversation.id, "throughIndex": end[0], "throughId": end[1]}
         through = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
         unit = Unit(conversation, first[0], WindowMessage(end[1], end[0], "", "", None), through)
+        budget = run.budget
+        if budget is not None and (ceiling := budget.reached()) is not None:
+            budget.defer(run, ceiling)  # this unit, and every later one, waits for the next flush
+            return worked
         try:
             with run.evidence.window() as fresh:
                 done = await stage.resolve_unit(run, unit, state.position, end)

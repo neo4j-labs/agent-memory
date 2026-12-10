@@ -431,6 +431,10 @@ class OutcomeStage:
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
             batch = units[start:start + size]
+            budget = run.budget
+            if budget is not None and (ceiling := budget.reached()) is not None:
+                budget.defer(run, ceiling)  # this batch, and every later one, waits for the next flush
+                break
             await self._render(run, batch)
             outcomes = await gather_calls(self._attempt(run, unit) for unit in batch)
             for unit, outcome in zip(batch, outcomes):

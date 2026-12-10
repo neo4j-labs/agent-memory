@@ -5,8 +5,8 @@ include::partial$unreleased.adoc[]
 
 include::partial$generated/search-context-numbers.adoc[]
 
-The library bounds few things about the model and embedding calls it makes: it sets no timeout, no deadline and no spending limit of its own.
-This guide says what it does bound, then takes each thing it does not, says what happens, and gives the way around it you can use today.
+The library bounds a `flush()` by chat calls, input tokens and time when you ask it to, and can time out a stage chat call and an embedding call; every one of those values is off (`None`) by default.
+This guide says what it bounds, how to turn each bound on, and what to do about what it does not: spending.
 
 == What the library bounds
 
@@ -15,6 +15,9 @@ This guide says what it does bound, then takes each thing it does not, says what
 * *Passes*: one `flush()` makes at most `flush.max_passes` passes over the stages (10 by default).
 * *Items the outcome stage judges*: at most `outcome.max_items` per `flush()` (1,000 by default); the rest wait for the next one.
 * *Text sent to the embedder*: the first `embedding.max_input_bytes` bytes of each text (8,000 by default).
+* *One `flush()`*: at most `flush.max_model_calls` chat calls sent, `flush.max_input_tokens` input tokens, and `flush.deadline_seconds` seconds from its start. Each is off (`None`) by default; when one is reached, the flush stops between two windows, units, batches or after-pass steps, the work in flight finishes and is written, and `FlushResult.deferred` is true.
+* *A chat call*: `flush.call_timeout_seconds` seconds, each try of a window separately (off by default). A call that runs past it is a timeout: the window is tried again, and the timeout never counts towards `flush.max_failures`.
+* *An embedding call*: `embedding.timeout_seconds` seconds (off by default). Inside `flush()` it fails only its stage's window; from `remember()`, `search()` and `context()` it raises `TimeoutError`.
 * *Graph Data Science calls*, made only by optional analytics features, which have their own timeouts, `analytics.timeout_seconds` and `analytics.query_timeout_seconds`; see xref:how-to/graph-legs.adoc[].
 
 The values are in xref:reference/configuration.adoc#config-flush[the `flush` section] and the others of xref:reference/configuration.adoc[].
@@ -23,7 +26,7 @@ The values are in xref:reference/configuration.adoc#config-flush[the `flush` sec
 
 include::partial$known-limits/no-timeouts.adoc[]
 
-Set the timeout, and the number of retries, on each client when you build the models.
+Set the timeout, and the number of retries, on each client when you build the models, or give the library its own with `flush.call_timeout_seconds` and `embedding.timeout_seconds` (below).
 Save one of these as `models.py`:
 
 [.tabbed-example]
@@ -54,25 +57,44 @@ What a timeout then does depends on where the call was made:
 * An embedding call that times out in `remember()`, `search()` or `context()` raises the embedder's own exception from that call (neo4j-graphrag's `OpenAIEmbeddings` wraps every failure in its `EmbeddingsGenerationError`; `OllamaEmbeddings` lets the client's error through); `remember()` then stores nothing of the batch.
 * An embedding call that times out inside `flush()` fails its window in the same way, and is not counted either; the other conversations go on. xref:how-to/flush.adoc[] says which failures count.
 
+== Turn on the library's call timeouts
+
+[NOTE]
+.Known limit
+====
+With `flush.call_timeout_seconds` and `embedding.timeout_seconds` unset, a call waits as long as the model client lets it.
+====
+
+Give the two values when you build the configuration:
+
+[source,python]
+----
+include::example$timeouts-and-limits/timeouts.py[tags=timeouts]
+----
+
+A stage chat call that runs past `flush.call_timeout_seconds` fails its window as a timeout: it is tried again (`flush.attempts` times in all), and whatever else answered, it never counts towards giving the window up (`flush.max_failures`). The ledger records every timed-out try as a failed request.
+An embedding call that runs past `embedding.timeout_seconds` fails only its stage's window inside `flush()`; from `remember()`, `search()` and `context()` it raises `TimeoutError`.
+An embedder with only a blocking `embed_query` runs on a worker thread: the timeout stops the wait, not the thread, which runs to the end of the call it was started for.
+
 == Bound how long a flush() takes
 
 [NOTE]
 .Known limit
 ====
-`flush()` has no deadline: it runs until nothing is pending in its scope, over every user's messages when unscoped.
+Without `flush.deadline_seconds`, a `flush()` runs until nothing is pending in its scope, over every user's messages when unscoped.
 Turning a stage on over a store that holds many messages makes the next `flush()` process all of them in the selected scope.
 ====
 
-Wrap the call in `asyncio.timeout()`.
-Each window is written with its stage's cursor in one transaction, so what was written stays, and the next `flush()` resumes from where this one stopped:
+Set `flush.deadline_seconds` instead of wrapping the call in `asyncio.timeout()`. When the deadline passes, no further window, unit, batch or after-pass step starts; the work in flight finishes and is written, and the result comes back with `deferred` true. Call `flush()` again until it is not:
 
 [source,python]
 ----
 include::example$timeouts-and-limits/limits.py[tags=deadline]
 ----
 
-Calls in flight when the deadline passes are abandoned, after the provider may have billed them, and their windows are processed again by the next `flush()`.
+At most one more round (`flush.batch_windows` windows, each up to `flush.attempts` tries) can run past the deadline: a ceiling is checked between rounds, not within one.
 In the same `Memory`, `forget()` and `delete_message()` wait until the `flush()` stops.
+`flush.max_model_calls` and `flush.max_input_tokens` stop a flush the same way; see the `flush` section of xref:reference/configuration.adoc[].
 
 == Know how retries add up
 
@@ -86,7 +108,7 @@ Set `max_retries` on the clients knowing that `flush()` tries again, and that th
 [NOTE]
 .Known limit
 ====
-The library has no ceiling on model calls, tokens, cost or time, and does not count them per user.
+The library has no ceiling on cost, and does not count spending per user. Calls, input tokens and time are ceilingable per `flush()`; see the sections above.
 ====
 
 Set a spending limit with your provider, on the key the memory uses.
@@ -128,8 +150,8 @@ Mind what the ledger and the cache do not do:
 [NOTE]
 .Known limit
 ====
-Embedding calls are not bounded.
-`remember()` embeds all the messages of a batch at once, and in `flush()` the windows of a round embed what they write at the same time, outside the limit `flush.concurrency` sets on chat calls.
+Embedding calls are not bounded in how many run at once.
+`remember()` embeds all the messages of a batch at once, and in `flush()` the windows of a round embed what they write at the same time, outside the limit `flush.concurrency` sets on chat calls; `embedding.timeout_seconds` bounds each call's time only.
 ====
 
 Keep the batches you pass to `remember()` to a size your provider accepts at once.

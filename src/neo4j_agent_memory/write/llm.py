@@ -218,7 +218,8 @@ async def call_structured(
     abandoned: Callable[[], bool] | None = None,
     *,
     llm: Any = None,
-    on_sent: Callable[[], None] | None = None,
+    on_sent: Callable[[Mapping[str, Any]], None] | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
 ) -> ModelReply:
     """One structured-output chat call: `messages` are the instructions, then the
     varying input. `llm` is the stage's LLM (`stage_llm`); without it, `memory.llm`,
@@ -233,7 +234,11 @@ async def call_structured(
 
     `abandoned()`, checked once the call holds the semaphore and before anything is
     sent, says that the window's result would be thrown away; the call then raises
-    WindowAbandoned, which reaches no model and costs nothing."""
+    WindowAbandoned, which reaches no model and costs nothing.
+
+    `on_sent(request)` runs at the one point of sending (a cache hit never calls it);
+    `on_usage(usage)` runs when a sent call came back, before its reply is read, with
+    what the ledger will record for it. They carry a `FlushBudget`'s counts."""
     if llm is None:
         llm = memory.llm
         if isinstance(llm, Mapping):
@@ -243,6 +248,7 @@ async def call_structured(
     return await metered_call(
         memory, stage, model, request, lambda: llm.ainvoke(sent, response_format=output),
         lambda content, reply: _validate(output, content, reply, stage), semaphore, abandoned, on_sent=on_sent,
+        on_usage=on_usage,
     )
 
 
@@ -257,7 +263,8 @@ async def metered_call(
     abandoned: Callable[[], bool] | None = None,
     salvage: Callable[[str | None, Any], Any] | None = None,
     *,
-    on_sent: Callable[[], None] | None = None,
+    on_sent: Callable[[Mapping[str, Any]], None] | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
 ) -> ModelReply:
     """One chat call through `memory.calls` as `call_structured` makes it, for any
     request shape: `invoke()` makes the call, `validate(content, reply)` returns
@@ -296,14 +303,21 @@ async def metered_call(
             # (`on_sent`, StageRun's `model_calls`) both follow it.
             call.sent()
             if on_sent is not None:
-                on_sent()
+                on_sent(request)
+            timeout = memory.config.flush.call_timeout_seconds
             try:
-                reply = await invoke()
+                if timeout is None:
+                    reply = await invoke()
+                else:  # each try separately: the next try gets the whole timeout again
+                    async with asyncio.timeout(timeout):
+                        reply = await invoke()
             except Exception as error:  # noqa: BLE001 - every LLM failure is a window failure
                 raise ModelCallError(stage, model, error) from error
         content = getattr(reply, "content", None)
         result = {"content": content if isinstance(content, str) else None,
                   "usage": _usage_dict(getattr(reply, "usage", None))}
+        if on_usage is not None:  # the request was sent and answered: what it spent, a timeout aside
+            on_usage(reply_usage(request, result))
         value, error, salvaged = read(result["content"], reply)
         fresh.append((result, value, error, salvaged))
         # None: ledgered, not cached under the request's key (a salvaged reply is cached apart, below)
