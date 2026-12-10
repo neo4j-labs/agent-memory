@@ -39,15 +39,19 @@ class TestMemoryEntryModel:
         assert entry.metadata == source.metadata
 
     def test_import_without_pydantic_deprecated_config_warning(self):
-        """A fresh interpreter imports MemoryEntry without the V1 config warning."""
+        """Fresh imports of all memory models avoid the V1 config warning."""
+        code = """import warnings
+from pydantic.warnings import PydanticDeprecatedSince20
+
+warnings.simplefilter("error", PydanticDeprecatedSince20)
+
+import neo4j_agent_memory.core.memory
+import neo4j_agent_memory.memory.long_term
+import neo4j_agent_memory.memory.reasoning
+import neo4j_agent_memory.memory.short_term
+"""
         result = subprocess.run(
-            [
-                sys.executable,
-                "-W",
-                "error::pydantic.warnings.PydanticDeprecatedSince20",
-                "-c",
-                "import neo4j_agent_memory; import neo4j_agent_memory.core.memory",
-            ],
+            [sys.executable, "-c", code],
             capture_output=True,
             text=True,
             timeout=30,
@@ -55,6 +59,7 @@ class TestMemoryEntryModel:
         )
 
         assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stderr == ""
 
 
 class TestMessageModel:
