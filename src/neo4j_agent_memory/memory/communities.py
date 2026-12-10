@@ -40,6 +40,7 @@ from uuid import uuid4
 
 from neo4j_agent_memory.llm.types import ChatMessage
 from neo4j_agent_memory.memory.async_utils import gather_bounded, retry_async
+from neo4j_agent_memory.memory.context_ranking import pair_of
 
 if TYPE_CHECKING:
     from neo4j import AsyncManagedTransaction
@@ -276,13 +277,7 @@ def is_value_like(name: str) -> bool:
 
 def unit_of(position: int, roles: list[str]) -> int:
     """The exchange a message belongs to, named by the position of its first message."""
-    if (
-        0 < position < len(roles)
-        and roles[position] == "assistant"
-        and roles[position - 1] == "user"
-    ):
-        return position - 1
-    return position
+    return pair_of(position, roles)[0]
 
 
 def cooccurrence(
