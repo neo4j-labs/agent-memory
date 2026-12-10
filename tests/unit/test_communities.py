@@ -425,6 +425,53 @@ class TestSummarize:
         assert written["summary"] == "- #1: Asked for a plan; got three phases."
         assert written["embedding"] == [float(len("Pilot planning\n" + written["summary"]))]
 
+    @pytest.mark.parametrize(
+        ("roles", "unit", "expected"),
+        [
+            (
+                ["assistant", "assistant"],
+                0,
+                "[#1 | 2024-03-15]\nASSISTANT: message 0",
+            ),
+            (
+                ["user", "assistant", "assistant"],
+                1,
+                "[#1 | 2024-03-15]\nUSER: message 0\nASSISTANT: message 1",
+            ),
+        ],
+        ids=["leading-assistants", "consecutive-assistants"],
+    )
+    @pytest.mark.asyncio
+    async def test_exchange_summaries_render_only_the_canonical_pair(
+        self, roles: list[str], unit: int, expected: str
+    ) -> None:
+        rows = self._rows()
+        rows["RETURN m.id AS id, m.role AS role, m.content AS content"] = [
+            {
+                "id": f"m{i}",
+                "role": role,
+                "content": f"message {i}",
+                "timestamp": f"2024-03-{15 + i}T00:00:00Z",
+            }
+            for i, role in enumerate(roles)
+        ]
+        rows["RETURN c.id AS id, c.level AS level"] = [
+            {
+                "id": "c1",
+                "level": 0,
+                "messages": [unit],
+                "entity_names": ["script"],
+                "summary": None,
+            }
+        ]
+        llm = FakeLLM("Title\n- #1: A step.")
+        detector = CommunityDetector(FakeClient(rows), FakeEmbedder(), llm)  # type: ignore[arg-type]
+
+        await detector.summarize("s", min_exchanges=1)
+
+        material = llm.prompts[0].split("<exchanges>\n", 1)[1].split("\n</exchanges>", 1)[0]
+        assert material == expected
+
     @pytest.mark.asyncio
     async def test_long_messages_are_cut_short(self) -> None:
         client = FakeClient(self._rows())

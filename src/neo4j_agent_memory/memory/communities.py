@@ -750,14 +750,11 @@ class CommunityDetector:
             units = sample(units, max_exchanges)
             blocks = []
             for unit in units:
-                when = (messages[unit].get("timestamp") or "")[:10]
-                header = f"[#{unit + 1}" + (f" | {when}]" if when else "]")
+                first, last = pair_of(unit, roles)
+                when = (messages[first].get("timestamp") or "")[:10]
+                header = f"[#{first + 1}" + (f" | {when}]" if when else "]")
                 parts = [header]
-                for position in (unit, unit + 1):
-                    if position >= len(messages) or (
-                        position > unit and roles[position] != "assistant"
-                    ):
-                        continue
+                for position in range(first, last + 1):
                     said = messages[position]["content"] or ""
                     if len(said) > message_chars:
                         said = said[:message_chars].rstrip() + " [...]"
