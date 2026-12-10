@@ -9,7 +9,7 @@ from neo4j_agent_memory import ConfigError, FlushResult, Memory, MemoryConfig, P
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import communities
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
-from support.recording import RecordingStore
+from support.recording import RecordingStore, assert_scoped_discovery
 from write_fakes import ScriptedLLM
 
 
@@ -112,12 +112,8 @@ async def test_run_analysis_never_reads_store_wide_candidates(store, monkeypatch
     monkeypatch.setattr(engine.analyse, "preflight", no_gds_preflight)
     recording.calls.clear()
     assert (await engine.run_analysis(memory, step, Scope("u1"))).failed == ()
-    reads = [call for call in recording.calls if call[0] == "read"]
     unscoped = {Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_RUNS, Q.COMMUNITY_SUMMARY_TARGETS, Q.RETENTION_REFERENCES}
-    assert not any(call[1] in unscoped for call in reads)
-    assert {call[1] for call in reads if call[1] in scoped_queries} == scoped_queries
-    assert all(call[2]["userId"] == "u1" and call[2]["conversationId"] is None
-               for call in reads if call[1] in scoped_queries)
+    assert_scoped_discovery(recording.calls, unscoped, scoped_queries, "u1")
 
 
 async def test_run_analysis_raises_processing_error_for_a_failed_community_summary(store):
@@ -135,9 +131,12 @@ async def test_run_analysis_raises_processing_error_for_a_failed_community_summa
     result = caught.value.result
     assert [report.stage for report in result.stages] == ["community_summaries"]
     assert result.stages[0].failed and not result.complete
-    reads = [call for call in recording.calls if call[0] == "read"]
-    assert not any(call[1] == Q.COMMUNITY_SUMMARY_TARGETS for call in reads)
-    assert any(call[1] == Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE for call in reads)
+    assert_scoped_discovery(
+        recording.calls,
+        {Q.COMMUNITY_SUMMARY_TARGETS},
+        {Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE},
+        "u1",
+    )
 
 
 async def test_run_analysis_rejects_unknown_disabled_and_conversation_scopes():
@@ -216,11 +215,9 @@ async def test_run_analysis_scopes_salience_to_one_user_on_relate(tmp_path):
         reads = [call for call in recording.calls if call[0] == "read"]
         unscoped = {Q.COMMUNITY_USER_SIZES, Q.ANALYSIS_MESSAGE_COUNTS, Q.ANALYSIS_STATEMENT_COUNTS,
                     Q.ANALYSIS_SAME_AS_COUNTS, Q.ANALYSIS_RECORDS}
-        assert not any(call[1] in unscoped for call in reads)
         scoped = {Q.COMMUNITY_USER_SIZES_IN_SCOPE, Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE,
                   Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE, Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE}
-        assert {call[1] for call in reads if call[1] in scoped} == scoped
-        assert all(call[2]["userId"] == "u1" for call in reads if call[1] in scoped)
+        assert_scoped_discovery(recording.calls, unscoped, scoped, "u1")
         record_reads = [call for call in reads if call[1] == Q.ANALYSIS_RECORD]
         assert len(record_reads) == 1 and record_reads[0][2]["recordId"] == "analysis:salience:u1"
         records = await memory.store.read(
