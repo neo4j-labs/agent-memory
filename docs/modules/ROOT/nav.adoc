@@ -42,6 +42,7 @@
 
 *** Core operations
 **** xref:how-to/messages.adoc[Store, retrieve, and summarize messages]
+**** xref:how-to/session-distillation.adoc[Distil a session and retrieve hybrid context]
 **** xref:how-to/entities.adoc[Store entities, relationships, and facts]
 **** xref:how-to/preferences.adoc[Store and revise a user preference]
 **** xref:how-to/deduplication.adoc[Merge a reviewed entity pair]
@@ -137,6 +138,7 @@
 *** xref:reference/schema-objects.adoc[Schema objects reference]
 *** API reference
 **** xref:reference/api/memory-client.adoc[MemoryClient API reference]
+**** xref:reference/api/distillation.adoc[DistillationMemory API reference]
 **** xref:reference/api/short-term.adoc[ShortTermMemory API reference]
 ***** xref:reference/api/short-term-messages.adoc[Conversation and message operations]
 ***** xref:reference/api/short-term-search.adoc[Message search and context]
