@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from neo4j_agent_memory.memory import context_retrieval
 from neo4j_agent_memory.memory.context import ContextAssembler
 from tests.unit.context_support import (
     FakeClient,
@@ -123,6 +124,32 @@ class TestThreads:
         assembler = ContextAssembler(FakeClient(self._rows()), FakeEmbedder())  # type: ignore[arg-type]
         result = await assembler.assemble(self.SUMMARY_QUESTION, session_id="s")
         assert "## Threads of the conversation" not in result.text
+
+    @pytest.mark.asyncio
+    async def test_thread_rankings_use_the_shared_row_fusion(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rows = self._rows()
+        rows["community_summary_fulltext_idx"] = [
+            _thread("c3", "Family plans", "- #5: Planned a weekend.", 7.0),
+            _thread("c1", "Pilot episode planning", "- #1: A plan.", 5.0),
+        ]
+        calls: list[list[list[dict[str, Any]]]] = []
+        shared_fuse_rows = context_retrieval.fuse_rows
+
+        def record_fusion(rankings: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+            calls.append(rankings)
+            return shared_fuse_rows(rankings)
+
+        monkeypatch.setattr(context_retrieval, "fuse_rows", record_fusion)
+        assembler = ContextAssembler(FakeClient(rows), FakeEmbedder())  # type: ignore[arg-type]
+        hits = await assembler._threads("s", [0.0], '"pilot"', 3)
+        assert len(calls) == 1
+        assert [[row["id"] for row in ranking] for ranking in calls[0]] == [
+            ["c1", "c2", "c3"],
+            ["c3", "c1"],
+        ]
+        assert [hit["id"] for hit in hits] == ["c1", "c3", "c2"]
 
     @pytest.mark.asyncio
     async def test_keyword_search_joins_the_search_for_threads(self) -> None:

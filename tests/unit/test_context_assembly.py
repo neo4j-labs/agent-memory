@@ -20,6 +20,7 @@ from neo4j_agent_memory.memory.context import (
     select_pairs,
     to_pair_ranking,
 )
+from neo4j_agent_memory.memory.context_ranking import fuse_rows
 from tests.unit.context_support import FakeClient, FakeEmbedder, _decision_rows, _session_rows
 
 ROLES = ["user", "assistant"] * 4
@@ -53,6 +54,17 @@ class TestRanking:
         fused = fuse_rankings({"vector": [(0, 1), (2, 3)], "graph": [(2, 3)]})
         assert fused[0]["pair"] == (2, 3)
         assert fused[0]["ranks"] == {"vector": 2, "graph": 1}
+
+    def test_row_fusion_combines_ids_and_orders_ties_deterministically(self) -> None:
+        fused = fuse_rows(
+            [
+                [{"id": "b"}, {"id": "a", "text": "vector"}],
+                [{"id": "a", "text": "keyword"}, {"id": "c"}],
+                [{"id": "d"}],
+            ]
+        )
+        assert [row["id"] for row in fused] == ["a", "b", "d", "c"]
+        assert fused[0]["text"] == "vector"
 
     def test_selection_always_keeps_the_best_vector_hits(self) -> None:
         # (6, 7) leads the vector ranking alone; three other exchanges are

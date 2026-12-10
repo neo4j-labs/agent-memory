@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from neo4j_agent_memory.memory import context as ctx
+from neo4j_agent_memory.memory import context_assembly
 from neo4j_agent_memory.memory.context import ContextAssembler, Relation
 from tests.unit.context_support import (
     ConcurrentSessionClient,
@@ -119,6 +120,37 @@ class TestSearchOptions:
         ranks = {tuple(p["messages"]): p["ranks"] for p in result.details["pairs"]}
         assert ranks[(3, 4)]["keyword"] == 1
         assert client.asked("message_content_fulltext_idx")[0]["query"] == '"85,000" "budget"'
+
+    @pytest.mark.asyncio
+    async def test_fact_rankings_use_the_shared_row_fusion(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rows = _session_rows()
+        rows["fact_text_fulltext_idx"] = [
+            {
+                "id": "f7",
+                "text": "The user set the budget at $85,000.",
+                "message_index": 2,
+                "said_at": "2024-03-15",
+                "event_date": None,
+                "score": 4.0,
+            }
+        ]
+        calls: list[list[list[dict[str, Any]]]] = []
+        shared_fuse_rows = context_assembly.fuse_rows
+
+        def record_fusion(rankings: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+            calls.append(rankings)
+            return shared_fuse_rows(rankings)
+
+        monkeypatch.setattr(context_assembly, "fuse_rows", record_fusion)
+        assembler = ContextAssembler(FakeClient(rows), FakeEmbedder())  # type: ignore[arg-type]
+        await assembler.assemble("What was the $85,000 budget for?", session_id="s", keyword=True)
+        assert len(calls) == 1
+        assert [[row["id"] for row in ranking] for ranking in calls[0]] == [
+            ["f1", "f2"],
+            ["f7"],
+        ]
 
     @pytest.mark.asyncio
     async def test_keyword_search_is_off_by_default(self) -> None:

@@ -26,7 +26,6 @@ from neo4j_agent_memory.memory.context_queries import (
 )
 from neo4j_agent_memory.memory.context_ranking import (
     CANDIDATES,
-    RRF_K,
     asks_for_elapsed_time,
     asks_to_count_or_list,
     breadth_of,
@@ -34,6 +33,7 @@ from neo4j_agent_memory.memory.context_ranking import (
     entities_named_in,
     expand_entities,
     fuse_rankings,
+    fuse_rows,
     graph_message_scores,
     interleave,
     keyword_query,
@@ -214,13 +214,7 @@ async def execute_plan(self: ContextAssembler, plan: RetrievalPlan) -> Assembled
         if keyword_facts:
             rankings_of_facts.append(keyword_facts)
     if len(rankings_of_facts) > 1:
-        by_id: dict[str, dict[str, Any]] = {}
-        fused_score: dict[str, float] = {}
-        for ranking in rankings_of_facts:
-            for rank, fact in enumerate(ranking, start=1):
-                by_id.setdefault(fact["id"], fact)
-                fused_score[fact["id"]] = fused_score.get(fact["id"], 0.0) + 1.0 / (RRF_K + rank)
-        fact_hits = sorted(by_id.values(), key=lambda f: -fused_score[f["id"]])
+        fact_hits = fuse_rows(rankings_of_facts)
     shown_facts = {f["id"]: dict(f) for f in fact_hits[:max_statements]}
     fact_rank = {f["id"]: rank for rank, f in enumerate(fact_hits)}
 
