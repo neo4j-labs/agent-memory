@@ -6,7 +6,11 @@ fake Neo4j client that answers each query from canned rows.
 
 from __future__ import annotations
 
-from typing import Any
+import ast
+import asyncio
+import inspect
+import textwrap
+from typing import Any, get_args
 
 import pytest
 
@@ -14,6 +18,7 @@ from neo4j_agent_memory.judge import Judgement, YesNo
 from neo4j_agent_memory.memory import context as ctx
 from neo4j_agent_memory.memory.context import (
     ContextAssembler,
+    Relation,
     clauses_of,
     entities_named_in,
     fuse_rankings,
@@ -382,6 +387,28 @@ class TestAssemble:
 
 def test_rrf_constant_is_the_published_one() -> None:
     assert ctx.RRF_K == 60
+
+
+def test_assemble_only_builds_and_executes_a_typed_plan() -> None:
+    tree = ast.parse(textwrap.dedent(inspect.getsource(ContextAssembler.assemble)))
+    calls = {
+        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+    }
+    assert {"RetrievalPlan", "execute_plan"} <= calls
+    assert "execute_read" not in calls
+    assert not {
+        name for name in calls if name.startswith(("_search", "_threads", "_feedback", "_render"))
+    }
+    assert "expand_entities" not in calls
+    assert len(inspect.getsource(ctx).splitlines()) < 1000
+
+
+def test_closed_context_vocabularies_are_typed() -> None:
+    assert get_args(ctx.Breadth) == ("order", "summary")
+    assert get_args(ctx.ThreadScope) == ("summary", "broad", "all")
+    assert get_args(ctx.OutlineDetail) == ("auto", "stretch", "exchange")
 
 
 # --- with a judge -------------------------------------------------------------
@@ -951,6 +978,67 @@ class RecordingClient(FakeClient):
         return [params for query, params in self.parameters if marker in query]
 
 
+class ConcurrentSessionClient(RecordingClient):
+    """Hold the three skeleton reads until all of them have started."""
+
+    MARKERS = (
+        "size(m.content) AS chars",
+        "collect(DISTINCT m.id) AS message_ids",
+        "coalesce(r.source_message_ids, []) AS message_ids",
+    )
+
+    def __init__(self, rows: dict[str, list[dict[str, Any]]]) -> None:
+        super().__init__(rows)
+        self.active = 0
+        self.max_active = 0
+        self.started: list[str] = []
+        self.release = asyncio.Event()
+
+    async def execute_read(self, query: str, parameters: dict[str, Any] | None = None, **_: Any):
+        marker = next((marker for marker in self.MARKERS if marker in query), None)
+        if marker is None:
+            return await super().execute_read(query, parameters)
+        self.started.append(marker)
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        if len(self.started) == len(self.MARKERS):
+            self.release.set()
+        try:
+            await self.release.wait()
+            return await super().execute_read(query, parameters)
+        finally:
+            self.active -= 1
+
+
+class TestSessionLoading:
+    @pytest.mark.asyncio
+    async def test_independent_reads_run_concurrently_and_relations_are_bounded(self) -> None:
+        client = ConcurrentSessionClient(_related_rows())
+        assembler = ContextAssembler(client, FakeEmbedder())  # type: ignore[arg-type]
+        session = await asyncio.wait_for(assembler._session("s", include_relations=True), timeout=1)
+        assert client.max_active == 3
+        assert session.relations_loaded
+        assert all(isinstance(relation, Relation) for relation in session.relations)
+        relation_query = next(q for q in client.queries if "source_message_ids" in q)
+        assert "LIMIT $limit" in relation_query
+        assert client.asked("source_message_ids")[0]["limit"] == ctx.SESSION_RELATION_LIMIT
+
+    @pytest.mark.asyncio
+    async def test_graph_options_control_and_refresh_relation_loading(self) -> None:
+        client = RecordingClient(_related_rows())
+        assembler = ContextAssembler(client, FakeEmbedder())  # type: ignore[arg-type]
+        await assembler.assemble("What about the budget?", session_id="s")
+        assert not client.asked("source_message_ids")
+
+        first = await assembler._session("s")
+        assert not first.relations_loaded
+        await assembler.assemble("What do I use Todoist for?", session_id="s", entity_neighbours=1)
+        refreshed = await assembler._session("s", include_relations=True)
+        assert refreshed.relations_loaded
+        assert refreshed.relations
+        assert len(client.asked("source_message_ids")) == 1
+
+
 def _thread(identifier: str, title: str, summary: str, score: float, **more: Any) -> dict[str, Any]:
     return {
         "id": identifier,
@@ -1355,21 +1443,21 @@ def _related_rows() -> dict[str, list[dict[str, Any]]]:
 
 class TestExpandEntities:
     RELATIONS = [
-        {"a": "a", "b": "b", "type": "USES", "support": 2},
-        {"a": "b", "b": "c", "type": "PART_OF", "support": 1},
-        {"a": "d", "b": "a", "type": "KNOWS", "support": 1},
+        Relation(a="a", b="b", type="USES", support=2),
+        Relation(a="b", b="c", type="PART_OF", support=1),
+        Relation(a="d", b="a", type="KNOWS", support=1),
     ]
 
     def test_an_entity_is_followed_as_far_as_its_hops_allow(self) -> None:
         entities, walked = ctx.expand_entities({"a": 1}, self.RELATIONS)
         assert entities == ["a", "b", "d"]
-        assert [(r["a"], r["type"], r["b"]) for r in walked] == [
+        assert [(r.a, r.type, r.b) for r in walked] == [
             ("a", "USES", "b"),
             ("d", "KNOWS", "a"),
         ]
         entities, walked = ctx.expand_entities({"a": 2}, self.RELATIONS)
         assert entities == ["a", "b", "d", "c"]
-        assert ("b", "PART_OF", "c") in [(r["a"], r["type"], r["b"]) for r in walked]
+        assert ("b", "PART_OF", "c") in [(r.a, r.type, r.b) for r in walked]
 
     def test_an_entity_with_no_hops_is_kept_alone(self) -> None:
         assert ctx.expand_entities({"a": 0}, self.RELATIONS) == (["a"], [])
@@ -1381,7 +1469,7 @@ class TestExpandEntities:
     def test_the_paths_of_an_entity_are_limited(self) -> None:
         _, walked = ctx.expand_entities({"a": 1}, self.RELATIONS, one_hop_paths=1)
         # The better supported relationship is the one kept.
-        assert [(r["a"], r["b"]) for r in walked] == [("a", "b")]
+        assert [(r.a, r.b) for r in walked] == [("a", "b")]
 
 
 class TestGraphAroundTheExcerpts:
@@ -1477,3 +1565,17 @@ class TestAroundTheQuestionsEntities:
             entity_communities=2,
         )
         assert [t["title"] for t in result.details["threads"]] == ["Task tools"]
+
+    @pytest.mark.asyncio
+    async def test_entity_local_threads_share_line_of_descent_deduplication(self) -> None:
+        rows = _related_rows()
+        rows["entity_embedding_idx"] = [{"id": "e1", "score": 0.9}]
+        rows["count(DISTINCT e) AS members"] = [
+            _thread("child", "Planning detail", "- #1: A plan.", 1.0, ancestors=["parent"]),
+            _thread("parent", "Planning overview", "- #1: Everything.", 0.8, level=1),
+        ]
+        assembler = ContextAssembler(FakeClient(rows), FakeEmbedder())  # type: ignore[arg-type]
+        result = await assembler.assemble(
+            "What do I use Todoist for?", session_id="s", entity_communities=3
+        )
+        assert [t["title"] for t in result.details["threads"]] == ["Planning detail"]
