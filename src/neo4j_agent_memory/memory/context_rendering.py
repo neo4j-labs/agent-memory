@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from neo4j_agent_memory.memory.context_queries import _MESSAGE_CONTENT
 from neo4j_agent_memory.memory.context_ranking import _days_between, describe_span, kind_of
-from neo4j_agent_memory.memory.context_types import Relation, Session
+from neo4j_agent_memory.memory.context_types import Relation, Session, Span
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory.context import ContextAssembler
@@ -177,7 +177,7 @@ def _render_decisions(self: ContextAssembler, decisions: list[dict[str, Any]]) -
 def _render_timeline(
     facts: list[dict[str, Any]],
     replaced_by: dict[str, str],
-    span: dict[str, Any] | None = None,
+    span: Span | None = None,
     *,
     between: bool = False,
     max_dates: int = 6,
@@ -212,11 +212,11 @@ def _render_timeline(
             f"- {fact['event_date']}{day}: {fact['text']} (#{fact['message_index'] + 1}){changed}"
         )
     if span is not None:
-        first, second = span["events"]
+        first, second = span.events
         lines.append(
             "Worked out for this question: from "
             f'{first["event_date"]} ("{first["text"]}") to '
-            f'{second["event_date"]} ("{second["text"]}") is {describe_span(span["days"])}.'
+            f'{second["event_date"]} ("{second["text"]}") is {describe_span(span.days)}.'
         )
     elif between:
         dates = sorted({f["event_date"] for f in dated})[:max_dates]
