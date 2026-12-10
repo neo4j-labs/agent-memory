@@ -4,18 +4,19 @@
 # the Relate half did not run (see .github/scripts/run_suite.sh). The langchain
 # and pydantic-ai jobs also run the documentation's examples that use their adapter.
 #
-# Runs on every pull request into main (pull requests run on embedded Relate
-# only), on every push to main, and from nightly.yml. The Neo4j-with-GDS half is
-# ci-neo4j.yml. CI is advisory: no branch protection requires it.
+# Runs on every pull request into main or v1.0-graphrag-gds (pull requests run on
+# embedded Relate only), on every push to either branch, and from nightly.yml.
+# The Neo4j-with-GDS half is ci-neo4j.yml. CI is advisory: no branch protection
+# requires it.
 # The `docs` job builds and checks the documentation site in docs/.
 name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, v1.0-graphrag-gds]
     types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: [main, v1.0-graphrag-gds]
   workflow_call:
 
 permissions:

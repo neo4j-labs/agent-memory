@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **1.0 (unreleased):** Replace the 0.8 Python API with the graph-native
+  `Memory` core, Neo4j and embedded Relate stores, optional model-driven stages
+  and graph analytics, and separate LangChain and Pydantic AI adapters. See
+  [README.md](README.md) for the new API, installation instructions, default
+  behavior and current limitations.
+
 ## [0.8.0] - 2026-10-22
 
 ### Changed

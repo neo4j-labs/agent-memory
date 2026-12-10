@@ -4,20 +4,21 @@
 # Suites run one after another: two suites sharing one database corrupt each
 # other's results.
 #
-# Runs on every push to main, from nightly.yml (nightly and on demand), and on a
-# pull request that carries the label `ci:neo4j` (pull requests run on embedded
+# Runs on every push to main or v1.0-graphrag-gds, from nightly.yml (nightly and
+# on demand), and on a pull request into either branch that carries the label
+# `ci:neo4j` (pull requests run on embedded
 # Relate only unless opted in). On a pull request without the label the job is
 # skipped. CI is advisory: no branch protection requires it.
 name: CI Neo4j
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, v1.0-graphrag-gds]
     # `labeled`: adding the label starts the run. Any label added while `ci:neo4j` is
     # present starts it again, so a skipped job never stands in for an earlier result.
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [main]
+    branches: [main, v1.0-graphrag-gds]
   workflow_call:
 
 permissions:
