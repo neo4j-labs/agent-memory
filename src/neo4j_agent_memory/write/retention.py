@@ -297,9 +297,12 @@ class RetentionStep:
         now = memory._now()
         clock_ref = (now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
                      if self.config.reference == "clock" else None)
-        users = {row["userId"]: row["reference"] for row in await memory._read(Q.RETENTION_REFERENCES, {})
+        scope = run.selection.scope
+        params = {} if scope is None else scope.params()
+        references = Q.RETENTION_REFERENCES if scope is None else Q.RETENTION_REFERENCES_IN_SCOPE
+        users = {row["userId"]: row["reference"] for row in await memory._read(references, params)
                  if isinstance(row["userId"], str) and row["userId"]}
-        for user in run.selection.users(users):
+        for user in sorted(users):
             latest = users[user]
             if not isinstance(latest, datetime):
                 run.count("users_without_time")

@@ -943,12 +943,11 @@ STAGE_CURSORS = (
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
     "p.prompt AS prompt ORDER BY conversationId"
 )
-# The selected conversations' cursors. Anchoring on Conversation uses its userId or id index; the
-# cursor's deterministic id then uses PipelineMeta's (id, workspaceId) key on both engines.
+# The selected scope's cursors, including one whose Conversation was deleted after a racing flush
+# wrote it. The stage-cursor id prefix uses PipelineMeta's (id, workspaceId) key on both engines.
 STAGE_CURSORS_IN_SCOPE = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
-    "MATCH (p:PipelineMeta {id: 'stage:' + $stage + ':' + c.id, workspaceId: ''}) "
-    f"WHERE {_CURSOR} AND p.stage = $stage "
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "
+    f"AND {_in_user('p')} AND {_in_conversation('p')} "
     "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
@@ -1887,6 +1886,11 @@ COMMUNITY_RUNS = (
     "MATCH (c:Community) RETURN c.userId AS userId, c.id AS id, c.runSize AS runSize, c.runConfig AS runConfig, "
     "c.runHash AS runHash ORDER BY userId, id"
 )
+COMMUNITY_RUNS_IN_SCOPE = scoped(
+    f"MATCH (c:Community) WHERE {_in_user('c')} "
+    "RETURN c.userId AS userId, c.id AS id, c.runSize AS runSize, c.runConfig AS runConfig, "
+    "c.runHash AS runHash ORDER BY userId, id"
+)
 # One user's graph: entities (tombstones included, for the mapping), mention and about links, relations.
 COMMUNITY_GRAPH_ENTITIES = (
     "MATCH (e:Entity) WHERE e.userId = $userId "
@@ -1947,6 +1951,11 @@ COMMUNITY_SUMMARY_CANDIDATES = (
 )
 COMMUNITY_SUMMARY_TARGETS = (
     "MATCH (c:Community) WHERE c.userId IS NOT NULL AND c.size >= $minSize AND c.summaryInputHash IS NULL "
+    f"RETURN {_COMMUNITY_SUMMARY_FIELDS} ORDER BY userId, id"
+)
+COMMUNITY_SUMMARY_TARGETS_IN_SCOPE = scoped(
+    f"MATCH (c:Community) WHERE {_in_user('c')} AND c.userId IS NOT NULL "
+    "AND c.size >= $minSize AND c.summaryInputHash IS NULL "
     f"RETURN {_COMMUNITY_SUMMARY_FIELDS} ORDER BY userId, id"
 )
 COMMUNITY_MEMBERS = (
@@ -3123,6 +3132,10 @@ _RETENTION_STATE = (
 # The reference of each user: the latest createdAt of its messages.
 RETENTION_REFERENCES = (
     "MATCH (m:Message) WHERE m.userId IS NOT NULL "
+    "RETURN m.userId AS userId, max(m.createdAt) AS reference, count(m) AS messages ORDER BY userId"
+)
+RETENTION_REFERENCES_IN_SCOPE = scoped(
+    f"MATCH (m:Message) WHERE {_in_user('m')} "
     "RETURN m.userId AS userId, max(m.createdAt) AS reference, count(m) AS messages ORDER BY userId"
 )
 RETENTION_MESSAGES = (

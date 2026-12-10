@@ -176,13 +176,14 @@ class ForgetsDuringTheCall(ScriptedLLM):
         return await super().ainvoke(input, **kwargs)
 
 
-async def test_a_flush_that_writes_after_another_memorys_forget_leaves_nothing(store):
+@pytest.mark.parametrize("flush_scope", [None, Scope("u1", conversation_id="c1")], ids=["unscoped", "scoped"])
+async def test_a_flush_that_writes_after_another_memorys_forget_leaves_nothing(store, flush_scope):
     api = await make(store)
     scope = Scope("u1", conversation_id="c1")
     await api.remember(scope, [{"role": "user", "content": "My secret passport number is 12345",
                                 "created_at": T0}])
     worker = await make(store, DISTILL, llm=ForgetsDuringTheCall(lambda: api.forget(scope)))
-    result = await worker.flush()
+    result = await worker.flush(flush_scope)
     assert await count(store, "MATCH (s:Statement {conversationId: 'c1'}) RETURN count(s) AS n") == 0
     assert await count(store, "MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'stage:' RETURN count(p) AS n") == 0
     assert await count(store, "MATCH (n {userId: 'u1'}) RETURN count(n) AS n") == 0

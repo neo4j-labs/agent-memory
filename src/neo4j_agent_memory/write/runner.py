@@ -876,8 +876,8 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
     message = str(error)
     # A window comes closer to being given up on only when the failure is its own (`write.failures`):
     # with a previous failure, the store's evidence since then is asked for too.
-    cursor = cursor_id(stage.name, window.conversation.id)
-    stored = (lambda source: has_stored_evidence(memory._read, source, cursor)) if state.last_error is not None else None
+    cursor_key = cursor_id(stage.name, window.conversation.id)
+    stored = (lambda source: has_stored_evidence(memory._read, source, cursor_key)) if state.last_error is not None else None
     verdict = await run.evidence.assess(error, stored)
     line = verdict.line(f"conversation {window.conversation.id}, messages {window.describe()}: {message}")
     run.failed.append(line)

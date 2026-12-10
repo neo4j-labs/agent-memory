@@ -227,7 +227,7 @@ Raised by: xref:reference/stores.adoc#api-snapshot-relate[`snapshot_relate()`], 
 
 `flush()` or `learn()` finished what it could, and the store is still not fully processed.
 
-Raised by: xref:reference/memory.adoc#api-memory-flush[`memory.flush()`], xref:reference/memory.adoc#api-memory-learn[`memory.learn()`].
+Raised by: xref:reference/memory.adoc#api-memory-flush[`memory.flush()`], xref:reference/memory.adoc#api-memory-learn[`memory.learn()`], xref:reference/memory.adoc#api-run-analysis[`run_analysis()`].
 
 .Attributes of `ProcessingError`
 [cols="2,3,7",options="header"]

@@ -20,15 +20,6 @@ class FlushSelection:
 
     scope: Scope | None = None
 
-    def includes(self, row: Mapping[str, Any]) -> bool:
-        """Whether a conversation, trace, cursor or per-user row belongs to this selection."""
-        if self.scope is None:
-            return True
-        if (row.get("userId") or "") != self.scope.user_id:
-            return False
-        return (self.scope.conversation_id is None
-                or row.get("conversationId", row.get("id")) == self.scope.conversation_id)
-
     def users(self, rows: Iterable[str | Mapping[str, Any] | None]) -> list[str]:
         """The selected, non-shared user ids named by rows or by an iterable of ids, sorted."""
         users = {row if row is None or isinstance(row, str) else row.get("userId") for row in rows}
