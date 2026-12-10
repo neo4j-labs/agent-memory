@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import capped_terms, check_count, check_fetch, sanitise_fulltext, term_limits
@@ -121,12 +121,11 @@ KINDS: dict[str, _Kind] = {
     ),
     "trace": _Kind(
         lambda scope: Q.for_user(scope, user=Q.TRACE_VECTOR_SEARCH_USER, shared=Q.TRACE_VECTOR_SEARCH_SHARED),
-        None,
+        Q.TRACE_FULLTEXT_PAGED,
         Trace.from_row,
         item="Trace",
         vector_index="idx_reasoningtrace_task_embedding",
         post_filter=True,
-        no_fulltext="schema version 1 has no fulltext index on ReasoningTrace.task",
     ),
 }
 
@@ -478,20 +477,27 @@ def reciprocal_rank_fusion(kind: str, legs: Legs, rrf_k: int, weights: Mapping[s
     return [fused[i] for i in order]
 
 
-def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]], k: int) -> list[Hit]:
-    merged: dict[str, Hit] = {}
+def _interleaved_ids(legs: Legs) -> Iterable[str]:
+    """Every leg's first hit, then every leg's second, and so on, de-duplicated."""
+    seen: set[str] = set()
     depth = max((len(rows) for _, rows in legs), default=0)
     for rank in range(depth):
-        for leg, rows in legs:
-            if rank >= len(rows):
-                continue
-            row = rows[rank]
+        for _, rows in legs:
+            if rank < len(rows) and rows[rank]["id"] not in seen:
+                seen.add(rows[rank]["id"])
+                yield rows[rank]["id"]
+
+
+def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]], k: int) -> list[Hit]:
+    merged: dict[str, Hit] = {}
+    for leg, rows in legs:
+        for row in rows:
             hit = merged.get(row["id"])
             if hit is None:
                 merged[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
             else:
                 hit.scores[leg] = row["score"]
-    return list(merged.values())[:k]
+    return [merged[id_] for id_ in _interleaved_ids(legs)][:k]
 
 
 def _used(cypher: str, params: Mapping[str, Any]) -> dict[str, Any]:

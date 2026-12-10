@@ -138,7 +138,7 @@ ValueError = "The scope has a `conversation_id`; analysis runs at user or shared
 ["Memory.search"]
 text = "Searches the memory for items that match a query: each kind is searched by a fulltext leg and, with an embedder, a vector leg, and the legs' hits are merged rank by rank."
 scope = "Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items."
-needs = "An embedder for the vector leg; without one, only the fulltext leg runs. Traces have no fulltext leg, so `trace` needs an embedder."
+needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The hits, kind by kind in the order of `kinds`, at most `k` of each kind, and a report for every leg, saying whether it ran."
 ["Memory.search".params]
 query = "The text to look for."
@@ -206,7 +206,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 ["Memory.recall_traces"]
 text = "Recalls the scope user's past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder."
 scope = "Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation."
-needs = "An embedder: traces are matched by their task's embedding only, so without one the result is empty and its vector leg is reported as skipped."
+needs = "Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs."
 returns = "A context with one section, `traces`, or no section when nothing is found. Failed traces are added as warnings, up to `context.traces_warnings`, and not counted in `k`."
 ["Memory.recall_traces".params]
 task = "The task to find similar runs for."
@@ -214,6 +214,7 @@ scope = "Whose traces to read."
 k = "Traces returned at most, not counting the warnings."
 char_budget = "Characters of each line at most. `None`: `context.traces_chars`."
 ["Memory.recall_traces".raises]
+StoreError = "The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
 TypeError = "`task` is not a string."
 ValueError = "`k` is not a positive integer, or `char_budget` is not a positive integer or `None`."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
@@ -550,7 +551,7 @@ text = "What an agent did: reasoning traces, their numbered steps, the tool call
 ["ReasoningMemory.start_trace"]
 text = "Starts a reasoning trace for a task in the scope's conversation, creating the conversation on first use. Without `trace_id`, every call starts a new trace with a new id, even for a task already traced. With an id the scope's user already holds for a trace of the same task and conversation (and start time, when given), the stored trace is returned as it is now and nothing is written."
 scope = "The trace belongs to the scope's conversation and user. `workspace_id` is written on it."
-needs = "Nothing. With an embedder, the task is embedded, which `get_similar_traces()` and `recall_traces()` need."
+needs = "Nothing. With an embedder, the task is embedded, adding vector matches to `get_similar_traces()` and `recall_traces()`."
 returns = "The new trace, with no steps."
 ["ReasoningMemory.start_trace".params]
 scope = "The conversation the trace belongs to."
@@ -680,7 +681,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 ["ReasoningMemory.get_similar_traces"]
 text = "Searches traces whose task is near this one: `search()` with the one kind `trace`."
 scope = "The user's traces, across conversations."
-needs = "An embedder. Traces have no fulltext leg, so without one the result has no hits and both legs are reported as skipped."
+needs = "Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs."
 returns = "The trace hits and a report for each leg."
 ["ReasoningMemory.get_similar_traces".params]
 scope = "Whose traces to search."
@@ -1132,6 +1133,8 @@ text = "An embedding does not have `embedding.dimensions` values. Neither databa
 
 [StoreError]
 text = "The store cannot be used: it is closed; for a `RelateStore`, a batch left its connection unusable (its rollback failed, or the connection could not be returned to autocommit) and the store must be closed and opened again; or a store declares a `GraphStore` member wrongly (a `read_only` that is not a bool, or a `fulltext_limits()` that raises or returns anything but a pair of positive integers), and the message names the store's class and what the member gave."
+[StoreError.attributes]
+committed = "`True` when the batch that raised this error was committed and must not be sent again; `False` otherwise."
 
 [SchemaError]
 text = "The store's schema is not one the library can use as it stands."
@@ -1303,7 +1306,7 @@ StoreError = "The store is closed, or a batch left its connection unusable: its 
 ReadOnlyError = "The file was opened with `read_only=True`. Nothing is sent."
 
 ["stores.RelateStore.write_batch"]
-text = "Runs several write queries in one transaction. If the rollback after a failure fails too, the connection is closed and every later call raises `StoreError`. If the connection cannot be returned to autocommit after the batch, every later call raises `StoreError` too: a committed batch still returns as done, and is not sent again; a failed one raises its own error, with a note saying so."
+text = "Runs several write queries in one transaction. If the rollback after a failure fails too, the connection is closed and every later call raises `StoreError`. If the connection cannot be returned to autocommit after the batch, every later call raises `StoreError` too: a committed batch raises `StoreError` with `committed=True`, so it is not sent again; a failed one raises its own error, with a note saying so."
 ["stores.RelateStore.write_batch".params]
 ops = "Pairs of a Cypher query and its parameters, run in order."
 ["stores.RelateStore.write_batch".raises]
@@ -1492,7 +1495,7 @@ result = "`context`, the context's text, and `tokens`, its estimated tokens."
 result_keys = ["context", "tokens"]
 
 ["tool:memory_recall_traces"]
-text = "Runs `recall_traces()` with the model's task, `limit` as `k`: the user's past runs most like the task, successful ones first, then any warning of a failed one. It reads the user's traces across conversations, with either `read`. The task is matched only by its embedding, so the memory needs an embedder."
+text = "Runs `recall_traces()` with the model's task, `limit` as `k`: the user's past runs most like the task, successful ones first, then any warning of a failed one. It reads the user's traces across conversations, with either `read`. The task is matched by keywords and, with an embedder, by embedding. The default tool list includes it only with an embedder."
 result = "`context`, one line per past run, each cut to 1,000 characters, separated by blank lines; empty when none was found. `unavailable`, always present: empty when the search ran, and otherwise one line saying why past runs cannot be searched: no embedder is configured, or `search.vector` is off. An empty `context` with an empty `unavailable` means the search ran and found nothing."
 result_keys = ["context", "unavailable"]
 

@@ -22,11 +22,11 @@ async def test_nothing_stored_gives_an_empty_context_and_writes_nothing(store):
     recording.calls.clear()
     found = await memory.recall_traces(QUERY, Scope("u1"))
     assert found.sections == () and found.text == "" and found.tokens == 0 and found.token_budget is None
-    assert {(l.kind, l.leg, l.status) for l in found.legs} == {("trace", "vector", "ran"), ("trace", "fulltext", "skipped")}
-    assert [call[0] for call in recording.calls] == ["read"]  # nothing found: the step read is not sent
+    assert {(l.kind, l.leg, l.status) for l in found.legs} == {("trace", "vector", "ran"), ("trace", "fulltext", "ran")}
+    assert [call[0] for call in recording.calls] == ["read", "read"]  # nothing found: no step read
 
 
-async def test_one_embedding_and_two_reads_and_no_write(store):
+async def test_one_embedding_and_three_reads_and_no_write(store):
     memory = await make(store)
     await trace(memory, "u1", "c1", "booking", ["a"])
     recording = RecordingStore(store)
@@ -41,7 +41,7 @@ async def test_one_embedding_and_two_reads_and_no_write(store):
     found = await reader.recall_traces(QUERY, Scope("u1"))
     assert len(section_lines(found)) == 1
     assert calls == [QUERY]
-    assert [call[0] for call in recording.calls] == ["read", "read"]
+    assert [call[0] for call in recording.calls] == ["read", "read", "read"]
 
 
 async def test_successful_first_then_not_recorded_then_a_warning_outside_k(store):
@@ -49,17 +49,19 @@ async def test_successful_first_then_not_recorded_then_a_warning_outside_k(store
     unknown = await trace(memory, "u1", "c1", "booking", ["a"], success=None)
     good = await trace(memory, "u1", "c2", "booking!!!!", ["b"], success=True)
     bad = await trace(memory, "u1", "c3", "booking!", ["c"], success=False, outcome="It failed.")
-    await trace(memory, "u1", "c4", "booking!!", ["d"], success=False)
+    other = await trace(memory, "u1", "c4", "booking!!", ["d"], success=False)
     found = await memory.recall_traces(QUERY, Scope("u1"))
     got = section_lines(found)
-    assert [l.sources[0] for l in got] == [good, unknown, bad]
+    assert [l.sources[0] for l in got[:2]] == [good, unknown]
+    assert got[2].sources[0] in {bad, other}  # the two failed runs' fulltext ranks decide the warning
     assert got[0].text.startswith("Past run (succeeded): ") and got[1].text.startswith("Past run (outcome not recorded): ")
-    assert got[2].text == "Warning, a similar past run failed: booking! Tools used: c. Outcome: It failed."
+    assert got[2].text.startswith("Warning, a similar past run failed: ")
     assert all(l.kind == "trace" for l in got) and found.sections[0].name == "traces"
     assert found.text == found.sections[0].text and found.tokens > 0 and found.token_budget is None
     # k counts the trace lines, not the warning
     one = await memory.recall_traces(QUERY, Scope("u1"), k=1)
-    assert [l.sources[0] for l in section_lines(one)] == [good, bad]
+    one_lines = section_lines(one)
+    assert one_lines[0].sources[0] == good and one_lines[1].sources[0] in {bad, other}
     omitted = await make(store, BASE.with_values({"context.traces_failed": "omit"}))
     assert [l.sources[0] for l in section_lines(await omitted.recall_traces(QUERY, Scope("u1")))] == [good, unknown]
     two = await make(store, BASE.with_values({"context.traces_warnings": 2}))
@@ -69,7 +71,8 @@ async def test_successful_first_then_not_recorded_then_a_warning_outside_k(store
 async def test_k_bounds_the_trace_lines_and_traces_max_does_not(store):
     memory = await make(store, BASE.with_values({"context.traces_max": 1}))
     ids = [await trace(memory, "u1", f"c{i}", "booking" + "!" * i, [f"tool{i}"]) for i in range(5)]
-    assert [l.sources[0] for l in section_lines(await memory.recall_traces(QUERY, Scope("u1"), k=4))] == ids[:4]
+    found = section_lines(await memory.recall_traces(QUERY, Scope("u1"), k=4))
+    assert len(found) == 4 and {line.sources[0] for line in found} <= set(ids)
     assert len(section_lines(await memory.recall_traces(QUERY, Scope("u1")))) == 3  # the default k
     assert len(section_lines(await memory.recall_traces(QUERY, Scope("u1"), k=50))) == 5
 
@@ -114,16 +117,17 @@ async def test_scope_isolation(store):
     assert section_lines(await memory.recall_traces(QUERY, Scope("u3"))) == []
 
 
-async def test_no_embedder_gives_an_empty_context_with_the_leg_skipped(store):
+async def test_no_embedder_finds_a_trace_by_keywords(store):
+    """Issue 411, decision 4(c): recall_traces()'s fulltext leg runs with or without an embedder."""
     memory = await make(store)
-    await trace(memory, "u1", "c1", "booking", ["a"])
+    shown = await trace(memory, "u1", "c1", "booking", ["a"])
     found = await Memory(store, None, ON).recall_traces(QUERY, Scope("u1"))
-    assert found.sections == () and found.text == "" and found.tokens == 0
+    assert [line.sources[0] for line in section_lines(found)] == [shown]
     assert {(l.leg, l.status, l.reason) for l in found.legs} == {
-        ("vector", "skipped", "no embedder is configured"),
-        ("fulltext", "skipped", "schema version 1 has no fulltext index on ReasoningTrace.task")}
+        ("vector", "skipped", "no embedder is configured"), ("fulltext", "ran", None)}
     off = await Memory(store, Embedder(), ON.with_values({"search.vector": False})).recall_traces(QUERY, Scope("u1"))
-    assert off.sections == () and ("vector", "off") in {(l.leg, l.status) for l in off.legs}
+    assert [line.sources[0] for line in section_lines(off)] == [shown]
+    assert {(l.leg, l.status) for l in off.legs} == {("vector", "off"), ("fulltext", "ran")}
 
 
 @pytest.mark.parametrize("args, error", [

@@ -232,7 +232,7 @@ async def test_search_names_the_legs_that_did_not_run(store, config):
     legs = {(leg.kind, leg.leg): leg for leg in result.legs}
     assert legs[("message", "vector")].status == "skipped" and "embedder" in legs[("message", "vector")].reason
     assert legs[("message", "fulltext")].status == "ran" and legs[("message", "fulltext")].hits == 1
-    assert legs[("trace", "fulltext")].status == "skipped" and "ReasoningTrace" in legs[("trace", "fulltext")].reason
+    assert legs[("trace", "fulltext")].status == "ran" and legs[("trace", "fulltext")].hits == 0
 
     nothing = await memory.search("?!", ALICE, kinds=["message"])
     assert nothing.hits == () and nothing.legs[1].status == "skipped" and "letters" in nothing.legs[1].reason
@@ -405,8 +405,11 @@ async def test_traces_list_by_conversation_and_search_by_task(memory):
     assert len(await memory.reasoning.list_traces(Scope("alice"))) == 2
     similar = await memory.reasoning.get_similar_traces(Scope("alice"), "budget travel", limit=5)
     assert [t.id for t in similar.items()] == [first.id]  # the weather trace never succeeded
+    assert similar.hits[0].legs == ("vector", "fulltext")
     anything = await memory.reasoning.get_similar_traces(Scope("alice"), "budget travel", success_only=False)
     assert len(anything.items()) == 2
+    plain = await Memory(memory.store, None, memory.config).search("budget travel", Scope("alice"), kinds=["trace"])
+    assert [hit.id for hit in plain.hits] == [first.id] and plain.hits[0].legs == ("fulltext",)
 
 
 # --- Regressions from the Phase 1 review -------------------------------------------

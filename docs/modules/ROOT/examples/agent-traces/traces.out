@@ -10,6 +10,6 @@ step 3: The booking timed out; try once more
 book_hotel: calls 2, succeeded 1, failed 1
 search_hotels: calls 1, succeeded 1, failed 0
 
-0 hits
+1 hits
 vector leg skipped: no embedder is configured
-fulltext leg skipped: schema version 1 has no fulltext index on ReasoningTrace.task
+fulltext leg ran: None

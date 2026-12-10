@@ -124,10 +124,10 @@ a|`context.instructions` = `False` +
 |`trace`
 
 |Holds
-|The user's completed reasoning traces whose task is nearest the query: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`.
+|The user's completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`.
 
 |Needs
-|An embedder, and traces started while it was given (the leg is a vector leg only: there is no fulltext index on a trace's task).
+|Traces. An embedder adds vector matches; the fulltext leg runs without one.
 
 |Values
 a|`context.traces` = `False` +

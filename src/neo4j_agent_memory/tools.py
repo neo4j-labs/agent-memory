@@ -287,9 +287,8 @@ def _render_runs(ctx: Context) -> dict[str, Any]:
     """`memory_recall_traces`'s result: the context's lines, each one past run (or a warning
     of a failed one) with white space collapsed and cut to `TOOL_TEXT_CHARS`, joined by blank
     lines as a context's text is; and `unavailable`, always present as in `memory_search`: the
-    vector leg, the one way traces are found, when it could not run (skipped with no embedder,
-    or switched off in the configuration, unlike `memory_search`, where other legs still run),
-    else empty. Traces have no fulltext leg, so that leg's report is not news to the model."""
+    vector leg when it could not run (skipped with no embedder, or switched off in the
+    configuration), else empty. The fulltext leg can find traces in either case."""
     lines = [clip(" ".join(str(line.text).split()), TOOL_TEXT_CHARS) for section in ctx.sections for line in section.lines]
     return {
         "context": "\n\n".join(lines),

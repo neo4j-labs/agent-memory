@@ -671,7 +671,7 @@ A coroutine: call it with `await`.
 async def RelateStore.write_batch(ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None
 ----
 
-Runs several write queries in one transaction. If the rollback after a failure fails too, the connection is closed and every later call raises `StoreError`. If the connection cannot be returned to autocommit after the batch, every later call raises `StoreError` too: a committed batch still returns as done, and is not sent again; a failed one raises its own error, with a note saying so.
+Runs several write queries in one transaction. If the rollback after a failure fails too, the connection is closed and every later call raises `StoreError`. If the connection cannot be returned to autocommit after the batch, every later call raises `StoreError` too: a committed batch raises `StoreError` with `committed=True`, so it is not sent again; a failed one raises its own error, with a note saying so.
 
 A coroutine: call it with `await`.
 

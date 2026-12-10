@@ -60,6 +60,13 @@ track's reads before a write, ADRs 0248 and 0255, the first such change):
   batch; `params` makes its parameters from the recorded statement's. Matched by content, before
   the replacements, so `recorded` is the old text when a `Replacement` also changes it.
 
+One kind of entry holds what a W0 change sends after a recorded statement (issue 411's trace
+fulltext legs):
+
+- `W0_AFTER`: one `After` per read a change sends after a recorded vector read, with the same
+  matching rules as `Before` and an optional parameter predicate for two queries that share a
+  statement. The trace output translations below account for the new leg's reports and hits.
+
 One kind of entry holds what a W0 change alters in stored data (schema version 2's draft, the first
 such change; added by the schema track):
 
@@ -268,6 +275,10 @@ W0_STATEMENTS: tuple[Replacement, ...] = (
 )
 
 
+def _always(params: Mapping[str, Any]) -> bool:
+    return True
+
+
 class Placed(Enum):
     """Where a `Before` entry's statement is sent."""
 
@@ -283,6 +294,20 @@ class Before:
     placed: Placed
     recordings: frozenset[str]
     params: Callable[[Mapping[str, Any]], dict[str, Any]]
+
+    def __post_init__(self) -> None:
+        assert self.recordings <= RECORDINGS, self.recordings - RECORDINGS
+
+
+@dataclass(frozen=True)
+class After:
+    """A fulltext read sent after a recorded trace vector read (issue 411, decision 4(c))."""
+
+    recorded: str
+    statement: str
+    recordings: frozenset[str]
+    params: Callable[[Mapping[str, Any]], dict[str, Any]]
+    matches: Callable[[Mapping[str, Any]], bool] = _always
 
     def __post_init__(self) -> None:
         assert self.recordings <= RECORDINGS, self.recordings - RECORDINGS
@@ -373,6 +398,39 @@ W0_BEFORE: tuple[Before, ...] = (
       for recorded in (_FACTS_WRITE, _PREFERENCES_WRITE)),
     *(Before("0248", recorded, _CONVERSATION_ENSURE, Placed.BATCHED, frozenset({"default"}), _ensure)
       for recorded in (_FACTS_WRITE, _PREFERENCES_WRITE)),
+)
+
+
+def _trace_text(text: str, *, search: bool = False) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
+    """The parameters of the fulltext leg beside a recorded trace vector leg."""
+    def make(params: Mapping[str, Any]) -> dict[str, Any]:
+        out = {"userId": params.get("userId"), "k": params["k"], "fetch": params.get("fetch", params["k"] * 10),
+               "text": text}
+        if search:
+            out["successOnly"] = params["successOnly"]
+        return out
+    return make
+
+
+def _axis(index: int) -> Callable[[Mapping[str, Any]], bool]:
+    """Tell the reasoning recording's two queries apart by its fixed embedding's one-valued axis."""
+    return lambda params: params["embedding"][index] == 1.0
+
+
+# Issue 411, decision 4(c): each recorded trace vector read gains its fulltext read. The no-embedder
+# trace recording has no vector read to anchor; its calls are derived from on/u1 below.
+W0_AFTER: tuple[After, ...] = (
+    After(_TRACE_VECTOR_SEARCH_USER, Q.TRACE_FULLTEXT_PAGED, frozenset({"reasoning"}),
+          _trace_text("move a booking", search=True), _axis(6)),
+    After(_TRACE_VECTOR_SEARCH_USER, Q.TRACE_FULLTEXT_PAGED, frozenset({"reasoning"}),
+          _trace_text("booking", search=True), _axis(7)),
+    *(After(recorded, Q.CONTEXT_TRACES_FULLTEXT_PAGED, frozenset({"traces"}), _trace_text("move my booking"))
+      for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED)),
+    *(After(recorded, Q.CONTEXT_TRACES_FULLTEXT_PAGED, frozenset({"outcome_off"}),
+            _trace_text("renew my parking permit"))
+      for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED)),
+    After(Q.CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED, frozenset({"outcome_v1"}),
+          _trace_text("tune the piano")),
 )
 
 
@@ -540,13 +598,13 @@ def _alias_of(entity: str, alias: str | None) -> Mapping[str, Any]:
 
 _STORE_DUMPS = frozenset({"default", "reasoning", "key_scope", "write_stages"})
 
-# ADR 0241: the schema record of a store setup() makes is at version 2, draft 1. ADR 0250: each alias
+# ADR 0241: the schema record of a store setup() makes is at version 2, draft 2. ADR 0250: each alias
 # holds its id and its entity's userId, so its ALIAS_OF relationship is dumped with the alias's id.
 W0_CHANGED: tuple[Changed, ...] = (
     Changed("0241", _STORE_DUMPS - {"write_stages"}, _schema_record("fixed-embedder", schemaVersion=1),
-            _schema_record("fixed-embedder", schemaDraft=1, schemaVersion=2)),
+            _schema_record("fixed-embedder", schemaDraft=2, schemaVersion=2)),
     Changed("0241", frozenset({"write_stages"}), _schema_record("test-embedder", schemaVersion=1),
-            _schema_record("test-embedder", schemaDraft=1, schemaVersion=2)),
+            _schema_record("test-embedder", schemaDraft=2, schemaVersion=2)),
     *(Changed("0250", stored, _alias(entity, norm), _alias(entity, norm, id=alias, userId=_ALIAS_USER))
       for (entity, norm), alias, stored in _ALIASES),
     *(Changed("0250", stored, _alias_of(entity, None), _alias_of(entity, alias))
@@ -669,6 +727,119 @@ def _share_flush_discovery(items: list[Any]) -> list[Any]:
     return out
 
 
+def _merged_trace_ids(vector: list[str], fulltext: list[str]) -> list[str]:
+    """The two recorded legs merged as search interleaves them, each id once."""
+    out: list[str] = []
+    for rank in range(max((len(vector), len(fulltext)), default=0)):
+        for ids in (vector, fulltext):
+            if rank < len(ids) and ids[rank] not in out:
+                out.append(ids[rank])
+    return out
+
+
+def _recorded_fulltext_ids(recording: str, key: str, vector: list[str]) -> list[str]:
+    """The fulltext leg's ids in its own order, measured against the unchanged fixtures."""
+    if recording == "outcome_v1":
+        return [id_ for id_ in ("fixed-0000", "fixed-0013", "fixed-0005", "fixed-0010") if id_ in vector]
+    ids = sorted(vector)
+    if recording == "traces" and key.endswith(("/u1", "/u1-c1")):
+        ids = [id_ for id_ in ids if id_ != "fixed-0040"]  # unrelated chore: no query word matches
+    return ids
+
+
+def _translate_trace_part(recording: str, key: str, part: dict[str, Any]) -> None:
+    """One context or recall part: its new fulltext report and the merged ids of its step read."""
+    calls = part.get("calls", [])
+    steps = next((call for call in calls if call[0] == "read" and call[1] == Q.TRACES_STEPS), None)
+    vector = list(steps[2]["ids"]) if steps is not None else []
+    fulltext = _recorded_fulltext_ids(recording, key, vector)
+    if steps is not None:
+        steps[2]["ids"] = _merged_trace_ids(vector, fulltext)
+    for leg in part.get("legs", []):
+        if leg[:2] == ["trace", "fulltext"]:
+            leg[2:] = ["ran", len(fulltext), None]
+
+
+def _replace_recorded_trace(line: list[Any]) -> list[Any]:
+    """booking!!!! (fixed-0004) takes the place booking!!! (fixed-0015) had in the traces fixture."""
+    text = line[0].replace("Past run (succeeded): booking!!! ", "Past run (succeeded): booking!!!! ", 1)
+    sources = [{"fixed-0015": "fixed-0004", "fixed-0016": "fixed-0005", "fixed-0018": "fixed-0007"}.get(id_, id_)
+               for id_ in line[1]]
+    return [text, sources, *line[2:]]
+
+
+def _render_recorded_sections(part: dict[str, Any]) -> None:
+    """Re-render a recording part after its trace lines changed, leaving every other line as held."""
+    sections = []
+    for _, lines in part["sections"]:
+        text = "\n\n".join(line[0] for line in lines)
+        if text:
+            sections.append(text)
+    part["text"] = "\n\n".join(sections)
+    if "tokens" in part:
+        from neo4j_agent_memory.model_calls import estimate_tokens
+
+        part["tokens"] = estimate_tokens(part["text"])
+
+
+def _trace_fulltext_outputs(recording: str, expected: Any) -> Any:
+    """The result differences issue 411's trace fulltext legs make, and no others."""
+    if recording == "reasoning":
+        for key in ("search", "similar"):
+            for hit in expected[key]:
+                if hit[0] == "trace":
+                    hit[2] = sorted({*hit[2], "fulltext"})
+        return expected
+    if recording not in ("traces", "outcome_off", "outcome_v1"):
+        return expected
+    for key, part in expected.items():
+        if isinstance(part, dict) and key != "no-embedder/u1":
+            _translate_trace_part(recording, key, part)
+    if recording != "traces":
+        return expected
+
+    for key, part in expected.items():
+        if key == "no-embedder/u1" or "sections" not in part:
+            continue
+        changed = False
+        for section in part["sections"]:
+            if section[0] != "traces":
+                continue
+            if key.startswith("no-dedupe/") and key.endswith(("/u1", "/u1-c1")):
+                section[1][:2] = reversed(section[1][:2])
+                changed = True
+            else:
+                lines = [_replace_recorded_trace(line) if line[1] and line[1][0] == "fixed-0015" else line
+                         for line in section[1]]
+                changed = changed or lines != section[1]
+                section[1] = lines
+        if changed:
+            _render_recorded_sections(part)
+
+    # With no embedder only the fulltext leg runs. Its candidates are on/u1's less the vector-only
+    # unrelated chore; pool-2/u1 holds the rendered unknown-outcome line that takes its place.
+    base = expected["on/u1"]
+    plain = expected["no-embedder/u1"]
+    unknown = next(line for section in expected["pool-2/u1"]["sections"] if section[0] == "traces"
+                   for line in section[1] if line[1][0] == "fixed-0001")
+    trace_lines = [unknown if line[1][0] == "fixed-0040" else line
+                   for section in base["sections"] if section[0] == "traces" for line in section[1]]
+    plain["text"] = "\n\n".join([*(line[0] for line in trace_lines), plain["text"]])
+    import copy
+
+    plain["calls"] = copy.deepcopy([call for call in base["calls"]
+                                    if call[1] not in (Q.MESSAGE_VECTOR_SEARCH_USER, Q.CONTEXT_TRACES_USER)])
+    fulltext = _recorded_fulltext_ids("traces", "on/u1", next(call[2]["ids"] for call in plain["calls"]
+                                                             if call[1] == Q.TRACES_STEPS))
+    for call in plain["calls"]:
+        if call[1] == Q.TRACES_STEPS:
+            call[2]["ids"] = fulltext
+    for leg in plain["legs"]:
+        if leg[:2] == ["trace", "fulltext"]:
+            leg[2:] = ["ran", len(fulltext), None]
+    return expected
+
+
 def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     """`expected` (a recording, or the part of one at `at`) with what W0 adds put in (`W0_ADDED`,
     `W0_STORE`), the stored items it alters altered (`W0_CHANGED`), what it sends before a recorded
@@ -677,9 +848,13 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     `[cypher, params]`. Nothing else changes."""
     table = _replacements(recording)
     before = [b for b in W0_BEFORE if recording in b.recordings]
+    after = [a for a in W0_AFTER if recording in a.recordings]
 
     def sent_before(placed: Placed, cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         return [(b.statement, b.params(params)) for b in before if b.placed is placed and b.recorded == cypher]
+
+    def sent_after(cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        return [(a.statement, a.params(params)) for a in after if a.recorded == cypher and a.matches(params)]
 
     def rewritten(cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         r = table.get(cypher)
@@ -697,9 +872,12 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
+            if tag != _BATCH:
+                out.extend(["read", c, p] for cypher, params in ops for c, p in sent_after(cypher, params))
         return _share_flush_discovery(out)
 
-    return _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)
+    translated = _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)
+    return _trace_fulltext_outputs(recording, translated)
 
 
 # --- The starting commit's statements, for the tests that compare old and new -----------------

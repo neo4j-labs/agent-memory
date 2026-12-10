@@ -184,18 +184,18 @@ class Memory:
 
     async def recall_traces(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
         """The past runs most similar to `task` (ADR 0143; DESIGN.md 8.3): the scope
-        user's completed reasoning traces matched on their task embedding, successful ones
-        first, then those with no recorded outcome (with `outcome.enabled`, ADR 0144, a trace the
-        caller recorded no outcome for is placed by the verdict a model judged, and its line says
-        so), at most `k` and at most what the leg's
+        user's completed reasoning traces matched on their task's words and, with an embedder, its
+        embedding, successful ones first, then those with no recorded outcome (with
+        `outcome.enabled`, ADR 0144, a trace the caller recorded no outcome for is placed by the
+        verdict a model judged, and its line says so), at most `k` and at most what the legs'
         `context.traces_pool` hits (default 20) hold; then up to `context.traces_warnings`
         failed ones as warnings, not counted in `k`, while `context.traces_failed` is "warn".
         A scope with a conversation still reads all the user's traces. Each line is rendered as
         `context()`'s Traces section renders it and cut to `char_budget` characters (default
         `context.traces_chars`), with no floor: `char_budget=1` gives lines of just "…". One
-        section, `traces`, or none when nothing is found; with no embedder an empty Context whose
-        vector leg is reported skipped. No model is called beyond the query embedding, and
-        nothing is written."""
+        section, `traces`, or none when nothing is found; with no embedder the vector leg is
+        reported skipped and the fulltext leg still runs. No model is called beyond the query
+        embedding, and nothing is written."""
         from neo4j_agent_memory import recall  # no heavy import
 
         return await recall.recall_traces(self, task, scope, k, char_budget)

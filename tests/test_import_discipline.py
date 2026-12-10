@@ -54,9 +54,9 @@ async def main():
         step = await memory.reasoning.add_step(scope, trace.id, thought="think")
         await memory.reasoning.record_tool_call(scope, step.id, "calc", {})
         result = await memory.search("budget", scope, kinds=["message", "fact", "entity", "trace"])
-        assert [h.kind for h in result.hits] == ["message"], result
+        assert {h.kind for h in result.hits} == {"message", "trace"}, result
         assert {(l.kind, l.leg) for l in result.skipped()} == {
-            ("message", "vector"), ("fact", "vector"), ("entity", "vector"), ("trace", "vector"), ("trace", "fulltext"),
+            ("message", "vector"), ("fact", "vector"), ("entity", "vector"), ("trace", "vector"),
         }
         # The context with no embedder: the fulltext leg alone.
         assert (await memory.context("budget", Scope("u1"))).sources

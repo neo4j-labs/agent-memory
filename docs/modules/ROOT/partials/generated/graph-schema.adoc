@@ -2,13 +2,13 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 1
+:schema-draft: 2
 :schema-label-count: 23
 :schema-written-label-count: 22
 :schema-relationship-type-count: 44
-:schema-index-count: 62
+:schema-index-count: 63
 :schema-constraint-count: 19
-:schema-statement-count: 81
+:schema-statement-count: 82
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference` and `Decision`
 // end::count[]
@@ -2679,6 +2679,10 @@ Two live entities of one user that link prediction suggests are related, from th
 |`idx_skill_fulltext`
 |`Skill`
 |`name`, `description`
+
+|`idx_reasoningtrace_task_fulltext`
+|`ReasoningTrace`
+|`task`
 
 |===
 // end::fulltext-indexes[]

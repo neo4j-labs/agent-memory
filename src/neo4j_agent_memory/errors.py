@@ -32,7 +32,11 @@ class StoreError(AgentMemoryError):
     """The store cannot be used: it is closed, it declares a `GraphStore` member
     wrongly, or it is a `RelateStore` marked broken (its connection was closed after
     a failed rollback, or could not be returned to autocommit), which raises this
-    for every later call."""
+    for every later call. `committed` is true when the failing batch was committed."""
+
+    def __init__(self, message: str, *, committed: bool = False) -> None:
+        self.committed = committed
+        super().__init__(message)
 
 
 class SchemaError(AgentMemoryError):

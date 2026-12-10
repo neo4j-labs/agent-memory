@@ -9,7 +9,7 @@ from typing import AbstractSet, Any, Mapping, Sequence
 
 from neo4j_agent_memory._counts import is_count
 from neo4j_agent_memory.errors import EmbeddingLengthError
-from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.stores.base import fulltext_limits_of
 
 # Every property a vector index covers, read from schema version 1.
@@ -122,7 +122,7 @@ def capped_terms(text: str, cap: int, distinct: int) -> str:
 def fulltext_index_properties(index: str) -> int:
     """How many properties the fulltext index named `index` covers, from the schema's declared
     indexes (KeyError for an unknown one)."""
-    return len(v1.FULLTEXT_PROPERTIES[index])
+    return len(v2.FULLTEXT_PROPERTIES[index])
 
 
 def term_limits(store: Any, index: str, max_terms: int) -> tuple[int, int]:

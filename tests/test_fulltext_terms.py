@@ -150,6 +150,8 @@ STATEMENTS = {  # name: (label, properties to store, parameters)
                                          {"label": "Fact", "category": None}),
     "CONTEXT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "w5 w511 w600 budget"}, {}),
     "ENTITY_FULLTEXT_PAGED": ("Entity", {"name": "w5 budget", "description": "w511 w600"}, {}),
+    "TRACE_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "w5 w511 w600 budget"}, {"successOnly": False}),
+    "CONTEXT_TRACES_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "w5 w511 w600 budget", "completedAt": "2026-01-01"}, {}),
     "RECALL_SKILL_FULLTEXT_PAGED": ("Skill", {"name": "w5 budget", "description": "w511 w600", "status": "published"}, {}),
     "DECISION_FULLTEXT_PAGED": ("Statement:Decision", {"text": "w5 w511 w600 budget"},
                                 {"label": "Decision", "category": None}),
@@ -211,8 +213,9 @@ async def test_each_statement_is_cut_at_what_its_index_accepts(indexed, name):
 
 # Every paged statement that replaced a statement of the starting commit. DECISION_FULLTEXT_PAGED
 # replaced STATEMENT_FULLTEXT_PAGED in get_precedents with other fields (the decision's), so its rows
-# are compared with that statement's by id and score in tests/test_reasoning_decisions.py.
-REPLACED = sorted(set(STATEMENTS) - {"DECISION_FULLTEXT_PAGED"})
+# are compared with that statement's by id and score in tests/test_reasoning_decisions.py. The trace
+# fulltext statements are new with schema draft 2 and have no starting-commit form.
+REPLACED = sorted(set(STATEMENTS) - {"DECISION_FULLTEXT_PAGED", "TRACE_FULLTEXT_PAGED", "CONTEXT_TRACES_FULLTEXT_PAGED"})
 
 
 @pytest.mark.own_cypher  # runs the statements the recordings hold, as written

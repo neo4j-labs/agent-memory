@@ -16,6 +16,8 @@ Draft 1 holds:
 - the range indexes the EXPLAIN gate (`tests/test_query_plans.py`) shows a statement scans
   without and seeks with, on both engines (ADR 0249). The evidence for each is in the schema
   changelog.
+
+Draft 2 adds a fulltext index on `ReasoningTrace.task`, so trace keyword search can run.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 1
+SCHEMA_DRAFT = 2
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -82,6 +84,7 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 # engines; the statements are in the schema changelog's "Version 2 (draft)" entry. Of ADR 0249's
 # candidates, `Message(conversationId, index)` and `Entity(userId, normName)` removed no scan on
 # either engine, so they are left out; ADR 0250's `Alias(userId)` serves DELETE_USER_ALIASES.
+# Draft 2 adds the trace task's fulltext index (issue 411, decision 4(c)).
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     SchemaObject("idx_community_user", SchemaKind.RANGE, "Community", ("userId",), "cm"),
     SchemaObject("idx_entitypath_user", SchemaKind.RANGE, "EntityPath", ("userId",), "p"),
@@ -89,6 +92,7 @@ ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     SchemaObject("idx_skill_user", SchemaKind.RANGE, "Skill", ("userId",), "s"),
     SchemaObject("idx_entity_merged_into", SchemaKind.RANGE, "Entity", ("mergedInto",), "e"),
     SchemaObject("idx_alias_user", SchemaKind.RANGE, "Alias", ("userId",), "a"),
+    SchemaObject("idx_reasoningtrace_task_fulltext", SchemaKind.FULLTEXT, "ReasoningTrace", ("task",), "rt"),
 )
 
 # Schema version 2 for an empty store, in the order setup() creates it.
@@ -100,6 +104,9 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
 
 DECLARED_INDEXES = index_names(SCHEMA_OBJECTS)
 DECLARED_CONSTRAINTS = constraint_names(SCHEMA_OBJECTS)
+FULLTEXT_PROPERTIES: dict[str, tuple[str, ...]] = {
+    o.name: o.properties for o in SCHEMA_OBJECTS if o.kind == SchemaKind.FULLTEXT
+}
 
 
 def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
@@ -144,7 +151,7 @@ def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
 STEP_DESCRIPTION = (
     f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
     "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
-    "constraint, and add the per-user and mergedInto indexes."
+    "constraint, and add the per-user, mergedInto and ReasoningTrace.task fulltext indexes."
 )
 
 

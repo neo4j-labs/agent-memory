@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from neo4j_agent_memory import queries as Q
-from support.w0_recordings import W0_ADDED, W0_BEFORE, W0_CHANGED, W0_STATEMENTS, W0_STORE, Placed, translate
+from support.w0_recordings import W0_ADDED, W0_AFTER, W0_BEFORE, W0_CHANGED, W0_STATEMENTS, W0_STORE, Placed, translate
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -74,6 +74,41 @@ def _calls(value) -> list:
             return [("write_batch", [cypher for cypher, _ in value[1]])]
         return [call for item in value for call in _calls(item)]
     return []
+
+
+def _store_calls(value):
+    """Every recorded store call, with its parameters, for checking the After entries."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _store_calls(item)
+    elif isinstance(value, list):
+        if value and value[0] in ("read", "write") and len(value) == 3 and isinstance(value[1], str):
+            yield value
+        elif value and value[0] == "write_batch" and len(value) == 2:
+            yield value
+        else:
+            for item in value:
+                yield from _store_calls(item)
+
+
+def test_each_trace_fulltext_read_has_a_recorded_vector_read_and_is_translated_in():
+    """Issue 411's After entries each match a real recorded call and add only their fulltext read."""
+    for entry in W0_AFTER:
+        for name in entry.recordings:
+            loaded = json.loads((FIXTURES / _FILES[name]).read_text())
+            parts = [loaded[engine] for engine in sorted(loaded)] if name not in ("default", "reasoning", "write_stages") \
+                else [loaded]
+            for part in parts:
+                matches = [call for call in _store_calls(part) if call[1] == entry.recorded and entry.matches(call[2])]
+                assert matches, (name, entry.statement)
+                translated = list(_store_calls(translate(name, part)))
+                for call in matches:
+                    replacement = next((r for r in W0_STATEMENTS if r.old == call[1] and name in r.recordings), None)
+                    vector = call if replacement is None else [
+                        "read", replacement.new[0], {**replacement.rewrite(call[2]), **replacement.added},
+                    ]
+                    at = translated.index(vector)
+                    assert translated[at + 1] == ["read", entry.statement, entry.params(call[2])]
 
 
 def test_each_statement_sent_before_a_recorded_one_lands_before_each_of_them():

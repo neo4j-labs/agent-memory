@@ -306,7 +306,7 @@ async def recall_traces(memory: Memory, task: str, scope: Scope, k: int = 3, cha
     config = replace(base, traces_max=k, traces_chars=char_budget if char_budget is not None else base.traces_chars)
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
     reports: list[LegReport] = []
-    lines = await trace_lines(memory, scope, config, embedding, reports, _Budget(None), _Budget(None))
+    lines = await trace_lines(memory, task, scope, config, embedding, reports, _Budget(None), _Budget(None))
     if not lines:
         return Context("", (), tuple(reports), 0, None)
     section = ContextSection(TRACES, lines)

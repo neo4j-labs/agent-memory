@@ -438,6 +438,8 @@ PAGED = {
     "CURRENT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "budget"}, {"label": "Fact", "category": None}),
     "CONTEXT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "budget"}, {}),
     "ENTITY_FULLTEXT_PAGED": ("Entity", {"name": "budget"}, {}),
+    "TRACE_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "budget"}, {"successOnly": False}),
+    "CONTEXT_TRACES_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "budget", "completedAt": "2026-01-01"}, {}),
     "RECALL_SKILL_FULLTEXT_PAGED": ("Skill", {"name": "budget", "status": "published"}, {}),
     "DECISION_FULLTEXT_PAGED": ("Statement:Decision", {"text": "budget"}, {"label": "Decision", "category": None}),
 }
@@ -451,7 +453,7 @@ def test_every_fulltext_statement_is_listed_with_the_index_it_queries():
     """Each keyword query is cut to what its index accepts by the index this lists, the read path's
     and the write stages' alike (issue 58), so every statement that queries a fulltext index is here."""
     fulltext = {getattr(Q, name) for name in QUERY_NAMES if "FULLTEXT INDEX" in getattr(Q, name)}
-    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 10
+    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 13
     for statement, index in Q.FULLTEXT_INDEX_OF.items():
         assert f"(FULLTEXT INDEX {index} FOR $text" in statement
 

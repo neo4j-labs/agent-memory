@@ -233,7 +233,7 @@ def render_step(number: int, step: Mapping[str, Any], config: OutcomeConfig) -> 
         status = call.get("status") or "unknown"
         shown = call.get("error") if call.get("error") else _payload(call.get("output"), call.get("payloadFormat"))
         given = quote_block(_clip(_payload(call.get("input"), call.get("payloadFormat")), INPUT_CHARS))
-        text = (f"Tool call: {call.get('toolName')}({given})"
+        text = (f"Tool call: {call.get('toolName') or 'unknown'}({given})"
                 f"\nStatus: {status}" + (f"\nResult: {quote_block(_clip(shown, limit))}" if str(shown or "").strip() else ""))
         lines.append(indent_block(text))
     if str(step.get("result") or "").strip():

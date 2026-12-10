@@ -328,7 +328,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items.
 
-*Needs.* An embedder for the vector leg; without one, only the fulltext leg runs. Traces have no fulltext leg, so `trace` needs an embedder.
+*Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
 .Parameters of `search()`
 [cols="2,3,2,6",options="header"]
@@ -607,7 +607,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation.
 
-*Needs.* An embedder: traces are matched by their task's embedding only, so without one the result is empty and its vector leg is reported as skipped.
+*Needs.* Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs.
 
 .Parameters of `recall_traces()`
 [cols="2,3,2,6",options="header"]
@@ -648,6 +648,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do).
 
 |`TypeError`
 |`task` is not a string.

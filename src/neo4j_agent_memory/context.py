@@ -86,8 +86,8 @@ from the first round's hits, and a Communities section of community summaries,
 for a query the router judges broad, renders after Entities and before Excerpts.
 
 - **Traces** (`context.traces`):
-  the scope user's completed reasoning traces most similar to the query (the task
-  embedding; one vector leg, no fulltext index on `ReasoningTrace.task`), successful
+  the scope user's completed reasoning traces most similar to the query (vector and
+  fulltext legs over the task), successful
   ones first, then those with no recorded outcome, each on one line with its task, the
   steps that mattered with their tool calls, the tools used and the outcome, within a
   share of the budget; a failed one at most as a one-line warning after them. A line's
@@ -118,7 +118,8 @@ from neo4j_agent_memory.models import Context, ContextLine, ContextSection, Hit,
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import (
-    FULLTEXT, NO_TERMS, VECTOR, _used, fulltext_leg, interleave, query_embedding, reciprocal_rank_fusion, run_legs,
+    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, fulltext_leg, interleave, query_embedding,
+    reciprocal_rank_fusion, run_legs,
 )
 
 if TYPE_CHECKING:
@@ -1352,40 +1353,48 @@ def tool_chain_of(steps: Sequence[Mapping[str, Any]]) -> list[str]:
 
 TRACES = "traces"
 TRACE = "trace"
-_NO_TRACE_FULLTEXT = "schema version 1 has no fulltext index on ReasoningTrace.task"
 
 
-async def trace_lines(memory: Memory, scope: Scope, config: ContextConfig, embedding: list[float] | None,
+async def trace_lines(memory: Memory, query: str, scope: Scope, config: ContextConfig, embedding: list[float] | None,
                       reports: list[LegReport], budget: _Budget, share: _Budget) -> tuple[ContextLine, ...]:
     """The scope user's most similar completed traces as lines, successful first, then those
     with no recorded outcome (at most `config.traces_max`), a failed one only as a warning
     after them; each line taken while it fits both `budget` and `share`. The one reader of
-    `context()`'s Traces section and of `Memory.recall_traces` (ADR 0143): one vector
-    read, then one batched read of the found traces' steps.
+    `context()`'s Traces section and of `Memory.recall_traces` (ADR 0143): vector and fulltext
+    reads, merged rank by rank, then one batched read of the found traces' steps.
 
-    With `outcome.enabled` on (ADR 0144) the read also returns the outcome stage's verdicts of
+    With `outcome.enabled` on (ADR 0144) the reads also return the outcome stage's verdicts of
     traces unchanged since they were judged, and the order is: runs the caller recorded as
     successful, then runs a model judged successful, then runs with no verdict or "cannot tell",
     similarity order within each group and the judged score not used; failed runs, recorded or
     judged, as warnings. A recorded `success` is never replaced by a verdict. With it off the
-    statement does not read verdicts and the order uses the recorded `success` alone."""
+    statements do not read verdicts and the order uses the recorded `success` alone."""
     judged = memory.config.outcome.enabled
     reports_ = []
     if not memory.config.search.vector:
         reports_.append(LegReport(TRACE, VECTOR, "off", reason="search.vector is off"))
     elif embedding is None:
         reports_.append(LegReport(TRACE, VECTOR, "skipped", reason="no embedder is configured"))
-    rows: list[dict[str, Any]] = []
+    vector_rows: list[dict[str, Any]] = []
     if not reports_:
         if judged:
             cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_JUDGED_USER, shared=Q.CONTEXT_TRACES_JUDGED_SHARED)
         else:
             cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_USER, shared=Q.CONTEXT_TRACES_SHARED)
-        rows = await _read(memory, cypher, {**scope.params(), "embedding": embedding, "k": config.traces_pool,
-                                            "fetch": config.traces_pool * memory.config.search.fulltext_overfetch})
-        reports_.append(LegReport(TRACE, VECTOR, "ran", len(rows)))
-    reports_.append(LegReport(TRACE, FULLTEXT, "skipped", reason=_NO_TRACE_FULLTEXT))
+        vector_rows = await _read(memory, cypher, {**scope.params(), "embedding": embedding, "k": config.traces_pool,
+                                                   "fetch": config.traces_pool * memory.config.search.fulltext_overfetch})
+        reports_.append(LegReport(TRACE, VECTOR, "ran", len(vector_rows)))
+    fulltext_cypher = Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED if judged else Q.CONTEXT_TRACES_FULLTEXT_PAGED
+    fulltext_rows, fulltext_report = await fulltext_leg(
+        memory.store, memory.config, TRACE, fulltext_cypher, scope.params(), query, config.traces_pool,
+    )
+    reports_.append(fulltext_report)
     reports.extend(reports_)
+    legs = [(VECTOR, vector_rows)] if reports_[0].status == "ran" else []
+    if fulltext_report.status == "ran":
+        legs.append((FULLTEXT, fulltext_rows))
+    by_id = {row["id"]: row for _, rows in legs for row in rows}
+    rows = [by_id[id_] for id_ in _interleaved_ids(legs)][:config.traces_pool]
     if not rows:
         return ()
     steps: dict[str, list[dict[str, Any]]] = {}
@@ -1443,11 +1452,11 @@ async def trace_lines(memory: Memory, scope: Scope, config: ContextConfig, embed
     return tuple(lines)
 
 
-async def _traces(memory: Memory, scope: Scope, config: ContextConfig, budget: _Budget,
+async def _traces(memory: Memory, query: str, scope: Scope, config: ContextConfig, budget: _Budget,
                   embedding: list[float] | None, reports: list[LegReport]) -> ContextSection:
     """The Traces section: `trace_lines` within the context's budget and the section's share of it."""
     share = _share(budget, config.traces_share)
-    return ContextSection(TRACES, await trace_lines(memory, scope, config, embedding, reports, budget, share))
+    return ContextSection(TRACES, await trace_lines(memory, query, scope, config, embedding, reports, budget, share))
 
 
 async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int | None = None) -> Context:
@@ -1538,7 +1547,7 @@ async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int |
         standing = await _instructions_reconciled(memory, scope, config, budget, marks, reports, view)
     else:
         standing = await _instructions(memory, scope, config, budget, reports, view) if config.instructions else []
-    traces = await _traces(memory, scope, config, budget, embedding, reports) if config.traces else None
+    traces = await _traces(memory, query, scope, config, budget, embedding, reports) if config.traces else None
     matching: list[Statement] = []
     fused_statements: list[Hit] = []
     if config.statements:
