@@ -19,6 +19,7 @@ anchor:_api_reference[]anchor:_extraction_reference[]anchor:_tools[]anchor:_inst
 ** xref:reference/api/long-term-preferences.adoc[Preference and fact operations] -- `add_preference`, `search_preferences`, `add_fact`, and the `Preference`/`Fact` models.
 ** xref:reference/api/long-term-deduplication.adoc[Deduplication and provenance] -- Ingest-time duplicate detection and extraction provenance tracking.
 ** xref:reference/api/long-term-geospatial.adoc[Geospatial operations and NAMS behavior] -- Location search, geocoding, `get_context`, and the NAMS wrapper differences.
+* xref:reference/api/distillation.adoc[DistillationMemory API reference] -- Session statements, outlines, embedding backfill, community detection, and combined distillation through `client.distillation`.
 * xref:reference/api/memory-client.adoc[MemoryClient API reference] -- Connects to the configured backend and exposes its memory stores.
 * xref:reference/api/reasoning.adoc[ReasoningMemory API reference] -- Trace, step, and tool-call operations exposed through `client.reasoning`.
 ** xref:reference/api/reasoning-traces.adoc[Trace operations] -- `start_trace`, `complete_trace`, `get_trace_with_steps`, and related lookups.

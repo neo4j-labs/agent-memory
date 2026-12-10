@@ -60,6 +60,84 @@ def test_published_signature_matches_source(path, class_name, method_name, decla
     )
 
 
+def test_distillation_reference_contracts_and_result_keys():
+    """The four public methods have source contracts and stable result inventories."""
+    text = (REFERENCE / "api" / "distillation.adoc").read_text()
+    methods = set(
+        re.findall(r"// contract: memory/distillation\.py:DistillationMemory\.([^\n]+)", text)
+    )
+    assert methods == {
+        "summarize_session",
+        "embed_summaries",
+        "detect_communities",
+        "distill_session",
+    }
+    expected = {
+        "summarize_session": {"summaries", "failures"},
+        "detect_communities": {
+            "entities",
+            "links",
+            "communities",
+            "levels",
+            "summaries",
+            "skipped",
+            "failures",
+        },
+        "distill_session": {
+            "statements",
+            "reconciliation",
+            "summaries",
+            "exchange_outline",
+            "communities",
+        },
+    }
+    for method, keys in expected.items():
+        match = re.search(rf"// result-keys: {method}\n.*?\n\|===\n(.*?)\n\|===", text, re.DOTALL)
+        assert match is not None, method
+        documented = set(re.findall(r"^\| `([^`]+)`", match.group(1), re.MULTILINE))
+        assert documented == keys, method
+
+
+def test_documented_hybrid_options_match_context_assembler():
+    """Check the names and defaults of the distilled/graph retrieval options."""
+    option_names = {
+        "outline_detail",
+        "outline_share",
+        "communities",
+        "thread_scope",
+        "keyword",
+        "summary_search",
+        "preference_search",
+        "feedback_entities",
+        "chunk_entities",
+        "entity_neighbours",
+        "entity_communities",
+    }
+    text = (REFERENCE / "api" / "memory-client.adoc").read_text()
+    match = re.search(r"// hybrid-options\n.*?\n\|===\n(.*?)\n\|===", text, re.DOTALL)
+    assert match is not None
+    documented = dict(re.findall(r"^\| `([^`]+)` \| `([^`]+)` \|", match.group(1), re.MULTILINE))
+    assert set(documented) == option_names
+
+    cls = source_class("memory/context.py", "ContextAssembler")
+    assemble = next(
+        node
+        for node in cls.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "assemble"
+    )
+    defaults = dict(
+        zip(
+            (argument.arg for argument in assemble.args.kwonlyargs),
+            assemble.args.kw_defaults,
+            strict=True,
+        )
+    )
+    for name in option_names:
+        value = ast.literal_eval(defaults[name])
+        expected = repr(value) if isinstance(value, str) else str(value)
+        assert documented[name] == expected, name
+
+
 def settings_values(node: ast.AST, tree: ast.Module):
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
         enum = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == node.value.id)
