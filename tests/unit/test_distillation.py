@@ -293,7 +293,24 @@ class TestReconcile:
         assert stats["facts_checked"] == 1 and llm.prompts == []
 
     @pytest.mark.asyncio
-    async def test_a_denial_is_linked_to_what_it_conflicts_with(self) -> None:
+    async def test_a_denial_is_linked_to_what_it_conflicts_with(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        candidate_calls: list[tuple[Any, ...]] = []
+        write_calls: list[dict[str, Any]] = []
+        original_candidates = DistillationMemory._denial_candidates
+        original_store = DistillationMemory._store_conflicting_statement
+
+        async def spy_candidates(*args: Any, **kwargs: Any) -> Any:
+            candidate_calls.append(args)
+            return await original_candidates(*args, **kwargs)
+
+        async def spy_store(*args: Any, **kwargs: Any) -> bool:
+            write_calls.append(kwargs)
+            return await original_store(*args, **kwargs)
+
+        monkeypatch.setattr(DistillationMemory, "_denial_candidates", spy_candidates)
+        monkeypatch.setattr(DistillationMemory, "_store_conflicting_statement", spy_store)
         messages = _messages(8)
         messages[2]["content"] = "I'm implementing the homepage route with Flask."
         client = FakeClient(
@@ -348,6 +365,8 @@ class TestReconcile:
         stats = await DistillationMemory(client, FakeEmbedder(), llm).reconcile("s")  # type: ignore[arg-type]
 
         assert stats["denials"] == 1 and stats["contradictions"] == 1
+        assert len(candidate_calls) == 1
+        assert write_calls == [{"probability": None, "judge": None}]
         prompt = llm.prompts[0]
         assert "DENIAL: The user has never written a Flask route." in prompt
         assert "S1. The user set up Flask 2.3.1." in prompt
