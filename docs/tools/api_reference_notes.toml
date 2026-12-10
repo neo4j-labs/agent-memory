@@ -122,7 +122,7 @@ ValueError = "`message_ids` is empty."
 
 ["engine.run_analysis"]
 text = "Runs one enabled after-pass analysis step for one user or the shared scope, with the same configuration checks, currentness record and model-error behavior as `flush()`. A current user is reported as `users_current` without rewriting the analysis."
-scope = "A user scope or the shared scope; a conversation scope is refused. Graph-size reads and currentness reads through the shared analysis helpers are limited to the selected user. A step's own candidate discovery may read store-wide rows before selecting that user; only the selected user's derived items and currentness record are written."
+scope = "A user scope or the shared scope; a conversation scope is refused. Graph-size, currentness and candidate-discovery reads are limited to the selected user, and only that user's derived items and currentness record are written."
 needs = "The analysis step enabled by its configuration value, plus whatever that step needs, such as Graph Data Science or an `llm`."
 returns = "The analysis step's report, including `users_current` when no rewrite was needed."
 ["engine.run_analysis".params]
@@ -131,6 +131,7 @@ step = "The analysis step's name, such as `salience`."
 scope = "The user or shared scope to analyse."
 ["engine.run_analysis".raises]
 ConfigError = "The step is unknown or disabled; its configuration is unusable; `resolve_structure` lacks same-pass `node_similarity` pairs while that step is enabled; or `community_summaries` lacks same-pass `communities` results while that step is enabled. A dependent step refuses to run rather than substituting an empty handoff."
+ProcessingError = "The analysis step failed. The error's `result` holds a `FlushResult` containing only this step's report."
 TypeError = "`step` is not a string, or `scope` is not a `Scope`."
 ValueError = "The scope has a `conversation_id`; analysis runs at user or shared scope."
 

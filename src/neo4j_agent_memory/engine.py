@@ -90,6 +90,10 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
         reports = await analyse.run_after_pass(
             memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
         )
-        return reports[0]
+        report = reports[0]
+        result = FlushResult(stages=(report,))
+        if not result.complete:
+            raise ProcessingError(result)
+        return report
     except (ModelCallError, OutputError, WindowAbandoned) as error:
         raise _stage_processing_error(step, error) from error

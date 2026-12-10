@@ -226,10 +226,14 @@ async def _communities(run: StageRun, after: AfterPass) -> None:
     config = memory.config.communities
     if not memory.config.extract.enabled:
         run.notes.append("extract.enabled is off: communities cover only entities already in the store")
-    sizes = {row["userId"]: row for row in await memory._read(Q.COMMUNITY_USER_SIZES,
-                                                               {"relationTypes": relation_types(memory)})}
+    scope = run.selection.scope
+    params = {} if scope is None else scope.params()
+    size_query = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
+    sizes = {row["userId"]: row for row in await memory._read(
+        size_query, {**params, "relationTypes": relation_types(memory)})}
     runs: dict[str, list[dict[str, Any]]] = {}
-    for row in await memory._read(Q.COMMUNITY_RUNS, {}):
+    run_query = Q.COMMUNITY_RUNS if scope is None else Q.COMMUNITY_RUNS_IN_SCOPE
+    for row in await memory._read(run_query, params):
         runs.setdefault(row["userId"], []).append(row)
     fingerprint = run_config(memory)
     selected = run.selection.users([*sizes, *runs])
@@ -571,15 +575,15 @@ async def _summaries(run: StageRun, after: AfterPass) -> None:
                 below += 1
                 continue
             found[(user, row["id"])] = _Candidate.of(user, row)
-    for row in await memory._read(Q.COMMUNITY_SUMMARY_TARGETS, {"minSize": config.summary_min_size}):
-        if run.selection.includes(row):
-            found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
+    scope = run.selection.scope
+    params = {} if scope is None else scope.params()
+    targets = Q.COMMUNITY_SUMMARY_TARGETS if scope is None else Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE
+    for row in await memory._read(targets, {**params, "minSize": config.summary_min_size}):
+        found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
     run.count("below_min_size", below)
     by_user: dict[str, list[_Candidate]] = {}
-    selected = set(run.selection.users(candidate.user for candidate in found.values()))
     for candidate in found.values():
-        if candidate.user in selected:
-            by_user.setdefault(candidate.user, []).append(candidate)
+        by_user.setdefault(candidate.user, []).append(candidate)
     work: list[_Target] = []
     for user in sorted(by_user):
         for target in await _render_user(run, user, sorted(by_user[user], key=lambda c: (-c.size, c.id))):

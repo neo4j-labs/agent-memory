@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from graph_seed import entity, say
+from graph_seed import entity, groups, say
 from neo4j_agent_memory import ConfigError, FlushResult, Memory, MemoryConfig, ProcessingError, Scope, StageReport, engine
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.write import communities
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, WindowAbandoned
 from support.recording import RecordingStore
+from write_fakes import ScriptedLLM
 
 
 class NoStore:
@@ -91,6 +93,51 @@ async def test_run_analysis_accepts_every_enabled_step(monkeypatch, step, values
     scope = Scope("u1")
     assert await engine.run_analysis(memory, step, scope) == StageReport(step)
     assert seen == {"check": [step], "preflight": [step], "run": ([step], scope)}
+
+
+@pytest.mark.parametrize(("step", "values", "scoped_queries"), [
+    ("communities", {"communities.enabled": True},
+     {Q.COMMUNITY_USER_SIZES_IN_SCOPE, Q.COMMUNITY_RUNS_IN_SCOPE}),
+    ("community_summaries", {"communities.summaries": True}, {Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE}),
+    ("retention", {"retention.enabled": True}, {Q.RETENTION_REFERENCES_IN_SCOPE}),
+])
+async def test_run_analysis_never_reads_store_wide_candidates(store, monkeypatch, step, values, scoped_queries):
+    recording = RecordingStore(store)
+    memory = Memory(recording, config=MemoryConfig().with_values(values), llm=ScriptedLLM(lambda _: "{}"))
+    await memory.setup()
+
+    async def no_gds_preflight(mem, steps):
+        return None
+
+    monkeypatch.setattr(engine.analyse, "preflight", no_gds_preflight)
+    recording.calls.clear()
+    assert (await engine.run_analysis(memory, step, Scope("u1"))).failed == ()
+    reads = [call for call in recording.calls if call[0] == "read"]
+    unscoped = {Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_RUNS, Q.COMMUNITY_SUMMARY_TARGETS, Q.RETENTION_REFERENCES}
+    assert not any(call[1] in unscoped for call in reads)
+    assert {call[1] for call in reads if call[1] in scoped_queries} == scoped_queries
+    assert all(call[2]["userId"] == "u1" and call[2]["conversationId"] is None
+               for call in reads if call[1] in scoped_queries)
+
+
+async def test_run_analysis_raises_processing_error_for_a_failed_community_summary(store):
+    recording = RecordingStore(store)
+    config = MemoryConfig().with_values({"communities.summaries": True, "flush.attempts": 1})
+    memory = Memory(recording, config=config, llm=ScriptedLLM(lambda _: "not json"))
+    await memory.setup()
+    ids = await groups(memory, "u1", [["Ana", "Bruno", "Carla"]])
+    await communities.write_partition(memory, "u1", [[ids[name] for name in ("Ana", "Bruno", "Carla")]])
+    recording.calls.clear()
+
+    with pytest.raises(ProcessingError) as caught:
+        await engine.run_analysis(memory, "community_summaries", Scope("u1"))
+
+    result = caught.value.result
+    assert [report.stage for report in result.stages] == ["community_summaries"]
+    assert result.stages[0].failed and not result.complete
+    reads = [call for call in recording.calls if call[0] == "read"]
+    assert not any(call[1] == Q.COMMUNITY_SUMMARY_TARGETS for call in reads)
+    assert any(call[1] == Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE for call in reads)
 
 
 async def test_run_analysis_rejects_unknown_disabled_and_conversation_scopes():

@@ -19,7 +19,7 @@ from neo4j_agent_memory import (
     ScopeError,
 )
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.write import runner
+from neo4j_agent_memory.write import analyse, runner
 from phase4_support import BACKENDS, sync_memory
 from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM, distill_reply, ent, extract_reply
@@ -263,7 +263,9 @@ async def test_scoped_item_work_leaves_other_users_items_untouched(store):
     config = MemoryConfig().with_values({
         "outcome.enabled": True, "outcome.conversations": True, "outcome.min_messages": 1,
     })
-    answer = lambda text: json.dumps({"verdict": "succeeded", "score": 1.0, "reason": "Done."})
+    def answer(text):
+        return json.dumps({"verdict": "succeeded", "score": 1.0, "reason": "Done."})
+
     recording = RecordingStore(store)
     memory = await make(recording, config, ScriptedLLM(answer))
     await memory.remember(Scope("alice", conversation_id="c1"), [message("c1")])
@@ -283,6 +285,29 @@ async def test_scoped_item_work_leaves_other_users_items_untouched(store):
     assert {call[1] for call in discovery} == scoped
     assert all(call[2]["userId"] == "alice" and call[2]["conversationId"] is None for call in discovery)
     assert Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE.startswith("MATCH (c:Conversation)")
+
+
+async def test_scoped_after_pass_discovery_never_reads_store_wide_candidates(store, monkeypatch):
+    config = MemoryConfig().with_values({
+        "communities.enabled": True, "communities.summaries": True, "retention.enabled": True,
+    })
+    recording = RecordingStore(store)
+    memory = await make(recording, config)
+
+    async def no_gds_preflight(mem, steps):
+        return None
+
+    monkeypatch.setattr(analyse, "preflight", no_gds_preflight)
+    recording.calls.clear()
+    assert (await memory.flush(Scope("alice"))).complete
+    reads = [call for call in recording.calls if call[0] == "read"]
+    unscoped = {Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_RUNS, Q.COMMUNITY_SUMMARY_TARGETS, Q.RETENTION_REFERENCES}
+    assert not any(call[1] in unscoped for call in reads)
+    scoped = {Q.COMMUNITY_USER_SIZES_IN_SCOPE, Q.COMMUNITY_RUNS_IN_SCOPE,
+              Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE, Q.RETENTION_REFERENCES_IN_SCOPE}
+    assert {call[1] for call in reads if call[1] in scoped} == scoped
+    assert all(call[2]["userId"] == "alice" and call[2]["conversationId"] is None
+               for call in reads if call[1] in scoped)
 
 
 async def test_conversation_scope_reports_after_pass_steps_without_running_them(store):

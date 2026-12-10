@@ -76,6 +76,18 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
 
 [[scan]]
+statement = "COMMUNITY_RUNS_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
+statement = "COMMUNITY_SUMMARY_TARGETS_IN_SCOPE"
+engines = ["relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
 statement = "COMMUNITY_USER_SIZES_IN_SCOPE"
 engines = ["neo4j", "relate"]
 shapes = ["shared"]
@@ -486,6 +498,12 @@ shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
+statement = "RETENTION_REFERENCES_IN_SCOPE"
+engines = ["neo4j", "relate"]
+shapes = ["shared"]
+reason = "the shared scope's `userId IS NULL` uses no index"
+
+[[scan]]
 statement = "RETENTION_OF_MESSAGES"
 engines = ["relate"]
 shapes = ["shared"]
@@ -526,12 +544,6 @@ statement = "SPREAD_STATEMENT_LINKS_SHARED"
 engines = ["relate"]
 shapes = ["shared"]
 reason = "the shared scope's `userId IS NULL` uses no index, and Relate seeks no index for `IN $list`"
-
-[[scan]]
-statement = "STAGE_CURSORS_IN_SCOPE"
-engines = ["neo4j", "relate"]
-shapes = ["shared+any conversation"]
-reason = "the shared scope's `userId IS NULL` uses no index"
 
 [[scan]]
 statement = "STANDING_KIND_PAGE_USER"
