@@ -630,17 +630,24 @@ _MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
 
 # ADR 0271: rows that tie on score. Every search orders its rows by score and then, among rows of
 # equal score, the older first: by when a message was written (then its place in its conversation and
-# its id), when a statement was said, when an entity was made (then its id), when a trace started
+# its id), when a statement was said (then, as the owner decided for issue 409, its kind, its text
+# and its id), when an entity was made (then its id), when a trace started
 # (then its id). Where the vector index itself cut to $k, it picked which tied rows came back, and the
 # engines picked differently; so every vector leg asks the index for $fetch rows ($k times
 # `search.fulltext_overfetch`) and cuts to $k after this order. A tie wider than $fetch is still the
 # index's choice.
-_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt",), "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
+# as the statement legs, each kind in alphabetical label order.
+_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN labels(s) THEN 0 WHEN 'Fact' IN labels(s) THEN 1 "
+                         "WHEN 'Preference' IN labels(s) THEN 2 WHEN 'Rule' IN labels(s) THEN 3 ELSE 4 END")
+_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt", _STATEMENT_KIND_ORDER, "s.text", "s.id"),
+               "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
 
 
 def _by_score(v: str) -> str:
-    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`)."""
-    return ", ".join(("score DESC", *(f"{v}.{name}" for name in _TIME_ORDER[v])))
+    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`;
+    a key written whole, such as a statement's kind, is used as it is)."""
+    return ", ".join(("score DESC", *(name if "." in name or "(" in name else f"{v}.{name}"
+                                      for name in _TIME_ORDER[v])))
 
 
 _MESSAGE_VECTOR_SEARCH = (
@@ -684,13 +691,15 @@ STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
 ))
 
 # `reasoning.get_precedents` (ADR 0256): the statement legs over decisions, each hit with every field
-# a Decision holds, its precedent and rule edges among them (`links`, the rows Decision.from_row
-# joins), so no read follows the search. The same filters, order and cut as the statement legs.
+# a Decision holds, its edges among them (`links`, the rows Decision.from_row joins and
+# `recall._precedent_items` renders), so no read follows the search. The same filters, order and cut
+# as the statement legs.
 _DECISION_FIELDS = (
     *_props("s", "id", "text", "chosen", "alternatives", "saidAt", "reason", "outcome", "status", "conversationId",
             "userId", "traceId", "origin"),
-    ("links", "COLLECT { MATCH (s)-[r]->(x:Statement) WHERE type(r) IN ['HAS_PRECEDENT', 'GOVERNED_BY'] "
-              "RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score} }"),
+    ("links", "COLLECT { MATCH (s)-[r]->(x) WHERE type(r) IN ['GROUNDED_IN', 'EXTRACTED_FROM', 'GOVERNED_BY', "
+              "'HAS_PRECEDENT'] RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score, "
+              "targetText: x.text, createdAt: x.createdAt} }"),
 )
 DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _returns(_DECISION_FIELDS))
 DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _returns(_DECISION_FIELDS))

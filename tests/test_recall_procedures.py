@@ -163,11 +163,10 @@ async def crowded_skills(store, others: int) -> Memory:
 
 
 async def skill_legs(memory: Memory):
-    from neo4j_agent_memory.recall import _skill_config
     from neo4j_agent_memory.search import query_embedding, run_legs
 
     recording = RecordingStore(memory.store)
-    legs, reports = await run_legs(recording, _skill_config(memory.config), TASK, Scope("alice"), "skill",
+    legs, reports = await run_legs(recording, memory.config, TASK, Scope("alice"), "skill",
                                    memory.config.procedures.pool, await query_embedding(memory.embedder, memory.config, TASK))
     fetches = [call[2]["fetch"] for call in recording.calls if call[1] == Q.RECALL_SKILL_VECTOR_PAGED]
     vector = next(r for r in reports if r.leg == "vector")
@@ -188,7 +187,7 @@ async def test_a_vector_skill_leg_still_short_at_the_ceiling_is_reported_crowded
     from neo4j_agent_memory import search
 
     # A ceiling of 125 rows: the deepest multiple of the pool within it is 120.
-    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], vector_max_fetch=125))
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
     memory = await crowded_skills(store, 150)
     ids, report, fetches, _ = await skill_legs(memory)
     assert ids == [] and fetches == [100, 120]

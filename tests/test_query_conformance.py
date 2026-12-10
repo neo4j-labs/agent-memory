@@ -149,12 +149,14 @@ EXPECTED = {
     == [(["Decision", "Statement"], "alice", None, 0)],
     "DECISIONS_BY_ID": lambda r: [(x["id"], x["chosen"]) for x in r] == [("dec-r", "the bus"), ("st-d", "the train")],
     "DECISION_LINKS": lambda r: [(x["type"], x["targetId"], x["method"]) for x in r] == [("HAS_PRECEDENT", "st-d", "explicit")],
-    # get_precedents' legs (ADR 0256): each hit with its decision's fields and its precedent and rule edges.
+    # get_precedents' legs (ADR 0256): each hit with its decision's fields and its links (the
+    # precedent and rule edges `Decision.from_row` joins, and the grounding `recall` renders).
     # No decision of the seed has an embedding (tests/test_reasoning_decisions.py runs them over some that do).
     "DECISION_VECTOR_SEARCH_USER": lambda r: r == [],
     "DECISION_VECTOR_SEARCH_SHARED": lambda r: r == [],
     "DECISION_FULLTEXT_PAGED": lambda r: [(x["id"], x["chosen"], sorted((y["type"], y["targetId"]) for y in x["links"]))
-                                          for x in kept(r)] == [("st-d", "the train", [("GOVERNED_BY", "rule-1")])],
+                                          for x in kept(r)] == [("st-d", "the train", [("GOVERNED_BY", "rule-1"),
+                                                                                       ("GROUNDED_IN", "as-g")])],
     "OWNED_STATEMENTS": lambda r: sorted(x["id"] for x in r) == ["st-1"],
     "OWNED_MESSAGES": lambda r: sorted(x["id"] for x in r) == ["m1", "m9"],
     "USER_EDGES_FROM_MESSAGE": lambda r: sorted((x["source"], x["target"]) for x in r) == [("m1", "e1"), ("m1", "e4"), ("m2", "e3")],
@@ -383,6 +385,10 @@ def canonical_value(key, v):
         return round(v, 4)
     if isinstance(v, list):
         items = [canonical_value(None, x) for x in v]
+        # A list of maps is a collection the statement does not order (`links`), so its rows are
+        # compared as a set; a list of values (an alternative's spellings, an entity's aliases) keeps its order.
+        if items and all(isinstance(item, dict) for item in items):
+            return sorted(items, key=repr)
         return sorted(items, key=repr) if key in ("labels", "sourceLabels", "targetLabels") else items
     if isinstance(v, dict):
         return {k: canonical_value(k, x) for k, x in sorted(v.items())}

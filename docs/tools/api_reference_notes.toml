@@ -323,8 +323,6 @@ StoreError = "The store's own `fulltext_limits()` raised or did not return a pai
 ValueError = "`limit` is not a positive integer."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
-["ShortTermMemory.search_messages".ignore]
-TypeError = "raised by search() for a `kinds` string, which this method never passes"
 
 ["ShortTermMemory.delete_message"]
 text = "Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it."
@@ -415,8 +413,6 @@ StoreError = "The store's own `fulltext_limits()` raised or did not return a pai
 ValueError = "`limit` is not a positive integer."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
-["LongTermMemory.search_entities".ignore]
-TypeError = "raised by search() for a `kinds` string, which this method never passes"
 
 ["LongTermMemory.add_relationship"]
 text = "Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given."
@@ -532,8 +528,6 @@ StoreError = "The store's own `fulltext_limits()` raised or did not return a pai
 ValueError = "`limit` is not a positive integer."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
-["LongTermMemory.search_preferences".ignore]
-TypeError = "raised by search() for a `kinds` string, which this method never passes"
 
 ["LongTermMemory.search_facts"]
 text = "Searches facts: `search()` with the one kind `fact`."
@@ -549,8 +543,6 @@ StoreError = "The store's own `fulltext_limits()` raised or did not return a pai
 ValueError = "`limit` is not a positive integer."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
-["LongTermMemory.search_facts".ignore]
-TypeError = "raised by search() for a `kinds` string, which this method never passes"
 
 [ReasoningMemory]
 text = "What an agent did: reasoning traces, their numbered steps, the tool calls made in each step, and the decisions an agent records."
@@ -700,8 +692,6 @@ StoreError = "The store's own `fulltext_limits()` raised or did not return a pai
 ValueError = "`limit` is not a positive integer."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
-["ReasoningMemory.get_similar_traces".ignore]
-TypeError = "raised by search() for a `kinds` string, which this method never passes"
 
 ["ReasoningMemory.record_decision"]
 text = "Records a decision of the user: what was chosen, over what, why, and what it rested on, with its links, in one transaction, after checking that every id given belongs to the scope's user. Recording again with the same `decision_id` replaces the decision: a field left out is cleared and its links are replaced, so pass every field again; `set_decision_outcome()` changes the outcome alone."

@@ -23,18 +23,18 @@ query embedding.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_line
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.context import TRACES, _Budget, _end, clip, trace_lines
 from neo4j_agent_memory.model_calls import estimate_tokens
 from neo4j_agent_memory.models import Context, ContextLine, ContextSection, LegReport
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.search import MAX_SKILL_FETCH, query_embedding, run_legs
+from neo4j_agent_memory.search import query_embedding, run_legs
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -84,23 +84,12 @@ def render(pieces: Sequence[str], budget: int) -> tuple[str, bool]:
     return text, True
 
 
-def _skill_config(config: MemoryConfig) -> MemoryConfig:
-    """The configuration the skill legs run with: the fulltext leg reads deeper, as any
-    crowded fulltext leg does (`search.fulltext_leg`), up to MAX_SKILL_FETCH rows or
-    `search.fulltext_max_fetch` if that is larger. The vector leg reads deeper by itself, up to
-    MAX_SKILL_FETCH rows (the skill kind's `vector_max_fetch`): `idx_skill_embedding` filters on
-    `namespace` only, so many users holding similar skills can fill its page."""
-    search = config.search
-    return replace(config, search=replace(search, fulltext_max_fetch=max(search.fulltext_max_fetch or 0, MAX_SKILL_FETCH)))
-
-
 def _runs_phrase(successes: int, failures: int, unknown: int) -> str:
     parts = [f"{n} {word}" for n, word in ((successes, "succeeded"), (failures, "failed"), (unknown, "not recorded")) if n]
     return ", ".join(parts)
 
 
-async def _skill_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, list[dict[str, Any]]]],
-                       evidence: bool) -> list[Item]:
+async def _skill_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, list[dict[str, Any]]]]) -> list[Item]:
     config = memory.config.procedures
     fused = [(row, score) for row, score in _fused(legs, config.rrf_k) if row.get("versionId")][: config.pool]
     if not fused:
@@ -113,6 +102,7 @@ async def _skill_items(memory: Memory, scope: Scope, legs: Sequence[tuple[str, l
                          (Q.RECALL_SKILL_MEMBERS, members)):
         for row in await memory.store.read(cypher, {"versionIds": versions}):
             into.setdefault(row["versionId"], []).append(row)
+    evidence = config.evidence
     items: list[Item] = []
     for row, score in fused:
         vid = row["versionId"]
@@ -209,13 +199,14 @@ async def _precedent_items(memory: Memory, scope: Scope, legs: Sequence[tuple[st
     if not ids:
         return []
     details = {row["id"]: row for row in await memory.store.read(Q.RECALL_DECISIONS, {**scope.params(), "ids": ids})}
-    links = await _links(memory, scope, ids, ["GROUNDED_IN", "EXTRACTED_FROM", "GOVERNED_BY", "HAS_PRECEDENT"])
     items = []
     for row, score in fused:
         d = details.get(row["id"])
         if d is None:
             continue
-        own = links.get(row["id"], [])
+        # The decision legs' rows carry the decision's links (`queries._DECISION_FIELDS`), so they
+        # are not read again (`_links`).
+        own = row["links"]
         rules = [r for r in own if r["type"] == "GOVERNED_BY"]
         precedents = sorted((r for r in own if r["type"] == "HAS_PRECEDENT"),
                             key=lambda r: (r.get("method") != "explicit", -(r.get("score") or 0.0), r["targetId"]))
@@ -266,6 +257,13 @@ def _check_arguments(task: Any, k: Any, char_budget: Any) -> None:
     check_count(char_budget, "char_budget", optional=True)
 
 
+# The slot kinds each kind of search serves, and the search kinds in the order their reports are
+# made. `_ITEM_BUILDERS` maps a search kind to the items it yields.
+_SLOT_KINDS = {**{kind: "skill" for kind in SKILL_KINDS}, "rule": "rule", "precedent": "decision"}
+_SEARCH_KINDS = ("skill", "rule", "decision")
+_ITEM_BUILDERS = {"skill": _skill_items, "rule": _rule_items, "decision": _precedent_items}
+
+
 async def recall_procedures(memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
     _check_arguments(task, k, char_budget)
     config = memory.config.procedures
@@ -274,23 +272,17 @@ async def recall_procedures(memory: Memory, task: str, scope: Scope, k: int = 3,
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
     reports: list[LegReport] = []
     items: list[Item] = []
-    searches = []
-    if set(slots) & set(SKILL_KINDS):
-        searches.append("skill")
-    if "rule" in slots:
-        searches.append("rule")
-    if "precedent" in slots:
-        searches.append("decision")
-    for kind in searches:
-        legs, kind_reports = await run_legs(memory.store, _skill_config(memory.config) if kind == "skill" else memory.config,
-                                            task, scope, kind, config.pool, embedding)
+    wanted = {_SLOT_KINDS[slot] for slot in slots}
+    searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
+
+    async def one_kind(kind: str) -> tuple[list[LegReport], list[Item]]:
+        """One search kind's leg reports and items; the kinds run together, in this order."""
+        legs, kind_reports = await run_legs(memory.store, memory.config, task, scope, kind, config.pool, embedding)
+        return kind_reports, await _ITEM_BUILDERS[kind](memory, scope, legs)
+
+    for kind_reports, kind_items in await asyncio.gather(*(one_kind(kind) for kind in searches)):
         reports.extend(kind_reports)
-        if kind == "skill":
-            items += await _skill_items(memory, scope, legs, config.evidence)
-        elif kind == "rule":
-            items += await _rule_items(memory, scope, legs)
-        else:
-            items += await _precedent_items(memory, scope, legs)
+        items += kind_items
     lines = []
     for item in choose(items, slots, k):
         text, whole = render(item.pieces, budget)

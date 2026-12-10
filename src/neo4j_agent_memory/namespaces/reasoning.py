@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory import search as _search
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import NotFoundError, ScopeError
 from neo4j_agent_memory.models import (
@@ -145,7 +144,7 @@ class ReasoningMemory:
         arguments: Any,
         *,
         result: Any = None,
-        status: ToolCallStatus | str = "success",
+        status: ToolCallStatus | str | _Valued = "success",
         duration_ms: int | None = None,
         error: str | None = None,
         tool_call_id: str | None = None,
@@ -252,7 +251,7 @@ class ReasoningMemory:
     ) -> SearchResult:
         """Traces whose task is near this one. Needs an embedder; without one
         the result has no hits and names the legs that could not run."""
-        return await self._m._search(task, scope, "trace", limit, success_only=success_only)
+        return await self._m._search("trace", task, scope, limit=limit, success_only=success_only)
 
     async def record_decision(
         self,
@@ -362,17 +361,14 @@ class ReasoningMemory:
 
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:
         """Past decisions of the scope's user near this situation (ADR 0098): the
-        statement legs over decisions, run by `search()`'s own path for one kind (`search_kind`),
+        statement legs over decisions, run by the namespaces' one search seam (`Memory._search`),
         at most `k` hits of kind `decision` with `Decision` items. Superseded decisions are not
         left out. Each hit's decision comes from the search itself, so every hit it found is
         returned and nothing is read after it (ADR 0256)."""
         if not isinstance(situation, str):
             raise TypeError(f"situation must be a string, got {type(situation).__name__}")
         check_count(k, "k")
-        m = self._m
-        embedding = await _search.query_embedding(m.embedder, m.config, situation, m.calls)
-        hits, reports = await _search.search_kind(m.store, m.config, situation, scope, "decision", k, embedding)
-        return SearchResult(tuple(hits), tuple(reports))
+        return await self._m._search("decision", situation, scope, limit=k)
 
     async def _decisions(self, scope: Scope, ids: Sequence[str]) -> list[Decision]:
         if not ids:

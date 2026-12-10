@@ -1,0 +1,6 @@
+// One wording of this known limit for every page that states it. Change it here when the behaviour changes.
+[NOTE]
+.Known limit
+====
+On embedded Relate, rows that tie on every key of a search's order can come back in another order than on Neo4j, and than they did before the search ordered tied rows by their time: where a row's time runs against the order it was created in, Relate's tie order follows the time first. The rows a search returns are the same; only their order among tied rows can differ. A test that asserts on the order of tied rows should sort them itself (xref:how-to/test-with-relate.adoc[]).
+====

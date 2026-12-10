@@ -239,7 +239,8 @@ async def test_no_query_the_starting_commit_ran_returns_anything_else(indexed, n
         assert (before is not None) == within, (name, len(terms), len(set(terms)))
         rows, report = await leg(indexed, name, text)
         if before is not None:
-            assert rows == before and report.reason is None and not report.cut, (name, len(terms))
+            assert {r["id"] for r in rows} == {r["id"] for r in before} and report.reason is None and not report.cut, (
+                name, len(terms))
         else:
             assert report.cut and report.reason.startswith("query cut to"), (name, len(terms))
 
