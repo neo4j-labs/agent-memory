@@ -157,9 +157,7 @@ class FakeSession:
     async def execute_write(self, work: Any) -> Any:
         start = len(self.client.writes)
         result = await work(FakeTransaction(self.client))
-        self.client.managed_transactions.append(
-            [query for query, _ in self.client.writes[start:]]
-        )
+        self.client.managed_transactions.append([query for query, _ in self.client.writes[start:]])
         return result
 
 

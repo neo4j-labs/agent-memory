@@ -12,9 +12,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
-async def retry_async(
-    call: Callable[[], Awaitable[T]], what: str, *, retries: int
-) -> T | None:
+async def retry_async(call: Callable[[], Awaitable[T]], what: str, *, retries: int) -> T | None:
     """Run an async call, retrying failures; return None when it never succeeds."""
     for attempt in range(1, retries + 1):
         try:

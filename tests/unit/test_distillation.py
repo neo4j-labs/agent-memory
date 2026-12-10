@@ -486,11 +486,7 @@ class TestSummaries:
     @pytest.mark.asyncio
     async def test_embedding_backlog_is_processed_in_bounded_batches(self) -> None:
         client = FakeClient(
-            {
-                "s.embedding IS NULL": [
-                    {"id": f"s{i}", "text": f"- Summary {i}."} for i in range(5)
-                ]
-            }
+            {"s.embedding IS NULL": [{"id": f"s{i}", "text": f"- Summary {i}."} for i in range(5)]}
         )
         embedder = FakeEmbedder()
         embedded = await DistillationMemory(client, embedder, None).embed_summaries(  # type: ignore[arg-type]
