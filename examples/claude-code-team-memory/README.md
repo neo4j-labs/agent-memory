@@ -25,7 +25,7 @@ surface. Getting this wrong is the single most common confusion:
 | Who runs it | Neo4j, at `https://mcp.memory.neo4jlabs.com/mcp` | You, as a local process |
 | Backend | Your NAMS workspace | Neo4j AuraDB with `--backend bolt` (or NAMS, with `--backend nams`) |
 | Auth | OAuth 2.0 (+ PKCE, dynamic client registration) or a `nams_…` Bearer key | Aura `NEO4J_URI`, `NEO4J_USER`, and `NEO4J_PASSWORD`; NAMS uses `MEMORY_API_KEY` |
-| Tools | Scope-dependent — an authenticated `tools/list` returns only what your key's scopes permit, so a workspace key does not see the `workspace_*` admin tools | **6** (`--profile core`) or **16** (`--profile extended`) |
+| Tools | Scope-dependent — an authenticated `tools/list` returns only what your key's scopes permit, so a workspace key does not see the `workspace_*` admin tools | **6** (`--profile core`) or **19** (`--profile extended`) |
 | Setup cost | Paste a URL | Install `[mcp,openai]`, set Aura credentials and `OPENAI_API_KEY`, run a process |
 
 Both are wired below, side by side, in every config file. Delete the entry you
@@ -155,7 +155,7 @@ neo4j-agent-memory — team memory doctor
 3. Tool surface
   [PASS] self-hosted --profile core: 6 tool(s) (documented: 6)
          memory_add_entity, memory_add_fact, memory_add_preference, memory_get_context, memory_search, memory_store_message
-  [PASS] self-hosted --profile extended: 16 tool(s) (documented: 16)
+  [PASS] self-hosted --profile extended: 19 tool(s) (documented: 19)
          graph_query, memory_add_entity, …, memory_start_trace, memory_store_message
   [PASS] hosted NAMS MCP server: scope-dependent tool surface at https://mcp.memory.neo4jlabs.com/mcp — …
 

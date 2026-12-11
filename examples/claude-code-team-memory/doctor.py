@@ -8,7 +8,7 @@ every "the MCP server shows no tools" report:
 2.  Do the MCP config files in this directory parse, and do they name the
     documented command / URL — with no key pasted into them?
 3.  What tool surface will each server actually expose? (self-hosted
-    ``core`` = 6, ``extended`` = 16; hosted NAMS is scope-dependent)
+    ``core`` = 6, ``extended`` = 19; hosted NAMS is scope-dependent)
 4.  Is the endpoint reachable with that key, and is the workspace header
     being sent where the deployment requires it?
 5.  Has server-side extraction finished for the seeded conversation, and
@@ -52,7 +52,7 @@ from neo4j_agent_memory.core.exceptions import (
 #: The tool counts this example documents, asserted against the real registrar
 #: rather than trusted. Hosted NAMS is a separate surface whose inventory depends
 #: on the key's scopes, so it has no fixed count here — see README.
-SELF_HOSTED_PROFILES = {"core": 6, "extended": 16}
+SELF_HOSTED_PROFILES = {"core": 6, "extended": 19}
 HOSTED_NAMS_MCP_URL = "https://mcp.memory.neo4jlabs.com/mcp"
 
 #: Config files shipped with the example. Each is a ``*.json.example`` so it can
@@ -237,7 +237,7 @@ async def check_tool_surface() -> None:
     """Enumerate the self-hosted profiles from the real registrar.
 
     Imports ``register_tools`` and counts what it registers, so this example's
-    "core = 6, extended = 16" claim cannot drift away from the library.
+    "core = 6, extended = 19" claim cannot drift away from the library.
     """
     print("\n3. Tool surface")
     try:

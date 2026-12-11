@@ -156,8 +156,10 @@ class TestReadmeClaims:
         registered = _count_agent_tools()
         assert registered == 28, f"expected 28 @agent.tool functions, found {registered}"
         readme = (APP_DIR / "README.md").read_text()
-        stale = re.findall(r"\b19\s+(?:agent\s+)?tools\b", readme)
-        assert not stale, f"README still claims 19 tools in {len(stale)} place(s)"
+        # Scope the stale-count guard to agent tools: the separate MCP server
+        # legitimately registers 19 tools in its extended profile.
+        stale = re.findall(r"\b19\s+agent\s+tools\b", readme, flags=re.IGNORECASE)
+        assert not stale, f"README still claims 19 agent tools in {len(stale)} place(s)"
 
     def test_relative_image_paths_resolve(self):
         readme_path = APP_DIR / "README.md"

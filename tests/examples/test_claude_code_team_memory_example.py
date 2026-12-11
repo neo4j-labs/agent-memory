@@ -394,7 +394,7 @@ class TestDoctorOffline:
         for filename in CONFIG_FILES:
             assert f"[PASS] {filename}" in out
         assert "self-hosted --profile core: 6 tool(s)" in out
-        assert "self-hosted --profile extended: 16 tool(s)" in out
+        assert "self-hosted --profile extended: 19 tool(s)" in out
         assert "scope-dependent tool surface" in out
         assert "skipped the live NAMS checks" in out
 
