@@ -83,7 +83,7 @@ def with_complete_forget(calls: list[Any], recording: str = "default") -> list[A
     call, and the stores after each forget, must still be what it recorded (a store with no
     feature data loses nothing more)."""
     from neo4j_agent_memory import queries as Q
-    from support.recording_compatibility import batched_user_forget
+    from support.recording_forget import batched_user_forget
 
     out = []
     for call in calls:
