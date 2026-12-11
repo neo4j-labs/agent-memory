@@ -148,9 +148,7 @@ async def test_a_fetch_past_the_engines_rows_raises_before_any_query(store, k, r
     else:
         with pytest.raises(ValueError, match="2,147,483,647"):
             await m.search(QUERY, ALICE, kinds=["message"], k=k)
-    read_calls = [call for call in recording.calls if call[0] == "read"]
-    assert len(read_calls) == reads + 1  # the pending-forget read, then the search's own reads
-    assert read_calls[0][1] == Q.FORGET_JOB
+    assert len([call for call in recording.calls if call[0] == "read"]) == reads
 
 
 def test_skipped_leaves_a_crowded_leg_out_and_crowded_names_it():

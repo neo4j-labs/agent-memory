@@ -11,7 +11,6 @@ import pytest
 from conftest import DIM, axis
 from graph_seed import RecordingStore
 from neo4j_agent_memory import ConfigError, Memory, Scope
-from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory.write.families import LearnTrace, by_gds, by_signature, gds_families
 from test_learn import BASE, ON, Embedder, make, record
@@ -58,7 +57,7 @@ async def test_gds_grouping_needs_an_embedder_before_any_store_access(store):
     recording = RecordingStore(store)
     with pytest.raises(ConfigError, match="needs an embedder"):
         await Memory(recording, None, GDS, llm=LearnLLM()).learn(Scope("u1"))
-    assert recording.calls == [("read", Q.FORGET_JOB)]
+    assert recording.calls == []
 
 
 async def test_gds_grouping_on_relate_reads_only_the_gds_version(tmp_path):
@@ -70,7 +69,7 @@ async def test_gds_grouping_on_relate_reads_only_the_gds_version(tmp_path):
         recording.reset()
         with pytest.raises(ConfigError, match="learn.grouping 'gds' needs Graph Data Science"):
             await memory.learn(Scope("u1"))
-        assert recording.calls == [("read", Q.FORGET_JOB), ("read", "RETURN gds.version() AS version")]
+        assert recording.calls == [("read", "RETURN gds.version() AS version")]
     finally:
         await store.close()
 

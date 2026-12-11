@@ -13,7 +13,6 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, FlushResult, Memory, MemoryConfig, ProcessingError, ReadOnlyError, Scope
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
-from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.families import Family, LearnTrace, by_signature, families
 from neo4j_agent_memory.write.learn import (
@@ -88,7 +87,7 @@ async def test_learn_off_returns_an_empty_result_and_touches_nothing(store):
     recording = RecordingStore(store)
     memory = Memory(recording, Embedder(), BASE)
     assert await memory.learn(Scope("u1")) == FlushResult((), 0, 0)
-    assert recording.calls == [["read", Q.FORGET_JOB, {"jobId": "forget:u1"}]]
+    assert recording.calls == []
 
 
 async def test_learn_refuses_a_conversation_scope_and_a_read_only_memory(store):
@@ -107,7 +106,7 @@ async def test_configurations_that_cannot_run_raise_before_any_read(store, cfg, 
     recording = RecordingStore(store)
     with pytest.raises(ConfigError, match=why):
         await Memory(recording, Embedder(), cfg, llm=llm).learn(Scope("u1"))
-    assert recording.calls == [["read", Q.FORGET_JOB, {"jobId": "forget:u1"}]]
+    assert recording.calls == []
 
 
 def test_learn_values_are_validated():

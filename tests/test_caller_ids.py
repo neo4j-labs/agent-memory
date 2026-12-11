@@ -109,7 +109,7 @@ async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, cal
     before, embedded = await dump(store), list(memory.embedder.texts)
     memory.store.calls.clear()
     assert await call.same(memory) == first[call.name]
-    assert writes(memory) == [] and len(memory.store.calls) == 2  # the pending-forget read, then one read by id
+    assert writes(memory) == [] and len(memory.store.calls) == 1
     assert memory.embedder.texts == embedded  # nothing embedded again
     assert await dump(store) == before
 
@@ -278,8 +278,7 @@ async def test_an_id_the_stores_cannot_keep_as_given_is_refused_before_anything_
     for name, call in id_calls(memory, value):
         with pytest.raises(ValueError, match=f"^{name} {refusal}"):
             await call()
-    assert all(call == ["read", Q.FORGET_JOB, {"jobId": "forget:alice"}] for call in memory.store.calls)
-    assert await dump(store) == before
+    assert memory.store.calls == [] and await dump(store) == before
 
 
 async def test_an_id_is_used_exactly_as_given(store):

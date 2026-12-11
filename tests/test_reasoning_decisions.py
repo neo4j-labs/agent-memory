@@ -299,7 +299,7 @@ async def test_a_hit_the_search_found_is_returned_though_its_decision_is_deleted
     racing = _ForgetsAfterTheFirstSearch(store, trains.id)
     found = await Memory(racing, Embedder(), BASE).reasoning.get_precedents(U1, "train")
     assert [h.id for h in found.hits] == [trains.id] and found.hits[0].item == trains
-    assert set(racing.reads) == {Q.FORGET_JOB, Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
+    assert set(racing.reads) == {Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
 
 
 async def test_each_hits_decision_is_the_decision_as_recorded(store):

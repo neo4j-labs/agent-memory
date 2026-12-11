@@ -33,13 +33,9 @@ async def test_communities_off_changes_nothing(store):
     assert recording.calls == []
     await memory.forget(Scope("u1"))
     sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    # forget() sends its fixed list whatever the switches say (ADR 0100), whole-user forget in
-    # bounded form; nothing else of the communities step.
-    scope = Scope("u1")
-    forget = set(Q.forget_statements(scope))
-    for statement in Q.forget_statements(scope):
-        forget |= {Q.bounded_forget_statement(statement), Q.bounded_forget_statement(statement, remaining=True)}
-    rest = [cypher for cypher in sent if cypher not in forget]
+    # forget() sends its fixed list whatever the switches say (ADR 0100); nothing else of the
+    # communities step.
+    rest = [cypher for cypher in sent if cypher not in Q.forget_statements(Scope("u1"))]
     assert not any("Community" in cypher for cypher in rest)
 
 
@@ -364,16 +360,13 @@ async def test_forget_user_removes_communities(store):
     await C.write_partition(memory, "u2", [[u2[n] for n in g] for g in TWO_GROUPS])
     recording.reset()
     await memory.forget(Scope("u1"))
-    # Followed by the graph-analytics statements (ADR 0105), spread over the bounded whole-user forget.
-    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    bounded = {Q.bounded_forget_statement(statement) for statement in Q.ANALYSIS_FORGET}
-    assert Q.bounded_forget_statement(Q.DELETE_SCOPE_COMMUNITIES) in sent and bounded <= set(sent)
+    # Followed by the graph-analytics statements (ADR 0105).
+    assert recording.writes[-1][1][-1 - len(Q.ANALYSIS_FORGET)] == Q.DELETE_SCOPE_COMMUNITIES
+    assert tuple(recording.writes[-1][1][-len(Q.ANALYSIS_FORGET):]) == Q.ANALYSIS_FORGET
     left = await store.read("MATCH (c:Community) RETURN DISTINCT c.userId AS u", {})
     assert left == [{"u": "u2"}]
     # With the switches off, forget() still takes the user's communities (ADR 0100), then the graph deletes.
     recording.reset()
     await Memory(recording, config=CONFIG).forget(Scope("u2"))
-    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    assert Q.bounded_forget_statement(Q.DELETE_SCOPE_COMMUNITIES) in sent
-    assert {Q.bounded_forget_statement(statement) for statement in Q.ANALYSIS_FORGET} <= set(sent)
+    assert recording.writes[-1][1][-1 - len(Q.ANALYSIS_FORGET)] == Q.DELETE_SCOPE_COMMUNITIES
     assert await store.read("MATCH (c:Community) RETURN c.id AS id", {}) == []

@@ -84,7 +84,7 @@ async def test_with_learn_off_the_switch_is_not_read_and_nothing_is_touched(stor
     recording = RecordingStore(store)
     memory = Memory(recording, Embedder(), BASE.with_values({"learn.judged_outcomes": True}), llm=LearnLLM())
     result = await memory.learn(Scope("u1"))
-    assert result.stages == () and recording.calls == [["read", Q.FORGET_JOB, {"jobId": "forget:u1"}]]
+    assert result.stages == () and recording.calls == []
 
 
 # --- Precedence and rendering ----------------------------------------------------------------
