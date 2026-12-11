@@ -613,6 +613,15 @@ async def test_distill_needs_an_llm_with_structured_output_before_any_read(store
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_distill_versions_differ_only_in_rules_6_and_9():
+    v1, v2 = DISTILL_V1.splitlines(), DISTILL_V2.splitlines()
+    assert len(v1) == len(v2)
+    changed = [(old, new) for old, new in zip(v1, v2) if old != new]
+    assert len(changed) == 2
+    for (old, new), rule in zip(changed, ("6. ", "9. ")):
+        assert old.startswith(rule) and new.startswith(rule)
+
+
 def test_distill_v2_is_a_built_in_name_and_v1_stays_the_default():
     from neo4j_agent_memory.config import DISTILL_PROMPTS
 

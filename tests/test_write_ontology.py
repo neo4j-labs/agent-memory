@@ -56,6 +56,18 @@ async def graph(memory: Memory) -> tuple[dict[str, str], list[tuple[str, str, st
 LIVES = graph_reply([node("0", "Person", name="user"), node("1", "Location", name="Lisbon")], [edge("0", "1", "LIVES_IN")])
 
 
+def test_general_ontology_shape():
+    from neo4j_agent_memory.write.graphrag_extract import load_schema
+
+    schema = load_schema("general")
+    assert [node.label for node in schema.node_types] == ["Person", "Organization", "Location", "Event", "Object"]
+    assert [relationship.label for relationship in schema.relationship_types] == [
+        "WORKS_AT", "FOUNDED_BY", "LIVES_IN", "LOCATED_IN", "MEMBER_OF", "SUBSIDIARY_OF", "PARTICIPATED_IN", "KNOWS", "OWNS",
+    ]
+    assert len(schema.patterns) == 13
+    assert [[prop.name for prop in node.properties] for node in schema.node_types] == [["name", "description"]] * 5
+
+
 async def test_bad_schema_is_a_config_error_at_flush(store):
     cfg = BASE.with_values({"extract.enabled": True, "extract.schema": '{"node_types": 5}'})  # builds without error
     recording = RecordingStore(store)

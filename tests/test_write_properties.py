@@ -120,6 +120,30 @@ async def fresh(store: Any, tmp_path: Any, name: str) -> AsyncIterator[Any]:
 # --- A. Properties from the ontology -------------------------------------------------------------
 
 
+def test_general_properties_ontology_shape_and_unique_properties():
+    from neo4j_agent_memory.write.graphrag_extract import load_schema
+    from neo4j_agent_memory.write.properties import unique_properties
+
+    schema = load_schema("general", properties=True)
+    assert [node.label for node in schema.node_types] == ["Person", "Organization", "Location", "Event", "Object"]
+    assert [relationship.label for relationship in schema.relationship_types] == [
+        "WORKS_AT", "FOUNDED_BY", "LIVES_IN", "LOCATED_IN", "MEMBER_OF", "SUBSIDIARY_OF", "PARTICIPATED_IN", "KNOWS", "OWNS",
+    ]
+    assert len(schema.patterns) == 13
+    extra = {
+        "Person": ["email", "date_of_birth", "employer", "home_location", "occupation"],
+        "Organization": ["website", "headquarters", "industry"],
+        "Location": ["country"],
+        "Event": ["date", "place"],
+        "Object": ["brand"],
+    }
+    assert [[prop.name for prop in node.properties] for node in schema.node_types] == [
+        ["name", "description", *extra[node.label]] for node in schema.node_types
+    ]
+    assert unique_properties("general", True) == {("person", "email")}
+    assert unique_properties("general", False) == set()
+
+
 async def test_properties_need_a_schema(store):
     recording = RecordingStore(store)
     cfg = BASE.with_values({"extract.enabled": True, "extract.properties": True})

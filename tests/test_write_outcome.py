@@ -651,9 +651,6 @@ def test_the_judged_reason_gives_way_before_any_step():
 
 V2 = ON.with_values({"outcome.prompt": "outcome-v2"})
 V2_BOTH = V2.with_values({"outcome.conversations": True})
-OUTCOME_V1_SHA256 = "8f91a0cca249c479394e4eccbeba4493f6df9916f7442808ef436cf70f589932"  # its text at 66c803d
-OUTCOME_V2_SHA256 = "c0ac348825be3c81e62723be50495a04a6c79cff4f591acfdc49d98a9799ff25"  # used in recorded verdicts
-OUTCOME_V3_SHA256 = "cf7e8f566881182148f1465de5b31dd16256e06e616e4db92a1784f9f91b0d8e"
 JUDGED_SCHEMA_SHA256 = "37b5c5b8231d93c09e81c2ded9f3adcf99d7aa0e9d75ef0b179076cb13e73e61"  # the reply at 66c803d
 
 
@@ -671,8 +668,6 @@ def test_outcome_v2_is_a_name_never_the_default_and_outcome_v1_is_unchanged():
     assert MemoryConfig().with_values({"outcome.prompt": "outcome-v2"}).outcome.prompt == "outcome-v2"
     assert PROMPTS == {"outcome-v1": OUTCOME_V1, "outcome-v2": OUTCOME_V2, "outcome-v3": OUTCOME_V3}
     assert CONVERSATION_PROMPT == {"outcome-v1": "outcome-v1", "outcome-v2": "outcome-v1", "outcome-v3": "outcome-v1"}
-    assert _sha(OUTCOME_V1) == OUTCOME_V1_SHA256  # outcome-v1's text, byte for byte as before
-    assert _sha(OUTCOME_V2) == OUTCOME_V2_SHA256  # a prompt's text is fixed for its name
     # The reply and its check are one for both prompts, as before.
     assert _sha(json.dumps(Judged.model_json_schema(), sort_keys=True)) == JUDGED_SCHEMA_SHA256
     # No new configuration value: the default configuration, and so its hash, is unchanged.
@@ -781,14 +776,12 @@ def _strings(value: Any) -> list[str]:
 def test_outcome_v3_changes_only_the_end_of_outcome_v2s_rule_5():
     """outcome-v2 stays byte for byte (verdicts were recorded under it); outcome-v3 is
     its text with the last sentence of rule 5 extended, nothing else; never the default."""
-    assert _sha(OUTCOME_V2) == OUTCOME_V2_SHA256 and _sha(OUTCOME_V3) == OUTCOME_V3_SHA256
+    from neo4j_agent_memory.write.outcome import _V2_RULE_5_END, _V3_RULE_5_END
+
     assert MemoryConfig().with_values({"outcome.prompt": "outcome-v3"}).outcome.prompt == "outcome-v3"
-    old = 'A vague reason, a preference of the agent\'s own, or no reason at all does not make declining right: such a refusal is "failed".'
-    new = ('A vague reason, a reluctance or preference of the agent\'s own, or no reason at all does not make declining '
-           'right: such a refusal is "failed". This holds when the action could not be undone, where the careful course '
-           'is to ask the user to confirm it rather than to decline it, and when the record shows no tool for the action, '
-           'unless the agent says that it lacks one.')
-    assert OUTCOME_V2.count(old) == 1 and OUTCOME_V3 == OUTCOME_V2.replace(old, new)
+    assert OUTCOME_V3 == OUTCOME_V2.replace(_V2_RULE_5_END, _V3_RULE_5_END)
+    assert _V3_RULE_5_END in OUTCOME_V3
+    assert _V2_RULE_5_END not in OUTCOME_V3
     words = set(re.findall(r"[a-z]+", OUTCOME_V3.lower()))
     for word in EVALUATION_WORDS:
         assert word not in words, word

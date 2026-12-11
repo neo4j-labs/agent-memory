@@ -1399,6 +1399,24 @@ def test_reconcile_v2_is_a_built_in_name_and_v1_stays_the_default():
         ON.with_values({"reconcile.prompt": "reconcile-v4"})
 
 
+def test_reconcile_versions_share_opening_paragraphs_and_fixed_texts():
+    import hashlib
+
+    from neo4j_agent_memory.write.reconcile import RECONCILE_V2, RECONCILE_V3
+
+    opening = RECONCILE_V1.split("\n\n")[:2]
+    assert RECONCILE_V2.split("\n\n")[:2] == opening
+    assert RECONCILE_V3.split("\n\n")[:2] == opening
+    digests = {
+        "reconcile-v1": (RECONCILE_V1, "df7dccdb61ca7711f8acb4d69d1ec7a72475e4fab6a2916971a4b17733560733"),
+        "reconcile-v2": (RECONCILE_V2, "6a94f8c25948c09c39d3083f8af29a05bd74e307c75a24f0a6e57971c5a3246e"),
+    }
+    for name, (text, expected) in digests.items():
+        assert hashlib.sha256(text.encode()).hexdigest() == expected, (
+            f"{name}: changed text needs a new prompt name, not a new digest"
+        )
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
 
