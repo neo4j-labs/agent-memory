@@ -334,47 +334,7 @@ class Hit:
         return tuple(self.scores)
 
 
-class _LegStatus(StrEnum):
-    """What a leg did, as `LegReport.status` reports it."""
-
-    RAN = "ran"
-    SKIPPED = "skipped"
-    OFF = "off"
-
-
-@dataclass(frozen=True)
-class _LegState:
-    """A leg's state, kept in one place while it is decided: what the leg did, and the readable
-    notes its caller gave. `crowded` and `cut` mark the notes that are for the application only
-    (`search.shown_reason`); a leg that carries either shows no note at all. `LegReport` keeps
-    the state projected onto its public fields; the library's own reports are built from a
-    `_LegState` by `_leg_report`."""
-
-    status: _LegStatus
-    notes: tuple[str, ...] = ()
-    crowded: bool = False
-    cut: bool = False
-
-    @property
-    def reason(self) -> str | None:
-        """The notes, joined for the report's `reason`."""
-        return "; ".join(self.notes) or None
-
-    @property
-    def shown(self) -> str | None:
-        """The reason as it may be shown to a model or an end user."""
-        return None if self.crowded or self.cut else self.reason
-
-
-def _leg_report(kind: str, leg: str, state: _LegState, hits: int = 0, thresholded: int = 0) -> LegReport:
-    """A `_LegState` as the `LegReport` the caller reads (the same public fields, in the same
-    order, that `LegReport(...)` constructs)."""
-    report = LegReport(kind, leg, state.status.value, hits, state.reason, thresholded, state.crowded, state.cut)
-    object.__setattr__(report, "_shown", state.shown)
-    return report
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LegReport:
     """What one leg did for one kind: `ran`, `skipped` (could not run, with the
     reason) or `off` (switched off in the configuration). `thresholded` counts
@@ -393,11 +353,6 @@ class LegReport:
     thresholded: int = 0
     crowded: bool = False
     cut: bool = False
-
-    def __post_init__(self) -> None:
-        # A report built directly (`LegReport(...)`, as the tests and the other readers do) shows
-        # its reason by the same rule `_LegState.shown` follows.
-        object.__setattr__(self, "_shown", None if self.crowded or self.cut else self.reason)
 
 
 @dataclass(frozen=True, slots=True)

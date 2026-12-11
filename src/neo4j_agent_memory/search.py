@@ -43,8 +43,7 @@ from neo4j_agent_memory.checks import TermLimits, capped_terms, check_count, che
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.embedding import embed_texts
 from neo4j_agent_memory.errors import StoreError
-from neo4j_agent_memory.models import (Decision, Entity, Fact, Hit, LegReport, Message, Preference, SearchResult, Trace,
-                                       _LegState, _LegStatus, _leg_report)
+from neo4j_agent_memory.models import Decision, Entity, Fact, Hit, LegReport, Message, Preference, SearchResult, Trace
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GraphStore
 
@@ -81,7 +80,7 @@ class _Kind:
     vector_paged: bool = False
     # The most index rows either leg of this kind reads when it can read deeper (`page_crowded`),
     # whichever leg it is: the one policy for the skill legs' depth (ADR 0258). None, a leg's
-    # depth is `search.fulltext_max_fetch` (the fulltext legs' own configuration).
+    # depth is its own `search.fulltext_max_fetch` or `search.vector_max_fetch` configuration.
     max_fetch: int | None = None
 
 
@@ -250,7 +249,7 @@ async def search_kind(
 
         gone = await _retention.archived_ids(store, scope, kind, [row["id"] for _, rows in legs for row in rows])
         legs = [(leg, [row for row in rows if row["id"] not in gone][:k]) for leg, rows in legs]
-        reports.append(_leg_report(kind, "retention", _LegState(_LegStatus.RAN), len(gone)))
+        reports.append(LegReport(kind, "retention", "ran", len(gone)))
     return public_hits(kind, legs, k), reports
 
 
@@ -303,9 +302,9 @@ async def run_legs(
     rejected: set[str] = set()
 
     if not config.search.vector:
-        reports.append(_leg_report(kind, VECTOR, _LegState(_LegStatus.OFF, ("search.vector is off",))))
+        reports.append(LegReport(kind, VECTOR, "off", reason="search.vector is off"))
     elif embedding is None:
-        reports.append(_leg_report(kind, VECTOR, _LegState(_LegStatus.SKIPPED, ("no embedder is configured",))))
+        reports.append(LegReport(kind, VECTOR, "skipped", reason="no embedder is configured"))
     else:
         depth = k if vector_k is None else vector_k
         # Every vector leg asks its index for more rows than it returns: for the filters some kinds
@@ -317,19 +316,19 @@ async def run_legs(
         if not spec.vector_paged:
             rows = await store.read(cypher, _used(cypher, {**params, "k": depth, "fetch": fetch}))
         else:
-            ceiling = _fetch_ceiling(depth, spec.max_fetch)
+            ceilings = [limit for limit in (config.search.vector_max_fetch, spec.max_fetch) if limit is not None]
+            ceiling = _fetch_ceiling(depth, min(ceilings) if ceilings else None)
             rows, fetch, crowded = await _paged_rows(store, cypher, params, depth, fetch, ceiling)
             reason = _crowding_note(len(rows), fetch) if crowded else None
         if threshold is not None:
             rejected = {row["id"] for row in rows if row["score"] < threshold}
             rows = [row for row in rows if row["id"] not in rejected]
         legs.append((VECTOR, rows))
-        reports.append(_leg_report(kind, VECTOR, _LegState(_LegStatus.RAN, (reason,) if reason else (),
-                                                           crowded=crowded), len(rows),
-                                   thresholded=len(rejected)))
+        reports.append(LegReport(kind, VECTOR, "ran", len(rows), reason=reason,
+                                 thresholded=len(rejected), crowded=crowded))
 
     if spec.fulltext is None:
-        reports.append(_leg_report(kind, FULLTEXT, _LegState(_LegStatus.SKIPPED, (spec.no_fulltext,))))
+        reports.append(LegReport(kind, FULLTEXT, "skipped", reason=spec.no_fulltext))
     else:
         # The kind's own ceiling, where it declares one, with the configuration's if that is deeper:
         # one policy for both legs (ADR 0258).
@@ -364,13 +363,13 @@ async def fulltext_leg(
     to that many; a leg still short of `k` from a full page at the last fetch is reported
     `crowded`, its status `ran` and its `hits` the rows it kept."""
     if not config.search.fulltext:
-        return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.OFF, ("search.fulltext is off",)))
+        return [], LegReport(kind, FULLTEXT, "off", reason="search.fulltext is off")
     if off is not None:
-        return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.OFF, (off,)))
+        return [], LegReport(kind, FULLTEXT, "off", reason=off)
     check_fetch(k, config.search.fulltext_overfetch)  # before any read: the engines' own limit (checks.check_fetch)
     sent = keyword_query(store, config, cypher, query)
     if sent is None:  # the query has no letter or digit
-        return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.SKIPPED, (NO_TERMS,)))
+        return [], LegReport(kind, FULLTEXT, "skipped", reason=NO_TERMS)
     text = sanitise_fulltext(query)
     fetch = lookup_fetch(k, config)
     # The kind's own ceiling, when it declares one; otherwise the configuration's, and when neither
@@ -388,8 +387,8 @@ async def fulltext_leg(
         notes += (f"query cut to {len(sent.split())} of {len(text.split())} terms",)
     if crowded:
         notes += (_crowding_note(len(rows), fetch),)
-    state = _LegState(_LegStatus.RAN, notes, crowded=crowded, cut=cut)
-    return rows, _leg_report(kind, FULLTEXT, state, len(rows))
+    return rows, LegReport(kind, FULLTEXT, "ran", len(rows), reason="; ".join(notes) or None,
+                           crowded=crowded, cut=cut)
 
 
 def _fetch_ceiling(depth: int, max_fetch: int | None) -> int:
@@ -458,14 +457,12 @@ def lookup_fetch(k: int, config: MemoryConfig) -> int:
 
 
 def shown_reason(report: LegReport) -> str | None:
-    """A leg report's reason as it may be shown to a model or an end user: the one rule the
-    report's own state follows (`LegReport.shown_reason`). A crowded leg's reason says it may have
-    been crowded, which, with the query and `k` in a caller's hands, tells how many rows of other
-    users match (ADR 0228); a cut leg's says how its query was cut (ADR 0259). Both flags, and the
-    reason of a leg that carries either, are for the application only and are not shown; every
-    other reason is."""
-    # `LegReport.__post_init__` sets it from the report's state (`_LegState.shown`).
-    return report._shown
+    """A leg report's reason as it may be shown to a model or an end user. A crowded leg's reason
+    says it may have been crowded, which, with the query and `k` in a caller's hands, tells how
+    many rows of other users match (ADR 0228); a cut leg's says how its query was cut (ADR 0259).
+    Both flags, and the reason of a leg that carries either, are for the application only and are
+    not shown; every other reason is."""
+    return None if report.crowded or report.cut else report.reason
 
 
 def public_hits(kind: str, legs: Legs, k: int) -> list[Hit]:
