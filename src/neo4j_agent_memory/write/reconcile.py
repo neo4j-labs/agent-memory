@@ -273,7 +273,7 @@ class ReconcileStage:
             if memory.embedder is None:
                 run.notes.append(NO_EMBEDDER_KNN)
             else:
-                self._candidates._gds = True
+                self._candidates.use_knn()
 
     # --- A unit -------------------------------------------------------------------------
 

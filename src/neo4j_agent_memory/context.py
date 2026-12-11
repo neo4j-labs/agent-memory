@@ -101,10 +101,11 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
+from neo4j_agent_memory import _leg_gates
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._render import (
@@ -1459,8 +1460,21 @@ async def _traces(memory: Memory, query: str, scope: Scope, config: ContextConfi
     return ContextSection(TRACES, await trace_lines(memory, query, scope, config, embedding, reports, budget, share))
 
 
-def _forgetting_context_reports(config: ContextConfig, anchors_on: bool) -> list[LegReport]:
-    """Every leg the call has enabled, skipped without reading user data for a pending forget."""
+@dataclass(frozen=True)
+class _LegPlan:
+    """The gates and pending-forget reports for one context configuration."""
+
+    graph_on: bool
+    anchors_on: bool
+    forgotten: tuple[LegReport, ...]
+
+
+def _leg_plan(config: ContextConfig) -> _LegPlan:
+    """Plan assembly and its pending-forget result from the same enabled-leg gates."""
+    graph_on = _leg_gates.any_on(config) or _leg_gates.features_on(config) or config.paths
+    # Salience and betweenness reorder hits without needing anchors; the other graph readers do.
+    anchors_on = (config.entities or config.entity_leg or _leg_gates.any_on(config) or config.paths
+                  or config.structural_feature)
     reports = forgetting_reports(("message",))
 
     def add(kind: str, *legs: str) -> None:
@@ -1470,32 +1484,26 @@ def _forgetting_context_reports(config: ContextConfig, anchors_on: bool) -> list
         add(ENTITY, FULLTEXT)
         if config.anchor_names:
             add(ENTITY, "name")
-    kinds = ["message", *(["statement"] if config.statements else [])]
-    for kind in kinds:
+    for kind in ("message", *(("statement",) if config.statements else ())):
         if kind == STATEMENT:
             reports.extend(forgetting_reports((STATEMENT,)))
         if config.entity_leg:
             add(kind, ENTITY)
-        for on, leg in ((config.community_leg, "community"), (config.spread_leg, "spread"),
-                        (config.pagerank_leg, "pagerank"), (config.structural_leg, "structural"),
-                        (config.path_leg, "path"), (config.salience, "salience"),
-                        (config.structural_feature, "structural_feature"),
-                        (config.betweenness_feature, "betweenness")):
-            if on:
-                add(kind, leg)
+        for leg in (*_leg_gates.graph_legs(config), *_leg_gates.feature_legs(config)):
+            add(kind, leg)
     if config.traces:
         reports.extend(forgetting_reports(("trace",)))
     if config.paths:
         add("path", "connect")
     if config.communities:
         add("community", "route")
-    if config.outline_leg:
+    if config.outline and config.outline_leg:
         add("message", OUTLINE_LEG)
-    return reports
+    return _LegPlan(graph_on, anchors_on, tuple(reports))
 
 
 async def assemble(
-    memory: Memory, query: str, scope: Scope, token_budget: int | None = None, *, forgotten: bool | None = None
+    memory: Memory, query: str, scope: Scope, token_budget: int | None = None
 ) -> Context:
     """The context for `query` in `scope` (see the module docstring)."""
     if not isinstance(query, str):
@@ -1503,23 +1511,15 @@ async def assemble(
     check_count(token_budget, "token_budget", optional=True)
     config = memory.config.context
     tokens = token_budget if token_budget is not None else config.token_budget
-    # The graph legs and the Communities section;
-    # nothing of them is imported or read while all four values are off.
-    graph_on = config.community_leg or config.communities or config.spread_leg or config.pagerank_leg
-    # The salience, structural and path legs and the paths section.
-    salience_or_paths_on = (config.salience or config.paths or config.structural_leg or config.structural_feature
-                or config.path_leg)
-    anchors_on = (config.entities or config.entity_leg or graph_on or config.paths or config.structural_leg
-                  or config.structural_feature or config.path_leg)
-    graph_on = graph_on or salience_or_paths_on or config.betweenness_feature  # the betweenness feature leg
-    if graph_on:
+    plan = _leg_plan(config)
+    if await memory._forgetting(scope):
+        return Context("", (), plan.forgotten, 0, tokens)
+    # Nothing of the graph readers is imported while every graph value is off.
+    if plan.graph_on:
         from neo4j_agent_memory import graph_legs
 
         if config.pagerank_leg:
             await graph_legs.require_gds(memory)
-    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
-    if forgotten:
-        return Context("", (), tuple(_forgetting_context_reports(config, anchors_on)), 0, tokens)
     view = None  # the retention view; nothing read while off
     if config.retention != "ignore" or config.recency:
         from neo4j_agent_memory import retention as _retention
@@ -1543,7 +1543,7 @@ async def assemble(
     legs = [(leg, rows[:config.leg_depth] if leg == VECTOR else rows) for leg, rows in full]
     reports = list(reports)
     # The entities the query names, for the Entities section and the entity-anchored leg.
-    anchors = await _anchors(memory, query, scope, config, reports) if anchors_on else []
+    anchors = await _anchors(memory, query, scope, config, reports) if plan.anchors_on else []
     if config.entity_leg:
         rows, report = await _anchored(memory, scope, anchors, "message", config.leg_depth)
         reports.append(report)
@@ -1551,7 +1551,7 @@ async def assemble(
             legs.append((ENTITY, rows))
     ranked = await fuse("message", legs)
     graph = None
-    if graph_on:  # a second round of fusion, with the graph legs built from the first round's hits
+    if plan.graph_on:  # a second round of fusion, with the graph legs built from the first round's hits
         graph = graph_legs.GraphRead(memory, scope, config, anchors, ranked)
         graph.embedding = embedding
         await graph.prepare()

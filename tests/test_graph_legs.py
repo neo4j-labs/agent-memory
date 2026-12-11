@@ -305,7 +305,8 @@ async def test_pagerank_needs_gds(tmp_path):
         for _ in range(2):
             with pytest.raises(ConfigError, match="context.pagerank_leg needs Graph Data Science.*context.spread_leg"):
                 await memory.context("hiking", U)
-        assert recording.calls == [("read", Q.Gds.VERSION)]  # detected once per Memory, before any other read
+        # The pending-forget guard precedes user reads; GDS is detected once per Memory before graph work.
+        assert [call[1] for call in recording.calls] == [Q.FORGET_JOB, Q.Gds.VERSION, Q.FORGET_JOB]
     finally:
         await memory.close()
     with pytest.raises(ConfigError, match="context.pagerank_leg"):

@@ -330,11 +330,9 @@ async def run_legs(
     if spec.fulltext is None:
         reports.append(LegReport(kind, FULLTEXT, "skipped", reason=spec.no_fulltext))
     else:
-        # The kind's own ceiling, where it declares one, with the configuration's if that is deeper:
-        # one policy for both legs (ADR 0258).
-        ceiling = spec.max_fetch
-        if ceiling is not None and config.search.fulltext_max_fetch:
-            ceiling = max(ceiling, config.search.fulltext_max_fetch)
+        # The tighter of the kind's own ceiling and the configured one: one policy for both legs.
+        ceilings = [limit for limit in (config.search.fulltext_max_fetch, spec.max_fetch) if limit is not None]
+        ceiling = min(ceilings) if ceilings else None
         rows, report = await fulltext_leg(store, config, kind, spec.fulltext, base, query, k, off=fulltext_off,
                                           ceiling=ceiling)
         if report.status == "ran":

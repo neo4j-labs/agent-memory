@@ -265,10 +265,10 @@ _ITEM_BUILDERS = {"skill": _skill_items, "rule": _rule_items, "decision": _prece
 
 
 async def recall_procedures(
-    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None, *, forgotten: bool | None = None
+    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None
 ) -> Context:
     _check_arguments(task, k, char_budget)
-    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
+    forgotten = await memory._forgetting(scope)
     config = memory.config.procedures
     budget = char_budget if char_budget is not None else config.char_budget
     slots = config.slots
@@ -299,7 +299,7 @@ async def recall_procedures(
 
 
 async def recall_traces(
-    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None, *, forgotten: bool | None = None
+    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None
 ) -> Context:
     """ADR 0143: the scope user's completed traces most similar to `task`, successful
     first, then those with no recorded outcome, at most `k` (and at most what the leg's
@@ -309,7 +309,7 @@ async def recall_traces(
     With `outcome.enabled` (ADR 0144) a trace with no recorded outcome is placed by the verdict the
     outcome stage judged (`context.trace_lines`)."""
     _check_arguments(task, k, char_budget)
-    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
+    forgotten = await memory._forgetting(scope)
     if forgotten:
         return Context("", (), tuple(forgetting_reports(("trace",))), 0, None)
     base = memory.config.context

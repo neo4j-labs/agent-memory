@@ -166,6 +166,10 @@ class CandidateDiscovery:
         self._standing: dict[tuple[bool, str | None], _Standing] = {}
         self._gds = False
 
+    def use_knn(self) -> None:
+        """Use the GDS KNN lane for this flush after the stage's availability check."""
+        self._gds = True
+
     async def pairs(self, run: Any, scope: Scope, batch: Sequence[Item], position: Mapping[str, int],
                     cursors: Mapping[str, Mapping[str, Any]] | None) -> tuple[list[Pair], list[Pair]]:
         """The pairs to decide, and those of them that carry a link this stage wrote under
