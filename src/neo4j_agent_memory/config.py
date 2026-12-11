@@ -375,9 +375,9 @@ class ContextConfig:
         object.__setattr__(self, "traces_share", float(share))
         if self.traces_failed not in TRACES_FAILED:
             raise ConfigError(f"context.traces_failed must be one of {list(TRACES_FAILED)}, got {self.traces_failed!r}")
-        self._check_row10_values()
+        self._check_salience_and_path_values()
         self._check_retention_values()
-        self._check_row21_values()
+        self._check_spread_and_betweenness_values()
 
     def _check_retention_values(self) -> None:
         _check_choice("context", "retention", self.retention, CONTEXT_RETENTION)
@@ -431,7 +431,7 @@ class ContextConfig:
     recency_half_life_days: float = 30.0
     recency_reference: str = "history"
 
-    def _check_row10_values(self) -> None:
+    def _check_salience_and_path_values(self) -> None:
         for name in ("salience", "paths"):
             _check_bool("context", name, getattr(self, name))
         weight = self.salience_weight
@@ -482,7 +482,7 @@ class ContextConfig:
     betweenness_feature: bool = False
     betweenness_weight: float = 0.25
 
-    def _check_row21_values(self) -> None:
+    def _check_spread_and_betweenness_values(self) -> None:
         for name in ("spread_suggested", "betweenness_feature"):
             _check_bool("context", name, getattr(self, name))
         if self.spread_suggested and not self.spread_leg:
@@ -1027,7 +1027,7 @@ class OutcomeConfig:
 
 
 COMMUNITY_ALGORITHMS = ("leiden", "label_propagation")
-COMMUNITY_PROMPTS = ("community-summary-v1",)
+COMMUNITY_PROMPTS = ("community-summary-v1", "community-summary-v2")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1050,7 +1050,7 @@ class CommunitiesConfig:
     rerun_fraction: float = 0.1  # a user is computed again when their graph's size moved by this share
     summaries: bool = False  # summarise communities (a model call each; no GDS)
     model: str | None = None  # None: the LLM given to Memory
-    prompt: str = "community-summary-v1"
+    prompt: str = "community-summary-v2"
     summary_min_size: int = 3
     summary_members: int = 20
     summary_relations: int = 30

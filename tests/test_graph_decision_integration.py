@@ -1,8 +1,7 @@
-"""Where the fourth wave's tracks meet on the merged branch (2026-11-27): the decisions track
-(forget made complete, the property classes, rules from trusted text, the composed note), the
-graph rows (salience, structural vectors and edges, paths, the connecting-paths section) and the
-hardening track (record_decision and get_precedents, the read-side values, relative verdicts).
-Both backends where a store is involved. No model beyond the fakes."""
+"""Decisions, the graph-analytics results, and the read-side values together: `forget` over what
+the graph steps and `record_decision` write, whatever the switches say (ADR 0100), and the
+composed note's sentences true of every section, including the Paths section and the hardened
+read-side values. Both backends where a store is involved. No model beyond the fakes."""
 
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from graph_seed import CONFIG
 from neo4j_agent_memory import ConfigError, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import context as CX
 from neo4j_agent_memory import queries as Q
-from test_four_tracks_meet import LINE_FORMS, U, _said, everything
+from test_write_read_integration import LINE_FORMS, U, _said, everything
 from test_graph_rows_forget import ON as GRAPH_ON
 from test_graph_rows_forget import derived, seeded
 from test_learn import Embedder as TextEmbedder
@@ -135,11 +134,11 @@ def test_the_note_is_reserved_for_the_paths_section():
     assert CX.NOTE_PATHS not in CX.composed_note({"excerpts", "entities"}, cfg)
 
 
-# --- The arms named for each row's verdict (PLAN.md's Phase 3 status table) are valid ----------
+# --- The reference configurations are valid -------------------------------------------------------
 
 M = "gpt-4.1-mini-2025-04-14"
 D = {"context.assemble": True, "distill.enabled": True, "distill.model": M, "context.statements": True}
-# Row 12's arm E includes context.anchor_names since the owner's decision of 2026-11-28 (D16); E+ is gone.
+# The entities configuration includes context.anchor_names; no pair measures it separately.
 E = {"context.assemble": True, "extract.enabled": True, "extract.model": M, "context.entities": True,
      "context.entity_leg": True, "context.anchor_names": True}
 E_RRF = {**E, "context.fusion": "rrf"}
@@ -192,7 +191,7 @@ PAIRS = [
     ("11e", D, {**D, "distill.context_chars": 200}),
     ("11f", E, {**E, "extract.context_chars": 200}),
     ("12", {}, E),
-    ("13", E, G),  # relative over row 12's arm since the owner's decision of 2026-11-28 (D11)
+    ("13", E, G),  # ontology-driven extraction over the entities configuration
     ("14 and 15 local", {**COMMUNITIES, "context.community_leg": True},
      {**COMMUNITIES, "context.community_leg": True, "communities.enabled": True}),
     ("15 global", {**COMMUNITIES, "context.communities": True, "communities.summaries": True, "communities.model": M},
@@ -215,14 +214,14 @@ PAIRS = [
 
 
 @pytest.mark.parametrize("row,base,candidate", PAIRS, ids=[p[0] for p in PAIRS])
-def test_every_arm_named_for_a_verdict_is_a_valid_configuration(row, base, candidate):
+def test_every_reference_configuration_is_valid(row, base, candidate):
     for arm in (base, candidate):
         MemoryConfig().with_values(arm)
     # A relative pair's candidate is its base plus the row's values: nothing of the base is dropped.
     assert all(candidate.get(k) == v or k in ("distill.model", "extract.model") for k, v in base.items()), row
 
 
-def test_rules_are_left_out_of_row_9s_arm():
+def test_rules_are_left_out_of_the_learn_configuration():
     """Row 9's arm B and the arms built on it (rows 17, 18, G2) drop learn.rules: since ADR 0103 it
     needs skills-v2, and on STATE-Bench, which marks no text as trusted, it stores no rule."""
     assert "learn.rules" not in B9
@@ -231,7 +230,7 @@ def test_rules_are_left_out_of_row_9s_arm():
     MemoryConfig().with_values({**B9, "learn.rules": True, "learn.prompt": "skills-v2"})
 
 
-# --- record_decision (hardening) against reconciliation (row 5) ------------------------------
+# --- record_decision against reconciliation -------------------------------------------------------
 
 
 async def test_a_recorded_decision_is_reconciled_as_the_users_own_and_stays_a_precedent(store):
@@ -266,8 +265,8 @@ async def test_a_recorded_decision_is_reconciled_as_the_users_own_and_stays_a_pr
 
 
 def test_arm_e_includes_anchor_names_and_e_plus_is_gone():
-    """The owner's decision of 2026-11-28 (D16): context.anchor_names joins row 12's arm E, so every
-    arm built on E carries it, and no pair measures E plus anchor names beside E."""
+    """context.anchor_names joins the entities configuration, so every configuration built on it
+    carries it, and no pair measures the entities configuration plus anchor names beside it."""
     assert E["context.anchor_names"] is True
     for arm in (E_RRF, G, F):
         assert arm["context.anchor_names"] is True

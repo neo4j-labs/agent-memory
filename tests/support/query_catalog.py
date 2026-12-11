@@ -136,10 +136,10 @@ SAMPLES = {
     "aliases": ["G. Hopper"],
     # The context sections over statements and entities.
     "kinds": ["preference", "instruction"],
-    # Queue row 24: entities sharing a property value. The seed adds pf-1, a property fact
+    # Entities sharing a property value. The seed adds pf-1, a property fact
     # about e4 (e3's tombstone) from m2.
     "pairs": [{"predicate": "employer", "value": "acme"}],
-    # Queue row 5: reconciliation. st-1 (a fact from m1) is superseded by pf-1, the seed's
+    # Reconciliation. st-1 (a fact from m1) is superseded by pf-1, the seed's
     # property fact; pf-1 and st-d (DECISIONS_WRITE's sample) contradict (CONTRADICTS_WRITE's override).
     "predicates": ["employer"],
     "statementPairs": [{"a": "st-1", "b": "pf-1"}],
@@ -147,7 +147,7 @@ SAMPLES = {
                    "props": {"id": "rc-1", "closed": True, "stage": "reconcile", "method": "judge",
                              "prompt": "reconcile-v1", "probability": 0.9}}],
     "statementIds": ["st-1"],
-    # Queue row 6: summaries. o-1 and r-1 are c-alice's observation and reflection; r-u is a
+    # Summaries. o-1 and r-1 are c-alice's observation and reflection; r-u is a
     # user-level period reflection grounded in both (the overrides below).
     "observations": [{"id": "o-1", "props": {"content": "the user planned the budget", "sourceMsgIds": ["m1"],
                                              "startIndex": 0, "endIndex": 0, "startTime": datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc),
@@ -182,7 +182,7 @@ SAMPLES = {
     "minAnchors": 1,
     "paths": [{"id": "ep-1", "method": "shortest", "text": "Grace Hopper (person) KNOWS Grace (person).", "textHash": "h1",
                "embedding": axis(3), "length": 2, "entityIds": ["e3", "e1"], "weight": 1.0}],
-    # Procedural and decision memory (queue rows 9, 17, 18): a learned skill sk-1 of alice
+    # Procedural and decision memory: a learned skill sk-1 of alice
     # distilled from t1, with one step grounded in tc-1 and step-1, a component, and a rule.
     "skills": [{"id": "sk-1", "leaderTraceId": "t1", "reason": "empty", "props": {
         "name": "plan-the-budget", "description": "How to plan the budget.", "status": "published",
@@ -201,7 +201,7 @@ SAMPLES = {
     "tools": ["calculator"],
     "versionIds": ["sv-1"],
     "types": ["GROUNDED_IN", "GOVERNED_BY", "HAS_PRECEDENT", "EXTRACTED_FROM"],
-    # The hardening track (docs/candidates/hardening-2026-11-27.md sections 2 and 5).
+    # Decision and skill grounding.
     "precedentId": "st-d",
     "skillIds": ["sk-1"],
     "kind": "preference",
@@ -228,7 +228,7 @@ OVERRIDES = {
     # The evidence records (ADR 0235) are their own PipelineMeta nodes, not the schema record.
     "EVIDENCE_WRITE": {"id": "evidence:probe"},
     "EVIDENCE_READ": {"id": "evidence:probe"},
-    # Candidate 26: the judged trace read over a user of its own, whose traces the seed judged by hand.
+    # The judged trace read over a user of its own, whose traces the seed judged by hand.
     "LEARN_TRACES_JUDGED_USER": {"userId": "judged-user"},
     "DECISIONS_WRITE": {"statements": [{"id": "st-d", "props": {"text": "chose the train", "chosen": "the train",
                                                                 "alternatives": ["the plane"], "status": "decided"}}]},
@@ -293,7 +293,7 @@ OVERRIDES = {
     "DECISION_LINKS": {"ids": ["dec-r"]},
     "ANCHOR_NORM_ENTITIES": {"norms": ["grace", "acme"]},
     "ANCHOR_ALIAS_ENTITIES": {"norms": ["grace"]},
-    # The graph rows (docs/candidates/10-salience-and-paths.md and rows 19, 20): the analysis record's
+    # The graph-analytics steps: the analysis record's
     # step is a name, and each write's rows have the shape its statement reads.
     "ANALYSIS_LOCK": {"step": "salience"},
     "ANALYSIS_RECORDS": {"step": "salience"},
@@ -305,7 +305,7 @@ OVERRIDES = {
     "STRUCT_VECTORS_WRITE_ENTITY": {"rows": [{"id": "e3", "v": [0.8, 0.6]}]},
     "PATH_STEP_MESSAGES": {"steps": [["e3", "e1"]]},
     "PATH_STEP_STATEMENTS": {"steps": [["e3", "e1"]]},
-    # Row 7's GDS parts and row 21 (07-entity-resolution.md section 14, 21-gds-experiments.md).
+    # Resolution's graph-analytics parts.
     "NEIGHBOURHOOD_WRITE": {"rows": [{"id": "e3", "v": [0.6, 0.8]}, {"id": "e4", "v": [1.0, 0.0]}]},
     "SUGGESTIONS_WRITE": {"rows": [{"id": "sr-1", "a": "e1", "b": "e3", "score": 0.9, "common": 2}]},
     "BETWEENNESS_WRITE": {"rows": [{"id": "e3", "value": 0.75}, {"id": "e4", "value": 1.0}]},

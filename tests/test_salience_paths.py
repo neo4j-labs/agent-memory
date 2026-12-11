@@ -1,7 +1,6 @@
-"""Queue row 10 (docs/candidates/10-salience-and-paths.md part B): the salience prior (G7),
-an after-pass step of `flush()` read by the `salience` feature leg, and connecting paths
-(G8), a context section. The degree method and the paths run on both backends; PageRank and
-ArticleRank on Neo4j with Graph Data Science only. No model is called anywhere here."""
+"""The salience prior and the Paths section (ADR 0105): salience reorders the search legs' candidates
+and the context, and paths render the typed shortest paths between the entities a query names.
+GDS steps on Neo4j; readers on both backends. No model is called."""
 
 from __future__ import annotations
 
@@ -210,7 +209,7 @@ async def test_forget_removes_the_records_and_the_next_flush_runs_again(store):
     assert await scores(store, "u1") == {}
 
 
-async def test_forget_removes_the_tracks_results_when_sent(store):
+async def test_forget_removes_the_graph_analysis_results_when_sent(store):
     """ANALYSIS_FORGET, which forget sends whatever the switches say, removes the track's
     records (tests/test_graph_rows_forget.py sends it through forget with every value off)."""
     memory = Memory(store, config=DEGREE)

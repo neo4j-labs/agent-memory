@@ -1,7 +1,7 @@
-"""`memory.retention`, the public audit and undo of retention (ADR 0114, accepted by the owner on
-2026-11-28; docs/candidates/22-time-based-forgetting.md A9), on both backends. The listing and the
-three writes themselves are tested in `tests/test_retention.py::test_reinstate_release_clear_list`
-through these calls; this file adds what the namespace itself promises."""
+"""`memory.retention`, the public audit and undo of retention (ADR 0114), on both backends. The
+listing and the three writes themselves are tested in
+`tests/test_retention.py::test_reinstate_release_clear_list` through these calls; this file adds
+what the namespace itself promises."""
 
 from __future__ import annotations
 

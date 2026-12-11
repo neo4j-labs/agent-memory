@@ -20,7 +20,7 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import analyse, runner
-from phase4_support import BACKENDS, sync_memory
+from sync_support import BACKENDS, sync_memory
 from support.recording import RecordingStore, assert_scoped_discovery, dump
 from write_fakes import ScriptedLLM, distill_reply, ent, extract_reply
 

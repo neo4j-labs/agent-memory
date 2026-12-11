@@ -1,4 +1,5 @@
-"""The memory tools (docs/candidates/phase4-01-graphrag.md section 8 and test 14), on both backends."""
+"""The memory tools (`neo4j_agent_memory.tools`), on both backends: their documented shapes, their
+scope checks, and the errors a model's or a program's mistake returns."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import tools as T
-from phase4_support import BACKENDS, CONFIG, sync_memory
+from sync_support import BACKENDS, CONFIG, sync_memory
 
 S = Scope("u1", conversation_id="c1")
 
@@ -128,7 +129,7 @@ async def test_the_async_form_agrees(store):
 
 
 def expected_parameters(name: str) -> dict:
-    """Section 8.3's schema with the two fixed differences of neo4j-graphrag's dump (8.6)."""
+    """The documented schema with the two fixed differences of neo4j-graphrag's dump."""
     schema = json.loads(json.dumps(T.TOOL_SPECS[name]["parameters"]))
     schema["description"] = f"Parameters of {name}"
     for prop in schema["properties"].values():

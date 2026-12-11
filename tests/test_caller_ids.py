@@ -1,10 +1,10 @@
-"""Caller ids and times on the writes that mint them (ADR 0239; docs/candidates/28-w0-foundations.md
-section 9): `start_trace`, `add_step`, `record_tool_call`, `complete_trace`, `add_fact` and
-`add_preference`. A replay with the same id and values returns the stored record and leaves the
-store as it was; other values raise IdConflictError, an id another scope holds raises ScopeError,
-and neither writes anything. Times are stored as given; an id is used exactly as given, and one the
-stores cannot keep as given is refused. A writer that did not see the id (another process) writes
-nothing over it and is told, on both engines; two writers at once store one."""
+"""Caller ids and times on the writes that mint them (ADR 0239): `start_trace`, `add_step`,
+`record_tool_call`, `complete_trace`, `add_fact` and `add_preference`. A replay with the same id
+and values returns the stored record and leaves the store as it was; other values raise
+IdConflictError, an id another scope holds raises ScopeError, and neither writes anything. Times
+are stored as given; an id is used exactly as given, and one the stores cannot keep as given is
+refused. A writer that did not see the id (another process) writes nothing over it and is told,
+on both engines; two writers at once store one."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, cal
     before, embedded = await dump(store), list(memory.embedder.texts)
     memory.store.calls.clear()
     assert await call.same(memory) == first[call.name]
-    assert writes(memory) == [] and len(memory.store.calls) == 1  # one read by id, nothing written
+    assert writes(memory) == [] and len(memory.store.calls) == 1
     assert memory.embedder.texts == embedded  # nothing embedded again
     assert await dump(store) == before
 
@@ -283,7 +283,7 @@ async def test_an_id_the_stores_cannot_keep_as_given_is_refused_before_anything_
 
 async def test_an_id_is_used_exactly_as_given(store):
     """The longest id of the widest characters is kept and found again; spaces around an id are
-    part of it, not stripped — `decision_id` included (issue 410)."""
+    part of it, not stripped — `decision_id` included."""
     memory = await make(store)
     longest = "😀" * MAX_ID_CHARS
     first = await memory.reasoning.start_trace(ALICE, "task", trace_id=longest)

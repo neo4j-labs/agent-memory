@@ -59,7 +59,7 @@ def test_bad_arguments_raise(seeds, damping):
 @pytest.mark.parametrize("bad", [0, -1, True, 2.5, "3", None])
 @pytest.mark.parametrize("name", ["limit", "max_iterations"])
 def test_counts_follow_the_one_rule(name, bad):
-    """Issue 13: the counts are checked like every other `limit` and `k`; a bool or a float is refused."""
+    """The counts are checked like every other `limit` and `k`; a bool or a float is refused."""
     with pytest.raises(ValueError, match=rf"^{name} must be a positive integer, got {bad!r}$"):
         personalized_pagerank(chain(), ["s1"], **{name: bad})
 

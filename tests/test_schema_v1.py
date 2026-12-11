@@ -1,8 +1,5 @@
-"""Shape checks on schema version 1. These need no database.
-
-Whether the statements run is checked against real engines by spike S1, and
-whether the NAMS baseline is still current by scripts/check_nams_parity.py.
-"""
+"""The version 1 schema: its objects, its fresh-store statements, and the module that checks them
+against the real engines."""
 
 import re
 

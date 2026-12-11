@@ -1,7 +1,6 @@
-"""Entity resolution, queue row 7's cascade (docs/candidates/07-entity-resolution.md), on both
-backends. Entities come from the extract stage with a scripted fake LLM; the embedder is a
-table from names to chosen vectors, so a test decides which names are close. No real model
-is called."""
+"""Entity resolution's cascade, on both backends: exact and fuzzy names, vectors, the judge, property
+evidence, and what merges, holds or blocks. Every model is a scripted fake; no real model is
+called."""
 
 from __future__ import annotations
 
@@ -189,7 +188,7 @@ async def test_similar_names_with_distant_embeddings_stay_apart(store):
     assert "merges" not in result.stage("resolve").written and await same_as(memory) == []
 
 
-# A synthetic set written for this test (never benchmark data). DISTINCT: different things
+# A synthetic set written for this test. DISTINCT: different things
 # whose names differ in one word, which a name embedding (it sees the name alone) puts as
 # close as difflib does; each would score 0.94 to 0.97 and be merged on scores alone.
 # SAME: one thing written two ways, with the same words once folded, reordered or respaced.
@@ -348,7 +347,7 @@ async def test_without_embedder_fuzzy_never_auto_merges(store):
     assert round(edge["props"]["confidence"], 3) == 0.947
 
 
-# --- Issue 58: the candidate lookup is cut to what the entity index accepts -----------------------
+# --- The candidate lookup is cut to what the entity index accepts -------------------------------------
 
 
 async def test_an_entity_name_past_what_the_index_accepts_does_not_stop_flush(store):
@@ -429,8 +428,8 @@ async def test_judge_decides_the_review_band(store, tmp_path):
             await say(memory, "u1", "c1", "Lisboa in June.", start=2)
             await memory.flush()
             (call,) = llm.of("Judgement")
-            # judge-v2 is the default since the owner's decision of 2026-11-28 (ADR 0121); judge-v1's text is
-            # pinned by tests/test_review_fixes.py and test_write_properties.py's judge tests.
+            # judge-v2 is the default (ADR 0121); judge-v1's text is
+            # pinned by tests/test_memory_regressions.py and test_write_properties.py's judge tests.
             assert call[0] == {"role": "system", "content": JUDGE_V2.replace("{type}", "location")}
             assert call[1]["content"].startswith("Entry A\nName: Lisboa\nOther names: none\nDescription: none\nMentioned in:\n"
                                                  "- [2023-05-10] user: Lisboa in June.\n\nEntry B\nName: Lisbon\n")
@@ -664,7 +663,7 @@ def test_the_survivor_rule():
 
 
 def test_resolve_messages_omits_an_entity_whose_message_is_not_listed():
-    """Issue 408's decision: an entity mentioned by a message outside `message_ids` gets no rank,
+    """An entity mentioned by a message outside `message_ids` gets no rank,
     and is left out, rather than silently examined last."""
     rows = [{"messageId": "m-outside", "entityId": "e1"}, {"messageId": "m1", "entityId": "e1"},
             {"messageId": "m0", "entityId": "e2"}, {"messageId": "m-outside-only", "entityId": "e3"}]

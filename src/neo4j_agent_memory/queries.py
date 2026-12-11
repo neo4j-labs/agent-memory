@@ -658,7 +658,7 @@ _MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
 
 # ADR 0271: rows that tie on score. Every search orders its rows by score and then, among rows of
 # equal score, the older first: by when a message was written (then its place in its conversation and
-# its id), when a statement was said (then, as the owner decided for issue 409, its kind, its text
+# its id), when a statement was said (then its kind, its text
 # and its id), when an entity was made (then its id), when a trace started
 # (then its id). Where the vector index itself cut to $k, it picked which tied rows came back, and the
 # engines picked differently; so every vector leg asks the index for $fetch rows ($k times

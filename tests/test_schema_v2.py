@@ -1,6 +1,5 @@
-"""Schema version 2's draft (ADRs 0241, 0242, 0249, 0250): its declarations, and the step from
-version 1 on both engines, on stores with data, with duplicates, interrupted, at another draft,
-provisioned by NAMS, and opened read-only."""
+"""Schema version 2 (draft 2): its objects, the constraints and indexes it adds to version 1, the
+step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
 
@@ -440,7 +439,7 @@ async def test_a_read_only_store_at_version_1_is_refused_before_anything_is_writ
         await reader.close()
 
 
-# --- Writes into a store at another version or draft (the owner's decision of 2026-12-06) -------------
+# --- Writes into a store at another version or draft ---------------------------------------------
 
 
 async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(store, config):

@@ -1,5 +1,5 @@
-"""`Memory.recall_procedures` (DESIGN.md 8.3; docs/candidates/09-procedural-memory.md section
-12, 17-decision-traces.md section 9, 18-skill-grounding.md section 7), on both backends."""
+"""`Memory.recall_procedures`: the learned skills and policy rules that fit a task, keyword and
+vector legs, grounding, and the render's slots, on both backends."""
 
 from __future__ import annotations
 
@@ -210,7 +210,7 @@ async def test_the_paged_vector_skill_statement_returns_what_the_two_it_replaced
     skills all score the same): the leg's rows at each fetch are the same, and so is its decision
     to read deeper, so with the same sequence of fetches it returns the same rows."""
     from support.fulltext import bound
-    from support.w0_recordings import RECALL_SKILL_VECTOR_PAGE, old_statement
+    from support.recording_compatibility import RECALL_SKILL_VECTOR_PAGE, old_statement
 
     memory = await crowded_skills(store, 150)
     await store.write("MATCH (sk:Skill) WHERE sk.id IN ['sk-0003', 'sk-0007'] SET sk.status = 'draft'", {})

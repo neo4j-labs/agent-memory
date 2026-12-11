@@ -241,8 +241,8 @@ async def test_a_call_never_sent_is_not_in_the_ledger(store):
 
 async def test_a_full_outage_keeps_the_text_callers_match(store):
     """When no call of the stage answers, a transient failure's line keeps the note it always had
-    (`not counted towards flush.max_failures: the model answered no call`), which BEAM's adapter
-    matches to stop calling flush(); with other calls answered it says it is never counted."""
+    (`not counted towards flush.max_failures: the model answered no call`), which a caller can
+    match to stop calling flush(); with other calls answered it says it is never counted."""
     llm = FailingLLM(error=by_marker({"down": status(503)}))
     memory = await make(store, llm=llm)
     await memory.remember(Scope("u1", conversation_id="c1"), [said("down now", 0)])

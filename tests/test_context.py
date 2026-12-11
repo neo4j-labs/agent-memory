@@ -1,9 +1,5 @@
-"""Memory.context(): budgeted context assembly over raw messages (DESIGN.md 8.2).
-
-The first part needs no database: excerpt windows, query terms and fusion.
-The rest runs on Neo4j and on embedded Relate, over a store whose vector
-ranking is set exactly by a lookup embedder.
-"""
+"""`Memory.context()`: its default excerpts, the fusion of legs, the note and guidance, the
+superseded options, and the errors and argument checks, on both backends."""
 
 from __future__ import annotations
 
@@ -353,7 +349,7 @@ async def test_a_bad_budget_is_refused(store, config, budget):
         await memory.context("budget", ALICE, token_budget=budget)
 
 
-# --- Timeline, session labels and guidance (Phase 3 candidates 2 and 3) ------------------
+# --- Timeline, session labels and guidance ---------------------------------------------------
 
 
 def test_a_labelled_line_names_its_session_and_turn():
@@ -375,7 +371,7 @@ def test_the_guidance_is_short_fixed_and_names_no_benchmark():
 
 def test_the_guidance_wording_as_the_owner_decided_it():
     """2026-11-27: the first sentence says "in the order they were said within each section",
-    and the third sentence is measured both ways (docs/candidates/03-reading-guidance.md)."""
+    and the third sentence is measured both ways."""
     first, second = ("Each memory below is a past message or an excerpt of one (… marks a cut), with its date and "
                      "speaker, in the order they were said within each section.",
                      "A later statement by the user replaces an earlier one it changes.")
@@ -578,7 +574,7 @@ async def test_the_timeline_runs_with_both_legs_and_with_guidance(seeded):
     assert {(leg.leg, leg.status) for leg in context.legs} == {("vector", "ran"), ("fulltext", "ran")}
 
 
-# --- The composed note (context.guidance_compose; decisions-2026-11-27-second.md section 6) ---------
+# --- The composed note (context.guidance_compose) ---------------------------------------------------
 
 from neo4j_agent_memory import context as C  # noqa: E402
 

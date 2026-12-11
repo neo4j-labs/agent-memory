@@ -1,13 +1,11 @@
 """A fulltext query is cut to `search.fulltext_max_terms` terms (default 1,024), repeats dropped
-first, and the leg's report says so (ADR 0245; docs/candidates/28-w0-foundations.md, sections 2.2
-and 2.5), on both engines.
+first, and the leg's report says so (ADR 0245), on both engines.
 
 Before the cut, a query of more than 1,024 sanitised terms raised on Relate (`more than 1024
 clauses`) through `search()`, `context()` and the `memory_search` tool; Neo4j 2026.10 raised from
 1,025 terms too, as measured on 2026-12-05. The documentation writers met it as a "1,024-word
 prompt" through the Pydantic AI adapter: sanitising splits `don't` and `$6,200` in two, so about
-1,024 words give more than 1,024 terms. At the default cap no query that ran before is cut.
-"""
+1,024 words give more than 1,024 terms. At the default cap no query that ran before is cut."""
 
 from __future__ import annotations
 
@@ -260,7 +258,7 @@ async def test_no_query_the_starting_commit_ran_returns_anything_else(indexed, n
     whole) against today's: where the old one ran, the rows are the same and nothing is cut;
     where it raised, it raised because the query was past the index's limit, and today's runs."""
     from neo4j_agent_memory import queries as Q
-    from support.w0_recordings import old_statement
+    from support.recording_compatibility import old_statement
     from support.fulltext import bound
 
     old = old_statement(getattr(Q, name))

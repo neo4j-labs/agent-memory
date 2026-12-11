@@ -1,6 +1,6 @@
-"""Where the fifth wave's pieces meet on the merged branch (2026-11-27): retention (rows 22 and
-23, branch phase-3-write), the graph work (row 21, row 7's G5 and G6, G2; branch phase-3-gds)
-and the fixes from the review of the whole branch (on phase-3). No model is called."""
+"""Retention (ADR 0113), the graph-analytics writers, and the fixes that keep `forget` complete and
+guarded, together: the statements `forget` sends, what they reset, and the census of a whole user.
+No model is called."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def days(n: float) -> datetime:
 # --- forget's fixed lists (ADR 0100) with what both tracks add, and the review's guard ---------------
 
 
-def test_forget_lists_hold_both_tracks_deletes_each_guarded():
+def test_forget_lists_hold_graph_and_retention_deletes_each_guarded():
     conversation, user = Q.forget_statements(Scope("u1", conversation_id="c1")), Q.forget_statements(Scope("u1"))
     for statement in GRAPH_ROWS_FORGET:
         assert statement in conversation and statement in user
@@ -40,8 +40,8 @@ def test_forget_lists_hold_both_tracks_deletes_each_guarded():
 
 
 async def seed(memory: Memory, user: str) -> dict[str, str]:
-    """A user with every new track's result: suggestions, betweenness, neighbourhood vectors (row 21,
-    G6) and retention states decided by a cover (rows 22 and 23), outside the conversation forgotten."""
+    """A user with every graph-analytics result: suggestions, betweenness, neighbourhood vectors,
+    and retention states decided by a cover, outside the conversation forgotten."""
     ana, bea = await entity(memory, user, "Ana"), await entity(memory, user, "Bea")
     await say(memory, user, "Ana and Bea", [ana, bea], conversation=f"{user}-c1", message_id=f"{user}-m1")
     kept = await say(memory, user, "a turn its statements hold", [], conversation=f"{user}-c2", message_id=f"{user}-m2")
@@ -69,8 +69,9 @@ async def results(store, user: str) -> dict[str, int]:
     return out
 
 
-async def test_forget_of_a_conversation_that_holds_nothing_keeps_the_new_tracks_results(store):
-    """The review's guard (FORGET_CONVERSATION_FOUND) over the deletes the two tracks added: a
+async def test_forget_of_a_conversation_that_holds_nothing_keeps_the_graph_and_retention_results(store):
+    """The conversation-found guard (FORGET_CONVERSATION_FOUND) over the deletes the graph and
+    retention steps added: a
     conversation that never existed, or is another user's, resets nothing of the user."""
     memory = Memory(store, None, CONFIG)
     await memory.setup()
@@ -87,9 +88,9 @@ async def test_forget_of_a_conversation_that_holds_nothing_keeps_the_new_tracks_
     assert await results(store, "u2") == full
 
 
-async def test_forget_of_a_user_leaves_none_of_the_new_tracks_results(store):
-    """forget(user)'s census (the review's test) with the retention step's record and states and
-    row 21's and G6's results written: only the schema record is left."""
+async def test_forget_of_a_user_leaves_none_of_the_graph_and_retention_results(store):
+    """forget(user)'s census with the retention step's record and states and
+    the graph-analytics results written: only the schema record is left."""
     values = {"retention.enabled": True, "retention.by_age": True}
     memory = Memory(store, None, CONFIG.with_values(values), clock=lambda: NOW)
     await memory.setup()
@@ -118,7 +119,7 @@ SPREAD = CONFIG.with_values({"context.spread_leg": True, "context.expansion_min_
 
 
 async def test_an_archived_turn_reached_over_a_suggested_relation_stays_out(store):
-    """Row 8's spreading over row 21a's suggestions finds a turn no other leg finds; archived, it
+    """Spreading over the suggested relations finds a turn no other leg finds; archived, it
     leaves the context under "apply" and is marked under "include" (ADR 0112's mark)."""
     memory = Memory(store, None, SPREAD)
     await memory.setup()
@@ -197,14 +198,14 @@ async def test_retention_runs_last_and_reads_the_salience_of_the_same_flush(neo4
     assert await neo4j_store.read("CALL gds.graph.list() YIELD graphName RETURN graphName", {}) == []
 
 
-# --- The arms the fifth wave's pairs name (PLAN.md's Phase 3 status table) are valid ---------------
+# --- The reference configurations the pairs below name are valid -----------------------------------
 
-from test_wave4_meet import B9, D, E, E_RRF, M, ROW5, SUMMARIES  # noqa: E402  (the fourth wave's arms)
+from test_graph_decision_integration import B9, D, E, E_RRF, M, ROW5, SUMMARIES  # noqa: E402  (the fourth wave's arms)
 
 D5 = {**D, **ROW5}
 R = {**E, "resolve.enabled": True}
-# Candidate 12, conversation keys (12-conversation-scoped-entity-keys.md 8.3): R_j is R with the judge on the
-# ingest model; the candidate adds conversation keys (same-name-v1, two re-asks: the defaults).
+# Conversation keys (ADR 0154): R_J is R with the judge on the ingest model; it adds
+# conversation keys (same-name-v1, two re-asks: the defaults).
 R_J = {**R, "resolve.judge": True, "resolve.model": M}
 E10S = {**E, "salience.enabled": True, "salience.method": "degree", "salience.rerun_fraction": 0.1}
 APPLY = {"context.retention": "apply", "context.retention_demote_factor": 0.9, "context.retention_overfetch": 2}
@@ -237,7 +238,7 @@ PAIRS5 = [
 
 
 @pytest.mark.parametrize("row,base,candidate", PAIRS5, ids=[p[0] for p in PAIRS5])
-def test_every_fifth_wave_arm_is_valid_and_keeps_its_base(row, base, candidate):
+def test_every_retention_graph_configuration_is_valid_and_keeps_its_base(row, base, candidate):
     from neo4j_agent_memory.write import retention as W
 
     for arm in (base, candidate):

@@ -1,7 +1,6 @@
-"""The read side's known limits fixed behind values that are off by default
-(docs/candidates/hardening-2026-11-27.md sections 5.1 to 5.3), on both backends:
-`context.entities_superseded`, `context.anchor_names` and `context.instructions_complete`.
-Off, each read is as before; on, the limit the reviews found is gone. No model is called."""
+"""The read side's known limits fixed behind values that are off by default, on both backends:
+`context.entities_superseded`, `context.anchor_names` and `context.instructions_complete`. Off,
+each read is as before; on, the limit is gone. No model is called."""
 
 from __future__ import annotations
 

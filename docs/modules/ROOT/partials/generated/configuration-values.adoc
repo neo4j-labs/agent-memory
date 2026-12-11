@@ -1447,8 +1447,8 @@ Entity communities and their summaries: two steps `flush()` runs after the write
 |The model the summaries run on. `None`: the LLM given to `Memory`.
 
 |`communities.prompt`
-|`'community-summary-v1'`
-|one of 'community-summary-v1'
+|`'community-summary-v2'`
+|one of 'community-summary-v1', 'community-summary-v2'
 |The summary prompt, chosen by name from the ones the library ships.
 
 |`communities.summary_min_size`

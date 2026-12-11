@@ -1,5 +1,5 @@
-"""Statement distillation, queue row 3 (docs/candidates/03-statement-distillation.md), on
-both backends. Every model is a scripted fake (`write_fakes`); no real model is called."""
+"""Statement distillation, on both backends. Every model is a scripted fake (`write_fakes`); no real
+model is called."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def test_only_distillation_links_statements_to_messages():
     package = Path(Q.__file__).parent
     senders = sorted(p.relative_to(package).as_posix() for p in package.rglob("*.py")
                      if p.name != "queries.py" and "STATEMENT_SOURCES_WRITE" in p.read_text())
-    # Queue row 24's property facts are the second writer (write/extract.py, ADR 0088). They are
+    # Property facts are the second writer (write/extract.py, ADR 0088). They are
     # marked kind 'property', and while extract.properties is on, distillation and extraction send
     # the variants that leave them out.
     assert senders == ["write/distill.py", "write/extract.py"]

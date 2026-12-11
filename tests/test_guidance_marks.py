@@ -1,7 +1,5 @@
-"""The composed note's sentences for the two line marks (the second review of 2026-11-28,
-docs/candidates/03-reading-guidance.md, "The second review"), on both backends: row 5's
-"(replaced on ...)" and rows 22 and 23's "(archived)". Each sentence is in the note only while a
-rendered line carries its mark, decided from what was marked and never from stored text. No model."""
+"""The reading-guidance note: its wording is fixed, it names no evaluation domain, and it keeps the
+existing note when nothing new applies, on both backends."""
 
 from __future__ import annotations
 
@@ -28,7 +26,7 @@ def test_the_sentences_are_general_and_placed_before_the_rules():
                              C.DISAGREEMENT])
     assert C.composed_note({"statements", "excerpts"}, config) == " ".join(
         [C.NOTE_STATEMENTS, C.NOTE_MESSAGES, C.REPLACES, C.DISAGREEMENT])
-    # A context of Excerpts alone keeps the existing note, the owner's wording, whatever the marks.
+    # A context of Excerpts alone keeps the existing note, its fixed wording, whatever the marks.
     assert C.composed_note({"excerpts"}, config, {C.ARCHIVED_MARK}) == C.GUIDANCE
 
 

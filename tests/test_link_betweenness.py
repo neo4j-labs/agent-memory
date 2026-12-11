@@ -1,7 +1,6 @@
-"""Queue rows 21a and 21b (docs/candidates/21-gds-experiments.md parts A and B): suggested
-relations from link prediction, read only by row 8's spreading; and betweenness over the
-user's entities and conversations, read by a feature leg. The steps run on Neo4j with GDS;
-the readers on both backends over what the internal writers wrote. No model is called."""
+"""Suggested relations from link prediction, read only by graph expansion's spreading; and betweenness
+over the user's entities and conversations, read by a feature leg. The steps run on Neo4j with
+GDS; the readers on both backends over what the internal writers wrote. No model is called."""
 
 from __future__ import annotations
 
@@ -103,12 +102,12 @@ async def test_suggestions_are_never_relations(store):
     rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**Scope("u1").params(), "entityId": ids["ana"],
                                                          "relationTypes": [*memory.config.long_term.allowed_relations,
                                                                            "RELATED_TO"]})
-    assert rows == []  # what a merge copies (07 section 6.2): a merged entity's suggestions are not copied
+    assert rows == []  # a merge does not copy a merged entity's suggestions
     context = await memory.context("Ana", Scope("u1"))
     section = context.section("entities")
     assert section is not None and "Bea" not in section.text
     community = await memory._read(Q.COMMUNITY_RELATIONS, {"userId": "u1", "relationTypes": ["KNOWS", "RELATED_TO"]})
-    assert community == []  # row 14's graph, row 10's paths and the summaries read typed relations only
+    assert community == []  # communities, paths and summaries read typed relations only
 
 
 async def test_spread_suggested(store):
@@ -170,7 +169,7 @@ async def test_betweenness_feature_only_reorders(store):
         ("skipped", "a shared scope has no per-user analysis")]
 
 
-async def test_row21_values_on_relate_raise_before_any_write(tmp_path):
+async def test_graph_analytics_values_on_relate_raise_before_any_write(tmp_path):
     for value in ("link_prediction.enabled", "betweenness.enabled"):
         store = await RelateStore.open(tmp_path / f"{value}.rl")
         try:

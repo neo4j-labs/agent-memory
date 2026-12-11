@@ -1,6 +1,6 @@
-"""Queue row 19 (docs/candidates/19-structural-node-embeddings.md): structural node embeddings,
-an after-pass step on Neo4j with Graph Data Science, read by the `structural` leg and the
-`structural_feature` feature leg on both backends. No model is called."""
+"""Structural node embeddings (ADR 0105): FastRP or Node2Vec vectors over each user's graph, the
+`structural` leg and feature, and the similarity edges resolution reads. GDS on Neo4j; the
+readers on both backends. No model is called."""
 
 from __future__ import annotations
 
@@ -186,11 +186,11 @@ async def test_forget_of_a_conversation_removes_the_users_structure(neo4j_store)
 
 
 @pytest.mark.parametrize("features", [False, True], ids=["structure", "text-features"])
-async def test_the_projection_leaves_out_review_edges_and_the_tracks_own_outputs(neo4j_store, features):
-    """Section 4 (10-salience-and-paths.md B1.1): SAME_AS, MERGED_REL, STRUCT_SIMILAR and
+async def test_the_projection_leaves_out_review_edges_and_the_graph_analytics_outputs(neo4j_store, features):
+    """SAME_AS, MERGED_REL, STRUCT_SIMILAR and
     SUGGESTED_RELATION are not projected; a MENTIONS edge added the same way is. Both of row
     19's projections: the one with text features is what `structural.enabled` projects by default
-    (section 9's `test_projection_leaves_out_review_edges_and_own_outputs`)."""
+    (the projection test above)."""
     from neo4j_agent_memory.analytics import projected_named
     from neo4j_agent_memory.write.salience import analysis_types
 
@@ -272,7 +272,7 @@ async def test_structural_readers_skip_a_user_never_analysed(store):
 
 
 async def test_the_statement_leg_seeds_include_the_statements_own_first_round(store):
-    """Section 6.1, step 1: for the statement leg, the first `structural_from_hits` of the
+    """For the statement leg, the first `structural_from_hits` of the
     Statements section's own first-round fusion are seeds too. A statement reached only from
     a statement hit (no entity, no message seed reaches it) is found only so."""
     config = CONFIG.with_values({"context.assemble": True, "context.statements": True, "context.structural_leg": True})

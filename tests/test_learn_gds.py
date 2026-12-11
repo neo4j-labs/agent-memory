@@ -1,7 +1,6 @@
-"""G2 (docs/candidates/09-procedural-memory.md section 24): task-family clustering with Graph Data
-Science for `learn`, behind `learn.grouping = "gds"`. KNN over the traces' task embeddings, edges
-weighted by task and tool overlap, Leiden. Neo4j with GDS for the clustering; the refusals on
-both. Fake traces with chosen embeddings, scripted fake models; no model is called."""
+"""Task-family clustering with Graph Data Science (`learn.grouping = "gds"`): traces grouped by
+vector similarity, the GDS version read once, and the refusal on embedded Relate. GDS on Neo4j;
+the reader on both backends. Every model is a scripted fake."""
 
 from __future__ import annotations
 

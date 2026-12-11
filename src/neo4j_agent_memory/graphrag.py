@@ -142,7 +142,7 @@ class MemoryMessageHistory(MessageHistory):
 # --- The retrievers -------------------------------------------------------------------
 #
 # Neither calls Retriever.__init__, which needs a neo4j.Driver; neither has a
-# `driver`. tests/test_phase4_graphrag.py pins that the base class's other methods work so.
+# `driver`. tests/test_graphrag.py pins that the base class's other methods work so.
 
 
 class MemoryContextRetriever(Retriever):

@@ -1,9 +1,5 @@
-"""`extract.graphrag_salvage` (ADR 0141; docs/candidates/13-ontology-driven-extraction.md, the
-section of 2026-11-30): with a schema, a reply that is complete JSON of the graph's shape but has
-invalid items keeps its valid part instead of failing the window. Off by default, where every
-reply is read, every request sent and every cache key used exactly as before the value existed.
-
-The replies are written for these tests; the fake LLM answers neo4j-graphrag's text prompt."""
+"""`extract.graphrag_salvage` (ADR 0141): repairing a reply that is not the JSON the extractor
+expects, keeping what can be read, and counting what cannot. No real model is called."""
 
 from __future__ import annotations
 

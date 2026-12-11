@@ -1,22 +1,5 @@
-"""The `crowded` flag is for the application only (ADR 0228, as the owner narrowed it on
-2026-12-05), on both engines.
-
-A caller who chooses the query and `k` can read the flag as a count: with 137 other users each
-storing a message with a word, a search for it is crowded until `k * search.fulltext_overfetch`
-passes 137, so sweeping `k` tells how many rows of other users hold the word, to within the
-overfetch. The flag and its reason note therefore stay in `search()`'s report and `Context.legs`,
-for the application, and never reach what a model or an end user sees: the memory tools'
-results and the neo4j-graphrag retrievers' items and metadata (the adapters build on those
-and on `context()` text, and are tested in their own suites).
-
-Each test below records what such an output holds, sweeping what the caller controls, before
-and after 137 (or 250) other users store the word, and requires it to be the same. The user
-herself holds no match, so the hits cannot differ either.
-
-The `cut` flag (ADR 0259) is kept out of the same outputs by the same rule (`search.shown_reason`):
-the tests at the end compare each output for a query cut at its index's limit with the same query
-uncut.
-"""
+"""The `crowded` flag is for the application only (ADR 0228): search results and context text show
+nothing about it, and the tools keep their fixed shapes, on both backends."""
 
 from __future__ import annotations
 
@@ -25,7 +8,7 @@ import pytest
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.search import FULLTEXT
 from neo4j_agent_memory.tools import call_tool
-from phase4_support import BACKENDS, sync_memory
+from sync_support import BACKENDS, sync_memory
 from support.fulltext import crowd_messages
 
 MALLORY = Scope("mallory", conversation_id="cm")

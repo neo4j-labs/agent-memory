@@ -1,6 +1,5 @@
-"""Queue row 20 (docs/candidates/20-path-embeddings.md): path embeddings, an after-pass step
-(`random_walk` on Neo4j with GDS, `shortest` on both backends) read by the `path` leg on both
-backends. The embedder is a deterministic fake; no model is called."""
+"""Path embeddings, an after-pass step (`random_walk` on Neo4j with GDS, `shortest` on both backends)
+read by the `path` leg on both backends. The embedder is a deterministic fake; no model is called."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
-"""What the graph rows share (docs/candidates/10-salience-and-paths.md part A): the after-pass
-order, the bound on every GDS call and its clean failure, the stale-projection sweep, and the
-per-user analysis lock that closes row 14's duplicate-communities race. GDS parts on Neo4j."""
+"""What the graph-analytics steps share (ADR 0105): the after-pass that schedules each user, the
+projection's bounds, the values' checks, and the per-user analysis lock that closes the
+duplicate-communities race. GDS parts on Neo4j."""
 
 from __future__ import annotations
 

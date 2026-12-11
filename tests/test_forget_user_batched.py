@@ -1,4 +1,4 @@
-"""Whole-user forget hides its scope at once and deletes in resumable batches (issue 406)."""
+"""Whole-user forget hides its scope at once and deletes in resumable batches."""
 
 from __future__ import annotations
 

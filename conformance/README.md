@@ -1,6 +1,6 @@
 # Compliance kit runs
 
-The compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), pinned to a commit in `pyproject.toml` under `[tool.uv.sources]`) is installed by the `tck` extra. These commands run the kit's own Bronze, Silver and Gold tests, unmodified, against `neo4j_agent_memory.tck_adapter.MemoryAdapter`. No LLM is configured. Platinum (hosted-service operations) is not part of Phase 1 and is deselected.
+The compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), pinned to a commit in `pyproject.toml` under `[tool.uv.sources]`) is installed by the `tck` extra. These commands run the kit's own Bronze, Silver and Gold tests, unmodified, against `neo4j_agent_memory.tck_adapter.MemoryAdapter`. No LLM is configured. Platinum (hosted-service operations) is deselected.
 
 Run from the repository root. Install once:
 

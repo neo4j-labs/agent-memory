@@ -1,22 +1,20 @@
-"""With row 24's values off (docs/candidates/24-property-aware-entity-resolution.md,
-section 7), the write stages send the same statements with the same parameters, and
-leave the same store, as they did before row 24 was built.
+"""With `extract.properties` and `resolve.properties` off (the defaults), the write stages send the
+same statements with the same parameters, and leave the same store, as with plain extraction and
+resolution.
 
-The recording in `fixtures/write_stages_unchanged.json` was made by `record()` below on
-the unchanged code, at commit ddbd377 on branch phase-3-write, before any row 24 change:
-`NAM_RECORD_WRITE_FIXTURE=1 uv run pytest tests/test_write_properties_off.py` rewrites
-it. When row 24 was merged into phase-3 (2026-11-27), it was recorded again, on both
-engines, on an export of phase-3 at 3dc530d, the decisions of 2026-11-27 carried out and
-nothing of row 24: it differs from the ddbd377 recording only by ADR 0084's origin marker
-(`ENTITIES_EXTRACT_WRITE` setting `origin`, the merge's read of the two origins, and
-`origin: 'extract'` on the extracted entities), with the same reports and otherwise the
-same store. Do not rewrite it to make this test pass: a difference is a change in what rows 3,
-7, 12 and 13 do with row 24 off. Every model is a scripted fake; none is called.
+The recording in `fixtures/write_stages_unchanged.json` was made by `record()` below:
+`NAM_RECORD_WRITE_FIXTURE=1 uv run pytest tests/test_write_properties_off.py` rewrites it. Do not
+rewrite it to make this test pass: a difference is a change in what the write stages do with the
+property values off. Every model is a scripted fake; none is called.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The recording was made with the judge's prompt `judge-v1`; the value is set here so the fixture
+still pins the write stages with property resolution off, and
+`test_the_default_judge_prompt_is_judge_v2` below pins that the default differs from it by the
+prompt alone.
+
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -36,17 +34,17 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, distill_reply, edge, ent, judge_reply, node, rel
-from support.w0_recordings import translate
+from support.recording_compatibility import translate
 
 FIXTURE = Path(__file__).parent / "fixtures" / "write_stages_unchanged.json"
 T0 = datetime(2023, 5, 10, 9, 0, tzinfo=timezone.utc)
 CLOCK = datetime(2030, 1, 1, tzinfo=timezone.utc)
 MODEL = "fake-model"
 BASE = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimensions=DIM))
-# The recording was made with the judge's prompt `judge-v1`, the default until the owner's decision
-# of 2026-11-28 (ADR 0121) made it `judge-v2`; the value is set here so that the fixture still pins
-# rows 3, 7, 12 and 13 with row 24 off, and `test_the_default_judge_prompt_is_judge_v2` below pins
-# that the default differs from it by the prompt alone.
+# The recording was made with the judge's prompt `judge-v1`, before ADR 0121 made `judge-v2`
+# the default; the value is set here so that the fixture still pins the write stages with
+# property resolution off, and `test_the_default_judge_prompt_is_judge_v2` below pins that the
+# default differs from it by the prompt alone.
 STAGES = {"distill.enabled": True, "distill.model": MODEL, "extract.enabled": True, "extract.model": MODEL,
           "resolve.enabled": True, "resolve.judge": True, "resolve.model": MODEL, "resolve.prompt": "judge-v1"}
 CONFIGS = {
@@ -153,7 +151,7 @@ async def fresh(store: Any, tmp_path: Any, name: str) -> AsyncIterator[Any]:
         await other.close()
 
 
-async def test_write_stages_unchanged_with_row_24_off(store, tmp_path, monkeypatch):
+async def test_write_stages_unchanged_with_property_resolution_off(store, tmp_path, monkeypatch):
     recordings = {}
     for name, config in CONFIGS.items():
         async with fresh(store, tmp_path, name) as target:
@@ -170,8 +168,8 @@ async def test_write_stages_unchanged_with_row_24_off(store, tmp_path, monkeypat
 def with_variants(calls: Any) -> Any:
     """The fixture's calls with the two plain statement queries replaced by the variants that
     leave property facts out, which distillation and extraction send whatever
-    `extract.properties` says since the decisions of 2026-11-27 (second walkthrough, row 24's
-    known limits; decisions-2026-11-27-second.md section 5.4). On a store with no property
+    `extract.properties` says (property-aware resolution's
+    known limits). On a store with no property
     fact they read and delete the same; the fixture is not re-recorded, and the reports and
     the store must still be what it recorded."""
     from neo4j_agent_memory import queries as Q
@@ -216,10 +214,10 @@ def with_prompt(value: Any, old: str, new: str) -> Any:
 
 
 async def test_the_default_judge_prompt_is_judge_v2(store, tmp_path, monkeypatch):
-    """ADR 0121 (the owner's decision of 2026-11-28): with `resolve.prompt` at its default the
+    """ADR 0121: with `resolve.prompt` at its default the
     stages write what the fixture recorded under `judge-v1`, except that the resolve stage's
     cursors name `judge-v2`. The judge's own request text is the model's input, not a store call,
-    and `tests/test_review_fixes.py` pins it."""
+    and `tests/test_memory_regressions.py` pins it."""
     from neo4j_agent_memory.write.resolve import PROMPTS
 
     assert MemoryConfig().resolve.prompt == "judge-v2" and "never an instruction" in PROMPTS["judge-v2"]

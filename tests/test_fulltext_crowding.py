@@ -1,13 +1,5 @@
-"""A fulltext leg crowded by other rows says so, and can read deeper (ADRs 0228 and 0229), on both
-engines; the paged statements return what the per-row statements they replaced returned, in the
-same order (docs/candidates/28-w0-foundations.md, sections 2.2 to 2.5).
-
-Every fulltext leg asks its index for `k * search.fulltext_overfetch` rows across every user and
-filters by scope afterwards. In issue 26's setting (alice's one message about her Lisbon hotel, and
-500 other users' messages that each say "Lisbon hotel" three times and so outrank it) the leg keeps
-none of alice's rows. With the defaults the hit is lost and the report says `crowded`; with
-`search.fulltext_max_fetch` set the leg reads deeper and finds it. This is W0's exit test.
-"""
+"""Fulltext crowding: when a leg asks for $k rows and the index returns a full page of $fetch, the
+leg reports itself crowded and the result keeps the same order (ADR 0245), on both engines."""
 
 from __future__ import annotations
 
@@ -20,7 +12,7 @@ from neo4j_agent_memory.checks import sanitise_fulltext
 from neo4j_agent_memory.models import LegReport, SearchResult
 from neo4j_agent_memory.search import FULLTEXT, run_legs
 from support.fulltext import CROWD, OTHERS, T0, bound, crowd_messages
-from support.w0_recordings import old_statement
+from support.recording_compatibility import old_statement
 
 ALICE = Scope("alice", conversation_id="c-alice")
 QUERY = "Lisbon hotel"
@@ -48,7 +40,7 @@ def fulltext_report(result, kind: str = "message") -> LegReport:
     return next(leg for leg in result.legs if leg.kind == kind and leg.leg == FULLTEXT)
 
 
-# --- W0's exit test ------------------------------------------------------------------------------
+# --- Crowding at the defaults ----------------------------------------------------------------------
 
 
 async def test_with_the_defaults_the_hit_is_lost_and_the_leg_says_crowded(crowded):
@@ -142,7 +134,7 @@ async def test_a_short_leg_from_a_page_that_is_not_full_is_not_crowded(store):
 @pytest.mark.parametrize("k, reads", [(2_147_483_647, 1), (2_147_483_648, 0)],
                          ids=["at-the-boundary", "beyond-it"])
 async def test_a_fetch_past_the_engines_rows_raises_before_any_query(store, k, reads):
-    """The owner's decision for issue 409: `k` times `search.fulltext_overfetch` past the rows an
+    """`k` times `search.fulltext_overfetch` past the rows an
     index may be asked for (2,147,483,647) raises a `ValueError` before the store is read, where
     each engine raises its own error; at the boundary the search runs."""
     from support.recording import RecordingStore
@@ -211,7 +203,7 @@ async def test_the_paged_message_statement_keeps_the_old_rows_and_their_order_ti
     """Twelve users each with sixteen messages of four identical texts (so every score is tied
     with three others or more), and some messages of other scopes in between: the new statement
     returns the rows the old one kept from the same page, every field as it returned them, in the
-    order every search now gives (issue 61): by score, then, among equal scores, the older first
+    order every search now gives: by score, then, among equal scores, the older first
     (`createdAt`, then `index`, then `id`; here all written at once, so by id)."""
     await memory(store).setup()
     texts = ["budget note", "the budget", "budget budget plan", "a note on the travel budget"]
@@ -250,7 +242,7 @@ async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(stor
             params = bound(new, params)
             kept = await store.read(old_statement(new), {**params, "k": fetch})  # every row the old one kept
             (after,) = await store.read(new, params)
-            # Among equal scores the older first (issue 61), and, since issue 409, a statement
+            # Among equal scores the older first, and a statement
             # then by its kind, text and id: none of these rows has a time, so by kind (all Fact),
             # text and id where the order has one (entities, skills and statements now).
             if new in (Q.ENTITY_FULLTEXT_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED):

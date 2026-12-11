@@ -1,6 +1,6 @@
-"""`memory.reasoning.record_decision` and `get_precedents` and the `Decision` type (ADR 0098;
-docs/candidates/hardening-2026-11-27.md section 2), on both backends. No model is called;
-the embedder is deterministic."""
+"""`reasoning.record_decision` and `get_precedents` (ADR 0098), on both backends: what a recorded
+decision holds, its grounding, and how past decisions are found and rendered. No model is called;
+the writes are direct."""
 
 from __future__ import annotations
 
@@ -359,7 +359,7 @@ async def test_the_decision_legs_keep_the_rows_the_statement_legs_found(store):
 
 
 async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
-    """The owner's decision for issue 409: after score and `saidAt`, tied statements order by kind
+    """After score and `saidAt`, tied statements order by kind
     (the first of `Decision`, `Fact`, `Preference` and `Rule`), then text, then id, on both engines."""
     from support.fulltext import T0
     from neo4j_agent_memory.search import FULLTEXT, run_legs
@@ -408,7 +408,7 @@ async def test_recall_procedures_renders_an_explicit_precedent_first(store):
 
 
 async def test_a_precedent_slots_links_come_from_the_decision_legs(store):
-    """Issue 409: the decision legs' rows carry the links, so recall reads the decisions by id and
+    """The decision legs' rows carry the links, so recall reads the decisions by id and
     no links read of its own: one fewer read per call with decision hits."""
     from support.recording import RecordingStore
 

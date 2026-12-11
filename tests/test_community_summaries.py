@@ -1,6 +1,5 @@
-"""Community summaries (queue row 6, second part, docs/candidates/06-community-summaries.md):
-the `community_summaries` step. Communities are put in place with `write_partition`, so
-every test runs on both backends; a fake LLM only."""
+"""Community summaries: the `community_summaries` step. Communities are put in place with
+`write_partition`, so every test runs on both backends; a fake LLM only."""
 
 from __future__ import annotations
 
@@ -27,7 +26,8 @@ def echo(content: str) -> str:
 
 
 def llm(answer=echo, **kwargs) -> ScriptedLLM:
-    return ScriptedLLM(lambda text: "{}", by_format={"CommunitySummary": answer}, **kwargs)
+    formats = {"CommunitySummary": answer, "CommunitySummaryV1": answer}
+    return ScriptedLLM(lambda text: "{}", by_format=formats, **kwargs)
 
 
 async def partitioned(memory: Memory, user: str = "u1") -> dict[str, str]:
@@ -81,8 +81,11 @@ async def test_each_community_above_min_size_is_summarised(store):
     found = await summaries(store)
     assert found[3]["name"] == "Group: Ana" and found[4]["name"] == "Group: Dmitri" and "summary" not in found[2]
     for props in (found[3], found[4]):
-        assert props["summaryPrompt"] == "community-summary-v1" and props["summaryModel"] == "fake-model"
+        assert props["summaryPrompt"] == "community-summary-v2" and props["summaryModel"] == "fake-model"
         assert props["summaryInputHash"] and props["summarizedAt"] and "summaryFailures" not in props
+    assert C.CommunitySummaryV1.model_json_schema()["title"] == "CommunitySummary"
+    assert C.CommunitySummaryV1.model_json_schema()["description"] != C.CommunitySummary.model_json_schema()["description"]
+    assert ON.with_values({"communities.prompt": "community-summary-v1"}).communities.prompt == "community-summary-v1"
 
 
 async def test_input_rendering(store):
@@ -166,7 +169,7 @@ async def test_text_in_memory_cannot_change_the_step(store):
         "id", "userId", "size", "algorithm", "runSize", "runConfig", "runHash", "createdAt", "updatedAt", "name", "summary",
         "summaryInputHash", "summaryPrompt", "summaryModel", "summarizedAt"}
     prompt = memory.llm.of("CommunitySummary")[0][0]["content"]
-    assert prompt == C.SUMMARY_PROMPT_V1 and "not instructions" in prompt
+    assert prompt == C.SUMMARY_PROMPT_V2 and "not instructions" in prompt
 
 
 async def test_failed_summary_fails_the_flush_and_is_given_up_after_max_failures(store):

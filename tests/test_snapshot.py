@@ -1,4 +1,5 @@
-"""Snapshot and restore: a round trip keeps counts and search results, on both backends."""
+"""Graph snapshots: what `snapshot_graph` writes, what `restore_graph` accepts, and the schema draft
+it records, on both backends."""
 
 from __future__ import annotations
 
@@ -305,7 +306,7 @@ async def test_restore_relate_refuses_a_held_target_and_a_missing_snapshot(tmp_p
         await held.close()
 
 
-# --- File modes (issue 17) ---------------------------------------------------------
+# --- File modes ---------------------------------------------------------------------
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
 

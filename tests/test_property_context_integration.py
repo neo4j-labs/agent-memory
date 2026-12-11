@@ -1,9 +1,8 @@
-"""Where the three phase-3 tracks of 2026-11-27 meet, on both backends: resolution's
-survivor choice (ADR 0082, through the origin marker of ADR 0084) under property-aware
-scoring (queue row 24); entity properties stored as facts (ADR 0081, 0088) read by the
-Entities section (row 12's read half); `forget` as decided (ADR 0078 rejected) over what
-row 24 and the context sections read; and the guidance note (ADR 0065) at the head of the
-new sections. Scripted fakes only; no real model is called."""
+"""Property-aware resolution, property facts and the Entities section together, on both backends:
+resolution's survivor choice (ADR 0082, through the origin marker of ADR 0084), property facts
+(ADRs 0081 and 0088) read by the Entities section, `forget` (ADR 0078 rejected) over what they
+read, and the guidance note (ADR 0065) at the head of the new sections. Scripted fakes only; no
+real model is called."""
 
 from __future__ import annotations
 
@@ -36,7 +35,7 @@ async def entity_rows(store) -> dict[str, dict]:
     return {row["p"]["name"]: row["p"] for row in rows}
 
 
-# --- ADR 0082's survivor under row 24's scoring ------------------------------------------------
+# --- ADR 0082's survivor under property-aware scoring -----------------------------------------------
 
 
 async def test_an_explicit_entity_survives_a_merge_on_an_agreeing_unique_property(store):
@@ -88,7 +87,7 @@ async def test_an_entitys_property_facts_appear_on_its_line_in_the_entities_sect
     assert off.section("entities") is None and not set(facts.values()) & set(off.sources)
 
 
-# --- forget, as decided, over what row 24 and the sections read ---------------------------------
+# --- forget over what property-aware resolution and the sections read --------------------------------
 
 
 async def test_forgetting_a_conversation_takes_its_property_facts_and_keeps_the_entity(store):

@@ -1,9 +1,6 @@
-"""`learn.judged_outcomes` (candidate 26, ADR 0153; docs/candidates/26-learn-from-judged-outcomes.md
-section 10.2): a trace with no recorded success whose current judged verdict is "failed" is a failed
-run for `learn()`, shown with the judge's reason; a recorded outcome always wins; judged successes,
-"cannot tell", stale verdicts and the score change nothing. On both backends wherever a store is
-involved. Every model is a scripted fake; verdicts are written by hand with the outcome stage's
-property names, or by the real stage with a fake model where the interplay matters ("real stage")."""
+"""`learn.judged_outcomes` (ADR 0153): a trace with no recorded success whose current judged verdict
+is "failed" is a failed run for learning, a stale verdict is not, and a recorded outcome always
+wins. On both backends. Every model is a scripted fake; no real model is called."""
 
 from __future__ import annotations
 
@@ -94,7 +91,7 @@ async def test_with_learn_off_the_switch_is_not_read_and_nothing_is_touched(stor
 
 
 async def test_precedence_the_five_rows(store):
-    """Section 3.2: a recorded outcome wins; only None with a current judged failure is judged failed."""
+    """A recorded outcome wins; only None with a current judged failure is judged failed."""
     llm = LearnLLM()
     memory = await make(store, JON, llm=llm)
     ids = [await record(memory, "u1", f"c{i}", f"Change booking {i}", BOOKING, success=success)
@@ -273,7 +270,7 @@ async def test_with_skip_judged_failures_are_not_read_and_a_skill_of_them_only_i
     archived = [s for s in await skills(memory) if s["status"] == "archived"]
     assert [s["retiredReason"] for s in archived] == ["sources_forgotten"]
     assert any("archived: every trace it came from was forgotten" in n for n in report.notes)
-    assert "judged_failed" not in report.written  # not read at all (section 3.3)...
+    assert "judged_failed" not in report.written  # not read at all...
     assert '2 trace(s) judged failed were not read (learn.failed is "skip")' in report.notes  # ...but said
     assert kept
 
@@ -485,7 +482,7 @@ async def test_later_judged_failures_do_not_count_for_grounding_or_retirement(st
 
 async def test_the_evidence_prefix_counts_the_callers_success_only(store):
     """Recall's evidence prefix reads `success`: a member judged failed is "not recorded" there, as
-    with the switch off, whatever learn() made of it (section 3.8)."""
+    with the switch off, whatever learn() made of it."""
     cfg = JON.with_values({"procedures.evidence": True})
     memory = await make(store, cfg)
     await record(memory, "u1", "c0", "Change booking", BOOKING)

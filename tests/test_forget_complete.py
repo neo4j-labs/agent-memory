@@ -1,9 +1,8 @@
-"""`forget` is complete (ADR 0100) and takes the user-level reflections drawn from a
-forgotten conversation (ADR 0101): docs/candidates/decisions-2026-11-27-second.md sections
-1 and 2, on both backends. The store is filled with every stage and `learn` on, through
-scripted fakes, then forgotten through a `Memory` with the default configuration, every
-switch off. No real model is called; the communities are put in place with
-`write_partition`, so no Graph Data Science is needed."""
+"""`forget` is complete (ADR 0100) and takes the user-level reflections drawn from a forgotten
+conversation (ADR 0101), on both backends. The store is filled with every stage and `learn` on,
+through scripted fakes, then forgotten through a `Memory` with the default configuration, every
+switch off. No real model is called; the communities are put in place with `write_partition`, so
+no Graph Data Science is needed."""
 
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from graph_seed import say as mention
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import communities as C
-from test_four_tracks_meet import BASE, EVERY_STAGE, GROUPS, T0, count, models, ticking
+from test_write_read_integration import BASE, EVERY_STAGE, GROUPS, T0, count, models, ticking
 from test_learn import BOOKING, Embedder, record
 from support.recording import dump
 
@@ -38,10 +37,10 @@ class Recorder:
         self.batches: list[list[tuple[str, dict[str, Any]]]] = []
 
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        # Its one read (the review of 2026-11-27): whether the store holds anything of the conversation.
+        # Its one read: whether the store holds anything of the conversation.
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
-        if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write (issue 10)
+        if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
             return [{"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": None, "embeddingDimensions": 8}]
         raise AssertionError(f"forget() read: {cypher}")
 

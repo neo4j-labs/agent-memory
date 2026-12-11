@@ -1,10 +1,5 @@
-"""The embedded Relate path imports none of the heavy packages: with no models,
-with a duck-typed embedder (with and without the model-call wrapper), through
-migrate() on a NAMS-shaped store, and through the compliance kit's adapter.
-
-Runs in a fresh interpreter, because this test process has already imported
-`neo4j` for the Neo4j fixtures.
-"""
+"""Import discipline: which module loads which engine or model package, on both backends. Every
+script runs in a fresh interpreter and prints what it loaded."""
 
 from __future__ import annotations
 
@@ -339,7 +334,7 @@ async def main():
     finally:
         await memory.close()
 
-    # Queue row 11: llm as a mapping of two LLMs (ADR 0075), with distill.skip_trivial on.
+    # The llm mapping with two LLMs (ADR 0075), with distill.skip_trivial on.
     class Other(ScriptedLLM):
         model_name = "other"
 
@@ -358,7 +353,7 @@ async def main():
     finally:
         await memory.close()
 
-    # learn() switched on (row 9), and recall_procedures over what it wrote: pydantic and nothing heavy.
+    # learn() switched on, and recall_procedures over what it wrote: pydantic and nothing heavy.
     learning = config.with_values({"learn.enabled": True})
     memory = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "learn.rl")), Embedder(), learning,
                     llm=ScriptedLLM(), calls=ModelCaller(MemoryCache()))
@@ -384,7 +379,7 @@ print(json.dumps({"loaded": loaded, "pydantic": "pydantic" in sys.modules}))
 """
 
 
-# The schema-driven path (row 13) is the one that loads neo4j-graphrag's components, and with
+# The schema-driven path is the one that loads neo4j-graphrag's components, and with
 # them `neo4j` and `neo4j_graphrag.llm`: the price of extract.schema, paid only when it is set.
 SCHEMA_SCRIPT = STAGE_SCRIPT.split("async def main():")[0] + r"""
 async def main():
@@ -413,7 +408,7 @@ def test_relate_path_imports_no_neo4j_graphrag_or_gds():
     assert report["loaded"] == []
     # A Memory with every write stage off, flush() included, imports nothing of the write path.
     assert report["write"] == [] and report["pydantic"] is False
-    assert report["read_side"] == []  # queue rows 5 and 6
+    assert report["read_side"] == []  # reconciliation and summaries
     assert report["graph"] == []
 
 
@@ -539,18 +534,18 @@ def test_the_gds_values_on_neo4j_never_import_the_client():
     assert json.loads(result.stdout.strip().splitlines()[-1])["graphdatascience"] == []
 
 
-# Phase 4 (docs/candidates/phase4-00-overview.md section 11): importing the package loads none
+# The integration modules: importing the package loads none
 # of the integration modules; the sync facade, the memory tools and the trace decorator over
 # embedded Relate with no models load nothing heavy and none of neo4j-graphrag's base classes;
 # memory_tools() then loads neo4j_graphrag.tool, and still nothing heavy.
-PHASE4_SCRIPT = r"""
+INTEGRATION_SCRIPT = r"""
 import json, os, sys, tempfile
 
 import neo4j_agent_memory
 
-PHASE4 = ("neo4j_agent_memory.api", "neo4j_agent_memory.sync", "neo4j_agent_memory.tools",
+INTEGRATION_MODULES = ("neo4j_agent_memory.api", "neo4j_agent_memory.sync", "neo4j_agent_memory.tools",
           "neo4j_agent_memory.graphrag", "neo4j_agent_memory.tracing")
-report = {"package": sorted(m for m in PHASE4 if m in sys.modules)}
+report = {"package": sorted(m for m in INTEGRATION_MODULES if m in sys.modules)}
 
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.stores import RelateStore
@@ -568,7 +563,7 @@ def loaded(names):
 
 
 config = MemoryConfig(embedding=EmbeddingConfig(dimensions=4))
-with SyncMemory(Memory(RelateStore(os.path.join(tempfile.mkdtemp(), "phase4.rl")), config=config)) as memory:
+with SyncMemory(Memory(RelateStore(os.path.join(tempfile.mkdtemp(), "sync.rl")), config=config)) as memory:
     memory.setup()
     scope = Scope("u1", conversation_id="c1")
     memory.remember(scope, [{"role": "user", "content": "budget note"}])
@@ -602,11 +597,11 @@ print(json.dumps(report))
 """
 
 
-def test_phase4_integrations_load_nothing_heavy():
-    result = subprocess.run([sys.executable, "-I", "-c", PHASE4_SCRIPT], capture_output=True, text=True, timeout=120)
+def test_integrations_load_nothing_heavy():
+    result = subprocess.run([sys.executable, "-I", "-c", INTEGRATION_SCRIPT], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout.strip().splitlines()[-1])
-    assert report["package"] == []  # importing neo4j_agent_memory loads no Phase 4 module
+    assert report["package"] == []  # importing neo4j_agent_memory loads no integration module
     assert report["heavy"] == [] and report["bases"] == []
     assert report["after_tools"] == [] and report["tool_module"] is True
 
@@ -618,10 +613,10 @@ def test_importing_the_graphrag_integration_is_where_the_heavy_modules_load():
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"neo4j": True, "core": True}
 
-# Row 10's portable values on embedded Relate (docs/candidates/10-salience-and-paths.md A7): the
+# The portable graph values on embedded Relate: the
 # degree salience step, the salience feature leg and the paths section load nothing heavy; and
 # with every value of the graph rows at its default, none of their modules is loaded.
-ROW10_SCRIPT = GRAPH_SCRIPT.split("class Summarising")[0] + r"""
+PORTABLE_GRAPH_SCRIPT = GRAPH_SCRIPT.split("class Summarising")[0] + r"""
 async def main():
     defaults = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "off.rl")), Embedder(),
                       MemoryConfig(embedding=EmbeddingConfig(model="duck", dimensions=4)))
@@ -634,7 +629,7 @@ async def main():
         await defaults.close()
     track = ("neo4j_agent_memory.write.analyse", "neo4j_agent_memory.write.salience", "neo4j_agent_memory.write.structural",
              "neo4j_agent_memory.graph_legs", "neo4j_agent_memory.analytics",
-             # Row 7's GDS parts and row 21 (07-entity-resolution.md section 14, 21-gds-experiments.md).
+             # Resolution's graph-analytics parts.
              "neo4j_agent_memory.write.entity_structure", "neo4j_agent_memory.write.node_similarity",
              "neo4j_agent_memory.write.resolve_structure", "neo4j_agent_memory.write.link_prediction",
              "neo4j_agent_memory.write.betweenness")
@@ -643,7 +638,7 @@ async def main():
     config = MemoryConfig(embedding=EmbeddingConfig(model="duck", dimensions=4)).with_values({
         "salience.enabled": True, "context.fusion": "rrf", "context.salience": True, "context.paths": True,
         "context.structural_leg": True})
-    memory = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "row10.rl")), Embedder(), config)
+    memory = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "graph.rl")), Embedder(), config)
     try:
         await memory.setup()
         scope = Scope("u1", conversation_id="c1")
@@ -670,20 +665,20 @@ print(json.dumps({"loaded": loaded}))
 """
 
 
-def test_row10_values_on_relate_import_nothing_heavy_and_off_loads_nothing():
-    result = subprocess.run([sys.executable, "-I", "-c", ROW10_SCRIPT], capture_output=True, text=True, timeout=180)
+def test_portable_graph_values_on_relate_import_nothing_heavy_and_off_loads_nothing():
+    result = subprocess.run([sys.executable, "-I", "-c", PORTABLE_GRAPH_SCRIPT], capture_output=True, text=True, timeout=180)
     assert result.returncode == 0, result.stderr
     lines = result.stdout.strip().splitlines()
     assert json.loads(lines[-2])["off"] == []
     assert json.loads(lines[-1])["loaded"] == []
 
 
-# Rows 22 and 23, retention (docs/candidates/22-time-based-forgetting.md A12): with the defaults
+# Retention: with the defaults
 # neither retention module is loaded after setup, remember, flush, context and forget; with the
 # step, both policies, the retrieval record and every reader on, on embedded Relate with no
 # models, a flush, a context, a search, a second flush and `memory.retention`'s calls (ADR 0114)
 # load nothing heavy. The defaults' Memory has `memory.retention` and loads nothing of it.
-RETENTION_SCRIPT = ROW10_SCRIPT.split("async def main():")[0] + r"""
+RETENTION_SCRIPT = PORTABLE_GRAPH_SCRIPT.split("async def main():")[0] + r"""
 async def main():
     from datetime import datetime, timezone
 
@@ -786,7 +781,7 @@ def test_a_star_import_exports_retained_and_loads_nothing_of_retention():
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"retained": True, "retention": [], "heavy": []}
 
 
-# The sync facade offers `memory.retention` as a namespace (merged from phase-3 on 2026-11-28):
+# The sync facade offers `memory.retention` as a namespace:
 # building it on a defaults Memory, and calling another namespace, loads nothing of retention.
 SYNC_RETENTION_SCRIPT = r"""
 import json, os, sys, tempfile
@@ -812,7 +807,7 @@ def test_the_sync_facades_retention_namespace_loads_retention_only_when_called()
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"before": [], "after": ["neo4j_agent_memory.retention"]}
 
 
-# Candidate 26 (docs/candidates/26-learn-from-judged-outcomes.md section 9): learn() with
+# Judged outcomes: learn() with
 # learn.judged_outcomes on, over a trace judged failed, never imports the outcome stage's module.
 LEARN_JUDGED_SCRIPT = STAGE_SCRIPT.split("async def main():")[0] + r"""
 async def main():

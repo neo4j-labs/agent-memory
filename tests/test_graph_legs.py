@@ -1,7 +1,6 @@
-"""Community retrieval (queue row 15) and graph-expansion ranking (row 8) in
-`Memory.context` (docs/candidates/15-community-retrieval.md, 08-graph-expansion-ranking.md).
-Communities come from `write_partition`, so the community leg, the Communities section and
-the spread leg run on both backends; the PageRank leg needs GDS and runs on Neo4j only."""
+"""Community retrieval and graph-expansion ranking in `Memory.context`: the local and global
+community legs, the spread and PageRank legs, and how they feed the sections. GDS legs on Neo4j;
+the rest on both backends. No model is called."""
 
 from __future__ import annotations
 
@@ -68,7 +67,7 @@ async def test_graph_values_off_change_nothing(store):
     assert message_ids(off) == [ids["m:Ana"]]
 
 
-# --- The local leg (row 15) ------------------------------------------------------------------
+# --- The local community leg -------------------------------------------------------------------------
 
 
 async def test_local_leg_brings_in_other_members_messages(store):
@@ -147,7 +146,7 @@ async def test_second_round_fusion(store):
     assert set(message_ids(merged)) == {ids["m:Ana"], ids["m:Carla"]}
 
 
-# --- The global section (row 15) --------------------------------------------------------------
+# --- The global Communities section ------------------------------------------------------------------
 
 
 async def test_router_broad_and_not_broad(store):
@@ -226,7 +225,7 @@ async def test_no_gds_call_at_query_time(neo4j_store):
     assert recording.gds == []
 
 
-# --- Typed-edge spreading (row 8), both backends ----------------------------------------------------
+# --- Typed-edge spreading, both backends ---------------------------------------------------------------
 
 
 async def test_gate(store):
@@ -291,7 +290,7 @@ async def test_statement_legs(store):
     assert statement in context.section("statements").sources
 
 
-# --- Seeded PageRank (row 8), Neo4j with GDS ----------------------------------------------------------
+# --- Seeded PageRank, Neo4j with GDS -------------------------------------------------------------------
 
 
 async def test_pagerank_needs_gds(tmp_path):

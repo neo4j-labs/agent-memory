@@ -1,8 +1,6 @@
-"""Queue rows 22 and 23, retention (docs/candidates/22-time-based-forgetting.md Part A and B,
-23-relevance-based-forgetting.md, as revised by section R of the first): the `retention` step of
-`flush()`, its pure state function, the way back, the audit and undo, the retrieval record and
-`forget`. Not `Memory.forget`'s deletion: the step demotes and archives, and deletes nothing.
-No model is called anywhere here."""
+"""Retention (ADR 0113): the `retention` step of `flush()`, its pure state function, the way back,
+the audit and undo, the retrieval record and `forget`. Not `Memory.forget`'s deletion: the step
+demotes and archives, and deletes nothing. No model is called anywhere here."""
 
 from __future__ import annotations
 

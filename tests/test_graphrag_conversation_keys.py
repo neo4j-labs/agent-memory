@@ -1,19 +1,9 @@
-"""The neo4j-graphrag resolver and KG writer over a store whose entities the extract stage keyed
-by conversation (`extract.key_scope = "conversation"`; ADR 0154,
-docs/candidates/12-conversation-scoped-entity-keys.md), on both backends.
-
-ADR 0154's compliance rules read here:
-- "no pair of entities of one type matched as exact, where at least one of the two keys has a
-  conversation part, is merged without the judge's confident 'yes'" (Decision; item 2, P2). The hold
-  reads the keys in the store, not the configuration, and with the judge off such pairs are left
-  pending ("Not decided"; specification 4.2, 4.6 item 1, 4.10);
-- an explicit entity is held like any other same-name entity (item 3, P3), and "add_entity never
-  writes a key with a conversation part"; `MemoryKGWriter` writes exactly `add_entity`'s writes.
+"""The neo4j-graphrag resolver and KG writer over a store whose entities the extract stage keyed by
+conversation (`extract.key_scope = "conversation"`; ADR 0154), on both backends.
 
 The store is built by the extract stage alone (`runner.flush` with only that stage), so the
 resolver is the first to meet the same-name pairs. The judge is a scripted fake; the entities and
-messages are invented for this file.
-"""
+messages are invented for this file."""
 
 from __future__ import annotations
 
@@ -27,7 +17,7 @@ from neo4j_agent_memory.graphrag import MemoryEntityResolver, MemoryKGWriter
 from neo4j_agent_memory.keys import key_parts
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import SAME_NAME_V1
-from phase4_support import CONFIG
+from sync_support import CONFIG
 from test_conversation_keys import CLOCK, CONV, calls, edges, eid, entry, judge, key, llm, naming, nodes, say
 
 U = Scope("u1")

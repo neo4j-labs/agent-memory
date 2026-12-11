@@ -1,4 +1,5 @@
-"""The MemoryAPI protocols (docs/candidates/phase4-03-memory-api.md section 8)."""
+"""The `MemoryAPI` protocols: the core satisfies them, a stand-in with only their calls satisfies
+them, and a memory missing a call does not."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import pytest
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import api
 from neo4j_agent_memory.memory import ReasoningMemory, ShortTermMemory
-from phase4_support import BACKENDS, AsyncStandIn, SyncStandIn, sync_memory
+from sync_support import BACKENDS, AsyncStandIn, SyncStandIn, sync_memory
 
 PAIRS = [
     (api.MemoryAPI, Memory),

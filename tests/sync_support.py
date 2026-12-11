@@ -1,10 +1,9 @@
-"""Shared helpers of the Phase 4 tests (docs/candidates/phase4-*.md).
+"""Shared helpers for the tests of the synchronous facade and the integrations built on it.
 
-`sync_memory` opens a store that no event loop has used yet, so a `SyncMemory` owns
-it from the start: on Neo4j the database is wiped with the synchronous driver (an
-async wipe would bind the store's pooled connections to the test's loop). The
-stand-ins for the protocol live in protocol_doubles.py.
-"""
+`sync_memory` opens a store that no event loop has used yet, so a `SyncMemory` owns it from the
+start: on Neo4j the database is wiped with the synchronous driver (an async wipe would bind the
+store's pooled connections to the test's loop). The stand-ins for the protocol live in
+protocol_doubles.py."""
 
 from __future__ import annotations
 

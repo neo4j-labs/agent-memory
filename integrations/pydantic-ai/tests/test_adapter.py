@@ -1,6 +1,6 @@
-"""The Pydantic AI reference adapter (docs/candidates/phase4-06-pydantic-ai-adapter.md
-section 7). The same code on both backends through the `memory` fixture, with the
-framework's own test models; test 7 runs it over a stand-in with only the protocol's calls."""
+"""The Pydantic AI reference adapter. The same code on both backends through the `memory` fixture,
+with the framework's own test models; one test runs it over a stand-in with only the protocol's
+calls."""
 
 from __future__ import annotations
 

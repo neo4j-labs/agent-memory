@@ -83,8 +83,8 @@ case $suite in
                 test_salience_paths::test_paths_same_on_both_backends \
                 test_stores::test_bad_credentials_fail_instead_of_skipping \
                 test_import_discipline::test_the_gds_values_on_neo4j_never_import_the_client \
-                test_phase4_sync::test_asyncio_run_per_call_is_what_the_facade_avoids \
-                test_phase4_sync::test_neo4j_driver_stays_on_one_loop; do
+                test_sync_memory::test_asyncio_run_per_call_is_what_the_facade_avoids \
+                test_sync_memory::test_neo4j_driver_stays_on_one_loop; do
       check+=(--neo4j-test "tests\.$test")
     done
     if [[ $mode == relate ]]; then
@@ -126,7 +126,7 @@ uv sync --locked ${sync[@]+"${sync[@]}"}
 python=$(uv run --no-sync python -c 'import platform; print(platform.python_version())')
 if [[ $suite == library ]] && uv run --no-sync python -c 'import sys; sys.exit(sys.version_info >= (3, 12))'; then
   # Below Python 3.12 only: the one test that checks isinstance behaviour Python 3.12 brought.
-  check+=(--allow 'tests\.test_phase4_api::test_runtime_checks_see_only_real_attributes'
+  check+=(--allow 'tests\.test_memory_protocols::test_runtime_checks_see_only_real_attributes'
                   'relies on isinstance behaviour from Python 3\.12: .*')
 fi
 
