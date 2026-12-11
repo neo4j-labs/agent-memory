@@ -159,8 +159,10 @@ async def extract_entities_from_session(
     batch_size: int=50,
     skip_existing: bool=True,
     extract_relations: bool=True,
+    generate_embeddings: bool=True,
     on_progress: Callable[[int, int], None] | None=None,
     user_identifier: str | None=None,
+    max_concurrency: int=1,
 ) -> dict[str, int]: ...
 ----
 
@@ -171,8 +173,10 @@ async def extract_entities_from_session(
 | `batch_size` | Messages to process per batch
 | `skip_existing` | Skip messages that already have entity links (`:MENTIONS` relationships)
 | `extract_relations` | Whether to also extract and store relations between entities
+| `generate_embeddings` | Whether to embed entity names during extraction (default `True` for searchable recall). Pass `False` for fast structural-only import, then backfill with xref:reference/api/long-term-entities.adoc#_generate_entity_embeddings_batch[`generate_entity_embeddings_batch`].
 | `on_progress` | Progress callback (processed_count, total_count)
 | `user_identifier` | Tenant the messages belong to; scopes resolution candidates when `resolution.scope="user"`
+| `max_concurrency` | How many messages the extractor works on at once. Results are written one message at a time, in order.
 |===
 
 Returns a dict with `messages_processed`, `entities_extracted`, `entities_created`, `entities_merged` and `relations_extracted`. `entities_extracted` counts mentions; with ingest-time resolution on, several mentions can resolve onto one node, so `entities_created` and `entities_merged` report what was written.

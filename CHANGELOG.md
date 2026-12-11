@@ -7,10 +7,157 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Session distillation** (`client.distillation`, `memory/distillation.py`).
+  After a conversation is stored, `distill_session()` reads the user's
+  messages and writes what they state as long-term memory, each item linked
+  to the message it came from:
+  - `extract_statements()` stores `:Fact` and `:Preference` nodes (a
+    preference of `kind="instruction"` is a standing instruction), with the
+    message's position and date. A fact about a dated event carries the date
+    it refers to. `decisions=True` also stores `:Decision` nodes: what was
+    chosen, what was passed over, why, whether it is settled, and when it
+    takes effect. `reply_context=True` shows the extractor the message being
+    replied to.
+  - `reconcile()` links a fact to the earlier one it replaces
+    (`SUPERSEDED_BY`, and `valid_until` on the earlier fact), to one it
+    repeats (`RESTATES`), and a denial ("has never ...") to earlier
+    statements it conflicts with (`CONTRADICTS`). Decisions are linked to the
+    earlier decision they replace.
+  - `summarize_session()` stores an outline of the conversation as `:Summary`
+    nodes.
+  - `link_statements_to_entities()` adds `ABOUT` from a statement to each
+    entity of the session it names.
+- **Context assembly** (`client.assemble_context`, `memory/context.py`).
+  `get_context(strategy="hybrid")` builds a context for one session within a
+  token budget: message excerpts chosen by fusing vector, entity and
+  statement rankings, then the outline, the statements that match the query
+  with what replaced them, the user's decisions, a timeline of dated
+  statements, standing instructions and preferences, and detected
+  contradictions. The default strategy is unchanged.
+- **Judges** (`neo4j_agent_memory.judge`, `MemorySettings.judge`). A `Judge`
+  answers closed questions (`YesNo`, `OneOf`) about a piece of state with a
+  probability. `LLMJudge` asks the configured LLM through structured output;
+  `TypeSafeJudge` asks TypeSafe's Jev decision model (new `[typesafe]`
+  extra). With a judge configured, distillation checks each statement
+  against its message, recovers numbers and dates the first reading missed,
+  and stores a `probability` on the links it draws; context assembly judges
+  which contradictions, instructions and decisions bear on the query, ranks
+  candidate exchanges by relevance, and resolves the two events of an
+  elapsed-time question so the span is computed in code. Without a judge
+  nothing changes. `JudgeUnavailable` (a refused key, an account without
+  credits) stops distillation instead of leaving a memory in which nothing
+  was judged.
+- **Messages:** `Message.index`, the position of a message in its
+  conversation; `add_message(timestamp=)` for when a message was said;
+  `max_concurrency` on `add_messages_batch()` and
+  `extract_entities_from_session()`, which runs extraction concurrently while
+  writes stay in order.
+- **Extraction:** with a custom ontology and a structured-output provider the
+  LLM picks one of the ontology's labels (an enum in the response schema)
+  instead of a POLE+O type plus a free-text subtype.
+  `ShortTermMemory.extraction_drops` counts the entities and relations the
+  ontology dropped. `MemoryClient` refuses an ontology whose labels collide
+  with the library's own node labels; `OntologyDocument.reserved_labels()`
+  reports them.
+- **Entity-graph options for context assembly**, all off by default:
+  `graph_walk="walk"`, `entity_statements`, `enumerate_entities` and
+  `judge_entities` on `ContextAssembler.assemble()`.
+- **An outline with a line per exchange.**
+  `summarize_session(detail="exchange")` writes one bullet per exchange,
+  with the position of its message, saying what the user brought up and
+  what the assistant gave in reply. It is stored next to the existing
+  outline (`Summary.detail`); `distill_session(exchange_outline=True)`
+  writes both. `get_context(strategy="hybrid")` shows it to a question that
+  asks for a summary when the session has it (`outline_detail="auto"`, the
+  default; `breadth_of()` recognises such a question) and closes the context
+  with a note on how to summarize from it; other questions get the shorter
+  outline as before. `outline_detail` and `outline_share` choose the outline
+  and its share of the budget outright. An outline entry that does not fit
+  is now cut at the end of a bullet.
+- **Communities** (`client.distillation.detect_communities`,
+  `memory/communities.py`). Entities that come up in the same exchanges are
+  clustered with hierarchical Louvain in Neo4j Graph Data Science
+  (`gds.louvain` with intermediate communities, over a projection weighted by
+  how much two entities' exchanges overlap). Every exchange is given to the
+  community most of its entities belong to, so a community is a thread: a set
+  of exchanges spread over the conversation. An LLM writes a title and
+  bullet points for each, from the exchanges themselves. Stored as
+  `(:Entity)-[:IN_COMMUNITY]->(:Community)`,
+  `(:Community)-[:PARENT_COMMUNITY]->(:Community)` between levels and
+  `(:Conversation)-[:HAS_COMMUNITY]->(:Community)`; the weighted links live
+  in the projection only. `distill_session(communities=True)` runs it with
+  the rest. Needs the Graph Data Science plugin on the server and raises
+  `GraphDataScienceUnavailable` without it; nothing else in the library
+  needs the plugin.
+- **The graph around what was retrieved**, off by default.
+  `get_context(chunk_entities=N)` takes the entities that the best exchanges
+  mention, those in most of them first, and walks the relationships out from
+  each: two out from an entity that matches the question closely, one from
+  an entity that is related to it, none from the rest. The relationships
+  reached are shown, and the messages they were taken from join the ranking
+  of excerpts. `entity_neighbours=N` names the entities most connected to
+  the question's own and what connects them, and `entity_communities=N`
+  shows the communities those entities belong to as threads, for any
+  question. `detect_communities(links=...)` chooses what links two entities:
+  sharing exchanges, a relationship between them, or both (the default), and
+  a community's summary is now written knowing how its entities are related.
+- **Threads in context assembly**, off by default.
+  `get_context(strategy="hybrid", communities=N)` searches the community
+  summaries by embedding and shows the nearest N as "Threads of the
+  conversation", at most one per line of descent, to a question that asks
+  for a summary (`thread_scope="broad"` adds questions about the order in
+  which things came up, `"all"` every question). The messages the bullets
+  point at join the ranking of excerpts.
+- **More searches for context assembly**, all off by default:
+  - `keyword=True` searches messages, statements and community summaries by
+    keyword as well, through new full-text indexes, and fuses the result
+    with the vector rankings.
+  - `summary_search=N` searches the outline's summaries by embedding (they
+    are now embedded when written) and ranks the exchanges of the nearest N
+    stretches. `distillation.embed_summaries()` embeds summaries written
+    before.
+  - `preference_search=N` lets the source messages of the nearest
+    preferences and instructions join the ranking.
+  - `feedback_entities=N` takes the entities the best exchanges mention
+    most and ranks the other messages that mention them, weighted by how
+    near each entity is to the question; an entity that matches the
+    question closely also brings in the entities of its community.
+- Schema: a uniqueness constraint for `:Community`; vector indexes
+  `summary_embedding_idx` and `community_embedding_idx`; full-text indexes
+  `message_content_fulltext_idx`, `fact_text_fulltext_idx` and
+  `community_summary_fulltext_idx`. `SchemaManager.drop_all()` now also
+  drops objects named `summary_*`, `decision_*` and `community_*`.
+- **OpenAI reasoning models** (the gpt-5 family, o-series) are accepted by
+  `OpenAIProvider`: no sampling temperature is sent, an output limit becomes
+  `max_completion_tokens` with room for reasoning, and a request is allowed
+  ten minutes.
+- **`neo4j_agent_memory.llm.usage`**: a process-wide count of requests and
+  tokens by model, fed by the OpenAI chat and embedding adapters
+  (`snapshot()`, `since()`).
+- Schema: a uniqueness constraint and a vector index
+  (`decision_embedding_idx`) for `:Decision`.
+
 ### Fixed
 
 - `MemoryIntegration.add_entity()` now handles the NAMS backend's single-`Entity`
   return shape while preserving Bolt deduplication metadata.
+- Migrated `MemoryEntry` to Pydantic's `ConfigDict`, removing the import-time
+  `PydanticDeprecatedSince20` warning while preserving `from_attributes=True`;
+  a fresh-interpreter regression test now keeps the import warning-free.
+- `search_messages()` honours `session_id`, which it accepted and ignored, and
+  `ShortTermMemory.get_context()` searches within the session it is given.
+
+- `short_term.get_conversation(limit=N)` on the bolt backend now returns the
+  **most recent** N messages, oldest first. It returned the first N messages
+  of the conversation, so every bounded read of a long history saw its
+  beginning and never its end. This also corrects the "Recent Conversation"
+  block of `get_context()`, the session history loaded by the LangChain,
+  LlamaIndex, OpenAI Agents, Microsoft Agent, AgentCore and Strands
+  integrations, and the MCP `memory_get_conversation` tool, all of which pass
+  a limit. The NAMS backend already bounded a conversation this way.
+  Conversations shorter than the limit are unaffected.
 
 ## [0.8.0] - 2026-10-22
 

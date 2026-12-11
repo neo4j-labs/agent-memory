@@ -102,6 +102,29 @@ async def search_entities(
 | `threshold` | Minimum similarity threshold
 |===
 
+=== generate_entity_embeddings_batch
+
+Generate embeddings for entities that don't have them. Entity analogue of xref:reference/api/short-term-sessions.adoc#_generate_embeddings_batch[`ShortTermMemory.generate_embeddings_batch`]. Useful after bulk extraction with `generate_embeddings=False`, or to repair graphs created before entity embedding was wired into the extraction path. Idempotent: only touches entities whose embedding is null. Embeds the entity name, matching `add_entity`.
+
+// contract: memory/long_term.py:LongTermMemory.generate_entity_embeddings_batch
+[source,python]
+----
+async def generate_entity_embeddings_batch(
+    *,
+    batch_size: int=128,
+    on_progress: Callable[[int, int], None] | None=None,
+) -> dict[str, int]: ...
+----
+
+[cols="1,4",options="header"]
+|===
+| Parameter | Description
+| `batch_size` | Entities to process per batch
+| `on_progress` | Progress callback (embedded_count, total_count)
+|===
+
+Returns a dict with `embedded`, `failed`, and `remaining`. Returns all zeros when no embedder is configured. If every entity in a page fails to embed, the loop stops rather than retrying forever; call again once the embedder is healthy to continue backfilling.
+
 anchor:_update_entity[]
 anchor:_delete_entity[]
 There are no public `get_entity`, `update_entity`, or `delete_entity` wrappers in these Python stores. For bolt, use an application-specific graph query when the supported operations do not cover a mutation. NAMS endpoint existence does not imply a Python wrapper; consult xref:reference/rest-api.adoc[REST API mappings].

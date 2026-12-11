@@ -173,6 +173,9 @@ async def get_context(
     include_long_term: bool=True,
     include_reasoning: bool=True,
     max_items: int=10,
+    strategy: Literal['sections', 'hybrid']='sections',
+    token_budget: int=16000,
+    **assembly_options: Any,
 ) -> str: ...
 ----
 
@@ -185,6 +188,31 @@ async def get_context(
 | `include_long_term` | Whether to include matching entities and preferences on bolt (facts are not included). On NAMS, long-term context is an empty string.
 | `include_reasoning` | Whether to include similar task traces
 | `max_items` | Maximum items per memory type
+| `strategy` | `'sections'` (default) searches each memory type separately and concatenates the results. `'hybrid'` builds the context for one session with `assemble_context()`: message excerpts chosen by fusing vector, entity and statement rankings, then the conversation outline, matching statements with what replaced them, decisions, a timeline, standing instructions and preferences, and detected contradictions, within `token_budget`. It needs `session_id` and reads what `client.distillation` stored for that session. Bolt only.
+| `token_budget` | Size limit of the context for `strategy='hybrid'`, in estimated tokens.
+| `**assembly_options` | Further options for `strategy='hybrid'`, passed to `ContextAssembler.assemble()`. The distillation and graph options are documented in <<_hybrid_assembly_options>>.
+|===
+
+[#_hybrid_assembly_options]
+=== Hybrid assembly options
+
+These keyword options are accepted through `get_context(..., strategy='hybrid')` and `assemble_context`. They are Bolt-only and read memory from the required `session_id`. A zero-valued count disables its optional retrieval path. Distillation and embedding prerequisites refer to xref:reference/api/distillation.adoc[`client.distillation`].
+
+// hybrid-options
+[cols="1,1,6",options="header"]
+|===
+| Option | Default | Prerequisites and important interactions
+| `outline_detail` | `'auto'` | Requires stored `:Summary` nodes and `include_outline=True`. `'stretch'` selects the shorter stretch outline and `'exchange'` the per-exchange outline. `'auto'` chooses exchange for a summary question when available, otherwise stretch. `summary_search` searches the same selected detail.
+| `outline_share` | `None` | Maximum share of `token_budget` assigned to the outline. `None` means `0.25` for stretch detail and `0.5` for exchange detail. It has no effect when `include_outline=False` or no selected outline exists.
+| `communities` | `0` | A positive value retrieves up to this many embedded community summaries created by `detect_communities`. `thread_scope` controls which questions show them. `keyword=True` adds community full-text search; thread-referenced messages join exchange ranking, and a parent/child match is deduplicated.
+| `thread_scope` | `'summary'` | Applies only when `communities > 0`: `'summary'` shows threads for summary questions, `'broad'` also includes order questions, and `'all'` includes every question. `entity_communities` is independent and is not restricted by this option.
+| `keyword` | `False` | Requires the managed full-text indexes. Adds keyword rankings for messages and statements using the question's content words, helping exact names, numbers, and identifiers. When `communities > 0`, it also adds keyword search over community summaries.
+| `summary_search` | `0` | A positive value searches up to this many nearest outline stretches by embedding and ranks their exchanges. Requires summaries at the selected `outline_detail` with embeddings; call `embed_summaries` to backfill older summaries.
+| `preference_search` | `0` | A positive value adds source messages from up to this many nearest distilled preferences and standing instructions to exchange ranking. Requires statement extraction and embeddings; only preference matches with similarity at least `0.72` contribute.
+| `feedback_entities` | `0` | A positive value selects prominent entities from the best `feedback_pairs` exchanges (default `10`) and ranks other messages mentioning them. Requires extracted entity mentions. An entity at `near_match` (default `0.9`) also contributes its community's entities when communities exist.
+| `chunk_entities` | `0` | A positive value walks relationships from entities in the best `feedback_pairs` exchanges and displays the reached graph. Entities at `near_match` get two hops, those at `related_match` (default `0.3`) one, and others none; `max_graph_relations` (default `60`) caps relationships. Source messages join exchange ranking.
+| `entity_neighbours` | `0` | A positive value shows up to this many entities most connected to the question's entities, with connecting `RELATED_TO` relationships. Requires session entity relationships. The relationship allowance becomes `max_relations + 2 * entity_neighbours`.
+| `entity_communities` | `0` | A positive value shows up to this many communities containing the question's entities, for every question. Requires `detect_communities` and its summaries. It works independently of `communities` and `thread_scope`; overlapping threads are deduplicated and referenced messages join exchange ranking.
 |===
 
 `session_id` is passed to short-term context retrieval, which also appends global semantic matches on bolt when an embedder is configured. It does not scope long-term or reasoning retrieval. This method is not an authorization boundary. On NAMS, a conversation ID is required when short-term context is enabled; the server-provided short-term context does not use `query` to filter its contents.

@@ -1,0 +1,191 @@
+= Distil a session and retrieve hybrid context
+:description: Create stretch and exchange outlines plus entity-community threads, then retrieve them with keyword, summary, preference, feedback, and graph rankings.
+:page-product: agent-memory
+:page-pagination:
+:toclevels: 2
+
+include::partial$backend-bolt-only.adoc[]
+
+Session distillation turns a stored conversation into memory that hybrid retrieval can search and render. This guide creates both outline levels and community threads, then shows the retrieval option for each kind of context.
+
+== Prerequisites
+
+* A connected `MemoryClient` using Bolt settings, with an existing `session_id` containing user and assistant messages.
+* A configured LLM for statement and summary generation, and an embedder for semantic search. See xref:how-to/configure-llm-provider.adoc[Configure an LLM provider] and xref:how-to/configure-embedding-provider.adoc[Configure an embedding provider].
+* Entities extracted from the session. Community detection uses those entities and their relationships.
+* Neo4j Graph Data Science installed on the server when `communities=True`. Without it, community detection raises `GraphDataScienceUnavailable`; the other distillation stages do not need the plugin.
+
+The examples use `settings` for the configured `BoltSettings` and `session_id` for the existing session. Run them inside an async function.
+
+== Distil the session
+
+Call `distill_session` with `exchange_outline=True` and `communities=True`. The call extracts and reconciles statements, writes the normal stretch outline, adds an outline with one bullet per exchange, and detects and summarizes entity communities.
+
+[source,python]
+----
+from neo4j_agent_memory import MemoryClient
+
+async with MemoryClient(settings) as client:
+    result = await client.distillation.distill_session(
+        session_id,
+        exchange_outline=True,
+        communities=True,
+    )
+    print("Stretch outline:", result["summaries"])
+    print("Exchange outline:", result["exchange_outline"])
+    print("Community threads:", result["communities"])
+----
+
+The exchange outline preserves the assistant's part of each exchange and its message position. Community summaries provide a title and dated bullets for each thread. Both are embedded when an embedder is configured.
+
+For summaries created before an embedder was configured, backfill their embeddings before using summary search:
+
+[source,python]
+----
+embedded = await client.distillation.embed_summaries(session_id, batch_size=100)
+print(f"Embedded {embedded} existing summaries")
+----
+
+== Retrieve hybrid context
+
+Every example below calls `get_context` with `strategy="hybrid"` and the same `session_id`, and returns a formatted string ready to include in a prompt. Run them with a connected `client` after distillation. The options are off or use their automatic behavior by default; each example enables only the retrieval path being demonstrated.
+
+=== Conversation outline
+
+Select the exchange outline explicitly and allow it half the token budget. With the default `outline_detail="auto"`, hybrid retrieval also chooses the exchange outline for summary questions when it exists, and the shorter stretch outline otherwise.
+
+[source,python]
+----
+outline_context = await client.get_context(
+    "Summarize how the migration plan developed.",
+    session_id=session_id,
+    strategy="hybrid",
+    outline_detail="exchange",
+    outline_share=0.5,
+)
+print(outline_context)
+----
+
+=== Community threads
+
+Set `communities` to the maximum number of nearest threads to retrieve. `thread_scope="all"` enables thread retrieval for every question; the default `"summary"` restricts it to summary questions, while `"broad"` also includes order questions.
+
+[source,python]
+----
+thread_context = await client.get_context(
+    "What happened with the database migration?",
+    session_id=session_id,
+    strategy="hybrid",
+    communities=3,
+    thread_scope="all",
+)
+print(thread_context)
+----
+
+When `keyword=True` as well, community search uses both embedding and keyword rankings. Of a community and its parent, only the nearer match is shown. Messages referenced by thread bullets also join the exchange ranking.
+
+=== Keyword context
+
+Enable full-text search over messages and statements. This adds exact terms, names, numbers, and identifiers that vector similarity can blur to the fused exchange ranking.
+
+[source,python]
+----
+keyword_context = await client.get_context(
+    "Find the discussion of error NEO-42.",
+    session_id=session_id,
+    strategy="hybrid",
+    keyword=True,
+)
+print(keyword_context)
+----
+
+=== Summary-ranked context
+
+Set `summary_search` to the number of nearest outline stretches to search by embedding. Their exchanges join the ranking, nearest to the question first. The search uses the selected `outline_detail`, so that outline must exist and have embeddings.
+
+[source,python]
+----
+summary_context = await client.get_context(
+    "Where did we choose the rollout approach?",
+    session_id=session_id,
+    strategy="hybrid",
+    outline_detail="stretch",
+    summary_search=3,
+)
+print(summary_context)
+----
+
+=== Preference-ranked context
+
+Set `preference_search` to add the source messages of the nearest distilled preferences and standing instructions to exchange ranking. Only matches with similarity at least `0.72` contribute their source messages.
+
+[source,python]
+----
+preference_context = await client.get_context(
+    "Draft the release announcement in my preferred style.",
+    session_id=session_id,
+    strategy="hybrid",
+    preference_search=3,
+)
+print(preference_context)
+----
+
+=== Entity-feedback context
+
+Set `feedback_entities` to take prominent entities from the best initial exchanges and rank other messages that mention them. `feedback_pairs` controls how many initial exchanges are inspected; `near_match` controls when a close entity also brings in the other entities of its community.
+
+[source,python]
+----
+feedback_context = await client.get_context(
+    "What else is relevant to the staging rollout?",
+    session_id=session_id,
+    strategy="hybrid",
+    feedback_entities=5,
+    feedback_pairs=10,
+    near_match=0.9,
+)
+print(feedback_context)
+----
+
+=== Graph context
+
+Use `chunk_entities` to walk relationships from entities in the best exchanges, `entity_neighbours` to show entities connected to those named by the question, and `entity_communities` to show the threads containing the question's entities. Entity-community lookup works for every question independently of `communities` and `thread_scope`.
+
+[source,python]
+----
+graph_context = await client.get_context(
+    "Which systems and decisions are connected to the rollout?",
+    session_id=session_id,
+    strategy="hybrid",
+    chunk_entities=3,
+    entity_neighbours=5,
+    entity_communities=2,
+)
+print(graph_context)
+----
+
+For `chunk_entities`, entities at `near_match` or higher are followed two relationships out, those at `related_match` or higher one relationship out, and other entities none. `max_graph_relations` limits the displayed relationships. Relationships reached from the best exchanges also rank their source messages.
+
+== Inspect what retrieval used
+
+`get_context` returns only the text. Use `assemble_context` with the same options when you also need metadata such as selected outline detail, thread titles, summary stretches, feedback entities, graph counts, and exchange rankings.
+
+[source,python]
+----
+assembled = await client.assemble_context(
+    "Summarize the rollout.",
+    session_id=session_id,
+    communities=3,
+    thread_scope="all",
+    keyword=True,
+)
+print(assembled.text)
+print(assembled.details["outline_detail"])
+print(assembled.details["threads"])
+----
+
+== See also
+
+* xref:reference/api/distillation.adoc[DistillationMemory API reference]
+* xref:reference/api/memory-client.adoc#_hybrid_assembly_options[Hybrid assembly options]
+* xref:how-to/messages.adoc[Store, retrieve, and summarize messages]

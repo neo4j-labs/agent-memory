@@ -33,6 +33,7 @@ anchor:_deployment_backend[]
 anchor:_core_context_graph_operations[]
 
 * xref:how-to/messages.adoc[Store, retrieve, and summarize messages] -- Add conversation turns to short-term memory and read them back in order.
+* xref:how-to/session-distillation.adoc[Distil a session and retrieve hybrid context] -- Create outlines and community threads, then retrieve them with hybrid search and graph options.
 * xref:how-to/entities.adoc[Store entities, relationships, and facts] -- Create POLE+O entities, link them with typed relationships, and record facts.
 * xref:how-to/preferences.adoc[Store and revise a user preference] -- Record a preference, then update or supersede it as the user's stated preference changes.
 * xref:how-to/deduplication.adoc[Merge a reviewed entity pair] -- Merge a known duplicate pair and verify its aliases; review flagged `SAME_AS` candidates with `review_duplicate`.

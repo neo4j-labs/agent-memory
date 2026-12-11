@@ -1,10 +1,10 @@
 = Schema objects reference
 :page-pagination:
-:description: Inventory of the constraints, regular indexes, text indexes, vector indexes, and point indexes that the bolt backend attempts to create on connection. NAMS...
+:description: Inventory of the constraints, regular indexes, text indexes, vector indexes, full-text indexes, and point indexes that the bolt backend attempts to create on connection. NAMS...
 :page-product: agent-memory
 :toclevels: 2
 
-Inventory of the constraints, regular indexes, text indexes, vector indexes, and point indexes that the bolt backend attempts to create on connection. NAMS manages its schema on the service; `client.schema` is not supported there.
+Inventory of the constraints, regular indexes, text indexes, vector indexes, full-text indexes, and point indexes that the bolt backend attempts to create on connection. NAMS manages its schema on the service; `client.schema` is not supported there.
 Use this page to answer "what schema changes will this library make to
 my Neo4j database?" before deploying.
 
@@ -21,6 +21,58 @@ The authoritative source is
 reference to the schema objects the library creates, but consult that
 file for the complete current inventory used in deployments.
 
+== Session-distillation graph model
+
+Session distillation writes `:Summary` nodes for a conversation outline and,
+when community detection is enabled, `:Community` nodes for the threads of a
+session. See xref:reference/backend-capabilities.adoc#_session_distillation_and_communities[Session distillation and communities]
+for backend requirements and operating costs.
+
+A `Summary` represents one message stretch. In addition to its identifier,
+session, span, timestamps and text, it has these retrieval properties:
+
+[cols="1,1,4"]
+|===
+| Property | Type | Meaning
+
+| `detail` | string | `stretch` for the shorter outline of a message stretch, or `exchange` for the outline with one bullet per exchange. Summaries written before this property existed are treated as `stretch`.
+| `embedding` | vector or null | Embedding of the summary text, used by `summary_search`. It is null when no embedder is configured or until `embed_summaries` backfills an older summary.
+|===
+
+A `Community` is one level of a session's hierarchical Louvain clustering. Its
+properties are:
+
+[cols="1,1,4"]
+|===
+| Property | Type | Meaning
+
+| `id` | string | Unique community identifier.
+| `session_id` | string | Session whose entities and exchanges define the community.
+| `level` | integer | Hierarchy level; level 0 is the finest grouping and higher levels are wider themes.
+| `size` | integer | Number of entities in the community at this level.
+| `entity_names` | list of strings | Up to 12 member-entity display names, with the most frequently occurring entities first.
+| `messages` | list of integers | Positions of the first messages of the exchanges assigned to this thread.
+| `weight` | integer | Number of exchanges assigned to the thread.
+| `first_index` | integer | Position of the thread's first assigned exchange.
+| `last_index` | integer | Position of the thread's last assigned exchange.
+| `created_at` | datetime | When detection wrote the community.
+| `title` | string | LLM-written thread title; present after community summarization.
+| `summary` | string | LLM-written, dated bullet points for the thread; present after community summarization.
+| `embedding` | vector or null | Embedding of the title and summary, used for community and thread retrieval.
+| `summarized_at` | datetime | When community summarization last wrote the title, summary and embedding.
+|===
+
+The community relationships have these directions and meanings:
+
+[cols="1,2,4"]
+|===
+| Relationship | Direction | Meaning
+
+| `IN_COMMUNITY` | `(:Entity)-[:IN_COMMUNITY]->(:Community)` | The entity belongs to this finest-level (level 0) community. Entities link only to level 0; wider levels contain them through their child communities.
+| `PARENT_COMMUNITY` | `(:Community)-[:PARENT_COMMUNITY]->(:Community)` | The child community is a finer grouping within the parent community at the next wider level of the same session's hierarchy.
+| `HAS_COMMUNITY` | `(:Conversation)-[:HAS_COMMUNITY]->(:Community)` | The conversation owns this community at every stored hierarchy level. Detection scopes communities by the conversation's session ID.
+|===
+
 == Unique constraints
 
 [cols="4,3,2,3"]
@@ -32,6 +84,9 @@ file for the complete current inventory used in deployments.
 | `entity_id`             | `Entity`             | `id`         | Unique entity identifier across all subtypes.
 | `preference_id`         | `Preference`         | `id`         | Unique preference identifier.
 | `fact_id`               | `Fact`               | `id`         | Unique fact identifier.
+| `summary_id`            | `Summary`            | `id`         | Unique identifier of a conversation-outline summary (session distillation).
+| `decision_id`           | `Decision`           | `id`         | Unique decision identifier (session distillation).
+| `community_id`          | `Community`          | `id`         | Unique identifier of a community of entities (session distillation).
 | `reasoning_trace_id`    | `ReasoningTrace`     | `id`         | Unique reasoning-trace identifier.
 | `reasoning_step_id`     | `ReasoningStep`      | `id`         | Unique reasoning-step identifier.
 | `tool_name`             | `Tool`               | `name`       | One `Tool` node per unique tool name (used for aggregated stats).
@@ -99,8 +154,26 @@ After setup, MemoryClient validates the dimensions of existing managed vector in
 | `entity_embedding_idx`      | `Entity`          | `embedding`      | Semantic search over entity descriptions.
 | `preference_embedding_idx`  | `Preference`      | `embedding`      | Semantic search over preferences.
 | `fact_embedding_idx`        | `Fact`            | `embedding`      | Semantic search over facts.
+| `decision_embedding_idx`    | `Decision`        | `embedding`      | Semantic search over decisions.
+| `summary_embedding_idx`     | `Summary`         | `embedding`      | Semantic search over the summaries of a conversation outline.
+| `community_embedding_idx`   | `Community`       | `embedding`      | Semantic search over community (thread) summaries.
 | `task_embedding_idx`        | `ReasoningTrace`  | `task_embedding` | Search past reasoning traces by task similarity.
 | `step_embedding_idx`        | `ReasoningStep`   | `embedding`      | Semantic search over individual reasoning steps (used by `search_steps`).
+|===
+
+== Full-text indexes
+
+Created for keyword search during hybrid context assembly
+(`get_context(strategy="hybrid", keyword=True)`). A failure to create one is
+logged as a warning and does not stop setup: keyword search is then skipped.
+
+[cols="4,3,3,3"]
+|===
+| Name | Label | Properties | Purpose
+
+| `message_content_fulltext_idx`   | `Message`   | `content`          | Keyword search over message text.
+| `fact_text_fulltext_idx`         | `Fact`      | `text`             | Keyword search over distilled statements.
+| `community_summary_fulltext_idx` | `Community` | `title`, `summary` | Keyword search over community (thread) summaries.
 |===
 
 == Point indexes
@@ -118,8 +191,9 @@ Created for geospatial queries on Location entities.
 
 `SchemaManager.drop_all()` removes every constraint and index whose name
 starts with one of `conversation_`, `message_`, `entity_`,
-`preference_`, `fact_`, `reasoning_`, `trace_`, `tool_`, `task_`,
-`step_`, `user_`, `consolidation_`, `memory_read_`, or `ontology_`. It does not delete data, but its prefix matching can also remove application-owned schema objects using those prefixes. Inspect the current inventory before deliberately calling it.
+`preference_`, `fact_`, `summary_`, `decision_`, `community_`,
+`reasoning_`, `trace_`, `tool_`, `task_`, `step_`, `user_`,
+`consolidation_`, `memory_read_`, or `ontology_`. It does not delete data, but its prefix matching can also remove application-owned schema objects using those prefixes. Inspect the current inventory before deliberately calling it.
 
 [source,python]
 ----
