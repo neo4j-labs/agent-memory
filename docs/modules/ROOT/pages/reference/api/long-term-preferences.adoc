@@ -115,9 +115,28 @@ async def search_preferences(
 
 anchor:_delete_preference[]
 
+=== delete_preference
+
+Delete a preference and its relationships on Bolt. Unowned preferences can be
+deleted without a user identifier. A preference linked to one or more users is
+deleted only when `user_identifier` matches an owner. Returns `True` when a row
+was deleted and `False` when the ID was absent or ownership did not match. NAMS
+raises `NotSupportedError`.
+
+// contract: memory/long_term.py:LongTermMemory.delete_preference
+[source,python]
+----
+async def delete_preference(
+    preference_id: UUID | str,
+    *,
+    user_identifier: str | None=None,
+) -> bool: ...
+----
+
 === supersede_preference
 
-Mark a preference as superseded. This is not deletion; there is no `delete_preference` wrapper.
+Mark a preference as superseded. This is not deletion; use `delete_preference`
+when the node and its relationships should be removed.
 
 // contract: memory/long_term.py:LongTermMemory.supersede_preference
 [source,python]
@@ -204,6 +223,17 @@ async def search_facts(
 | `limit` | Maximum results
 | `threshold` | Minimum similarity threshold
 |===
+
+=== delete_fact
+
+Delete a fact and its relationships by ID on Bolt. Returns `True` when a row was
+deleted and `False` when the ID was absent. NAMS raises `NotSupportedError`.
+
+// contract: memory/long_term.py:LongTermMemory.delete_fact
+[source,python]
+----
+async def delete_fact(fact_id: UUID | str) -> bool: ...
+----
 
 
 anchor:_preference_fact_models[]

@@ -22,7 +22,7 @@ import logging
 from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from neo4j_agent_memory import MemoryClient
@@ -577,3 +577,26 @@ class MemoryIntegration:
         except Exception as e:
             logger.error(f"Error adding fact: {e}")
             return {"error": str(e)}
+
+    async def delete_fact(self, fact_id: UUID | str) -> dict[str, Any]:
+        """Delete a fact by ID."""
+        deleted = await self.client.long_term.delete_fact(fact_id)
+        return {"deleted": deleted, "id": str(fact_id)}
+
+    async def delete_preference(
+        self,
+        preference_id: UUID | str,
+        *,
+        user_identifier: str | None = None,
+    ) -> dict[str, Any]:
+        """Delete a preference by ID, enforcing ownership when user-linked."""
+        deleted = await self.client.long_term.delete_preference(
+            preference_id,
+            user_identifier=user_identifier or self._user_id,
+        )
+        return {"deleted": deleted, "id": str(preference_id)}
+
+    async def delete_entity(self, entity_id: UUID | str) -> dict[str, Any]:
+        """Delete an entity and its relationships by ID."""
+        deleted = await self.client.long_term.delete_entity(entity_id)
+        return {"deleted": deleted, "id": str(entity_id)}

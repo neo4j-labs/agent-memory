@@ -821,3 +821,26 @@ class TestExpandGraph:
         await long_term.expand_graph("n1")
         body = json.loads(route.calls.last.request.content)
         assert body == {"nodeId": "n1", "loadedIds": []}
+
+
+class TestDeleteOperations:
+    @respx.mock
+    async def test_delete_entity_returns_true_on_success(self, long_term):
+        route = respx.delete("https://memory.test/v1/entities/e-1").respond(204)
+        assert await long_term.delete_entity("e-1") is True
+        assert route.called
+
+    @respx.mock
+    async def test_delete_entity_returns_false_on_404(self, long_term):
+        respx.delete("https://memory.test/v1/entities/missing").respond(
+            404, json={"error": "not found"}
+        )
+        assert await long_term.delete_entity("missing") is False
+
+    async def test_delete_fact_is_not_supported(self, long_term):
+        with pytest.raises(NotSupportedError, match="facts endpoint"):
+            await long_term.delete_fact("f-1")
+
+    async def test_delete_preference_is_not_supported(self, long_term):
+        with pytest.raises(NotSupportedError, match="preferences endpoint"):
+            await long_term.delete_preference("p-1", user_identifier="alice")

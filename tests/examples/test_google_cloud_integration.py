@@ -310,8 +310,11 @@ class TestMCPToolSurface:
             "memory_complete_trace",
             "memory_get_observations",
             "graph_query",
+            "memory_delete_fact",
+            "memory_delete_preference",
+            "memory_delete_entity",
         }
-        assert len(names) == 16
+        assert len(names) == 19
 
 
 @pytest.mark.requires_neo4j

@@ -960,3 +960,40 @@ class TestMergedEntityKeepsAUsableEmbedding:
         )
         assert merge_call[1]["description"] == "Ships widgets"
         assert merge_call[1]["aliases"] == ["Acme"]
+
+
+class TestDeleteOperations:
+    """Delete methods return whether a row matched and forward scope."""
+
+    async def test_delete_fact(self, memory, mock_client):
+        mock_client.execute_write.return_value = [{"deleted": True}]
+        fact_id = uuid4()
+        assert await memory.delete_fact(fact_id) is True
+        mock_client.execute_write.assert_awaited_once_with(
+            queries.DELETE_FACT, {"id": str(fact_id)}
+        )
+
+    async def test_delete_missing_entity_returns_false(self, memory, mock_client):
+        mock_client.execute_write.return_value = []
+        assert await memory.delete_entity(uuid4()) is False
+
+    async def test_delete_entity(self, memory, mock_client):
+        mock_client.execute_write.return_value = [{"deleted": True}]
+        entity_id = uuid4()
+        assert await memory.delete_entity(entity_id) is True
+        mock_client.execute_write.assert_awaited_once_with(
+            queries.DELETE_ENTITY, {"id": str(entity_id)}
+        )
+
+    async def test_delete_preference_forwards_user_scope(self, memory, mock_client):
+        mock_client.execute_write.return_value = [{"deleted": True}]
+        preference_id = uuid4()
+        assert await memory.delete_preference(preference_id, user_identifier="alice") is True
+        mock_client.execute_write.assert_awaited_once_with(
+            queries.DELETE_PREFERENCE,
+            {"id": str(preference_id), "user_identifier": "alice"},
+        )
+
+    def test_preference_query_enforces_user_ownership(self):
+        assert "OPTIONAL MATCH (u:User)-[:HAS_PREFERENCE]->(p)" in queries.DELETE_PREFERENCE
+        assert "size(owners) = 0 OR $user_identifier IN owners" in queries.DELETE_PREFERENCE

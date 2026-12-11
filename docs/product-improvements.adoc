@@ -118,7 +118,7 @@ The v0.2 feature drop. Production-readiness primitives. All opt-in; existing v0.
 
 .v0.1.0 (2026-04-02)
 * **Entity Deduplication Management API** — `find_potential_duplicates()`, `merge_duplicate_entities()`, `review_duplicate()`, `get_deduplication_stats()` on `LongTermMemory` for human-in-the-loop entity resolution. ✅
-* **MCP server enhancements** — tool profiles (`core` 6 tools / `extended` 16 tools), observational memory (`MemoryObserver` with reflection generation), pattern-based `PreferenceDetector`, server instructions, MCPB manifest for Claude Desktop. ✅
+* **MCP server enhancements** — tool profiles (`core` 6 tools / `extended` 19 tools), observational memory (`MemoryObserver` with reflection generation), pattern-based `PreferenceDetector`, server instructions, MCPB manifest for Claude Desktop. ✅
 * **MemoryIntegration layer** — high-level convenience wrapper with `SessionStrategy` (`per_conversation`, `per_day`, `persistent`), auto-extraction, and preference detection. Shared by the MCP server and `create-context-graph`. ✅
 * **Managed transactions** — Neo4j `@unit_of_work` decorator with automatic retry. ✅
 

@@ -73,7 +73,7 @@ Explicit `add_relationship` calls and automatic message extraction both store th
 
 anchor:_update_entities[]anchor:_delete_entities[]anchor:_modify_properties[]anchor:_merge_entities[]anchor:_remove_single_entity[]anchor:_bulk_delete[]anchor:_entity_enrichment[]anchor:_enable_enrichment[]anchor:_manual_enrichment[]
 
-There are no Python `update_entity`, `delete_entity`, `merge_entities`, or `get_entity` wrappers in these stores. For manual duplicate resolution use xref:how-to/deduplication.adoc[`merge_duplicate_entities`]. For another Bolt mutation, implement a parameterized application query through `client.graph.execute_write`, validate the exact affected IDs, and consider any linked provenance. `client.query.cypher` is read-only; hosted query access does not provide an equivalent write path.
+There are no Python `update_entity`, `merge_entities`, or `get_entity` wrappers in these stores. `delete_entity(id)` is available on Bolt and NAMS: it removes the entity and its relationships, returns `True` when a node matched, and returns `False` when the ID is absent. For manual duplicate resolution use xref:how-to/deduplication.adoc[`merge_duplicate_entities`]. For another Bolt mutation, implement a parameterized application query through `client.graph.execute_write`, validate the exact affected IDs, and consider any linked provenance. `client.query.cypher` is read-only; hosted query access does not provide an equivalent write path.
 
 For enrichment and geospatial tasks, follow xref:reference/configuration.adoc#enrichment[enrichment configuration] and xref:reference/api/long-term.adoc[geospatial operations]. Full parameters, result models, facts, and relationship queries are in xref:reference/api/long-term.adoc[the long-term reference].
 

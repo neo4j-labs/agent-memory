@@ -856,7 +856,7 @@ def mcp() -> None:
     "--profile",
     type=click.Choice(["core", "extended"]),
     default="extended",
-    help="Tool profile: core (6 tools) or extended (16 tools on bolt, 20 on NAMS).",
+    help="Tool profile: core (6 tools) or extended (19 tools on bolt, 23 on NAMS).",
 )
 @click.option(
     "--session-strategy",

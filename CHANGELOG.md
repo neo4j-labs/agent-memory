@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **MCP deletion tools for facts, preferences, and entities.** The extended
+  profile adds `memory_delete_fact`, `memory_delete_preference`, and
+  `memory_delete_entity`, with destructive/idempotent annotations and
+  `{"deleted": boolean, "id": string}` results. Fact and preference deletion
+  are Bolt-only; preference deletion enforces user ownership. Entity deletion
+  works on Bolt and NAMS. The extended inventory is now 19 tools on Bolt and
+  23 on NAMS.
 - **Session distillation** (`client.distillation`, `memory/distillation.py`).
   After a conversation is stored, `distill_session()` reads the user's
   messages and writes what they state as long-term memory, each item linked

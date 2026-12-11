@@ -285,7 +285,7 @@ After restarting Claude Desktop, you can ask questions like:
 - "What entities are related to Brian Chesky?"
 - "What are my stored preferences?"
 
-The MCP server provides 16 tools (or 6 in core profile) for searching, storing, and querying the knowledge graph. See the [MCP Tools Reference](../../docs/modules/ROOT/pages/reference/mcp-tools.adoc) for details.
+The MCP server provides 19 tools (or 6 in core profile) for searching, storing, and querying the knowledge graph. See the [MCP Tools Reference](../../docs/modules/ROOT/pages/reference/mcp-tools.adoc) for details.
 
 ---
 

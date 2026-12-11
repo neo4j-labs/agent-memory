@@ -110,7 +110,7 @@ On Python, `get_conversation` makes both metadata and message requests. There is
 | `POST` | `/entities` | `add_entity` | `long_term.add_entity` | `addEntity`
 | `GET` | `/entities/\{id}` | `get_entity` | long_term.get_related_entities / get_entity_relationships (relationships only) | `getEntity`
 | `PUT` | `/entities/\{id}` | `update_entity` | No public wrapper | `updateEntity`
-| `DELETE` | `/entities/\{id}` | `delete_entity` | No public wrapper | `deleteEntity`
+| `DELETE` | `/entities/\{id}` | `delete_entity` | `long_term.delete_entity` | `deleteEntity`
 | `PUT` | `/entities/\{id}/feedback` | `set_entity_feedback` | `long_term.set_entity_feedback` | `setEntityFeedback`
 | `GET` | `/entities/\{id}/history` | `get_entity_history` | `long_term.get_entity_history` | `getEntityHistory`
 | `POST` | `/entities/\{id}/merge` | `merge_entities` | No public wrapper | `mergeEntities`

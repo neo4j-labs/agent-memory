@@ -67,7 +67,7 @@ That is the graph-shaped payoff: a read the writer never planned for.
 
 ---
 
-## Demo 2 — `core` (6 tools) vs `extended` (16 tools)
+## Demo 2 — `core` (6 tools) vs `extended` (19 tools)
 
 Tool definitions are tokens in every request. The profile flag is the dial.
 
@@ -99,7 +99,7 @@ concrete.
 
 ### Step 3 — run `extended`
 
-Switch to `--profile extended`, restart, and ask again. Ten more tools appear,
+Switch to `--profile extended`, restart, and ask again. Thirteen more tools appear,
 including `graph_query`, the reasoning-trace trio (`memory_start_trace`,
 `memory_record_step`, `memory_complete_trace`) and `memory_export_graph`. The
 Cypher question from Demo 1 Turn 4 now works.

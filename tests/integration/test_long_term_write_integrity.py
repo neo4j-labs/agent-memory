@@ -562,3 +562,56 @@ class TestPotentialDuplicates:
         assert [(a.name, b.name, confidence) for a, b, confidence in pairs] == [
             ("Jon Smith", "John Smith", 0.88)
         ]
+
+
+class TestDeleteOperations:
+    """Deletion is idempotent, relationship-cleaning, and ownership-aware."""
+
+    async def test_delete_fact_is_idempotent(self, clean_memory_client):
+        fact = await clean_memory_client.long_term.add_fact(
+            "Earth", "has_radius_km", "6371", generate_embedding=False
+        )
+        assert await clean_memory_client.long_term.delete_fact(fact.id) is True
+        assert await clean_memory_client.long_term.delete_fact(fact.id) is False
+        rows = await clean_memory_client.graph.execute_read(
+            "MATCH (f:Fact {id: $id}) RETURN count(f) AS count", {"id": str(fact.id)}
+        )
+        assert rows[0]["count"] == 0
+
+    async def test_delete_preference_enforces_ownership(self, clean_memory_client):
+        preference = await clean_memory_client.long_term.add_preference(
+            "food",
+            "Loves pasta",
+            user_identifier="alice",
+            generate_embedding=False,
+        )
+        long_term = clean_memory_client.long_term
+        assert await long_term.delete_preference(preference.id, user_identifier="bob") is False
+        assert await long_term.delete_preference(preference.id) is False
+        assert await long_term.delete_preference(preference.id, user_identifier="alice") is True
+        assert await long_term.delete_preference(preference.id, user_identifier="alice") is False
+
+    async def test_delete_entity_detaches_relationships_but_keeps_neighbor(
+        self, clean_memory_client
+    ):
+        long_term = clean_memory_client.long_term
+        source, _ = await long_term.add_entity(
+            "Alice", "PERSON", resolve=False, generate_embedding=False
+        )
+        target, _ = await long_term.add_entity(
+            "Acme", "ORGANIZATION", resolve=False, generate_embedding=False
+        )
+        await long_term.add_relationship(source, target, "WORKS_AT")
+
+        assert await long_term.delete_entity(source.id) is True
+        assert await long_term.delete_entity(source.id) is False
+        rows = await clean_memory_client.graph.execute_read(
+            """
+            MATCH (target:Entity {id: $target_id})
+            OPTIONAL MATCH ()-[r]-(target)
+            RETURN count(DISTINCT target) AS targets, count(r) AS relationships
+            """,
+            {"target_id": str(target.id)},
+        )
+        assert rows[0]["targets"] == 1
+        assert rows[0]["relationships"] == 0

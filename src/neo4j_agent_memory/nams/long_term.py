@@ -339,6 +339,40 @@ class NamsLongTermMemory:
             workaround="For full facts support, use the bolt backend.",
         )
 
+    async def delete_fact(self, fact_id: UUID | str) -> bool:
+        """NAMS has no facts endpoint."""
+        raise NotSupportedError(
+            backend="nams",
+            method="LongTermMemory.delete_fact",
+            message="NAMS does not expose a facts endpoint.",
+            workaround="For fact deletion, use the bolt backend.",
+        )
+
+    async def delete_preference(
+        self,
+        preference_id: UUID | str,
+        *,
+        user_identifier: str | None = None,
+    ) -> bool:
+        """NAMS has no preferences endpoint."""
+        raise NotSupportedError(
+            backend="nams",
+            method="LongTermMemory.delete_preference",
+            message="NAMS does not expose a preferences endpoint.",
+            workaround="For preference deletion, use the bolt backend.",
+        )
+
+    async def delete_entity(self, entity_id: UUID | str) -> bool:
+        """Delete an entity through NAMS; return False when it does not exist."""
+        try:
+            await self._transport.request(
+                _SPEC_DELETE_ENTITY,
+                path_params={"entity_id": str(entity_id)},
+            )
+        except NotFoundError:
+            return False
+        return True
+
     async def add_relationship(
         self,
         source: Entity | UUID,

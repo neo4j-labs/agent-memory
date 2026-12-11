@@ -2,8 +2,8 @@
 
 Tools are organized into two profiles:
 - Core (6 tools): Essential read/write cycle for memory operations.
-- Extended (16 tools): Full surface including reasoning traces, entity
-  management, graph export, and advanced queries.
+- Extended (19 tools; 23 with NAMS Platinum): Full surface including reasoning
+  traces, entity management, deletion, graph export, and advanced queries.
 
 Each tool follows goal-oriented design: high-level tools that orchestrate
 extraction, resolution, and graph operations internally.
@@ -63,7 +63,8 @@ def register_tools(
 
     Args:
         mcp: FastMCP server instance.
-        profile: Tool profile - 'core' (6 tools) or 'extended' (16 tools).
+        profile: Tool profile - 'core' (6 tools) or 'extended' (19 tools;
+            23 when ``register_platinum`` is True).
         register_platinum: When True (and profile == 'extended'), register
             four additional NAMS Platinum-tier tools:
             ``memory_set_entity_feedback``, ``memory_get_entity_history``,
@@ -287,7 +288,7 @@ def _register_core_tools(mcp: FastMCP) -> None:
 
 
 def _register_extended_tools(mcp: FastMCP) -> None:
-    """Register the 9 extended profile tools."""
+    """Register the extended-profile tools."""
 
     @mcp.tool(annotations=READ_ANNOTATIONS)
     async def memory_get_conversation(
@@ -800,6 +801,75 @@ def _register_extended_tools(mcp: FastMCP) -> None:
 
         except Exception as e:
             logger.error(f"Error in graph_query: {e}")
+            return json.dumps({"error": str(e)})
+
+    # ── Delete tools ──
+
+    _DELETE_ANNOTATIONS = {
+        "read_only_hint": False,
+        "destructive_hint": True,
+        "idempotent_hint": True,
+    }
+
+    @mcp.tool(annotations=_DELETE_ANNOTATIONS)
+    async def memory_delete_fact(ctx: Context, fact_id: str) -> str:
+        """Delete a fact by ID. Removes the fact and all its relationships.
+
+        Use the fact UUID returned by memory_add_fact.
+
+        Args:
+            fact_id: The UUID of the fact to delete.
+        """
+        integration = get_integration(ctx)
+        try:
+            result = await integration.delete_fact(fact_id)
+            return json.dumps(result, default=str)
+        except Exception as e:
+            logger.error(f"Error deleting fact: {e}")
+            return json.dumps({"error": str(e)})
+
+    @mcp.tool(annotations=_DELETE_ANNOTATIONS)
+    async def memory_delete_preference(
+        ctx: Context,
+        preference_id: str,
+        user_identifier: str | None = None,
+    ) -> str:
+        """Delete a preference by ID. Removes the preference and all its relationships.
+
+        Use memory_search to find preference IDs first. User-linked preferences
+        require the matching user identifier; the configured MCP user is used
+        when this argument is omitted.
+
+        Args:
+            preference_id: The UUID of the preference to delete.
+            user_identifier: Owner of a user-linked preference (optional).
+        """
+        integration = get_integration(ctx)
+        try:
+            result = await integration.delete_preference(
+                preference_id,
+                user_identifier=user_identifier,
+            )
+            return json.dumps(result, default=str)
+        except Exception as e:
+            logger.error(f"Error deleting preference: {e}")
+            return json.dumps({"error": str(e)})
+
+    @mcp.tool(annotations=_DELETE_ANNOTATIONS)
+    async def memory_delete_entity(ctx: Context, entity_id: str) -> str:
+        """Delete an entity by ID. Removes the entity and all its relationships.
+
+        Use memory_search to find entity IDs first.
+
+        Args:
+            entity_id: The UUID of the entity to delete.
+        """
+        integration = get_integration(ctx)
+        try:
+            result = await integration.delete_entity(entity_id)
+            return json.dumps(result, default=str)
+        except Exception as e:
+            logger.error(f"Error deleting entity: {e}")
             return json.dumps({"error": str(e)})
 
 

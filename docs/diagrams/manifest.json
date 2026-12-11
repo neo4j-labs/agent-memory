@@ -177,10 +177,10 @@
       "referring_pages": [],
       "owner": "documentation maintainers",
       "status": "pending-placement",
-      "source_sha256": "dda9d723ddc00cd28292ff4d0fea2201d9c332d2efec8fe6f4f4b88d3eeb912f",
-      "output_sha256": "c9ccdd858e97d5e6203e26fcd0a7f03de37370c64ab86b65ad99a6338d72eccb",
+      "source_sha256": "777e855e59940c43892d0a675c613efa98fc0c23269035fab4d0ccf62a4ede03",
+      "output_sha256": "31ce2ab2851279571ecac252bee93b8df9b370d95db004a1cf84d18ca1110cc1",
       "exporter": "@excalidraw/excalidraw 0.18.1; scripts/export_diagrams.mjs",
-      "reviewed_on": "2026-09-18",
+      "reviewed_on": "2026-12-11",
       "referring_documents": [
         "README.md"
       ],
@@ -194,11 +194,11 @@
       ],
       "owner": "documentation maintainers",
       "status": "exported-and-visually-reviewed",
-      "source_sha256": "dda9d723ddc00cd28292ff4d0fea2201d9c332d2efec8fe6f4f4b88d3eeb912f",
-      "output_sha256": "1013178c8230776c638b53e6ff95afacb103e246ca0cfa8c8b56e73b4a454a70",
+      "source_sha256": "777e855e59940c43892d0a675c613efa98fc0c23269035fab4d0ccf62a4ede03",
+      "output_sha256": "5fff2f8180de99be0f39e1f8bb9c7c6616ac181a7175cdc95a940d0b0c7e5214",
       "exporter": "@excalidraw/excalidraw 0.18.1; scripts/export_diagrams.mjs",
       "referring_documents": [],
-      "reviewed_on": "2026-09-18"
+      "reviewed_on": "2026-12-11"
     },
     {
       "output": "docs/modules/ROOT/images/diagrams/memory-architecture.svg",

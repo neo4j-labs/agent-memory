@@ -1444,6 +1444,34 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
 
         return relationship
 
+    async def delete_fact(self, fact_id: UUID | str) -> bool:
+        """Delete a fact and its relationships by ID."""
+        results = await self._client.execute_write(queries.DELETE_FACT, {"id": str(fact_id)})
+        return bool(results)
+
+    async def delete_preference(
+        self,
+        preference_id: UUID | str,
+        *,
+        user_identifier: str | None = None,
+    ) -> bool:
+        """Delete a preference by ID, enforcing ownership when user-linked.
+
+        Unowned preferences can be deleted without a user identifier. A
+        preference linked to one or more users is deleted only when
+        ``user_identifier`` matches one of those owners.
+        """
+        results = await self._client.execute_write(
+            queries.DELETE_PREFERENCE,
+            {"id": str(preference_id), "user_identifier": user_identifier},
+        )
+        return bool(results)
+
+    async def delete_entity(self, entity_id: UUID | str) -> bool:
+        """Delete an entity and its relationships by ID."""
+        results = await self._client.execute_write(queries.DELETE_ENTITY, {"id": str(entity_id)})
+        return bool(results)
+
     async def get_entity_by_name(self, name: str) -> Entity | None:
         """
         Get an entity by name.

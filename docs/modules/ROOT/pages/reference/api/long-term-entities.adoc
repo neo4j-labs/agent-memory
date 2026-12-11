@@ -127,7 +127,19 @@ Returns a dict with `embedded`, `failed`, and `remaining`. Returns all zeros whe
 
 anchor:_update_entity[]
 anchor:_delete_entity[]
-There are no public `get_entity`, `update_entity`, or `delete_entity` wrappers in these Python stores. For bolt, use an application-specific graph query when the supported operations do not cover a mutation. NAMS endpoint existence does not imply a Python wrapper; consult xref:reference/rest-api.adoc[REST API mappings].
+There are no public `get_entity` or `update_entity` wrappers in these Python stores. For bolt, use an application-specific graph query when the supported operations do not cover a mutation.
+
+=== delete_entity
+
+Delete an entity and all its relationships by ID. Bolt uses `DETACH DELETE`;
+NAMS calls `DELETE /entities/{id}`. The operation is idempotent: it returns
+`True` when a node matched and `False` when the ID was absent.
+
+// contract: memory/long_term.py:LongTermMemory.delete_entity
+[source,python]
+----
+async def delete_entity(entity_id: UUID | str) -> bool: ...
+----
 
 == Relationships (bolt)
 

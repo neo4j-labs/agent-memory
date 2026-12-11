@@ -8,7 +8,7 @@ Six phases, each independently readable:
 2. **Google ADK memory service** — sessions in, hybrid recall out, read the ADK
    2.x way (``response.memories``). The full ``Runner`` loop lives in
    ``examples/google_adk_demo/``.
-3. **MCP server** — the extended profile (16 tools) driven through an in-process
+3. **MCP server** — the extended profile (19 tools) driven through an in-process
    FastMCP client, including the lifespan wiring that injects
    ``MemoryIntegration`` and ``MemoryObserver``.
 4. **Reasoning trace + audit query** — ``start_trace`` → ``add_step`` →

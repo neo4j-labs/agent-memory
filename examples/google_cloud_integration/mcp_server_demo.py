@@ -65,7 +65,7 @@ async def demo_server_tools() -> None:
     print()
 
     # Show extended profile
-    print("Extended Profile (16 tools, default):")
+    print("Extended Profile (19 tools, default):")
     print("-" * 40)
     extended_server = create_mcp_server(profile="extended")
     async with Client(extended_server) as client:

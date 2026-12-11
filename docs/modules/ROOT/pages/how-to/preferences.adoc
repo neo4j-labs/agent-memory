@@ -71,7 +71,7 @@ anchor:_automatic_preference_learning[]anchor:_use_preferences_in_agent_context[
 
 The task above records explicit statements. Inferring preferences from behavior requires your own extraction and validation policy; there is no `extract_preferences` convenience method on `long_term`, nor does this task automatically learn a user's budget. For a complete application that includes saved preferences in its model request, use xref:tutorials/conversation-memory.adoc[the conversation tutorial].
 
-There are no `update_preference` or `delete_preference` wrappers. Supersession preserves history; a different mutation or deletion requires an application-owned Bolt graph operation. See xref:reference/api/long-term.adoc[the API reference] and xref:how-to/privacy-and-audit.adoc[privacy and audit tasks].
+There is no `update_preference` wrapper. Supersession preserves history. On Bolt, `delete_preference(id, user_identifier=...)` deletes a preference and its relationships; user-linked preferences require a matching owner identifier, while unowned preferences do not require one. NAMS raises `NotSupportedError`. See xref:reference/api/long-term.adoc[the API reference] and xref:how-to/privacy-and-audit.adoc[privacy and audit tasks].
 
 // Historical section links resolve to the maintained task and reference pointers.
 anchor:_typescript_equivalents_at_a_glance[]

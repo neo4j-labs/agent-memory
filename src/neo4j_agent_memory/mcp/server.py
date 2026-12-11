@@ -6,7 +6,8 @@ platforms.
 
 Supports two tool profiles:
 - Core (6 tools): Essential read/write cycle
-- Extended (16 tools): Full surface with reasoning, entities, graph export
+- Extended (19 tools; 23 with NAMS Platinum): Full surface with reasoning,
+  entities, deletion, and graph export
 
 Transports:
 - ``stdio`` — the default; what Claude Desktop, Claude Code, and Cursor use.
@@ -96,7 +97,8 @@ try:
             settings: MemorySettings for Neo4j connection. If None, the server
                 is created without a lifespan (useful for testing).
             server_name: Server name for MCP registration.
-            profile: Tool profile - 'core' (6 tools) or 'extended' (16 tools).
+            profile: Tool profile - 'core' (6 tools) or 'extended' (19 tools;
+                23 with NAMS Platinum).
             session_strategy: Session ID strategy - 'per_conversation',
                 'per_day', or 'persistent'.
             user_id: User identifier for per_day and persistent strategies.
@@ -534,7 +536,7 @@ def main() -> None:
         "--profile",
         choices=["core", "extended"],
         default="extended",
-        help="Tool profile: core (6 tools) or extended (16 tools, default)",
+        help="Tool profile: core (6 tools) or extended (19 tools, default)",
     )
     parser.add_argument(
         "--session-strategy",
