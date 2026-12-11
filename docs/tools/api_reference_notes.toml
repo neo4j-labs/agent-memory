@@ -78,7 +78,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
-text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model."
+text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
 scope = "`None` selects the whole store. A `Scope` selects one user, one conversation, or the shared items (`user_id` `''`). A conversation must exist and belong to the scope's user. Per-user after-pass steps do not run for a conversation scope: each returns a no-work report with a note directing the caller to flush at user scope."
 needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
 returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach."
@@ -181,7 +181,7 @@ ValueError = "The scope has a `conversation_id`."
 ReadOnlyError = "The `Memory` is read-only, even when `learn.enabled` is off."
 ConfigError = "Before any trace is read: there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science."
 ProcessingError = "After doing everything else: a family of traces failed. The error's `result` holds the `FlushResult`."
-StoreError = "With `learn.decisions` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do)."
+StoreError = "With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them."
 ["Memory.learn".ignore]
 OutputError = "an unusable model reply is caught inside learn() and counted as a failed family, which raises ProcessingError"
 ModelCallError = "a failed model call is caught inside learn() (`write.llm.gather_calls`) and counted as a failed family, which raises ProcessingError"

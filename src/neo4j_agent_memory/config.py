@@ -74,12 +74,16 @@ class SearchConfig:
     # FULLTEXT_ENGINE_TERMS: both engines refuse a longer query (measured 2026-12-05). A leg cuts
     # lower where its index accepts fewer on the engine in use (search._term_limits).
     fulltext_max_terms: int = 1024
+    # The most index rows a paged vector lookup asks for when it is crowded and reads deeper.
+    # `None` (the default): no ceiling beyond the engines' own. Reconcile's
+    # `_other_conversations` stops doubling at it, as the skill legs' reads do.
+    vector_max_fetch: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("vector", "fulltext", "exclude_superseded", "exclude_archived"):
             _check_bool("search", name, getattr(self, name))
         _check_positive("search", self, "fulltext_overfetch", "archived_overfetch", "fulltext_max_terms")
-        _check_optional_positive("search", self, "fulltext_max_fetch")
+        _check_optional_positive("search", self, "fulltext_max_fetch", "vector_max_fetch")
         if self.fulltext_max_terms > FULLTEXT_ENGINE_TERMS:
             raise ConfigError(f"search.fulltext_max_terms must be at most {FULLTEXT_ENGINE_TERMS}, the most terms either "
                               f"engine's fulltext index accepts, got {self.fulltext_max_terms!r}")

@@ -706,6 +706,33 @@ async def test_the_decision_entity_lookup_is_cut_to_the_stores_declared_limits(s
     assert report.written["decisions"] == 1 and not report.failed
 
 
+class BrokenLimits(RecordingStore):
+    """A store whose `fulltext_limits()` raises, as a store of one's own may."""
+
+    def fulltext_limits(self, properties: int) -> tuple[int, int]:
+        raise RuntimeError("no limits here")
+
+
+async def test_learn_with_keyword_search_off_reads_no_limits(store):
+    """Issue 408's fix: with `search.fulltext` off and `learn.decisions` on, the decision entities'
+    lookup is not built, so a store whose `fulltext_limits()` raises does not stop `learn()`."""
+    memory = await make(BrokenLimits(store), DECISIONS.with_values({"search.fulltext": False}))
+    await record(memory, "u1", "c0", "Change booking", BOOKING)
+    report = (await memory.learn(Scope("u1"))).stage("learn")
+    assert report.written["decisions"] == 1 and not report.failed
+
+
+async def test_a_broken_fulltext_limits_still_raises_from_learn(store):
+    """With `learn.decisions` and keyword search on, the decision entities' lookup meets the broken
+    `fulltext_limits()` and `learn()` raises the `StoreError` it is wrapped in."""
+    from neo4j_agent_memory import StoreError
+
+    memory = await make(BrokenLimits(store), DECISIONS)
+    await record(memory, "u1", "c0", "Change booking", BOOKING)
+    with pytest.raises(StoreError, match=r"BrokenLimits\.fulltext_limits raised RuntimeError: no limits here"):
+        await memory.learn(Scope("u1"))
+
+
 # --- Row 18: grounding, the tool check, later runs and retirement ----------------------------
 
 

@@ -118,7 +118,7 @@ from neo4j_agent_memory.models import Context, ContextLine, ContextSection, Hit,
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import (
-    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, fulltext_leg, interleave, query_embedding,
+    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, fulltext_leg, interleave, lookup_fetch, query_embedding,
     reciprocal_rank_fusion, run_legs,
 )
 
@@ -1382,7 +1382,7 @@ async def trace_lines(memory: Memory, query: str, scope: Scope, config: ContextC
         else:
             cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_USER, shared=Q.CONTEXT_TRACES_SHARED)
         vector_rows = await _read(memory, cypher, {**scope.params(), "embedding": embedding, "k": config.traces_pool,
-                                                   "fetch": config.traces_pool * memory.config.search.fulltext_overfetch})
+                                                   "fetch": lookup_fetch(config.traces_pool, memory.config)})
         reports_.append(LegReport(TRACE, VECTOR, "ran", len(vector_rows)))
     fulltext_cypher = Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED if judged else Q.CONTEXT_TRACES_FULLTEXT_PAGED
     fulltext_rows, fulltext_report = await fulltext_leg(

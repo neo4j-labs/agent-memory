@@ -65,6 +65,41 @@ def test_a_distinct_limit_cuts_distinct_terms_and_leaves_repeats_alone():
     assert capped_terms("a a a a a", 4, 2) == "a"  # 5 terms
 
 
+# --- The write path's helpers ---------------------------------------------------------------------
+
+
+def test_the_lookup_query_is_none_with_keyword_search_off_or_no_text():
+    """`search.keyword_query`: `None` when `search.fulltext` is off or the text sanitises to
+    nothing, and the store's limits are not read in either case."""
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.search import keyword_query
+
+    class NoLimits:
+        def fulltext_limits(self, properties):
+            raise AssertionError("the limits were read")
+
+    config = MemoryConfig()
+    assert keyword_query(NoLimits(), config.with_values({"search.fulltext": False}), Q.ENTITY_FULLTEXT_SEARCH, "budget") is None
+    assert keyword_query(NoLimits(), config, Q.ENTITY_FULLTEXT_SEARCH, " - !?") is None
+
+
+def test_the_lookup_query_is_cut_at_the_indexs_limits_and_the_setting():
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.search import keyword_query
+
+    config = MemoryConfig()
+    assert keyword_query(_Declaring((3, 2)), config, Q.ENTITY_FULLTEXT_SEARCH, "a b a c") == "a b"
+    assert keyword_query(_Declaring((3, 2)), config.with_values({"search.fulltext_max_terms": 1}),
+                         Q.ENTITY_FULLTEXT_SEARCH, "a b a c") == "a"
+
+
+def test_the_lookup_fetch_size_is_k_times_the_overfetch():
+    from neo4j_agent_memory.search import lookup_fetch
+
+    config = MemoryConfig().with_values({"search.fulltext_overfetch": 7})
+    assert lookup_fetch(3, config) == 21
+
+
 # --- Through the library, on both engines --------------------------------------------------------
 
 

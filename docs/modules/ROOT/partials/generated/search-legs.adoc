@@ -50,7 +50,7 @@ fulltext `idx_reasoningtrace_task_fulltext`
 |`search()` and the namespace searches; `context()` (messages, the Statements section, the Traces section)
 
 |Searches
-|The vector index of the kind (table above), for the items nearest the query's embedding. The scope's user is filtered inside the index, and for messages the scope's conversation too. The index is asked for `k` times `search.fulltext_overfetch` rows and the best `k` are kept, so that among rows tied on score the oldest come first on both engines; a tie wider than that is still the index's choice.
+|The vector index of the kind (table above), for the items nearest the query's embedding. The scope's user is filtered inside the index, and for messages the scope's conversation too. The index is asked for `k` times `search.fulltext_overfetch` rows and the best `k` are kept, so that among rows tied on score the oldest come first on both engines; a tie wider than that is still the index's choice. A vector read that filters beyond the scope and reads deeper stops at `search.vector_max_fetch` when it is set.
 
 |Needs
 |An embedder given to `Memory`, and items written while it was given, since an item written without one has no embedding.
@@ -607,5 +607,6 @@ a|`context.recency` = `False` +
 // end::fusion[]
 
 // tag::search-values[]
-`search.exclude_superseded` = `False`
+`search.exclude_superseded` = `False` +
+`search.vector_max_fetch` = `None`
 // end::search-values[]

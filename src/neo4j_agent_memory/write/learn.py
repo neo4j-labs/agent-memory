@@ -44,12 +44,12 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.context import _contains_run, _entity_names, _words, clip, compact
-from neo4j_agent_memory.checks import capped_terms, sanitise_fulltext, term_limits
 from neo4j_agent_memory.errors import ProcessingError
 from neo4j_agent_memory.keys import derived_id, normalise_name
 from neo4j_agent_memory.models import FlushResult
 from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.families import Family, LearnTrace, families, families_for
 from neo4j_agent_memory.write.llm import CallFailure, gather_calls, llm_params, parse, stage_llm, with_retries
 from neo4j_agent_memory.write import runner as _runner
@@ -1040,15 +1040,17 @@ async def _decision_ops(run: StageRun, done: Distilled, scope: Scope) -> list[tu
         ops.append((Q.DECISION_RULES_WRITE, {"links": rule_links}))
         run.count("decision_rules", len(rule_links))
     about, chose, rejected = [], [], []
-    overfetch = memory.config.search.fulltext_overfetch
-    limits = term_limits(memory.store, Q.FULLTEXT_INDEX_OF[Q.ENTITY_FULLTEXT_SEARCH], memory.config.search.fulltext_max_terms)
-    for d in decisions:
-        text = capped_terms(sanitise_fulltext(" ".join([d.text, d.chosen, *d.alternatives])), *limits)
-        if not text or not memory.config.search.fulltext:
-            continue
-        candidates = await memory._read(Q.ENTITY_FULLTEXT_SEARCH, {**params, "text": text, "k": 20, "fetch": 20 * overfetch})
+    # One keyword lookup per decision, built by `search.keyword_query` and asked together, in the
+    # order the decisions are written: `gather` keeps it. With `search.fulltext` off, or a decision
+    # whose text sanitises to nothing, nothing is read and the store's limits are not read either.
+    lookups = [(d, keyword_query(memory.store, memory.config, Q.ENTITY_FULLTEXT_SEARCH,
+                                 " ".join([d.text, d.chosen, *d.alternatives]))) for d in decisions]
+    sent = [(d, text) for d, text in lookups if text]
+    candidates = await asyncio.gather(*(memory._read(Q.ENTITY_FULLTEXT_SEARCH, {
+        **params, "text": text, "k": 20, "fetch": lookup_fetch(20, memory.config)}) for _, text in sent))
+    for (d, _), rows in zip(sent, candidates):
         words = _words(d.text)
-        for row in candidates:
+        for row in rows:
             if is_user(row):
                 continue
             if any(_contains_run(words, name) for name in _entity_names(row)):
@@ -1264,7 +1266,7 @@ async def _precedent_pass(run: StageRun, scope: Scope) -> None:
     cypher = Q.for_user(scope, user=Q.DECISIONS_UNCHECKED_USER, shared=Q.DECISIONS_UNCHECKED_SHARED)
     search = Q.for_user(scope, user=Q.DECISION_PRECEDENT_SEARCH_USER, shared=Q.DECISION_PRECEDENT_SEARCH_SHARED)
     k = 10
-    fetch = k * memory.config.search.fulltext_overfetch
+    fetch = lookup_fetch(k, memory.config)
     rows: list[dict[str, Any]] = []
     linked = 0
     for decision in await memory._read(cypher, params):
