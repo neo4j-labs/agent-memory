@@ -470,9 +470,9 @@ class ResolveStage:
         if best.held:
             return False  # ADR 0154: a held same-name pair merges only on the judge's confident "yes"
         other = _norm_name(best.row)
-        can_merge = best.method == "exact" or (semantic and same_words(norm, other))
+        can_merge = best.method == "exact" or (semantic is not None and same_words(norm, other))
         if self.properties:  # agreeing property facts may stand in for the same-words rule
-            can_merge = can_merge or best.unique or (semantic and best.identifying >= MERGE_IDENTIFYING)
+            can_merge = can_merge or best.unique or (semantic is not None and best.identifying >= MERGE_IDENTIFYING)
             if keyed_apart(e, best.row) and not (best.unique or best.identifying):
                 # Extraction keyed these two apart on a conflicting identifying value (ADR 0089). With
                 # the facts that showed it gone (forgotten, or pruned from a window), their names alone
@@ -587,7 +587,8 @@ class ResolveStage:
                     combined = min(1.0, max(0.0, s.combined + c.bonus(config.identifying_weight, config.descriptive_weight)))
                     s = Scored(s.row, combined, s.method, [*s.evidence, *c.evidence], identifying=len(c.identifying),
                                unique_differs=differ, held=s.held)
-            if s.id in judged and (s.unique_differs or not (s.unique or (semantic and s.identifying >= MERGE_IDENTIFYING
+            if s.id in judged and (s.unique_differs or not (s.unique or (semantic is not None
+                                                                         and s.identifying >= MERGE_IDENTIFYING
                                                                          and s.combined >= config.auto_merge))):
                 continue  # a judged pending pair is reconsidered only when its facts now merge it
             out.append(s)
