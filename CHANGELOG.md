@@ -141,6 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Orphaned stdio MCP servers now shut down on POSIX when their direct parent
+  exits and the process is reparented to PID 0/1.** The watchdog is enabled by
+  default, with `--no-parent-death-check` and
+  `--parent-death-poll-interval` controls. Starting under PID 0/1 is not treated
+  as orphaning; Windows and HTTP transports are unchanged.
 - **A bare hosted NAMS endpoint no longer falls back to the bridge protocol
   (#129).** `NamsConfig(endpoint="https://memory.neo4jlabs.com")` — the base
   URL as printed in the docs, without the `/v1` suffix — was auto-detected as

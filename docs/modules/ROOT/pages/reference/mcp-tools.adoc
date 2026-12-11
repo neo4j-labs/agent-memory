@@ -483,6 +483,15 @@ The server is built on FastMCP 4 (MCP Python SDK 2) and serves two transports:
 | Streamable HTTP, the network transport in the current MCP spec. Use it for Cloud Run, Kubernetes, or any deployment where several clients share one server. `streamable-http` is accepted as an explicit spelling of the same thing.
 |===
 
+On POSIX, stdio also checks the parent process every five seconds by default.
+If the direct parent exits and the server is reparented to PID 0/1, the server
+cancels its FastMCP task so lifespan cleanup can close the memory client. Use
+`--no-parent-death-check` to opt out or `--parent-death-poll-interval` to choose
+a finite, positive interval in seconds. Starting under PID 0/1 is not treated as
+orphaning, Windows does not use this watchdog, and HTTP transports never use it.
+Stdio EOF remains the primary lifecycle signal; wrappers such as `uvx` can change
+the observed parent relationship.
+
 Export the Aura credentials from xref:tutorials/first-agent-memory.adoc#_step_2_set_up_neo4j[the Aura connection setup] before starting either transport. The server process connects to Aura through the `bolt` backend; its transport determines how the MCP host reaches that process.
 
 [source,bash]

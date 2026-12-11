@@ -262,14 +262,33 @@ try:
             register_resources(self._mcp, profile=profile)
             register_prompts(self._mcp, profile=profile)
 
-        async def run(self) -> None:
+        async def run(
+            self,
+            *,
+            parent_death_check: bool = True,
+            parent_death_poll_interval: float = 5.0,
+        ) -> None:
             """Run the MCP server using stdio transport.
+
+            Args:
+                parent_death_check: Cancel the server if its direct parent exits
+                    and the process is reparented to PID 0/1. Enabled by default
+                    on POSIX; Windows uses the server coroutine unchanged.
+                parent_death_poll_interval: Seconds between parent checks.
 
             The FastMCP startup banner is suppressed: on stdio the host owns
             stderr, and the banner (which in 4.x also carries a third-party
             deploy link) only shows up as noise in its logs.
             """
-            await self._mcp.run_async(transport="stdio", show_banner=False)
+            if parent_death_check:
+                from neo4j_agent_memory.mcp._lifecycle import run_with_watchdog
+
+                await run_with_watchdog(
+                    self._mcp.run_async(transport="stdio", show_banner=False),
+                    poll_interval=parent_death_poll_interval,
+                )
+            else:
+                await self._mcp.run_async(transport="stdio", show_banner=False)
 
         async def run_http(self, host: str = "127.0.0.1", port: int = 8080) -> None:
             """Run the MCP server using Streamable HTTP transport.
@@ -315,6 +334,8 @@ try:
         backend: str = "bolt",
         nams_api_key: str | None = None,
         nams_endpoint: str | None = None,
+        parent_death_check: bool = True,
+        parent_death_poll_interval: float = 5.0,
     ) -> None:
         """Run the MCP server with Neo4j connection.
 
@@ -343,6 +364,12 @@ try:
             embedding: Provider string for embeddings (e.g. 'BAAI/bge-small-en-v1.5').
             embedding_dimensions: Override for embedding dimensions when the
                 model is not in the defaults lookup table.
+            parent_death_check: Cancel a stdio server if its direct parent exits
+                and the process is reparented to PID 0/1. Enabled by default on
+                POSIX; Windows uses the server coroutine unchanged. Has no effect
+                on HTTP transports.
+            parent_death_poll_interval: Seconds between parent checks. Must be
+                finite and greater than 0.
         """
         from pydantic import SecretStr
 
@@ -406,9 +433,14 @@ try:
         resolved_transport = normalize_transport(transport)
         if resolved_transport == "http":
             await server.run_async(transport="http", host=host, port=port)  # ty: ignore[possibly-missing-attribute]  # run_async exists on FastMCP; ty unifies with the ImportError-fallback stubs
+        elif parent_death_check:
+            from neo4j_agent_memory.mcp._lifecycle import run_with_watchdog
+
+            await run_with_watchdog(
+                server.run_async(transport="stdio", show_banner=False),  # ty: ignore[possibly-missing-attribute]  # run_async exists on FastMCP; ty unifies with the ImportError-fallback stubs
+                poll_interval=parent_death_poll_interval,
+            )
         else:
-            # show_banner=False: on stdio the MCP host owns stderr, and FastMCP's
-            # startup banner is only noise in its logs.
             await server.run_async(transport="stdio", show_banner=False)  # ty: ignore[possibly-missing-attribute]  # same
 
 except ImportError:
@@ -443,7 +475,18 @@ except ImportError:
 def main() -> None:
     """CLI entry point for running the MCP server."""
     import argparse
+    import math
     import os
+
+    def positive_float(value: str) -> float:
+        """Parse a finite, positive polling interval for argparse."""
+        try:
+            parsed = float(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("must be a number") from exc
+        if not math.isfinite(parsed) or parsed <= 0:
+            raise argparse.ArgumentTypeError("must be finite and greater than 0")
+        return parsed
 
     parser = argparse.ArgumentParser(description="Neo4j Agent Memory MCP Server")
     parser.add_argument(
@@ -516,6 +559,18 @@ def main() -> None:
         default=False,
         help="Disable automatic preference detection from user messages",
     )
+    parser.add_argument(
+        "--no-parent-death-check",
+        action="store_true",
+        default=False,
+        help="Disable parent-death detection on stdio transport",
+    )
+    parser.add_argument(
+        "--parent-death-poll-interval",
+        type=positive_float,
+        default=5.0,
+        help="Seconds between parent-process checks; must be greater than 0 (default: 5.0)",
+    )
 
     args = parser.parse_args()
 
@@ -533,6 +588,8 @@ def main() -> None:
             user_id=args.user_id,
             observation_threshold=args.observation_threshold,
             auto_preferences=not args.no_auto_preferences,
+            parent_death_check=not args.no_parent_death_check,
+            parent_death_poll_interval=args.parent_death_poll_interval,
         )
     )
 

@@ -79,6 +79,20 @@ class TestMCPServeOptions:
         result = runner.invoke(cli, ["mcp", "serve", "--help"])
         assert "--no-auto-preferences" in result.output
 
+    def test_parent_death_options_in_help(self, runner):
+        result = runner.invoke(cli, ["mcp", "serve", "--help"])
+        assert "--no-parent-death-check" in result.output
+        assert "--parent-death-poll-interval" in result.output
+
+    @pytest.mark.parametrize("interval", ["0", "-1"])
+    def test_parent_death_interval_must_be_positive(self, runner, interval):
+        result = runner.invoke(
+            cli,
+            ["mcp", "serve", "--password", "pw", "--parent-death-poll-interval", interval],
+        )
+        assert result.exit_code != 0
+        assert "range x>0.0" in result.output
+
 
 class TestMCPServeExecution:
     """Tests that serve delegates to run_server correctly."""
@@ -116,6 +130,27 @@ class TestMCPServeExecution:
             ["mcp", "serve", "--password", "pw", "--session-strategy", "per_day"],
         )
         assert result.exit_code == 0
+
+    @patch("neo4j_agent_memory.cli.main.asyncio")
+    @patch("neo4j_agent_memory.mcp.server.run_server", new_callable=AsyncMock)
+    def test_serve_passes_parent_death_options(self, mock_run_server, mock_asyncio, runner):
+        mock_asyncio.run = lambda _coro: None
+
+        result = runner.invoke(
+            cli,
+            [
+                "mcp",
+                "serve",
+                "--password",
+                "pw",
+                "--no-parent-death-check",
+                "--parent-death-poll-interval",
+                "1.5",
+            ],
+        )
+        assert result.exit_code == 0
+        assert mock_run_server.call_args.kwargs["parent_death_check"] is False
+        assert mock_run_server.call_args.kwargs["parent_death_poll_interval"] == 1.5
 
 
 class TestDeprecatedSSETransport:

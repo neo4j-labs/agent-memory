@@ -448,6 +448,31 @@ class TestPreconnectedServerTransports:
             "show_banner": False,
         }
 
+    async def test_run_uses_watchdog_with_configured_interval(self, server, monkeypatch):
+        from neo4j_agent_memory.mcp import _lifecycle
+
+        captured = {}
+
+        async def fake_watchdog(coro, *, poll_interval):
+            captured["poll_interval"] = poll_interval
+            await coro
+
+        monkeypatch.setattr(_lifecycle, "run_with_watchdog", fake_watchdog)
+        server._mcp.run_async = AsyncMock()
+        await server.run(parent_death_poll_interval=1.5)
+        assert captured["poll_interval"] == 1.5
+        assert server._mcp.run_async.await_count == 1
+
+    async def test_run_can_disable_watchdog(self, server, monkeypatch):
+        from neo4j_agent_memory.mcp import _lifecycle
+
+        watchdog = AsyncMock()
+        monkeypatch.setattr(_lifecycle, "run_with_watchdog", watchdog)
+        server._mcp.run_async = AsyncMock()
+        await server.run(parent_death_check=False)
+        watchdog.assert_not_called()
+        assert server._mcp.run_async.await_count == 1
+
     async def test_run_http_uses_streamable_http(self, server):
         server._mcp.run_async = AsyncMock()
         await server.run_http(host="0.0.0.0", port=9000)
@@ -462,3 +487,43 @@ class TestPreconnectedServerTransports:
         await server.run_sse(port=9001)
         assert server._mcp.run_async.await_args.kwargs["transport"] == "http"
         assert server._mcp.run_async.await_args.kwargs["port"] == 9001
+
+
+class TestArgparseLifecycleOptions:
+    """The standalone MCP entry point validates and forwards watchdog options."""
+
+    def test_forwards_parent_death_options(self, monkeypatch):
+        import sys
+
+        import neo4j_agent_memory.mcp.server as server_mod
+
+        run_server = AsyncMock()
+        monkeypatch.setattr(server_mod, "run_server", run_server)
+        monkeypatch.setattr(server_mod.asyncio, "run", lambda coro: coro.close())
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "mcp-server",
+                "--no-parent-death-check",
+                "--parent-death-poll-interval",
+                "1.5",
+            ],
+        )
+        server_mod.main()
+        assert run_server.call_args.kwargs["parent_death_check"] is False
+        assert run_server.call_args.kwargs["parent_death_poll_interval"] == 1.5
+
+    @pytest.mark.parametrize("interval", ["0", "-1", "nan", "inf"])
+    def test_rejects_invalid_parent_death_interval(self, monkeypatch, interval):
+        import sys
+
+        import neo4j_agent_memory.mcp.server as server_mod
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["mcp-server", "--parent-death-poll-interval", interval],
+        )
+        with pytest.raises(SystemExit):
+            server_mod.main()

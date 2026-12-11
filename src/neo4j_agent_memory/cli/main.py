@@ -883,6 +883,18 @@ def mcp() -> None:
     help="Disable automatic preference detection.",
 )
 @click.option(
+    "--no-parent-death-check",
+    is_flag=True,
+    default=False,
+    help="Disable parent-death detection on stdio transport.",
+)
+@click.option(
+    "--parent-death-poll-interval",
+    type=click.FloatRange(min=0.0, min_open=True),
+    default=5.0,
+    help="Seconds between parent-process checks; must be greater than 0 (default: 5.0).",
+)
+@click.option(
     "--llm",
     envvar="NAM_LLM",
     default=None,
@@ -960,6 +972,8 @@ def mcp_serve(
     user_id: str | None,
     observation_threshold: int,
     no_auto_preferences: bool,
+    no_parent_death_check: bool,
+    parent_death_poll_interval: float,
     llm: str | None,
     llm_api_key: str | None,
     llm_api_base: str | None,
@@ -1060,6 +1074,8 @@ def mcp_serve(
             user_id=user_id,
             observation_threshold=observation_threshold,
             auto_preferences=not no_auto_preferences,
+            parent_death_check=not no_parent_death_check,
+            parent_death_poll_interval=parent_death_poll_interval,
             llm=llm,
             llm_api_key=llm_api_key,
             llm_api_base=llm_api_base,
