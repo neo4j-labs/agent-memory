@@ -1,7 +1,7 @@
 /** Contract regressions for the authored REST capability/error documentation. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryClient } from "../../src/client.js";
-import { AuthenticationError, MemoryError, NotSupportedError, TransportError } from "../../src/errors.js";
+import { AuthenticationError, MemoryError, NotFoundError, NotSupportedError, TransportError } from "../../src/errors.js";
 
 afterEach(() => vi.unstubAllGlobals());
 const client = () => new MemoryClient({ endpoint: "https://docs.test/v1", apiKey: "nams_test" });
@@ -13,8 +13,15 @@ describe("documented ordinary REST failure contract", () => {
     }));
     vi.stubGlobal("fetch", fetch);
     const failure: unknown = await client().shortTerm.listConversations().catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(status === 401 || status === 403 ? AuthenticationError : TransportError);
-    expect((failure as AuthenticationError | TransportError).statusCode).toBe(status);
+    const expectedClass = status === 401 || status === 403
+      ? AuthenticationError
+      : status === 404
+        ? NotFoundError
+        : TransportError;
+    expect(failure).toBeInstanceOf(expectedClass);
+    if (failure instanceof AuthenticationError || failure instanceof TransportError) {
+      expect(failure.statusCode).toBe(status);
+    }
     if (failure instanceof TransportError) {
       expect(failure.responseBody).toEqual({ error: "fixture" });
     }

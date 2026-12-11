@@ -319,8 +319,8 @@ Error responses use standard HTTP status codes with a JSON body of the shape
 All SDK exceptions subclass `MemoryError`. The Python transport retries `429`, `500`, `502`, `503`, `504`, and connection/timeout/remote-protocol errors with exponential backoff. It honors numeric `Retry-After` seconds; HTTP-date Retry-After values are not parsed. See xref:reference/nams-limits.adoc[NAMS limits and behavior]
 for rate-limit and quota specifics.
 
-The TypeScript REST transport reports 404 as `TransportError` with
-`statusCode === 404`; its exported `NotFoundError` is not used by that transport.
+The TypeScript REST and Bridge transports report 404 as `NotFoundError` with
+an optional `requestId`.
 
 == Pagination
 

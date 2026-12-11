@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { MemoryClient } from "../../src/client.js";
-import { AuthenticationError, ConnectionError, NotSupportedError, TransportError, ValidationError } from "../../src/errors.js";
+import { AuthenticationError, ConnectionError, NotFoundError, NotSupportedError, TransportError, ValidationError } from "../../src/errors.js";
 
 const ENDPOINT = "https://memory.test/v1";
 const API_KEY = "nams_test_key";
@@ -563,7 +563,7 @@ describe("RestTransport — merged entity creation", () => {
     expect(calls.fetched).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back after the actual REST transport maps HTTP 404 to TransportError", async () => {
+  it("falls back after the actual REST transport maps HTTP 404 to NotFoundError", async () => {
     const calls = mockMergedRead(() => HttpResponse.json({ error: "not found" }, { status: 404 }));
     const client = newClient();
     const entity = await client.longTerm.addEntity("Alice Smith", "PERSON");

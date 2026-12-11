@@ -5,7 +5,7 @@
  * entity feedback, history, merge-by-id, graph view, and provenance.
  */
 
-import { TransportError, ValidationError } from "../errors.js";
+import { NotFoundError, TransportError, ValidationError } from "../errors.js";
 import type { Transport } from "../transport/index.js";
 import type {
   AddRelationshipOptions,
@@ -369,7 +369,10 @@ export class LongTermMemory {
     try {
       detail = await this.transport.request<unknown>("get_entity", { entity_id: mergedId });
     } catch (error) {
-      if (!(error instanceof TransportError) || error.statusCode !== 404) throw error;
+      const isNotFound =
+        error instanceof NotFoundError ||
+        (error instanceof TransportError && error.statusCode === 404);
+      if (!isNotFound) throw error;
     }
     const canonical = mergedEntityDetail(detail, mergedId);
     const canonicalMetadata = isRecord(detail) && isRecord(detail.metadata) ? detail.metadata : undefined;
