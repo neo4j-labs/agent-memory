@@ -141,6 +141,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A bare hosted NAMS endpoint no longer falls back to the bridge protocol
+  (#129).** `NamsConfig(endpoint="https://memory.neo4jlabs.com")` — the base
+  URL as printed in the docs, without the `/v1` suffix — was auto-detected as
+  the TCK bridge protocol, so the SDK spoke the wrong wire format to the
+  REST-only hosted service and failed silently. The endpoint is now normalized
+  to `https://memory.neo4jlabs.com/v1` when it targets the hosted host and
+  carries no `/v<N>` segment, via both `NamsConfig` and the `MEMORY_ENDPOINT`
+  env alias. Version-less on-prem and `localhost` endpoints are untouched and
+  keep their bridge behavior.
+- `MemoryIntegration.add_entity()` now handles the NAMS backend's single-`Entity`
+  return shape while preserving Bolt deduplication metadata.
 - Migrated `MemoryEntry` to Pydantic's `ConfigDict`, removing the import-time
   `PydanticDeprecatedSince20` warning while preserving `from_attributes=True`;
   a fresh-interpreter regression test now keeps the import warning-free.
