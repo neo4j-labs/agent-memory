@@ -47,15 +47,26 @@ EXCEPTIONS = {
 }
 
 
-def test_no_internal_history_wording():
+def _history_failures(root: Path) -> list[str]:
     failures = []
-    for folder in (ROOT / "tests", ROOT / "src", ROOT / "integrations", ROOT / "conformance",
-                   ROOT / ".github" / "scripts"):
+    for folder in (root / "tests", root / "src", root / "integrations", root / "conformance",
+                   root / ".github" / "scripts"):
         for path in sorted(folder.rglob("*")):
-            if not path.is_file() or "fixtures" in path.parts or "__pycache__" in path.parts:
+            if not path.is_file() or {"fixtures", "__pycache__", ".venv"}.intersection(path.parts):
                 continue
-            allowed = EXCEPTIONS.get(path.relative_to(ROOT).as_posix(), ())
+            allowed = EXCEPTIONS.get(path.relative_to(root).as_posix(), ())
             for number, line in enumerate(path.read_text().splitlines(), start=1):
                 if PATTERN.search(line) and not any(mark in line for mark in allowed):
-                    failures.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
-    assert failures == []
+                    failures.append(f"{path.relative_to(root)}:{number}: {line.strip()}")
+    return failures
+
+
+def test_no_internal_history_wording():
+    assert _history_failures(ROOT) == []
+
+
+def test_integration_venv_files_are_not_read(tmp_path):
+    binary = tmp_path / "integrations" / "langchain" / ".venv" / "bin" / "binary.py"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"\xff\xfe\x00")
+    assert _history_failures(tmp_path) == []
