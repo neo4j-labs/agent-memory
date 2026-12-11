@@ -141,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MemoryIntegration.add_entity()` now handles the NAMS backend's single-`Entity`
+  return shape while preserving Bolt deduplication metadata.
 - Migrated `MemoryEntry` to Pydantic's `ConfigDict`, removing the import-time
   `PydanticDeprecatedSince20` warning while preserving `from_attributes=True`;
   a fresh-interpreter regression test now keeps the import warning-free.
