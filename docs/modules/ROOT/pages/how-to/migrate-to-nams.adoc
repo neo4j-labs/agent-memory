@@ -1,0 +1,112 @@
+= Migrate a Python application to NAMS
+:description: To change an existing Bolt application to NAMS, inventory its operations and data assumptions, replace unsupported paths, then verify the application...
+:page-product: agent-memory
+:page-pagination:
+:toclevels: 2
+
+To change an existing Bolt application to NAMS, inventory its operations and data assumptions, replace unsupported paths, then verify the application against a separate workspace.
+
+// Retain former section URLs at the current related topic.
+== Prerequisites
+
+anchor:_1_install_the_nams_extra[]anchor:_2_provision_an_api_key[]
+
+* An application with a passing Bolt baseline and identified memory reads/writes.
+* Python 3.11+ with `neo4j-agent-memory[nams]==0.8.0`; follow the installation and connection check in xref:how-to/use-nams.adoc[Connect a Python application to NAMS].
+* A NAMS sandbox workspace key and a synthetic test dataset. Use a separate workspace for migration tests.
+* A data-migration decision. Keep the source database until any separately planned import and rollback procedure has been verified.
+
+== 1. Inventory operations before changing configuration
+
+anchor:_tl_dr[]anchor:_tldr[]anchor:_step_by_step[]anchor:_4_audit_your_code_for_bolt_only_calls[]anchor:_full_notsupportederror_reference[]anchor:_backendnams_bolt_only_features_raise[]anchor:_backendbolt_nams_only_methods_raise[]
+
+Use xref:reference/backend-capabilities.adoc[the capability matrix] as the canonical inventory. Search application code for graph writes, preferences/facts, user registry calls, buffering, consolidation, geospatial queries, schema setup and legacy reasoning traces.
+
+[cols="2,3",options="header"]
+|===
+| Existing behavior | Migration action
+| Raw read Cypher | Use `client.query.cypher`; check the query against the target schema and the service's read policy.
+| Raw write Cypher or `add_relationship` | Retain the operation on Bolt or redesign around supported service writes. NAMS has no direct client-created relationship equivalent.
+| Preference/fact CRUD | Retain Bolt or deliberately redesign application storage. A message containing a preference is not a drop-in replacement for preference records.
+| `client.users` and user-scoped reads | Keep application identity/authorization explicit. Check which methods accept and forward user metadata; it is not universal isolation.
+| Buffering, schema adoption, geocoding or client consolidation | Keep the relevant pipeline on Bolt or replace it with an explicitly supported service/application operation. Do not assume an unavailable operation runs automatically on the server.
+| Legacy reasoning traces | Verify the hosted step representation. Synthetic trace IDs/task/outcome state are not durable equivalents; see xref:reference/api/reasoning.adoc[reasoning reference].
+|===
+
+If an essential behavior has no supported replacement, finish that design before switching the application.
+
+// Retain former section URLs at the current related topic.
+== 2. Configure a sandbox connection
+
+anchor:_3_decide_on_env_vs_explicit_config[]
+
+Follow xref:how-to/use-nams.adoc[Connect a Python application to NAMS] and run its message write/readback check. Use explicit `NamsSettings` for migration code so an unrelated environment variable cannot silently select a different backend.
+
+For applications retaining `MemoryClient`, the equivalent explicit settings are:
+
+[source,python]
+----
+import os
+from pydantic import SecretStr
+from neo4j_agent_memory import MemoryClient, MemorySettings, NamsConfig
+
+settings = MemorySettings(
+    backend="nams",
+    nams=NamsConfig(api_key=SecretStr(os.environ["MEMORY_API_KEY"])),
+)
+client = MemoryClient(settings)
+----
+
+Connect and close this client through its async context manager or application lifecycle.
+
+// Retain former section URLs at the current related topic.
+== 3. Adapt identifiers, results and readiness
+
+anchor:_behavior_differences_subtle_but_important[]anchor:_deduplication[]anchor:_embeddings_and_vector_indexes[]anchor:_entity_resolution[]anchor:_geocoding_and_enrichment[]anchor:_audit_edges_touched[]
+
+. Persist the ID returned by `create_conversation`; do not continue using its display name as the message session ID.
+. Handle entity creation correctly: Bolt returns `(Entity, DeduplicationResult)`, while NAMS returns an `Entity`. Keep backend-specific code explicit when the application needs merge details.
+. After asynchronous ingestion, use a bounded extraction wait and verify the exact expected entity or session status.
+. Remove inactive client-side embedding/extraction/resolution settings from the NAMS configuration. Configure an LLM provider separately only for client-side summary or application model work.
+. Replace combined-context isolation assumptions with explicit retrieval and application authorization. Test a second conversation with different synthetic content.
+
+// Retain former section URLs at the current related topic.
+== 4. Verify the ported application
+
+anchor:_6_run_your_tests[]
+
+Run the following checks in the sandbox and retain the returned IDs and failures:
+
+. Store a message and retrieve it by the returned conversation ID.
+. Start a fresh process and reopen that ID without reseeding its original content.
+. Store and read an entity through supported operations; if extraction is used, verify its bounded success and timeout paths.
+. Exercise the application's model/tool failure path and inspect the recorded hosted steps/tool results.
+. Test authentication failures, rate limits and unsupported operations. Mock tests should reject unimplemented routes instead of silently returning success.
+. Confirm that content from another user/conversation is handled by the intended access policy; do not treat the presence of a `userId` field as proof.
+
+Only switch the application after these application-specific checks pass. The detailed supported operations and exceptions remain in xref:reference/backend-capabilities.adoc[backend capabilities] and the xref:reference/api/memory-client.adoc[Python API reference].
+
+[#_deprecation_timeline]
+// Retain former section URLs at the current related topic.
+== Keep raw-write requirements explicit
+
+anchor:_5_migrate_raw_cypher_calls[]
+
+`client.graph.execute_read` currently warns on Bolt; use `client.query.cypher` as the preferred read accessor. `client.graph.execute_write` remains the Bolt write path.
+
+[#_limits_and_gotchas]
+== Limits and gotchas
+
+* Changing a backend setting does not transfer the existing Neo4j database; keep the source database until a separately planned import and rollback procedure has been verified.
+* This guide does not promise an unshipped removal version or a NAMS write-Cypher replacement.
+* A nonempty workspace search does not prove a given run's extraction completed — verify the exact expected entity or session status instead.
+* A successful Bolt test suite is a baseline, not evidence of hosted equivalence.
+
+[#_need_help]
+// Retain former section URLs at the current related topic.
+== See also
+
+* xref:how-to/use-nams.adoc[Connect to NAMS]
+* xref:reference/rest-api.adoc[REST transport and result mapping]
+* xref:how-to/multi-tenancy.adoc[Associate user data and verify scope]
+* xref:explanation/backends.adoc[Backend tradeoffs]

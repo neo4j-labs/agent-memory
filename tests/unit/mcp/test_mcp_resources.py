@@ -23,7 +23,7 @@ class TestResourceRegistration:
         async with Client(server) as client:
             templates = await client.list_resource_templates()
             assert len(templates) == 1
-            assert templates[0].uriTemplate == "memory://context/{session_id}"
+            assert templates[0].uri_template == "memory://context/{session_id}"
 
     @pytest.mark.asyncio
     async def test_extended_profile_resource_templates(self):
@@ -60,7 +60,7 @@ class TestResourceRegistration:
             templates = await client.list_resource_templates()
             for template in templates:
                 assert template.description, (
-                    f"Resource template {template.uriTemplate} has no description"
+                    f"Resource template {template.uri_template} has no description"
                 )
             resources = await client.list_resources()
             for resource in resources:
@@ -161,7 +161,8 @@ class TestGraphStatsResource:
     @pytest.mark.asyncio
     async def test_returns_stats(self):
         mock_client = make_mock_client()
-        mock_client.graph.execute_read = AsyncMock(
+        # v0.4: memory://graph/stats routes through client.query.cypher.
+        mock_client.query.cypher = AsyncMock(
             return_value=[
                 {"labels": ["Entity"], "count": 42},
                 {"labels": ["Message"], "count": 100},
@@ -179,7 +180,7 @@ class TestGraphStatsResource:
     @pytest.mark.asyncio
     async def test_handles_error_gracefully(self):
         mock_client = make_mock_client()
-        mock_client.graph.execute_read = AsyncMock(side_effect=Exception("Connection lost"))
+        mock_client.query.cypher = AsyncMock(side_effect=Exception("Connection lost"))
 
         server = create_resource_server(mock_client, profile="extended")
         async with Client(server) as client:

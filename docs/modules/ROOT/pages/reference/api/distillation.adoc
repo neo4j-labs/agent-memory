@@ -1,0 +1,248 @@
+= DistillationMemory API reference
+:description: Distil a stored session into statements, outlines, and communities, then retrieve them through hybrid context assembly.
+:page-product: agent-memory
+:page-pagination:
+:toclevels: 2
+
+include::partial$backend-bolt-only.adoc[]
+
+`client.distillation` exposes `DistillationMemory`. It turns the messages of one stored session into facts, preferences, decisions, conversation outlines, and entity communities. Signatures below show types, keyword-only arguments (`*`), and defaults; they are reference declarations, not calls to execute directly.
+
+Distillation requires a connected client. Accessing `client.distillation` before connection raises `NotConnectedError`; NAMS does not support this store. Unless a method says otherwise, configure `MemorySettings.llm` before calling it. An embedder is needed for semantic retrieval of the resulting statements, summaries, and communities.
+
+== summarize_session
+
+Write one `:Summary` node per stretch of messages. The default stretch outline contains a few bullets per stretch. The exchange outline contains one bullet per exchange, including the assistant's reply and message positions. Both outlines can coexist because each node records its `detail`.
+
+// contract: memory/distillation.py:DistillationMemory.summarize_session
+[source,python]
+----
+async def summarize_session(
+    session_id: str,
+    *,
+    span: int=10,
+    detail: Literal['stretch', 'exchange']='stretch',
+    by_topic: bool=False,
+    topic_threshold: float=0.5,
+    skip_existing: bool=True,
+    max_message_chars: int=3000,
+    max_concurrency: int=8,
+    on_progress: Callable[[int, int], None] | None=None,
+) -> dict[str, int]: ...
+----
+
+[cols="1,2,5",options="header"]
+|===
+| Parameter | Default | Description
+| `session_id` | required | Session whose messages are summarized.
+| `span` | `10` | Messages per stretch. A trailing shorter stretch is summarized and rewritten as more messages arrive.
+| `detail` | `'stretch'` | `'stretch'` writes a few bullets for the stretch; `'exchange'` writes one bullet per exchange with the assistant's part and message position. `get_context(outline_detail=...)` selects between them.
+| `by_topic` | `False` | With a configured judge, start stretches at judged topic boundaries instead of fixed spans. Stretches are at least `max(2, span // 2)` and at most `2 * span` messages.
+| `topic_threshold` | `0.5` | Minimum `topic_start` probability for a boundary when `by_topic=True`.
+| `skip_existing` | `True` | Skip complete stretches already summarized at this `detail`. The trailing stretch is still rewritten; with `by_topic=True`, stale stretches are removed.
+| `max_message_chars` | `3000` | Per-message transcript limit, reduced proportionally for long stretches so their endings remain represented.
+| `max_concurrency` | `8` | Maximum summarization calls in flight.
+| `on_progress` | `None` | Optional callback receiving `(completed, total)` counts for the summary jobs.
+|===
+
+// result-keys: summarize_session
+[cols="1,5",options="header"]
+|===
+| Result key | Meaning
+| `summaries` | Number of summaries written.
+| `failures` | Number of stretches for which no non-empty summary was produced.
+|===
+
+Raises `RuntimeError` when no LLM is configured. Without an embedder, summaries are still written but cannot be found by `summary_search`; use <<embed_summaries>> after configuring one.
+
+[source,python]
+----
+stats = await client.distillation.summarize_session(
+    "session-123", span=10, detail="exchange"
+)
+print(stats["summaries"], stats["failures"])
+----
+
+[#embed_summaries]
+== embed_summaries
+
+Embed summaries in the session that do not have an embedding yet. This backfills summaries written before an embedder was configured so that `summary_search` can find them.
+
+// contract: memory/distillation.py:DistillationMemory.embed_summaries
+[source,python]
+----
+async def embed_summaries(
+    session_id: str,
+    *,
+    batch_size: int=100,
+) -> int: ...
+----
+
+[cols="1,2,5",options="header"]
+|===
+| Parameter | Default | Description
+| `session_id` | required | Session whose summaries are backfilled.
+| `batch_size` | `100` | Maximum summaries read and embedded per batch. Values below one are treated as one.
+|===
+
+Returns the number of summaries embedded as an `int`. It returns `0` when no embedder is configured or no summaries need embeddings; it does not require an LLM. Embedder and database failures propagate to the caller.
+
+[source,python]
+----
+embedded = await client.distillation.embed_summaries("session-123", batch_size=100)
+print(f"Embedded {embedded} summaries")
+----
+
+== detect_communities
+
+Cluster entities that occur in the same exchanges, optionally using their `RELATED_TO` relationships, with hierarchical Louvain in Neo4j Graph Data Science. Each community represents a thread of the session. Running detection again replaces the session's previous communities.
+
+Run statement extraction first so the entity graph and thread source material are available. With `summarize=True`, an LLM writes and an embedder embeds a title and dated bullets for each eligible community; those summaries are what hybrid retrieval shows as threads.
+
+// contract: memory/distillation.py:DistillationMemory.detect_communities
+[source,python]
+----
+async def detect_communities(
+    session_id: str,
+    *,
+    summarize: bool=True,
+    summary_source: SummarySource='exchanges',
+    links: CommunityLinks='both',
+    relation_weight: float=0.5,
+    max_levels: int=4,
+    min_units: int=2,
+    max_share: float=0.4,
+    min_statements: int=3,
+    max_concurrency: int=8,
+) -> dict[str, int]: ...
+----
+
+[cols="1,2,5",options="header"]
+|===
+| Parameter | Default | Description
+| `session_id` | required | Session whose entities are clustered.
+| `summarize` | `True` | Write and embed thread summaries. With `False`, communities are stored but cannot be searched or rendered as thread text.
+| `summary_source` | `'exchanges'` | `'exchanges'` includes what the user brought up and the assistant's reply; `'statements'` uses only the user's statements.
+| `links` | `'both'` | Entity links used for clustering: `'cooccurrence'` for shared exchanges, `'relations'` for `RELATED_TO`, or `'both'` to add both weights.
+| `relation_weight` | `0.5` | Weight added by a relationship, once per time it was stated, up to three times per entity pair.
+| `max_levels` | `4` | Maximum levels in the Louvain hierarchy.
+| `min_units` | `2` | Leave out entities mentioned in fewer than this many exchanges.
+| `max_share` | `0.4` | Leave out entities mentioned in more than this share of the session's exchanges.
+| `min_statements` | `3` | With `summary_source='statements'`, skip communities with fewer statements. With `'exchanges'`, communities need at least two exchanges instead.
+| `max_concurrency` | `8` | Maximum community-summary LLM calls in flight.
+|===
+
+// result-keys: detect_communities
+[cols="1,5",options="header"]
+|===
+| Result key | Meaning
+| `entities` | Number of entities assigned by Louvain.
+| `links` | Number of weighted entity pairs projected into Graph Data Science.
+| `communities` | Number of communities written.
+| `levels` | Number of hierarchy levels written.
+| `summaries` | Number of thread summaries written. Present only when `summarize=True` and at least one community was detected.
+| `skipped` | Communities with too little source material to summarize. Present under the same condition as `summaries`.
+| `failures` | Community summaries that produced no non-empty result. Present under the same condition as `summaries`.
+|===
+
+Raises:
+
+* `GraphDataScienceUnavailable` when `gds.version()` is unavailable because the Graph Data Science plugin is not installed.
+* `ValueError` when `links` is not `'cooccurrence'`, `'relations'`, or `'both'`, or when summary generation receives an invalid `summary_source`.
+* `RuntimeError` when summary generation is attempted without an LLM. Use `summarize=False` to cluster without one.
+
+[source,python]
+----
+stats = await client.distillation.detect_communities(
+    "session-123",
+    summary_source="exchanges",
+    links="both",
+    relation_weight=0.5,
+    max_levels=4,
+    min_units=2,
+    max_share=0.4,
+    min_statements=3,
+)
+----
+
+== distill_session
+
+Run statement extraction, reconciliation, and stretch summarization in that order. Optionally add the exchange outline and community detection. Each job is resumable and skips work completed by an earlier run where applicable.
+
+// contract: memory/distillation.py:DistillationMemory.distill_session
+[source,python]
+----
+async def distill_session(
+    session_id: str,
+    *,
+    summary_span: int=10,
+    reply_context: bool=False,
+    decisions: bool=False,
+    verify: bool=True,
+    complete: bool=True,
+    topic_summaries: bool=False,
+    exchange_outline: bool=False,
+    communities: bool=False,
+    max_concurrency: int=8,
+) -> dict[str, dict[str, int]]: ...
+----
+
+[cols="1,2,5",options="header"]
+|===
+| Parameter | Default | Description
+| `session_id` | required | Session to distil.
+| `summary_span` | `10` | Messages per stretch, passed as `span` to both outline jobs.
+| `reply_context` | `False` | Include the end of the assistant message being replied to during statement extraction, helping resolve replies such as “I'll go with that.”
+| `decisions` | `False` | Also extract `:Decision` nodes for choices, alternatives, reasons, and status.
+| `verify` | `True` | With a configured judge, verify and type extracted statements; without a judge this has no effect.
+| `complete` | `True` | With a configured judge, look for stated numbers, amounts, and dates missed by the first extraction pass.
+| `topic_summaries` | `False` | Use judged topic boundaries for the stretch outline instead of fixed spans.
+| `exchange_outline` | `False` | Also call `summarize_session(detail='exchange')`. Hybrid retrieval can select this outline for summary questions.
+| `communities` | `False` | Also call `detect_communities()` with its defaults. This requires Graph Data Science; call `detect_communities` directly to customize `summary_source`, `links`, or its other controls.
+| `max_concurrency` | `8` | Maximum calls in flight, passed to each stage.
+|===
+
+// result-keys: distill_session
+[cols="1,5",options="header"]
+|===
+| Result key | Meaning
+| `statements` | Always present: `messages_processed`, `facts`, `preferences`, `instructions`, `decisions`, `dropped`, `details_recovered`, `entity_links`, and `failures`.
+| `reconciliation` | Always present: `facts_checked`, `updates`, `restatements`, `denials`, `contradictions`, `decisions_checked`, `decisions_reversed`, `preferences_superseded`, and `failures`.
+| `summaries` | Always present: the stretch outline's `summaries` and `failures` counts.
+| `exchange_outline` | Present when `exchange_outline=True`: the exchange outline's `summaries` and `failures` counts.
+| `communities` | Present when `communities=True`: the `detect_communities` result keys described above.
+|===
+
+Raises `RuntimeError` when no LLM is configured. With `communities=True`, it also raises <<graph-data-science-unavailable,`GraphDataScienceUnavailable`>> when the plugin is missing. LLM calls that exhaust their retries are represented in the relevant stage's `failures` count where the stage supports resumable failure accounting.
+
+[source,python]
+----
+result = await client.distillation.distill_session(
+    "session-123", exchange_outline=True, communities=True
+)
+print(result["exchange_outline"])
+print(result["communities"])
+----
+
+[#graph-data-science-unavailable]
+== GraphDataScienceUnavailable
+
+`GraphDataScienceUnavailable` is a `RuntimeError` raised by community detection when the server does not provide `gds.version()`. Install the Neo4j Graph Data Science plugin on the same server, or run without community detection. Other distillation operations do not require Graph Data Science.
+
+[source,python]
+----
+from neo4j_agent_memory.memory.communities import GraphDataScienceUnavailable
+
+try:
+    result = await client.distillation.distill_session(
+        "session-123", exchange_outline=True, communities=True
+    )
+except GraphDataScienceUnavailable as error:
+    print(f"Community detection unavailable: {error}")
+----
+
+== See also
+
+* xref:how-to/session-distillation.adoc[Distil a session and retrieve hybrid context]
+* xref:reference/api/memory-client.adoc#_hybrid_assembly_options[Hybrid assembly options]
+* xref:reference/api/short-term-sessions.adoc[Sessions, summaries, and maintenance]

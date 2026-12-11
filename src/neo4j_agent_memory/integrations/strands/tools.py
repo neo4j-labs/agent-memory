@@ -6,7 +6,10 @@ semantic memory, entity retrieval, and knowledge graph operations.
 
 Example:
     from strands import Agent
-    from neo4j_agent_memory.integrations.strands import context_graph_tools
+    from neo4j_agent_memory.integrations.strands import (
+        bedrock_llm_model,
+        context_graph_tools,
+    )
 
     tools = context_graph_tools(
         neo4j_uri=os.environ["NEO4J_URI"],
@@ -16,7 +19,7 @@ Example:
     )
 
     agent = Agent(
-        model="anthropic.claude-sonnet-4-20250514-v1:0",
+        model=bedrock_llm_model(),
         tools=tools,
     )
 """
@@ -25,25 +28,44 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
+    from strands.types.tools import AgentTool
+
     from neo4j_agent_memory import MemoryClient
+    from neo4j_agent_memory.nams.endpoints import TransportMode
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 # Module-level client cache for tool reuse
 _client_cache: dict[str, MemoryClient] = {}
+_nams_client_cache: dict[tuple[str, str], list[_CachedNamsClient]] = {}
 
 
-def _run_async(coro: Any) -> Any:
-    """Run an async coroutine synchronously.
+@dataclass(repr=False)
+class _CachedNamsClient:
+    api_key: str
+    client: MemoryClient
+
+
+def _is_valid_hf_model_id(model_id: str) -> bool:
+    """Return True when model_id looks like a full HuggingFace repo id."""
+    return "/" in model_id and not model_id.startswith("/") and not model_id.endswith("/")
+
+
+def _run_async(coro: Coroutine[Any, Any, _T]) -> _T:
+    """Run an async coroutine synchronously, returning its real result type.
 
     Strands tools are synchronous, but MemoryClient is async.
     This helper runs async code in the appropriate event loop.
     """
     try:
-        loop = asyncio.get_running_loop()
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
     except RuntimeError:
         loop = None
 
@@ -52,11 +74,24 @@ def _run_async(coro: Any) -> Any:
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor() as executor:
-            future = executor.submit(asyncio.run, coro)
+            # Wrap in a zero-arg callable so the result type flows through submit().
+            future = executor.submit(lambda: asyncio.run(coro))
             return future.result()
     else:
         # No running loop - safe to use asyncio.run
         return asyncio.run(coro)
+
+
+def _get_nams_cache_bucket(endpoint: str, transport_mode: TransportMode) -> tuple[str, str]:
+    """Return the process-local cache bucket key for NAMS clients."""
+    return (endpoint, transport_mode)
+
+
+def _require_nams_api_key(api_key: str) -> str:
+    """Validate that NAMS cache/client creation has a non-empty API key."""
+    if not api_key:
+        raise ValueError("NAMS cache key generation requires a non-empty api_key.")
+    return api_key
 
 
 def _get_or_create_client(
@@ -75,38 +110,55 @@ def _get_or_create_client(
     cache_key = f"{neo4j_uri}:{neo4j_user}:{neo4j_database}"
 
     if cache_key not in _client_cache:
+        from pydantic import SecretStr
+
         from neo4j_agent_memory import MemoryClient, MemorySettings
-        from neo4j_agent_memory.config.settings import (
-            EmbeddingConfig,
-            EmbeddingProvider,
-            Neo4jConfig,
-        )
+        from neo4j_agent_memory.config.settings import Neo4jConfig
+        from neo4j_agent_memory.llm import from_provider
 
-        # Build embedding config
-        provider_map = {
-            "bedrock": EmbeddingProvider.BEDROCK,
-            "openai": EmbeddingProvider.OPENAI,
-            "vertex_ai": EmbeddingProvider.VERTEX_AI,
-            "sentence_transformers": EmbeddingProvider.SENTENCE_TRANSFORMERS,
-        }
+        # Strands accepts provider-name strings ("bedrock", "openai", ...);
+        # translate them to the canonical ``"<provider>/<model>"`` shape
+        # consumed by :func:`from_provider`.
+        # Fall back to a sensible Bedrock default when the user did not
+        # specify a model — preserves the v0.2 behavior of this helper.
+        model_id = embedding_model or "amazon.titan-embed-text-v2:0"
+        if embedding_provider == "sentence_transformers":
+            # Accept full HuggingFace ids ("BAAI/bge-small-en-v1.5") as-is,
+            # but normalize bare model names ("all-MiniLM-L6-v2") to the
+            # canonical provider-string format consumed by from_provider().
+            has_full_hf_id = _is_valid_hf_model_id(model_id)
+            model_string = model_id if has_full_hf_id else f"sentence-transformers/{model_id}"
+        else:
+            provider_prefixes = {
+                "bedrock": "bedrock/",
+                "openai": "openai/",
+                "vertex_ai": "vertex_ai/",
+            }
+            prefix = provider_prefixes.get(embedding_provider, "bedrock/")
+            model_string = f"{prefix}{model_id}"
 
-        embedding_config = EmbeddingConfig(
-            provider=provider_map.get(embedding_provider, EmbeddingProvider.BEDROCK),
-            model=embedding_model,
-            aws_region=kwargs.get("aws_region"),
-            aws_profile=kwargs.get("aws_profile"),
-        )
+        embed_kwargs: dict[str, Any] = {}
+        is_bedrock = embedding_provider == "bedrock"
+        if is_bedrock:
+            aws_region = kwargs.get("aws_region")
+            aws_profile = kwargs.get("aws_profile")
+            if aws_region is not None:
+                embed_kwargs["aws_region"] = aws_region
+            if aws_profile is not None:
+                embed_kwargs["aws_profile"] = aws_profile
+
+        embedding_provider_instance = from_provider(model_string, kind="embedding", **embed_kwargs)
 
         neo4j_config = Neo4jConfig(
             uri=neo4j_uri,
-            user=neo4j_user,
-            password=neo4j_password,
+            username=neo4j_user,
+            password=SecretStr(neo4j_password),
             database=neo4j_database,
         )
 
         settings = MemorySettings(
             neo4j=neo4j_config,
-            embedding=embedding_config,
+            embedding=embedding_provider_instance,
         )
 
         client = MemoryClient(settings)
@@ -123,7 +175,7 @@ def _create_search_context_tool(
     embedding_provider: str,
     embedding_model: str | None,
     **kwargs: Any,
-) -> Any:
+) -> AgentTool:
     """Create the search_context tool with bound configuration."""
     try:
         from strands import tool
@@ -225,7 +277,9 @@ def _create_search_context_tool(
                                        other.type AS related_type
                                 LIMIT 10
                                 """
-                                rels = await client._client.execute_read(
+                                # v0.4: portable read-only Cypher (works on
+                                # bolt + NAMS).
+                                rels = await client.query.cypher(
                                     rel_query,
                                     {"entity_id": str(entity.id)},
                                 )
@@ -278,7 +332,7 @@ def _create_get_entity_graph_tool(
     embedding_provider: str,
     embedding_model: str | None,
     **kwargs: Any,
-) -> Any:
+) -> AgentTool:
     """Create the get_entity_graph tool with bound configuration."""
     try:
         from strands import tool
@@ -366,7 +420,8 @@ def _create_get_entity_graph_tool(
                 """
 
                 try:
-                    records = await client._client.execute_read(
+                    # v0.4: portable read-only Cypher accessor.
+                    records = await client.query.cypher(
                         query,
                         {"entity_id": entity_id},
                     )
@@ -464,7 +519,7 @@ def _create_add_memory_tool(
     embedding_provider: str,
     embedding_model: str | None,
     **kwargs: Any,
-) -> Any:
+) -> AgentTool:
     """Create the add_memory tool with bound configuration."""
     try:
         from strands import tool
@@ -548,7 +603,7 @@ def _create_get_user_preferences_tool(
     embedding_provider: str,
     embedding_model: str | None,
     **kwargs: Any,
-) -> Any:
+) -> AgentTool:
     """Create the get_user_preferences tool with bound configuration."""
     try:
         from strands import tool
@@ -631,7 +686,7 @@ def context_graph_tools(
     embedding_provider: str = "bedrock",
     embedding_model: str | None = None,
     **kwargs: Any,
-) -> list[Any]:
+) -> list[AgentTool]:
     """Create all Context Graph tools configured for use with Strands agents.
 
     This factory function creates a list of @tool decorated functions that can
@@ -652,7 +707,10 @@ def context_graph_tools(
 
     Example:
         from strands import Agent
-        from neo4j_agent_memory.integrations.strands import context_graph_tools
+        from neo4j_agent_memory.integrations.strands import (
+            bedrock_llm_model,
+            context_graph_tools,
+        )
 
         tools = context_graph_tools(
             neo4j_uri="neo4j+s://xxx.databases.neo4j.io",
@@ -662,7 +720,7 @@ def context_graph_tools(
         )
 
         agent = Agent(
-            model="anthropic.claude-sonnet-4-20250514-v1:0",
+            model=bedrock_llm_model(),
             tools=tools,
         )
 
@@ -683,29 +741,280 @@ def context_graph_tools(
             "neo4j_password is required. Provide it directly or set NEO4J_PASSWORD environment variable."
         )
 
-    # Common config for all tools
-    config = {
-        "neo4j_uri": uri,
-        "neo4j_user": neo4j_user,
-        "neo4j_password": password,
-        "neo4j_database": neo4j_database,
-        "embedding_provider": embedding_provider,
-        "embedding_model": embedding_model,
-        **kwargs,
-    }
+    # Pass args explicitly (not via a **dict) so each factory receives the
+    # narrowed per-argument types — uri/password are str here, not str | None.
+    def _build(factory: Callable[..., AgentTool]) -> AgentTool:
+        return factory(
+            neo4j_uri=uri,
+            neo4j_user=neo4j_user,
+            neo4j_password=password,
+            neo4j_database=neo4j_database,
+            embedding_provider=embedding_provider,
+            embedding_model=embedding_model,
+            **kwargs,
+        )
 
     return [
-        _create_search_context_tool(**config),
-        _create_get_entity_graph_tool(**config),
-        _create_add_memory_tool(**config),
-        _create_get_user_preferences_tool(**config),
+        _build(_create_search_context_tool),
+        _build(_create_get_entity_graph_tool),
+        _build(_create_add_memory_tool),
+        _build(_create_get_user_preferences_tool),
     ]
 
 
 def clear_client_cache() -> None:
     """Clear the cached MemoryClient instances.
 
-    Call this when you want to force new connections to be created.
+    Call this when you want future tool invocations to create fresh clients.
     """
-    global _client_cache
+    global _client_cache, _nams_client_cache
     _client_cache.clear()
+    _nams_client_cache.clear()
+
+
+# =============================================================================
+# NAMS-flavored Strands tools (v0.4)
+# =============================================================================
+
+
+def _get_or_create_nams_client(
+    endpoint: str,
+    api_key: str,
+    transport_mode: TransportMode = "auto",
+) -> MemoryClient:
+    """Build (or retrieve cached) a NAMS-backed MemoryClient for Strands tools.
+
+    Cached by endpoint and transport mode, with per-bucket API key matching,
+    so repeat tool invocations in the same process can reuse the same configured client
+    without exposing API key material in the cache key.
+    Each tool invocation still opens and closes the client's underlying
+    HTTP transport via ``async with client:``.
+    """
+    api_key = _require_nams_api_key(api_key)
+    bucket = _get_nams_cache_bucket(endpoint, transport_mode)
+    cached_clients = _nams_client_cache.setdefault(bucket, [])
+    for cached in cached_clients:
+        if cached.api_key == api_key:
+            return cached.client
+
+    from neo4j_agent_memory import MemoryClient
+    from neo4j_agent_memory.integrations.strands.config import build_nams_settings
+
+    # Strands runs tools in short bursts via sync wrappers —
+    # skipping probe avoids a round-trip on every call.
+    settings = build_nams_settings(endpoint, api_key, transport_mode)
+    client = MemoryClient(settings)
+    cached_clients.append(_CachedNamsClient(api_key=api_key, client=client))
+    return client
+
+
+def _nams_search_context_tool(
+    endpoint: str, api_key: str, transport_mode: TransportMode
+) -> AgentTool:
+    """NAMS-backed search_context tool (Strands @tool)."""
+    try:
+        from strands import tool
+    except ImportError as e:
+        raise ImportError(
+            "strands-agents is required for Strands integration. "
+            "Install with: pip install strands-agents"
+        ) from e
+
+    @tool
+    def search_context(
+        query: str,
+        user_id: str,
+        top_k: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Search the NAMS Context Graph for relevant memories.
+
+        Uses the hosted NAMS service rather than a direct Neo4j connection.
+
+        Args:
+            query: The search query.
+            user_id: User identifier for per-user scoping.
+            top_k: Maximum number of results.
+
+        Returns:
+            List of memory items (messages, entities, preferences).
+        """
+
+        async def _search() -> list[dict[str, Any]]:
+            client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
+            async with client:
+                results: list[dict[str, Any]] = []
+                try:
+                    messages = await client.short_term.search_messages(
+                        query=query, session_id=user_id, limit=top_k
+                    )
+                    for msg in messages:
+                        role = msg.role.value if hasattr(msg.role, "value") else str(msg.role)
+                        results.append({"type": "message", "role": role, "content": msg.content})
+                except Exception as e:
+                    logger.debug(f"NAMS message search failed: {e}")
+                try:
+                    entities = await client.long_term.search_entities(query=query, limit=top_k)
+                    for entity in entities:
+                        results.append(
+                            {
+                                "type": "entity",
+                                "name": entity.display_name,
+                                "entity_type": entity.type,
+                                "description": entity.description,
+                            }
+                        )
+                except Exception as e:
+                    logger.debug(f"NAMS entity search failed: {e}")
+                return results
+
+        return _run_async(_search())
+
+    return search_context
+
+
+def _nams_set_entity_feedback_tool(
+    endpoint: str, api_key: str, transport_mode: TransportMode
+) -> AgentTool:
+    """NAMS-only @tool — record positive/negative feedback on an entity."""
+    try:
+        from strands import tool
+    except ImportError as e:
+        raise ImportError("strands-agents is required for Strands integration.") from e
+
+    @tool
+    def set_entity_feedback(entity_id: str, feedback: str) -> str:
+        """Record feedback on an entity in NAMS.
+
+        Args:
+            entity_id: Entity UUID.
+            feedback: Feedback string ("positive" or "negative").
+
+        Returns:
+            Confirmation message.
+        """
+
+        async def _set() -> str:
+            client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
+            async with client:
+                # Platinum-tier — NAMS records the feedback (bolt would
+                # raise NotSupportedError, but this tool is NAMS-only).
+                await client.long_term.set_entity_feedback(entity_id, feedback)
+            return f"Recorded {feedback!r} feedback on entity {entity_id}."
+
+        return str(_run_async(_set()))
+
+    return set_entity_feedback
+
+
+def _nams_get_entity_provenance_tool(
+    endpoint: str, api_key: str, transport_mode: TransportMode
+) -> AgentTool:
+    """NAMS-only @tool — fetch sources + extractors for an entity."""
+    try:
+        from strands import tool
+    except ImportError as e:
+        raise ImportError("strands-agents is required for Strands integration.") from e
+
+    @tool
+    def get_entity_provenance(entity_id: str) -> dict[str, Any]:
+        """Get the provenance record for an entity (NAMS Platinum).
+
+        Args:
+            entity_id: Entity UUID.
+
+        Returns:
+            Dict with ``sources`` and ``extractors`` keys.
+        """
+
+        async def _get() -> dict[str, Any]:
+            client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
+            async with client:
+                return await client.long_term.get_entity_provenance(entity_id)
+
+        result = _run_async(_get())
+        return result if isinstance(result, dict) else {}
+
+    return get_entity_provenance
+
+
+def _nams_cypher_tool(endpoint: str, api_key: str, transport_mode: TransportMode) -> AgentTool:
+    """NAMS-only @tool — read-only Cypher escape hatch (POST /v1/query)."""
+    try:
+        from strands import tool
+    except ImportError as e:
+        raise ImportError("strands-agents is required for Strands integration.") from e
+
+    @tool
+    def cypher_query(query: str) -> list[dict[str, Any]]:
+        """Execute a read-only Cypher query via NAMS.
+
+        Writes (CREATE/MERGE/DELETE/SET/REMOVE) are rejected client-side.
+
+        Args:
+            query: Read-only Cypher query string.
+
+        Returns:
+            Result rows as a list of dicts.
+        """
+
+        async def _q() -> list[dict[str, Any]]:
+            client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
+            async with client:
+                return await client.query.cypher(query)
+
+        result = _run_async(_q())
+        return result if isinstance(result, list) else []
+
+    return cypher_query
+
+
+def nams_context_graph_tools(
+    endpoint: str | None = None,
+    api_key: str | None = None,
+    transport_mode: TransportMode = "auto",
+) -> list[AgentTool]:
+    """Create Strands @tool functions backed by NAMS rather than direct Neo4j.
+
+    Returns a focused tool set sized for NAMS Platinum semantics:
+
+    * ``search_context`` — search messages + entities (works on both
+      backends, but here scoped to a NAMS-backed client).
+    * ``set_entity_feedback`` — NAMS Platinum tool.
+    * ``get_entity_provenance`` — NAMS Gold tool.
+    * ``cypher_query`` — read-only Cypher via NAMS REST.
+
+    Bolt-flavored full graph traversal (``get_entity_graph``) is omitted
+    because NAMS's hosted Cypher endpoint can't replicate the bespoke
+    deep-traversal semantics one-to-one. Use ``cypher_query`` with a
+    bounded ``MATCH (e)-[*1..2]-(n) RETURN ...`` instead.
+
+    Args:
+        endpoint: NAMS endpoint URL. Defaults to ``MEMORY_ENDPOINT`` env
+            var; falls back to ``https://memory.neo4jlabs.com/v1``.
+        api_key: NAMS API key. Defaults to ``MEMORY_API_KEY`` env var.
+        transport_mode: ``"auto"`` (default), ``"rest"``, or ``"bridge"``.
+
+    Returns:
+        List of Strands @tool functions ready for ``Agent(tools=...)``.
+
+    Example::
+
+        from strands import Agent
+        from neo4j_agent_memory.integrations.strands import (
+            bedrock_llm_model,
+            nams_context_graph_tools,
+        )
+
+        tools = nams_context_graph_tools()  # picks up MEMORY_API_KEY from env
+        agent = Agent(model=bedrock_llm_model(), tools=tools)
+    """
+    from neo4j_agent_memory.integrations.strands.config import resolve_nams_connection
+
+    endpoint, api_key = resolve_nams_connection(endpoint, api_key)
+
+    return [
+        _nams_search_context_tool(endpoint, api_key, transport_mode),
+        _nams_set_entity_feedback_tool(endpoint, api_key, transport_mode),
+        _nams_get_entity_provenance_tool(endpoint, api_key, transport_mode),
+        _nams_cypher_tool(endpoint, api_key, transport_mode),
+    ]

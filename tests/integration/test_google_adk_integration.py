@@ -38,7 +38,7 @@ class TestGoogleADKMemoryServiceIntegration:
         assert conversation.messages[0].content == "Hello, I'm interested in AI"
 
     @pytest.mark.asyncio
-    async def test_search_memories_messages(self, memory_client, session_id):
+    async def test_search_memory_messages(self, memory_client, session_id):
         """Test searching for messages through ADK memory service."""
         from neo4j_agent_memory.integrations.google_adk import Neo4jMemoryService
 
@@ -66,17 +66,16 @@ class TestGoogleADKMemoryServiceIntegration:
         )
 
         # Search memories
-        results = await memory_service.search_memories(
+        results = await memory_service.search_memory(
             query="Python programming",
             limit=10,
         )
 
-        assert len(results) >= 1
-        assert any("Python" in r.content for r in results)
-        assert all(r.memory_type == "message" for r in results)
+        assert len(results.memories) >= 1
+        assert any("Python" in r.content.parts[0].text for r in results.memories)
 
     @pytest.mark.asyncio
-    async def test_search_memories_with_entities(self, memory_client, session_id):
+    async def test_search_memory_with_entities(self, memory_client, session_id):
         """Test searching includes entities when enabled."""
         from neo4j_agent_memory.integrations.google_adk import Neo4jMemoryService
         from neo4j_agent_memory.memory.long_term import EntityType
@@ -97,17 +96,16 @@ class TestGoogleADKMemoryServiceIntegration:
             include_preferences=False,
         )
 
-        results = await memory_service.search_memories(
-            query="cloud computing",
+        results = await memory_service.search_memory(
+            query="Google Cloud platform",
             limit=10,
         )
 
-        entity_results = [r for r in results if r.memory_type == "entity"]
-        assert len(entity_results) >= 1
-        assert any("Google Cloud" in r.content for r in entity_results)
+        assert len(results.memories) >= 1
+        assert any("Google Cloud" in r.content.parts[0].text for r in results.memories)
 
     @pytest.mark.asyncio
-    async def test_search_memories_with_preferences(self, memory_client, session_id):
+    async def test_search_memory_with_preferences(self, memory_client, session_id):
         """Test searching includes preferences when enabled."""
         from neo4j_agent_memory.integrations.google_adk import Neo4jMemoryService
 
@@ -126,13 +124,15 @@ class TestGoogleADKMemoryServiceIntegration:
             include_preferences=True,
         )
 
-        results = await memory_service.search_memories(
+        results = await memory_service.search_memory(
             query="programming language preference",
             limit=10,
         )
 
-        pref_results = [r for r in results if r.memory_type == "preference"]
-        assert len(pref_results) >= 1
+        assert len(results.memories) >= 1
+        assert any(
+            "Prefers Python over JavaScript" in r.content.parts[0].text for r in results.memories
+        )
 
     @pytest.mark.asyncio
     async def test_get_memories_for_session(self, memory_client, session_id):
@@ -281,15 +281,100 @@ class TestGoogleADKMemoryServiceIntegration:
         )
 
         # 4. Search across all memory types
-        results = await memory_service.search_memories(
+        results = await memory_service.search_memory(
             query="graph database",
             limit=20,
         )
 
-        # Should find messages, entities, and preferences
-        memory_types = {r.memory_type for r in results}
-        assert "message" in memory_types or "entity" in memory_types
+        # Extract all text from the retrieved memories
+        texts = [r.content.parts[0].text for r in results.memories]
 
-        # 5. Get session memories
+        # Verify both the message and the entity/preference text were retrieved
+        assert any("Neo4j is a powerful graph database!" in t for t in texts)
+        assert any(
+            "Graph database company" in t or "Interested in graph databases" in t for t in texts
+        )
+
         session_memories = await memory_service.get_memories_for_session(session_id)
         assert len(session_memories) == 2
+
+
+@pytest.mark.integration
+class TestGoogleADK2xSessionIngestion:
+    """End-to-end ingestion of a real google-adk 2.x ``Session``."""
+
+    @pytest.mark.asyncio
+    async def test_adk_session_events_round_trip(self, memory_client, session_id):
+        """Events in, ADK MemoryEntry objects out (the load_memory path)."""
+        pytest.importorskip("google.adk", reason="requires the [google-adk] extra")
+
+        from google.adk.events.event import Event
+        from google.adk.memory.base_memory_service import SearchMemoryResponse
+        from google.adk.sessions.session import Session
+        from google.adk.tools import _memory_entry_utils
+        from google.genai import types
+
+        from neo4j_agent_memory.integrations.google_adk import Neo4jMemoryService
+
+        memory_service = Neo4jMemoryService(
+            memory_client=memory_client,
+            user_id="adk-2x-user",
+            include_entities=False,
+            include_preferences=False,
+            extract_on_store=False,
+        )
+
+        session = Session(
+            id=session_id,
+            app_name="memory-demo",
+            user_id="adk-2x-user",
+            events=[
+                Event(
+                    author="user",
+                    content=types.Content(
+                        role="user",
+                        parts=[types.Part(text="Project Alpha ships next Friday.")],
+                    ),
+                ),
+                Event(
+                    author="memory_demo",
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part(text="Noted: Project Alpha ships next Friday.")],
+                    ),
+                ),
+                # Tool-only event — must not be ingested (#130, defect 2).
+                Event(
+                    author="memory_demo",
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(
+                                function_call=types.FunctionCall(
+                                    name="load_memory", args={"query": "Project Alpha"}
+                                )
+                            )
+                        ],
+                    ),
+                ),
+            ],
+        )
+
+        await memory_service.add_session_to_memory(session)
+
+        conversation = await memory_client.short_term.get_conversation(session_id)
+        assert len(conversation.messages) == 2
+
+        response = await memory_service.search_memory(
+            app_name="memory-demo",
+            user_id="adk-2x-user",
+            query="Project Alpha deadline",
+        )
+
+        assert isinstance(response, SearchMemoryResponse)
+        assert response.memories
+        texts = [_memory_entry_utils.extract_text(entry) for entry in response.memories]
+        assert any("Project Alpha" in text for text in texts)
+        # author/timestamp are what preload_memory renders.
+        assert all(entry.author for entry in response.memories)
+        assert all(entry.custom_metadata["memory_type"] == "message" for entry in response.memories)

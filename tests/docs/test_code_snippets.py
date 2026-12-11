@@ -47,35 +47,21 @@ class TestSnippetSyntax:
     def test_snippet_is_valid_python(self, snippet: CodeSnippet):
         """Every Python snippet should be valid Python syntax.
 
-        For async snippets without a wrapper function, the code is automatically
-        wrapped in an async function for syntax checking.
-
-        Signature documentation snippets (used in API reference to show method
-        parameters) are skipped as they are intentionally not runnable Python.
+        Snippets are compiled as written, with top-level ``await`` allowed, so
+        reference signatures written as ``def ...: ...`` stubs are checked too.
+        Only snippets that use ``...`` as a stand-in for omitted arguments or
+        items are skipped.
         """
-        # Skip signature documentation snippets (used in API reference docs)
-        if snippet.is_signature_doc:
-            pytest.skip("Signature documentation snippet - not runnable Python")
-
-        # Skip placeholder snippets that use ... as a placeholder
         if snippet.is_placeholder_snippet:
             pytest.skip("Placeholder snippet with ellipsis - not runnable Python")
 
-        # Use syntax-checkable code which wraps async snippets if needed
-        checkable_code = snippet.get_syntax_checkable_code()
         try:
-            compile(checkable_code, f"{snippet.file_path}:{snippet.line_number}", "exec")
+            snippet.check_compiles()
         except SyntaxError as e:
-            # Provide helpful error message
-            error_line = e.lineno
-            # Adjust line number if we wrapped the code
-            if snippet.needs_async_wrapper and error_line is not None:
-                error_line = max(1, error_line - 1)  # Account for wrapper line
-
             pytest.fail(
                 f"Syntax error in {snippet.file_path.name} line {snippet.line_number}\n"
                 f"Section: {snippet.section}\n"
-                f"Error: {e.msg} at line {error_line}\n"
+                f"Error: {e.msg} at line {e.lineno}\n"
                 f"Code:\n{snippet.code[:500]}"
             )
 
@@ -143,109 +129,28 @@ class TestSnippetImports:
     """Test that imports in snippets are resolvable."""
 
     def test_neo4j_agent_memory_imports_exist(self, python_snippets: list[CodeSnippet]):
-        """Verify that imported names from neo4j_agent_memory exist."""
-        # Collect all imports from neo4j_agent_memory
-        import_pattern = re.compile(r"from\s+neo4j_agent_memory(?:\.\w+)*\s+import\s+([^#\n]+)")
+        """Resolve the actual source module, including multiline imports/aliases.
 
-        all_imports: set[str] = set()
+        This is a declaration check; optional framework runtime contracts run in
+        their declared dependency environments. No missing-name allowlist hides
+        nonexistent APIs.
+        """
+        from tests.docs.utils.extract_code import local_import_errors
+
+        root = Path(__file__).resolve().parents[2] / "src"
+        failures = []
         for snippet in python_snippets:
-            for match in import_pattern.finditer(snippet.code):
-                imports_str = match.group(1)
-                # Parse comma-separated imports, handling parentheses
-                imports_str = imports_str.replace("(", "").replace(")", "").replace("\n", " ")
-                for name in imports_str.split(","):
-                    name = name.strip()
-                    if name and not name.startswith("#"):
-                        # Handle "as" aliases
-                        if " as " in name:
-                            name = name.split(" as ")[0].strip()
-                        all_imports.add(name)
-
-        # Try to import each name
-        import neo4j_agent_memory
-
-        missing = []
-        for name in all_imports:
-            # Check if name exists in the package
-            if not hasattr(neo4j_agent_memory, name):
-                # Try submodules
-                found = False
-                for submodule in ["extraction", "models", "config", "memory"]:
-                    try:
-                        mod = getattr(neo4j_agent_memory, submodule, None)
-                        if mod and hasattr(mod, name):
-                            found = True
-                            break
-                    except Exception:
-                        pass
-                if not found:
-                    missing.append(name)
-
-        # Allow some names that might be in submodules not checked
-        # These are classes that exist in submodules but are imported via
-        # submodule paths in docs (e.g., from neo4j_agent_memory.integrations.langchain import ...)
-        allowed_missing = {
-            # Schema and extraction
-            "EntitySchemaConfig",
-            "EntityTypeConfig",
-            "RelationTypeConfig",
-            "StreamingExtractor",
-            "GLiNERWithRelationsExtractor",
-            "SpacyEntityExtractor",
-            "GLiNEREntityExtractor",
-            "LLMEntityExtractor",
-            "ExtractionPipeline",
-            "MergeStrategy",
-            # Enrichment providers
-            "BackgroundEnrichmentService",
-            "WikimediaEnrichmentProvider",
-            "DiffbotEnrichmentProvider",
-            "WikimediaProvider",
-            "WikimediaEnricher",
-            "DiffbotProvider",
-            "EnrichmentResult",
-            "EnrichmentStatus",
-            # Integration classes (imported from submodules)
-            "Neo4jAgentMemory",
-            "Neo4jChatMessageHistory",
-            "Neo4jChatStore",
-            "Neo4jCrewMemory",
-            "Neo4jLlamaIndexMemory",
-            "Neo4jOpenAIMemory",
-            "Neo4jMemoryRetriever",
-            "Neo4jMemoryVectorStore",
-            "MemoryDependency",
-            "create_memory_tools",
-            "execute_memory_tool",
-            # Microsoft Agent integration classes
-            "Neo4jContextProvider",
-            "Neo4jChatMessageStore",
-            "Neo4jMicrosoftMemory",
-            "GDSConfig",
-            "GDSAlgorithm",
-            "GDSIntegration",
-            "record_agent_trace",
-            "get_similar_traces",
-            "format_traces_for_prompt",
-            # Schema config
-            "SchemaConfig",
-            "SchemaModel",
-            # Observability
-            "ObservabilityConfig",
-            "TracingProvider",
-            # Resolution
-            "DeduplicationStrategy",
-            # AWS/Strands integration classes (imported from submodules)
-            "BedrockEmbedder",
-            "context_graph_tools",
-            "HybridMemoryProvider",
-            "StrandsConfig",
-            "MemoryType",
-        }
-        actual_missing = set(missing) - allowed_missing
-
-        if actual_missing:
-            pytest.fail(f"Imports not found in neo4j_agent_memory: {sorted(actual_missing)}")
+            if snippet.is_placeholder_snippet:
+                continue
+            try:
+                failures.extend(
+                    f"{snippet.file_path.name}:{snippet.line_number}: {error}"
+                    for error in local_import_errors(snippet.code, root)
+                )
+            except SyntaxError:
+                # The syntax test reports invalid program blocks separately.
+                continue
+        assert not failures, "Invalid source imports:\n" + "\n".join(failures)
 
 
 @pytest.mark.docs
@@ -284,8 +189,10 @@ class TestSnippetCoverage:
         for tutorial in tutorials_dir.glob("*.adoc"):
             if tutorial.name == "index.adoc":
                 continue
-            content = tutorial.read_text()
-            assert "[source,python]" in content, f"{tutorial.name} has no Python code snippets"
+            content = tutorial.read_text(encoding="utf-8")
+            assert "[source,python]" in content or "[source,typescript]" in content, (
+                f"{tutorial.name} has no Python or TypeScript code snippets"
+            )
 
     def test_howto_guides_have_code_snippets(self, docs_dir: Path):
         """Each how-to guide should have code snippets."""
@@ -296,7 +203,7 @@ class TestSnippetCoverage:
         for guide in howto_dir.glob("*.adoc"):
             if guide.name == "index.adoc":
                 continue
-            content = guide.read_text()
+            content = guide.read_text(encoding="utf-8")
             assert "[source,python]" in content or "[source,bash]" in content, (
                 f"{guide.name} has no code snippets"
             )
@@ -310,10 +217,35 @@ class TestSnippetCoverage:
         for api_doc in api_dir.glob("*.adoc"):
             if api_doc.name == "index.adoc":
                 continue
-            content = api_doc.read_text()
+            content = api_doc.read_text(encoding="utf-8")
             # API docs should have at least one code example
             has_code = "[source,python]" in content or "[source,cypher]" in content
             assert has_code, f"{api_doc.name} has no code examples"
+
+
+@pytest.mark.docs
+@pytest.mark.imports
+class TestStrandsDocImports:
+    """Guard: docs import these names from integrations.strands.
+
+    The static import check reads source declarations, which a lazy export or a
+    failing optional import can satisfy, so import the real path whenever
+    strands-agents is installed."""
+
+    def test_strands_session_manager_doc_imports_resolve(self) -> None:
+        pytest.importorskip("strands", reason="strands-agents not installed")
+        from neo4j_agent_memory.integrations.strands import (  # noqa: F401
+            Neo4jRetrievalConfig,
+            Neo4jSessionManager,
+            nams_context_graph_tools,
+        )
+
+    def test_strands_memory_store_doc_imports_resolve(self) -> None:
+        pytest.importorskip("strands", reason="strands-agents not installed")
+        from neo4j_agent_memory.integrations.strands import (  # noqa: F401
+            Neo4jMemoryStore,
+            Neo4jMemoryStoreConfig,
+        )
 
 
 @pytest.mark.docs
@@ -365,3 +297,122 @@ class TestSnippetConsistency:
                     # Could be a top-level await in a script context
                     # or inside a class method - these are usually fine
                     pass
+
+
+@pytest.mark.docs
+@pytest.mark.imports
+class TestSettingsFieldDrift:
+    """Verify that kwargs in documented config constructions exist on the model.
+
+    Pre-0.2 ``MemorySettings`` accepted ``extra="ignore"``, which silently
+    dropped misspelled kwargs (``schema=`` instead of ``schema_config=``).
+    With ``extra="forbid"``, those errors surface at construction time —
+    but only when the snippet is actually executed. This test validates
+    the kwargs **statically** against ``model_fields`` so docs that are
+    only syntax-checked still catch the typo.
+    """
+
+    # Models whose constructions we want to validate. Map model class to
+    # the import name documentation uses.
+    _MODELS_TO_CHECK = {
+        "MemorySettings": "neo4j_agent_memory.config.settings:MemorySettings",
+        "Neo4jConfig": "neo4j_agent_memory.config.settings:Neo4jConfig",
+        "EmbeddingConfig": "neo4j_agent_memory.config.settings:EmbeddingConfig",
+        "LLMConfig": "neo4j_agent_memory.config.settings:LLMConfig",
+        "SchemaConfig": "neo4j_agent_memory.config.settings:SchemaConfig",
+        "ExtractionConfig": "neo4j_agent_memory.config.settings:ExtractionConfig",
+        "ResolutionConfig": "neo4j_agent_memory.config.settings:ResolutionConfig",
+        "MemoryConfig": "neo4j_agent_memory.config.settings:MemoryConfig",
+        "SearchConfig": "neo4j_agent_memory.config.settings:SearchConfig",
+        "GeocodingConfig": "neo4j_agent_memory.config.settings:GeocodingConfig",
+        "EnrichmentConfig": "neo4j_agent_memory.config.settings:EnrichmentConfig",
+    }
+
+    @staticmethod
+    def _foreign_names(tree: ast.AST) -> set[str]:
+        """Names a snippet imported from somewhere other than this library.
+
+        Class names are not unique across the ecosystem: ``ExtractionConfig``
+        is both ``neo4j_agent_memory.config.settings.ExtractionConfig`` and
+        ``strands.memory.ExtractionConfig``, and the two share no fields. A
+        name-only lookup reports the wrong model's fields for the wrong class,
+        so a snippet that explicitly imports the third-party one is skipped.
+        Bare, un-imported usages are still checked — fragment snippets rely on
+        that.
+        """
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if (node.module or "").startswith("neo4j_agent_memory"):
+                    continue
+                names.update(alias.asname or alias.name for alias in node.names)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if not alias.name.startswith("neo4j_agent_memory"):
+                        names.add((alias.asname or alias.name).split(".")[0])
+        return names
+
+    @staticmethod
+    def _resolve_model_fields(class_name: str) -> set[str] | None:
+        spec = TestSettingsFieldDrift._MODELS_TO_CHECK.get(class_name)
+        if spec is None:
+            return None
+        module_path, attr = spec.split(":")
+        import importlib
+
+        module = importlib.import_module(module_path)
+        cls = getattr(module, attr)
+        return set(cls.model_fields.keys())
+
+    def test_no_unknown_kwargs_in_doc_constructions(self, python_snippets: list[CodeSnippet]):
+        """Walk every doc snippet's AST. For each ``Class(kwarg=...)`` call
+        whose class is in ``_MODELS_TO_CHECK``, verify each kwarg exists on
+        the live model.
+        """
+        violations: list[str] = []
+
+        for snippet in python_snippets:
+            if snippet.is_placeholder_snippet:
+                continue
+            try:
+                tree = snippet.parse()
+            except SyntaxError:
+                # Syntax test owns this — skip here so we only report drift.
+                continue
+
+            foreign = self._foreign_names(tree)
+
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                # Only handle ``ClassName(...)``, not ``module.ClassName(...)``.
+                if isinstance(func, ast.Name):
+                    class_name = func.id
+                elif isinstance(func, ast.Attribute):
+                    class_name = func.attr
+                else:
+                    continue
+
+                if class_name in foreign:
+                    continue
+
+                fields = self._resolve_model_fields(class_name)
+                if fields is None:
+                    continue
+
+                for kw in node.keywords:
+                    if kw.arg is None:  # **kwargs splat — can't check
+                        continue
+                    if kw.arg not in fields:
+                        violations.append(
+                            f"{snippet.file_path.name}:{snippet.line_number}"
+                            f" {class_name}({kw.arg}=...) is not a real field;"
+                            f" valid fields: {sorted(fields)}"
+                        )
+
+        assert not violations, (
+            "Documented config constructions reference unknown fields. "
+            "Either fix the docs to use valid kwargs, or add the field to "
+            "the model:\n  - " + "\n  - ".join(violations)
+        )

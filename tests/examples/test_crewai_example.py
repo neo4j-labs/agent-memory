@@ -6,9 +6,12 @@ from pathlib import Path
 
 import pytest
 
-# Check if CrewAI is available
+# Check if CrewAI is available. Import the base class from the same module path
+# the adapter uses (`crewai.memory.memory`): crewai 1.x no longer re-exports
+# `Memory` from the `crewai.memory` package, so probing the package would skip
+# every test below even with crewai installed.
 try:
-    from crewai.memory import Memory
+    from crewai.memory.memory import Memory
 
     CREWAI_AVAILABLE = True
 except ImportError:
@@ -152,7 +155,7 @@ class TestCrewAISourceCodeQuality:
             if memory_file.exists():
                 source_file = memory_file
 
-        source_code = source_file.read_text()
+        source_code = source_file.read_text(encoding="utf-8")
 
         # Should parse without syntax errors
         try:
@@ -170,7 +173,7 @@ class TestCrewAISourceCodeQuality:
             if memory_file.exists():
                 source_file = memory_file
 
-        source_code = source_file.read_text()
+        source_code = source_file.read_text(encoding="utf-8")
         tree = ast.parse(source_code)
 
         for node in ast.walk(tree):

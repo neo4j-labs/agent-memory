@@ -1,293 +1,245 @@
-= AWS Strands Agents Integration
-:description: Integrate Neo4j Agent Memory with AWS Strands Agents SDK
-:keywords: strands, aws, bedrock, neo4j, agent, tools
-:toc:
+= Use with Strands agents
+:description: Restore a Strands conversation through Neo4jSessionManager, then choose additional retrieval or tool surfaces only when your application needs them. The...
+:page-product: agent-memory
+:page-pagination:
+:toclevels: 2
+:sectanchors:
 
-This guide shows how to add Neo4j Context Graph memory to AWS Strands agents using the `@tool` decorated functions.
+Restore a Strands conversation through `Neo4jSessionManager`, then choose additional retrieval or tool surfaces only when your application needs them. The selected program verifies a fresh-process history restore before another model request.
 
-== Overview
+== 1. Prepare the selected environment
 
-The Strands integration provides four memory tools that agents can use:
+Install the AWS CLI before running the identity check below.
 
-[cols="1,2"]
-|===
-| Tool | Purpose
+anchor:_overview[]
+anchor:_installation[]
+anchor:_model_ids[]
 
-| `search_context`
-| Semantic search across memories and entities
+Use Python 3.11+, a POSIX shell, a dedicated AuraDB instance and AWS credentials authorized for both the selected Bedrock chat model/inference profile and Titan V2 embeddings. The `[strands]` extra selects the SDK's supported 1.x range. The TypeScript integration has different surfaces: see xref:how-to/typescript/strands.adoc[Strands for TypeScript].
 
-| `get_entity_graph`
-| Explore relationships around an entity
+Follow xref:tutorials/first-agent-memory.adoc#_step_2_set_up_neo4j[the Aura connection setup] for a dedicated test instance, then copy its URI, username and password into the exports below.
 
-| `add_memory`
-| Store information with entity extraction
-
-| `get_user_preferences`
-| Retrieve user preferences by category
-|===
-
-== Installation
+include::partial$python-tutorial-setup.adoc[]
 
 [source,bash]
 ----
-pip install neo4j-agent-memory[aws,strands]
+python -m pip install 'neo4j-agent-memory[strands,bedrock]==0.8.0'
+export AWS_REGION='us-east-1'
+export AWS_DEFAULT_REGION="$AWS_REGION"
+export BEDROCK_MODEL_ID='replace-with-an-authorized-model-or-inference-profile-id'
+export NEO4J_URI='neo4j+s://<instance-id>.databases.neo4j.io'
+export NEO4J_USERNAME='neo4j'
+export NEO4J_PASSWORD='replace-with-your-Aura-password'
+export NEO4J_DATABASE='neo4j'
+aws sts get-caller-identity
 ----
 
-== Quick Start
+== 2. Read the complete session recipe
+
+Save both complete files below in `agent-memory-tutorials/`. The program imports `aura_config` from the helper in the same directory.
+
+include::partial$python-aura-connection-file.adoc[]
+
+
+.Complete `strands_memory_tutorial.py`
+[%collapsible]
+====
+.Save as `strands_memory_tutorial.py`
+[source,python]
+----
+include::example$strands_memory_tutorial.py[]
+----
+====
+
+The manager is constructed from settings, owns its client and closes it through `with`. A local state file carries the same actual session ID into the second process. Entity extraction is disabled for this persistence check.
+
+== 3. Run and verify a fresh process
+
+anchor:_quick_start[]
+anchor:_search_add_add_messages[]
+anchor:_agent_system_prompts[]
+anchor:_session_manager_push_based[]
+anchor:_construction[]
+
+[source,bash]
+----
+python strands_memory_tutorial.py record
+python strands_memory_tutorial.py recall
+----
+
+Expected on recall: `Verified: prior message restored before the model call`. If that explicit check fails, a plausible model answer does not prove restoration. For Aura setup and cleanup, follow xref:tutorials/strands-agent-quickstart.adoc[the complete Strands tutorial].
+
+`record` refuses to run when `strands-tutorial-session.txt` already exists, for example after you finished the Strands tutorial in the same folder or after an interrupted first turn. Run the read-only check below, then follow the tutorial's xref:tutorials/strands-agent-quickstart.adoc#_inspect_an_interrupted_first_turn[recovery table] for its result:
+
+[source,bash]
+----
+python strands_memory_tutorial.py inspect
+----
+
+== Troubleshooting and cleanup
+
+anchor:_error_handling[]
+anchor:_performance_tips[]
+anchor:_reduce_latency[]
+anchor:_reduce_costs[]
+
+Confirm account/region/model access separately from authentication. `BedrockModel` accepts a deployment-specific model ID; aliases do not authorize it. Use a database whose vector dimensions match Titan V2's 1024 dimensions. Close the session manager to flush its buffered final message, and retain the state file when restarting. Remove the dedicated example database and local `strands-tutorial-session.txt` only when inspection is complete.
+
+== Choose retrieval and sharing behavior
+
+anchor:_configuration[]
+
+Pick a surface before configuring either class: use `Neo4jSessionManager` to transparently persist and restore the whole conversation transcript, and add `Neo4jMemoryStore` only when the agent also needs to pull retrieved memory into its own reasoning loop through `MemoryManager`. `context_graph_tools(...)` is a third, pull-based option: the model decides when to call the tools. The subsections below cover each surface, how to combine them, how to share memory across agents and their limits.
+
+.Session manager, memory store and graph tools over one Neo4j database, with Bedrock Titan V2 embeddings feeding the memory store and graph tools
+image::diagrams/strands-session-memory.svg["The Strands agent reaching Neo4jSessionManager, Neo4jMemoryStore and context_graph_tools, all three backed by the same Neo4j or Aura database, with Bedrock Titan V2 embeddings feeding the memory store and the graph tools",width=100%,link=self]
+
+=== Session manager options
+
+anchor:_constructor_reference[]
+
+`Neo4jSessionManager` persists and restores transcripts; it does not require the model to invoke a memory tool. One Strands session maps to one `Conversation`. Its constructor requires exactly one of `settings=` or `memory_client=`. Prefer settings-owned lifecycle for a synchronous Strands application.
+
+[cols="1,1,3",options="header"]
+|===
+|Argument |Default |Effect
+
+|`session_id` |required |Strands session identifier; maps to one `Conversation`.
+|`settings` / `memory_client` |`None` |Exactly one. With `settings`, the manager constructs and closes its own client. A `memory_client` must not already be connected on another event loop.
+|`user_id` |`None` |Scopes writes, and the preference lookup used for injection, to one user.
+|`retrieval_config` |`None` |A `Neo4jRetrievalConfig` turns on per-turn context injection. `None` means persistence only.
+|`extract_entities` |`True` |Runs entity extraction on stored messages (Bolt only; NAMS extracts server-side).
+|`record_tool_calls` |`False` |Records observed tool-use blocks in reasoning memory for audit.
+|`request_timeout` |`30.0` |Seconds to wait for each backend call made from Strands' synchronous hooks.
+|`restore_limit` |`None` |Maximum messages restored into the agent. `None` uses the backend default; Bolt returns up to 1000.
+|===
+
+`Neo4jSessionManager.for_nams(session_id, **kwargs)` builds a manager for the hosted service from `MEMORY_API_KEY` and optional `MEMORY_ENDPOINT`; `Neo4jMemoryStore.for_nams(config)` does the same for a store. The Bolt program above uses settings instead.
+
+=== Inject retrieved context per turn
+
+anchor:_retrieval_injection[]
+
+Pass `retrieval_config=` to have the session manager search long-term memory on every user message and prepend the matches to that message inside a `<user_context>` block. The stored message stays the user's original text, and nothing is prepended when no result passes `min_score`. Each turn costs one to three extra backend searches, which is why injection is off by default.
+
+This partial snippet reuses `session_id` and `settings` from `strands_memory_tutorial.py` and shows only the manager construction.
 
 [source,python]
 ----
+from neo4j_agent_memory.integrations.strands import (
+    Neo4jRetrievalConfig,
+    Neo4jSessionManager,
+)
+
+manager = Neo4jSessionManager(
+    session_id,
+    settings=settings,
+    retrieval_config=Neo4jRetrievalConfig(
+        top_k=10,                    # results per memory kind
+        min_score=0.2,               # similarity floor (Bolt only)
+        include_entities=True,
+        include_preferences=True,
+        include_facts=False,
+        context_tag="user_context",  # wrapper tag
+    ),
+)
+----
+
+On NAMS only entity search runs: preferences and facts are skipped, and `min_score` is not applied.
+
+=== Memory store options
+
+anchor:_memory_store[]
+anchor:_store_limitations[]
+
+`Neo4jMemoryStore(Neo4jMemoryStoreConfig(...))` implements Strands' memory-store surface. Configure it on `MemoryManager(stores=[store])` for agent-loop retrieval. `Neo4jMemoryStoreConfig` takes:
+
+* `name` (required) identifies the store, and `description` describes it to the model.
+* Exactly one of `client` (borrowed and left open) or `settings` (the store constructs and closes its client).
+* `max_search_results`, `min_score` (default `0.2`) and the `include_entities`, `include_preferences` and `include_facts` switches (all `True`) control retrieval.
+* `writable` (default `True`) and `extraction` (default `False`) control writes. Store extraction is off by default, so a store with the defaults does not capture every turn.
+* `conversation_id` selects the sink conversation for writes, and `user_id` scopes them.
+* `graph_tools` (default `True`) adds the store's graph tools to the agent.
+
+Reuse one configuration for several stores with `dataclasses.replace(config, name="team")`. See https://github.com/neo4j-labs/agent-memory/tree/main/examples/strands-memory-store[the maintained memory-store example] for its lifecycle and verified settings.
+
+=== Combine the store and the session manager
+
+anchor:_pairing_with_the_session_manager[]
+
+Choose one writer when combining a store and session manager. Leave store extraction disabled when the session manager owns transcript writes; otherwise a turn is written and extracted twice, and the session manager raises `ValueError` when it detects that pairing. Inject retrieved memory from one side only: either omit `retrieval_config` on the session manager, or pass `injection=False` to `MemoryManager`. The session manager logs a warning when both inject. Strands invocation-triggered extraction and backend entity extraction are separate stages; a successful write does not prove every derived entity is ready.
+
+See https://github.com/neo4j-labs/agent-memory/tree/main/examples/strands-session-manager[the maintained session-manager example] for two agents with separate sessions over one graph.
+
+=== Add graph tools
+
+anchor:_graph_tools[]
+anchor:_memory_tools_pull_based[]
+anchor:_configuration_2[]
+anchor:_basic_configuration[]
+anchor:_using_strandsconfig[]
+anchor:_from_environment_variables[]
+anchor:_pass_through_your_strands_model[]
+anchor:_tool_details[]
+anchor:_search_context[]
+anchor:_get_entity_graph[]
+anchor:_add_memory[]
+anchor:_get_user_preferences[]
+
+`context_graph_tools(...)` returns four Strands tools for a Bolt database. Tool names describe available actions; the model can choose not to call them.
+
+[source,python]
+----
+import os
+
 from strands import Agent
-from neo4j_agent_memory.integrations.strands import context_graph_tools
 
-# Get all Context Graph tools
-tools = context_graph_tools(
-    neo4j_uri="neo4j+s://xxx.databases.neo4j.io",
-    neo4j_password="your-password",
-    embedding_provider="bedrock",
-)
-
-# Create agent with memory tools
-agent = Agent(
-    model="anthropic.claude-sonnet-4-20250514-v1:0",
-    tools=tools,
-)
-
-# Agent can now use memory
-response = agent("Remember that I prefer Python over JavaScript")
-----
-
-== Configuration
-
-=== Basic Configuration
-
-[source,python]
-----
 from neo4j_agent_memory.integrations.strands import context_graph_tools
 
 tools = context_graph_tools(
-    # Neo4j connection
-    neo4j_uri="neo4j+s://xxx.databases.neo4j.io",
-    neo4j_user="neo4j",
-    neo4j_password="your-password",
-    neo4j_database="neo4j",
-
-    # Embedding configuration
-    embedding_provider="bedrock",  # or "openai", "vertex_ai"
+    neo4j_uri=os.environ["NEO4J_URI"],
+    neo4j_user=os.environ["NEO4J_USERNAME"],
+    neo4j_password=os.environ["NEO4J_PASSWORD"],
+    neo4j_database=os.getenv("NEO4J_DATABASE", "neo4j"),
+    embedding_provider="bedrock",                  # or "openai", "vertex_ai"
     embedding_model="amazon.titan-embed-text-v2:0",
-
-    # AWS configuration (for Bedrock)
-    aws_region="us-east-1",
+    aws_region=os.environ["AWS_REGION"],
 )
+agent = Agent(model=os.environ["BEDROCK_MODEL_ID"], tools=tools)
 ----
 
-=== Using StrandsConfig
+`neo4j_uri` and `neo4j_password` fall back to `NEO4J_URI` and `NEO4J_PASSWORD`. `StrandsConfig.from_env()` reads the whole configuration from the environment and is passed as `context_graph_tools(**config.to_dict())`. It reads `NEO4J_USER`, not `NEO4J_USERNAME`, and also `NEO4J_DATABASE`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `AWS_REGION` and `AWS_PROFILE`.
 
-[source,python]
-----
-from neo4j_agent_memory.integrations.strands import StrandsConfig, context_graph_tools
+[cols="1,3",options="header"]
+|===
+|Tool |Parameters and behavior
 
-config = StrandsConfig(
-    neo4j_uri="neo4j+s://xxx.databases.neo4j.io",
-    neo4j_password="your-password",
-    embedding_provider="bedrock",
-    embedding_model="amazon.titan-embed-text-v2:0",
-    aws_region="us-east-1",
-)
+|`search_context` |`query`, `user_id`, `top_k=10`, `min_score=0.5`, `include_relationships=True`. Searches messages, entities and preferences.
+|`get_entity_graph` |`entity_name`, `user_id`, `depth=2`, `relationship_types=None`. Returns the relationships around one entity.
+|`add_memory` |`content`, `user_id`, `session_id=None`, `extract_entities=True`. Stores a user message, in session `strands-<user_id>` when no session is given.
+|`get_user_preferences` |`user_id`, `category=None`. Searches stored preferences, optionally by category. The results are not filtered by `user_id`.
+|===
 
-tools = context_graph_tools(**config.to_dict())
-----
+The factory caches one client per URI, user and database; call `clear_client_cache()` when ending their lifecycle. `nams_context_graph_tools(...)` exposes hosted operations with a workspace key. `bedrock_llm_model()` and `bedrock_embedding_model()` return Bedrock model IDs, honoring `BEDROCK_MODEL_ID` and `BEDROCK_EMBEDDING_MODEL_ID`. `llm_provider_from_strands(model)` turns a Strands model ID into an `LLMProvider` when you want the same model for memory extraction.
 
-=== From Environment Variables
+=== Share memory across agents
 
-[source,python]
-----
-from neo4j_agent_memory.integrations.strands import StrandsConfig, context_graph_tools
+anchor:_multi_user_support[]
+anchor:_the_shared_brain_pattern[]
 
-# Reads from environment variables
-config = StrandsConfig.from_env()
-tools = context_graph_tools(**config.to_dict())
-----
+.Persistence and extraction readiness before dependent retrieval
+image::diagrams/shared-memory-data-flow-kyc-graph-credit.svg["One agent's writes are persisted and derived entities become ready before a second agent retrieves authorized context",width=100%,link=self]
 
-Required environment variables:
+Await writes, check the applicable extraction lifecycle, and apply workspace/database authorization before another agent retrieves results. A shared graph makes permitted records available through retrieval; it does not broadcast every fact immediately to every agent. `user_id` and session grouping do not provide universal entity isolation.
 
-[source,bash]
-----
-export NEO4J_URI=neo4j+s://xxx.databases.neo4j.io
-export NEO4J_PASSWORD=your-password
-export AWS_REGION=us-east-1
-----
+=== Limitations
 
-== Tool Details
+* One `Agent` per session manager. Attaching `Neo4jSessionManager` to a Strands Graph, Swarm or `BidiAgent` raises `NotImplementedError` at the first dispatch; use one of Strands' repository-backed managers for those topologies.
+* Text turns are restored; tool-use blocks and `agent.state` are not. Set `record_tool_calls=True` to keep an audit record of tool use.
+* Pass `settings=` or an unconnected `memory_client=`. A client already connected on another event loop cannot be driven from the manager's background loop.
+* Guardrail redaction rewrites the latest message before it is stored. After it is stored, Bolt deletes and re-adds the redacted message at the end of the history; NAMS cannot redact a stored message and logs a warning.
+* Hooks for `AfterInvocationEvent` registered after the session manager run before the final turn is stored; read persisted state on the next turn.
 
-=== search_context
+== See also
 
-Search for relevant memories and entities:
-
-[source,python]
-----
-# Agent calls this tool automatically
-result = search_context(
-    query="What do I know about the Acme project?",
-    user_id="user-123",
-    top_k=10,           # Max results
-    min_score=0.5,      # Similarity threshold
-    include_relationships=True,
-)
-----
-
-Returns:
-
-* Matching messages with similarity scores
-* Related entities
-* Entity relationships (if enabled)
-
-=== get_entity_graph
-
-Explore relationships around an entity:
-
-[source,python]
-----
-result = get_entity_graph(
-    entity_name="Acme Corp",
-    user_id="user-123",
-    depth=2,                    # Relationship depth
-    relationship_types=None,    # All types, or filter
-)
-----
-
-Returns:
-
-* Entity details
-* Connected entities
-* Relationship types and properties
-
-=== add_memory
-
-Store information with automatic entity extraction:
-
-[source,python]
-----
-result = add_memory(
-    content="John Smith from Acme Corp called about the Q4 project",
-    user_id="user-123",
-    session_id="session-456",
-    extract_entities=True,  # Auto-extract entities
-)
-----
-
-Returns:
-
-* Memory ID
-* Extracted entities (if enabled)
-* Entity relationships created
-
-=== get_user_preferences
-
-Retrieve user preferences:
-
-[source,python]
-----
-result = get_user_preferences(
-    user_id="user-123",
-    category="communication",  # Optional filter
-)
-----
-
-Returns:
-
-* List of preferences
-* Categories and values
-* Confidence scores
-
-== Agent System Prompts
-
-Guide your agent to use memory effectively:
-
-[source,python]
-----
-agent = Agent(
-    model="anthropic.claude-sonnet-4-20250514-v1:0",
-    tools=tools,
-    system_prompt="""You are an assistant with persistent memory.
-
-MEMORY USAGE:
-1. At the start of a conversation, use search_context to find relevant history
-2. When the user mentions entities (people, companies), use get_entity_graph
-3. Store important facts with add_memory
-4. Check get_user_preferences for personalization
-
-Always reference your memory when it's relevant to the conversation.""",
-)
-----
-
-== Multi-User Support
-
-Handle multiple users in the same application:
-
-[source,python]
-----
-# Tools are configured per-invocation
-# The agent passes user_id with each tool call
-
-agent = Agent(
-    model="anthropic.claude-sonnet-4-20250514-v1:0",
-    tools=tools,
-    system_prompt="""The current user is {user_id}.
-Always include user_id="{user_id}" in your memory tool calls.""",
-)
-
-# Inject user context
-response = agent(
-    f"[User: user-123] What do you remember about me?",
-)
-----
-
-== Error Handling
-
-Tools return error information in results:
-
-[source,python]
-----
-# If Neo4j is unavailable
-{
-    "error": "ConnectionError",
-    "message": "Failed to connect to Neo4j",
-    "memories": [],
-    "entities": []
-}
-----
-
-Configure the agent to handle errors gracefully:
-
-[source,python]
-----
-agent = Agent(
-    tools=tools,
-    system_prompt="""...
-
-If a memory tool returns an error, acknowledge it and continue
-without that context. Don't expose internal errors to users.""",
-)
-----
-
-== Performance Tips
-
-=== Reduce Latency
-
-1. **Use Bedrock in the same region** as your application
-2. **Limit `top_k`** to reduce result processing
-3. **Set `include_relationships=False`** when you don't need graph traversal
-
-=== Reduce Costs
-
-1. **Use Claude Haiku** for entity extraction (cheaper than Sonnet)
-2. **Batch memory additions** rather than storing every message
-3. **Filter by category** in `get_user_preferences`
-
-== See Also
-
-* xref:tutorials/strands-agent-quickstart.adoc[Strands Agent Tutorial]
-* xref:how-to/integrations/aws-bedrock-embeddings.adoc[Configure Bedrock Embeddings]
-* xref:how-to/integrations/aws-hybrid-memory.adoc[Hybrid Memory Provider]
-* https://strandsagents.com/docs[Strands Agents Documentation]
+See xref:reference/backend-capabilities.adoc[Backend capabilities], xref:explanation/multi-agent-sharing.adoc[Multi-agent sharing] and xref:how-to/integrations/aws-bedrock-embeddings.adoc[Bedrock embeddings]. Neo4j Agent Memory is community-supported Neo4j Labs software.
