@@ -2,8 +2,8 @@ name: TCK Conformance (Published Package)
 
 # Runs the agent-memory-tck Bronze conformance suite against the
 # *published* @neo4j-labs/agent-memory npm package. Distinct from the
-# in-tree typescript/test/tck/ suite (which runs in ci-typescript.yml) —
-# this verifies what users actually install.
+# opt-in in-tree typescript/test/tck/ suite (`npm run test:tck`), which
+# ci-typescript.yml does not run — this verifies what users actually install.
 #
 # Activated only after the TCK-side companion PR lands and
 # clients/typescript-pkg-runner/ exists in the TCK repo (see Step 7 of
@@ -30,19 +30,19 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout TCK
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: neo4j-labs/agent-memory-tck
           path: tck
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v7
 
       - name: Set up Python
         run: uv python install 3.12
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -67,7 +67,7 @@ jobs:
 
       - name: File issue on failure
         if: failure() && github.event_name == 'schedule'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             github.rest.issues.create({

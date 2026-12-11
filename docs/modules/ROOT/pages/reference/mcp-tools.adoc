@@ -1,34 +1,51 @@
-= MCP Tools Reference
+= Self-hosted Python MCP reference
+:description: Tool parameters, resource registrations and prompts for the self-hosted Python server in neo4j-agent-memory==0.8.0.
 :page-product: agent-memory
 :page-pagination:
 :toclevels: 2
 
-Complete reference for the neo4j-agent-memory MCP server tools, resources, and prompts.
+Tool parameters, resource registrations and prompts for the self-hosted Python server in `neo4j-agent-memory==0.8.0`.
 
 == Overview
 
-The MCP server exposes memory capabilities via the Model Context Protocol for Claude Desktop, Claude Code, Cursor, and other MCP-compatible hosts.
+This page documents the **self-hosted Python MCP server** you run yourself with
+`neo4j-agent-memory mcp serve` (against a bolt or NAMS backend). It exposes
+memory capabilities via the Model Context Protocol for Claude Desktop, Claude
+Code, Cursor, and other MCP-compatible hosts.
 
-image::diagrams/mcp-server-architecture.png[MCP server architecture: MCP client connects via protocol to server profiles, MemoryClient, and Neo4j,width=540,align=left]
+[NOTE]
+====
+The hosted NAMS backend also operates its **own** MCP server (OAuth-authenticated,
+a scope-dependent tool surface including ontology and skills) — see xref:reference/nams-mcp.adoc[Hosted
+NAMS MCP Server]. That one you connect to; this one you run.
+====
+
+.Self-hosted MCP client, server profiles, and backend-dependent memory operations
+image::diagrams/mcp-server-architecture.svg["Self-hosted MCP client, server profiles and backend-dependent memory operations",width=100%,link=self]
+
+[IMPORTANT]
+====
+Registration and operation support are different. With NAMS, `memory_add_preference`, `memory_add_fact`, and direct relationship creation delegate to unsupported operations. Choose supported search types explicitly and review xref:reference/backend-capabilities.adoc#scope[data scope]. The self-hosted registration inventory does not describe the separate hosted service.
+====
 
 Tools are organized into two profiles:
 
 * **Core** (6 tools): Essential read/write cycle for memory operations
-* **Extended** (16 tools): Full surface including reasoning traces, entity management, graph export, and Cypher queries
+* **Extended** (16 registered tools on Bolt; 20 on NAMS): Adds reasoning, entity, graph and query tools; four extra registrations are NAMS-specific
 
 Start the server with a specific profile:
 
 [source,bash]
 ----
 neo4j-agent-memory mcp serve --profile core      # 6 tools
-neo4j-agent-memory mcp serve --profile extended   # 16 tools (default)
+neo4j-agent-memory mcp serve --profile extended   # 16 on Bolt / 20 on NAMS (default profile)
 ----
 
-== Core Profile Tools
+== Core profile tools
 
 === memory_search
 
-Hybrid vector + graph search across all memory types.
+Search the selected memory types through the integration layer. With NAMS, pass `memory_types=["messages", "entities"]` to avoid the unsupported default preference search — see the fuller NAMS-limitations note under xref:reference/mcp-tools.adoc#_memory_add_preference[memory_add_preference] below.
 
 [cols="1,3", options="header"]
 |===
@@ -44,7 +61,7 @@ Hybrid vector + graph search across all memory types.
 | Types to search: `messages`, `entities`, `preferences`, `traces`. Defaults to messages, entities, preferences.
 
 | `session_id`
-| Filter message search to a specific session.
+| Requested message-search session. The checked Bolt implementation does not apply this filter; it is not an isolation guarantee.
 
 | `threshold`
 | Similarity threshold 0.0-1.0 (default: 0.7).
@@ -52,7 +69,7 @@ Hybrid vector + graph search across all memory types.
 
 === memory_get_context
 
-Assembled context from all memory types for the current session.
+Assembled context from enabled memory types. Retrieval can include results outside the current conversation; this is not an authorization boundary.
 
 [cols="1,3", options="header"]
 |===
@@ -79,7 +96,7 @@ Assembled context from all memory types for the current session.
 
 === memory_store_message
 
-Store a message with automatic entity extraction and preference detection.
+Store a message and invoke the configured extraction behavior. NAMS does not expose the Bolt preference-write API.
 
 [cols="1,3", options="header"]
 |===
@@ -127,7 +144,7 @@ Create or update an entity in the knowledge graph with POLE+O typing.
 
 === memory_add_preference
 
-Record a user preference for personalization.
+Record a preference for personalization. Bolt only; registration on NAMS does not make this write supported.
 
 [cols="1,3", options="header"]
 |===
@@ -148,7 +165,7 @@ Record a user preference for personalization.
 
 === memory_add_fact
 
-Store a subject-predicate-object fact triple.
+Store a subject-predicate-object fact triple. Bolt only.
 
 [cols="1,3", options="header"]
 |===
@@ -171,9 +188,12 @@ Store a subject-predicate-object fact triple.
 
 | `valid_until`
 | ISO date for when this fact expires.
+
+| `metadata`
+| Additional metadata (e.g., scope, stack_tags, temporality).
 |===
 
-== Extended Profile Additional Tools
+== Extended profile additional tools
 
 === memory_get_conversation
 
@@ -249,7 +269,7 @@ Export a subgraph as JSON for visualization or debugging.
 
 === memory_create_relationship
 
-Create a typed relationship between two entities.
+Create a typed relationship between two entities. Bolt only; the NAMS backend rejects this client-created relationship operation.
 
 [cols="1,3", options="header"]
 |===
@@ -368,7 +388,35 @@ Execute a read-only Cypher query against the knowledge graph.
 
 Write operations (`CREATE`, `MERGE`, `DELETE`, `SET`, `REMOVE`) are blocked for safety.
 
+== NAMS-specific extended registrations
+
+The extended profile adds these four registrations when the client uses NAMS.
+“Platinum” in source comments names a client conformance tier, not a pricing or support commitment — see xref:reference/nams-limits.adoc[NAMS limits and behavior] for what the conformance tiers mean.
+
+[cols="2,3,4",options="header"]
+|===
+| Tool | Parameters | Return and current limitation
+| `memory_set_entity_feedback`
+| Required `entity_id`, `feedback`; optional `user_identifier=None`
+| JSON text with `status`, `entity_id`, `feedback`. The wrapper accepts but does not forward `user_identifier`; workspace authentication supplies service scope.
+| `memory_get_entity_history`
+| Required `entity_id`; `limit=50`
+| JSON text with `entity_id` and `history`. This wrapper does not forward `limit` to the client.
+| `memory_get_entity_provenance`
+| Required `entity_id`
+| JSON text containing the client's provenance response, including available sources and extractors.
+| `memory_get_reflections`
+| Required `session_id`; `limit=20`
+| JSON text with `session_id` and `reflections`. This wrapper does not forward `limit` to the client.
+|===
+
+These wrappers catch operation errors and return JSON text with an `error` field.
+A successful MCP protocol response therefore still needs its tool result inspected.
+Live service behavior and visibility require an authenticated check against the intended workspace.
+
 == Resources
+
+The context URI is a resource template. Other rows are concrete resources. Registration does not bypass backend limitations; in particular, the preference resource cannot supply Bolt preference storage through NAMS.
 
 [cols="1,1,3", options="header"]
 |===
@@ -410,7 +458,7 @@ Write operations (`CREATE`, `MERGE`, `DELETE`, `SET`, `REMOVE`) are blocked for 
 | Review stored knowledge and flag contradictions or outdated information.
 |===
 
-== Server Instructions
+== Server instructions
 
 The server sends behavioral instructions during MCP initialization that teach Claude:
 
@@ -420,68 +468,61 @@ The server sends behavioral instructions during MCP initialization that teach Cl
 * To use POLE+O entity types and `UPPER_SNAKE_CASE` relationship types
 * (Extended) To record reasoning traces for complex tasks
 
-== CLI Reference
+== Transports
+
+The server is built on FastMCP 4 (MCP Python SDK 2) and serves two transports:
+
+[cols="1,3", options="header"]
+|===
+| Transport | When to use
+
+| `stdio` (default)
+| Local hosts that launch the server as a child process: Claude Desktop, Claude Code, Cursor. The host owns stdin/stdout, so nothing else may write to them -- the FastMCP startup banner is suppressed on this transport for that reason.
+
+| `http`
+| Streamable HTTP, the network transport in the current MCP spec. Use it for Cloud Run, Kubernetes, or any deployment where several clients share one server. `streamable-http` is accepted as an explicit spelling of the same thing.
+|===
+
+Export the Aura credentials from xref:tutorials/first-agent-memory.adoc#_step_2_set_up_neo4j[the Aura connection setup] before starting either transport. The server process connects to Aura through the `bolt` backend; its transport determines how the MCP host reaches that process.
 
 [source,bash]
 ----
-neo4j-agent-memory mcp serve [OPTIONS]
+# Local process, for a desktop host; memory is stored in Aura.
+neo4j-agent-memory mcp serve --backend bolt \
+  --uri "$NEO4J_URI" --user "$NEO4J_USERNAME"
+
+# networked, Streamable HTTP on all interfaces
+neo4j-agent-memory mcp serve --transport http --host 0.0.0.0 --port 8080 \
+  --backend bolt --uri "$NEO4J_URI" --user "$NEO4J_USERNAME"
 ----
 
-[cols="1,1,3", options="header"]
-|===
-| Option | Default | Description
+[WARNING]
+====
+`--transport sse` is **deprecated**. The MCP specification replaced the legacy
+HTTP+SSE transport with Streamable HTTP, and FastMCP 4 deprecated it in turn.
+The flag is still accepted so existing launch configurations keep starting, but
+it logs a warning and serves Streamable HTTP. Switch to `--transport http`.
 
-| `--uri`
-| `bolt://localhost:7687`
-| Neo4j connection URI. Env: `NEO4J_URI`.
+The endpoint path also changed with it: Streamable HTTP serves a single
+`POST`/`GET` endpoint at `/mcp` (no trailing slash; `/mcp/` answers with a redirect), not the old `/sse` + `/messages` pair. Update
+client URLs alongside the flag.
+====
 
-| `--user`
-| `neo4j`
-| Neo4j username. Env: `NEO4J_USER`.
+== CLI reference
 
-| `--password`
-| (required)
-| Neo4j password. Env: `NEO4J_PASSWORD`.
+The maintained options, defaults and environment precedence are in
+xref:reference/cli.adoc[CLI reference]. The core profile registers six tools;
+the extended profile registers sixteen with Bolt or twenty with NAMS.
 
-| `--database`
-| `neo4j`
-| Neo4j database name.
+== Runnable example
 
-| `--transport`
-| `stdio`
-| Transport: `stdio`, `sse`, or `http`.
+link:https://github.com/neo4j-labs/agent-memory/tree/main/examples/claude-code-team-memory[`examples/claude-code-team-memory/`]
+wires this server (both profiles) and the hosted NAMS MCP server side by side in
+Claude Code, Claude Desktop and Cursor, with no agent code.
 
-| `--host`
-| `127.0.0.1`
-| Host for SSE/HTTP transports.
-
-| `--port`
-| `8080`
-| Port for SSE/HTTP transports.
-
-| `--profile`
-| `extended`
-| Tool profile: `core` (6) or `extended` (16).
-
-| `--session-strategy`
-| `per_conversation`
-| Session ID strategy: `per_conversation`, `per_day`, `persistent`.
-
-| `--user-id`
-| (none)
-| User ID for `per_day`/`persistent` strategies. Env: `MCP_USER_ID`.
-
-| `--observation-threshold`
-| `30000`
-| Token threshold for observational memory compression.
-
-| `--no-auto-preferences`
-| `false`
-| Disable automatic preference detection.
-|===
-
-== See Also
+== See also
 
 * xref:how-to/typescript/mcp.adoc[Wire the same tools into the TypeScript SDK]
-* xref:reference/rest-api.adoc[NAMS REST API] - HTTP surface backing the MCP tools
+* xref:reference/backend-capabilities.adoc[Backend capabilities and scope]
+* xref:reference/rest-api.adoc[NAMS REST API] - HTTP surface used by the NAMS backend
 * link:https://github.com/neo4j-labs/agent-memory-tck/blob/main/docs/reference/mcp-tools.adoc[MCP tools spec in the TCK] - Cross-language behavioral contract

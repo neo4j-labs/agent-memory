@@ -1,4 +1,4 @@
-"""Microsoft Agent Framework BaseContextProvider implementation.
+"""Microsoft Agent Framework ContextProvider implementation.
 
 Provides Neo4j-backed context injection and memory extraction for
 Microsoft Agent Framework agents.
@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 from typing import TYPE_CHECKING, Any
+
+from neo4j_agent_memory.memory.short_term import ShortTermMemory
 
 from ..base import (
     format_context_section,
@@ -28,15 +30,15 @@ logger = logging.getLogger(__name__)
 try:
     from agent_framework import (
         AgentSession,
-        BaseContextProvider,
+        ContextProvider,
         Message,
         SessionContext,
         SupportsAgentRun,
     )
 
-    class Neo4jContextProvider(BaseContextProvider):
+    class Neo4jContextProvider(ContextProvider):
         """
-        Microsoft Agent Framework BaseContextProvider backed by Neo4j Agent Memory.
+        Microsoft Agent Framework ContextProvider backed by Neo4j Agent Memory.
 
         Provides automatic context injection before agent invocation and memory
         extraction after agent responses. Supports all three memory types:
@@ -489,11 +491,14 @@ Use this information to provide personalized, contextually relevant responses.""
 
             async def extract_batch() -> None:
                 try:
-                    # Use session-level extraction
-                    await self._client.short_term.extract_entities_from_session(
-                        session_id=self._session_id,
-                        batch_size=10,
-                    )
+                    # Session-level extraction is bolt-only; NAMS extracts
+                    # entities server-side, so there's nothing to trigger here.
+                    short_term = self._client.short_term
+                    if isinstance(short_term, ShortTermMemory):
+                        await short_term.extract_entities_from_session(
+                            session_id=self._session_id,
+                            batch_size=10,
+                        )
                 except Exception as e:
                     logger.debug(f"Background extraction error: {e}")
 

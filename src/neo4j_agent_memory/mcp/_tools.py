@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from fastmcp import Context
 
@@ -31,17 +31,22 @@ logger = logging.getLogger(__name__)
 
 
 # ── Tool annotations ──────────────────────────────────────────────────
+#
+# MCP Python SDK 2 (which FastMCP 4 builds on) renamed the ``ToolAnnotations``
+# fields to snake_case. FastMCP still accepts the legacy camelCase spelling via
+# a compatibility shim that can be switched off, so these dicts use the native
+# names. They are serialised back to the wire's camelCase by the SDK.
 
 READ_ANNOTATIONS = {
-    "readOnlyHint": True,
-    "destructiveHint": False,
-    "idempotentHint": True,
+    "read_only_hint": True,
+    "destructive_hint": False,
+    "idempotent_hint": True,
 }
 
 WRITE_ANNOTATIONS = {
-    "readOnlyHint": False,
-    "destructiveHint": False,
-    "idempotentHint": False,
+    "read_only_hint": False,
+    "destructive_hint": False,
+    "idempotent_hint": False,
 }
 
 
@@ -464,8 +469,17 @@ def _register_extended_tools(mcp: FastMCP) -> None:
         client = get_client(ctx)
 
         try:
+            # The tool accepts list[str] from MCP callers; cast to the narrower
+            # Literal type expected by get_graph. The cast is safe regardless of
+            # the actual string values because get_graph selects memory types by
+            # membership (e.g. ``"short_term" in memory_types``) and silently
+            # ignores any unrecognized value rather than dispatching on it.
+            typed_memory_types = cast(
+                list[Literal["short_term", "long_term", "reasoning"]] | None,
+                memory_types,
+            )
             graph = await client.get_graph(
-                memory_types=memory_types,
+                memory_types=typed_memory_types,
                 session_id=session_id,
                 limit=limit,
                 include_embeddings=False,
@@ -709,8 +723,13 @@ def _register_extended_tools(mcp: FastMCP) -> None:
             session_id: Session ID to get observations for.
         """
         try:
-            # Try to get observer from lifespan context
-            observer = ctx.request_context.lifespan_context.get("observer")
+            # get_observer returns None when no observer is configured, and
+            # raises RuntimeError when there is no active MCP request context
+            # (i.e. called outside a session). Either way the surrounding
+            # try/except below turns a missing context into an error response.
+            from neo4j_agent_memory.mcp._common import get_observer
+
+            observer = get_observer(ctx)
             if observer is not None:
                 result = await observer.get_observations(session_id)
                 return json.dumps(result, default=str)
@@ -802,7 +821,6 @@ def _register_platinum_tools(mcp: FastMCP) -> None:
         ctx: Context,
         entity_id: str,
         feedback: str,
-        user_identifier: str | None = None,
     ) -> str:
         """Record user feedback on an entity (NAMS Platinum).
 
@@ -815,14 +833,12 @@ def _register_platinum_tools(mcp: FastMCP) -> None:
                 memory_search).
             feedback: Free-form feedback — convention is "positive" or
                 "negative".
-            user_identifier: Optional per-user scoping (multi-tenant).
         """
         client = get_client(ctx)
         try:
-            # Platinum-tier — present on NamsLongTermMemory at runtime.
-            await client.long_term.set_entity_feedback(  # type: ignore[attr-defined]
-                entity_id, feedback, user_identifier=user_identifier
-            )
+            # Platinum-tier: bolt raises NotSupportedError (caught below);
+            # NAMS records the feedback.
+            await client.long_term.set_entity_feedback(entity_id, feedback)
             return json.dumps({"status": "ok", "entity_id": entity_id, "feedback": feedback})
         except Exception as e:
             logger.error(f"Error in memory_set_entity_feedback: {e}")
@@ -843,13 +859,13 @@ def _register_platinum_tools(mcp: FastMCP) -> None:
 
         Args:
             entity_id: Entity UUID.
-            limit: Maximum history entries to return (default: 50).
+            limit: Maximum history entries to return (default: 50; minimum: 1).
         """
         client = get_client(ctx)
         try:
-            history = await client.long_term.get_entity_history(  # type: ignore[attr-defined]
-                entity_id, limit=limit
-            )
+            if limit < 1:
+                raise ValueError("limit must be at least 1")
+            history = (await client.long_term.get_entity_history(entity_id))[:limit]
             return json.dumps({"entity_id": entity_id, "history": history}, default=str)
         except Exception as e:
             logger.error(f"Error in memory_get_entity_history: {e}")
@@ -870,7 +886,7 @@ def _register_platinum_tools(mcp: FastMCP) -> None:
         """
         client = get_client(ctx)
         try:
-            prov = await client.long_term.get_entity_provenance(entity_id)  # type: ignore[arg-type]
+            prov = await client.long_term.get_entity_provenance(entity_id)
             return json.dumps(prov, default=str)
         except Exception as e:
             logger.error(f"Error in memory_get_entity_provenance: {e}")
@@ -891,13 +907,13 @@ def _register_platinum_tools(mcp: FastMCP) -> None:
 
         Args:
             session_id: Session identifier.
-            limit: Maximum reflections to return (default: 20).
+            limit: Maximum reflections to return (default: 20; minimum: 1).
         """
         client = get_client(ctx)
         try:
-            reflections = await client.short_term.get_reflections(  # type: ignore[attr-defined]
-                session_id, limit=limit
-            )
+            if limit < 1:
+                raise ValueError("limit must be at least 1")
+            reflections = (await client.short_term.get_reflections(session_id))[:limit]
             return json.dumps({"session_id": session_id, "reflections": reflections}, default=str)
         except Exception as e:
             logger.error(f"Error in memory_get_reflections: {e}")

@@ -83,13 +83,16 @@ class TestLongTermProtocol:
             assert required in names
 
     def test_silver_methods_present(self):
+        # supersede_preference / get_entity_relationships are intentionally
+        # absent: bolt and NAMS disagree on arity/return type for both (not
+        # just an optional extra), so no single signature is honest for
+        # both backends without an implementation change. See
+        # LongTermProtocol's class-level comment and task-3-report.md.
         names = _method_names(LongTermProtocol)
         for required in (
             "get_related_entities",
             "get_preferences_for",
-            "supersede_preference",
             "get_facts_about",
-            "get_entity_relationships",
             "get_context",
         ):
             assert required in names
@@ -132,9 +135,13 @@ class TestReasoningProtocol:
             assert required in names
 
     def test_gold_methods_present(self):
+        # get_tool_stats is intentionally absent: it's a bolt-only
+        # capability (NAMS raises NotSupportedError unconditionally, and
+        # bolt/NAMS disagree on the aggregate-stats shape). It belongs on
+        # a bolt-specific sub-protocol in a later task, not the base
+        # contract. See task-4-report.md.
         names = _method_names(ReasoningProtocol)
-        for required in ("get_tool_stats", "link_trace_to_message"):
-            assert required in names
+        assert "link_trace_to_message" in names
 
 
 class TestCypherQueryProtocol:
@@ -164,23 +171,15 @@ class TestBoltImplsImplementProtocols:
         from neo4j_agent_memory.memory.short_term import ShortTermMemory
 
         # We can't easily instantiate ShortTermMemory without dependencies,
-        # but we can check class-level method presence.
+        # but we can check class-level method presence. As of the type-safety
+        # Phase 5 audit, bolt implements the *full* protocol — the Gold-tier
+        # conversation methods are real, the Platinum-tier
+        # observation/reflection methods raise NotSupportedError — so no
+        # method may be missing.
         proto_methods = _method_names(ShortTermProtocol)
         impl_methods = {name for name in dir(ShortTermMemory) if not name.startswith("_")}
         missing = proto_methods - impl_methods
-        # Platinum tier methods are not on bolt impl in Phase 1 — they get
-        # added (or stubbed with NotSupportedError) in Phase 3+. Filter them.
-        platinum_only = {
-            "bulk_add_messages",
-            "get_observations",
-            "get_reflections",
-            "create_conversation",
-            "list_conversations",
-        }
-        unexpected_missing = missing - platinum_only
-        assert not unexpected_missing, (
-            f"ShortTermMemory missing protocol methods: {unexpected_missing}"
-        )
+        assert not missing, f"ShortTermMemory missing protocol methods: {missing}"
 
     def test_long_term_memory_satisfies_protocol(self):
         from neo4j_agent_memory.memory.long_term import LongTermMemory
@@ -188,11 +187,7 @@ class TestBoltImplsImplementProtocols:
         proto_methods = _method_names(LongTermProtocol)
         impl_methods = {name for name in dir(LongTermMemory) if not name.startswith("_")}
         missing = proto_methods - impl_methods
-        platinum_only = {"set_entity_feedback", "get_entity_history"}
-        unexpected_missing = missing - platinum_only
-        assert not unexpected_missing, (
-            f"LongTermMemory missing protocol methods: {unexpected_missing}"
-        )
+        assert not missing, f"LongTermMemory missing protocol methods: {missing}"
 
     def test_reasoning_memory_satisfies_protocol(self):
         from neo4j_agent_memory.memory.reasoning import ReasoningMemory
