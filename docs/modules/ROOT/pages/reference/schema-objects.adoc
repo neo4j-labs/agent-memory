@@ -1,24 +1,81 @@
-= Schema Objects Reference
+= Schema objects reference
+:page-pagination:
+:description: Inventory of the constraints, regular indexes, text indexes, vector indexes, full-text indexes, and point indexes that the bolt backend attempts to create on connection. NAMS...
 :page-product: agent-memory
 :toclevels: 2
 
-Complete inventory of the constraints, regular indexes, vector indexes,
-and point indexes that `neo4j-agent-memory` creates on first connection.
+Inventory of the constraints, regular indexes, text indexes, vector indexes, full-text indexes, and point indexes that the bolt backend attempts to create on connection. NAMS manages its schema on the service; `client.schema` is not supported there.
 Use this page to answer "what schema changes will this library make to
 my Neo4j database?" before deploying.
 
-All schema objects are created by `SchemaManager.setup_all()`, which
+Schema creation is performed by `neo4j_agent_memory.graph.schema.SchemaManager.setup_all()`, which
 runs as part of `MemoryClient.connect()`. Existing constraints/indexes
 with the same name are skipped; the operation is idempotent.
+
+`setup_all()` also runs a one-time data backfill that copies the legacy `relation_type` property of `RELATED_TO` relationships into `type`, the canonical relationship-name property since 0.7. It runs once per database: completion is recorded on a `(:SchemaMigration {name: "relation_type_backfill"})` node, and later connects skip it. A failure is logged rather than raised, and the backfill is retried on the next connect. Set `schema_config.backfill_relation_types=False` to skip it and run the equivalent query yourself in batches on a very large graph.
+
+A second one-time backfill, recorded as `(:SchemaMigration {name: "entity_keys_backfill"})` and gated by the same setting, fills the entity lookup keys that entity resolution reads: `name_key` (the lower-cased name) and `surface_keys` (every surface form — name, canonical name and aliases — lower-cased between `|` delimiters). Every library write keeps both up to date. An entity written by your own Cypher has neither until you set them, and resolution's exact-name and name-prefix lookups cannot find it.
 
 The authoritative source is
 `src/neo4j_agent_memory/graph/schema.py`. This page is a human-readable
 reference to the schema objects the library creates, but consult that
 file for the complete current inventory used in deployments.
 
+== Session-distillation graph model
+
+Session distillation writes `:Summary` nodes for a conversation outline and,
+when community detection is enabled, `:Community` nodes for the threads of a
+session. See xref:reference/backend-capabilities.adoc#_session_distillation_and_communities[Session distillation and communities]
+for backend requirements and operating costs.
+
+A `Summary` represents one message stretch. In addition to its identifier,
+session, span, timestamps and text, it has these retrieval properties:
+
+[cols="1,1,4"]
+|===
+| Property | Type | Meaning
+
+| `detail` | string | `stretch` for the shorter outline of a message stretch, or `exchange` for the outline with one bullet per exchange. Summaries written before this property existed are treated as `stretch`.
+| `embedding` | vector or null | Embedding of the summary text, used by `summary_search`. It is null when no embedder is configured or until `embed_summaries` backfills an older summary.
+|===
+
+A `Community` is one level of a session's hierarchical Louvain clustering. Its
+properties are:
+
+[cols="1,1,4"]
+|===
+| Property | Type | Meaning
+
+| `id` | string | Unique community identifier.
+| `session_id` | string | Session whose entities and exchanges define the community.
+| `level` | integer | Hierarchy level; level 0 is the finest grouping and higher levels are wider themes.
+| `size` | integer | Number of entities in the community at this level.
+| `entity_names` | list of strings | Up to 12 member-entity display names, with the most frequently occurring entities first.
+| `messages` | list of integers | Positions of the first messages of the exchanges assigned to this thread.
+| `weight` | integer | Number of exchanges assigned to the thread.
+| `first_index` | integer | Position of the thread's first assigned exchange.
+| `last_index` | integer | Position of the thread's last assigned exchange.
+| `created_at` | datetime | When detection wrote the community.
+| `title` | string | LLM-written thread title; present after community summarization.
+| `summary` | string | LLM-written, dated bullet points for the thread; present after community summarization.
+| `embedding` | vector or null | Embedding of the title and summary, used for community and thread retrieval.
+| `summarized_at` | datetime | When community summarization last wrote the title, summary and embedding.
+|===
+
+The community relationships have these directions and meanings:
+
+[cols="1,2,4"]
+|===
+| Relationship | Direction | Meaning
+
+| `IN_COMMUNITY` | `(:Entity)-[:IN_COMMUNITY]->(:Community)` | The entity belongs to this finest-level (level 0) community. Entities link only to level 0; wider levels contain them through their child communities.
+| `PARENT_COMMUNITY` | `(:Community)-[:PARENT_COMMUNITY]->(:Community)` | The child community is a finer grouping within the parent community at the next wider level of the same session's hierarchy.
+| `HAS_COMMUNITY` | `(:Conversation)-[:HAS_COMMUNITY]->(:Community)` | The conversation owns this community at every stored hierarchy level. Detection scopes communities by the conversation's session ID.
+|===
+
 == Unique constraints
 
-[cols="1,1,1,3"]
+[cols="4,3,2,3"]
 |===
 | Name | Label | Property | Purpose
 
@@ -27,6 +84,9 @@ file for the complete current inventory used in deployments.
 | `entity_id`             | `Entity`             | `id`         | Unique entity identifier across all subtypes.
 | `preference_id`         | `Preference`         | `id`         | Unique preference identifier.
 | `fact_id`               | `Fact`               | `id`         | Unique fact identifier.
+| `summary_id`            | `Summary`            | `id`         | Unique identifier of a conversation-outline summary (session distillation).
+| `decision_id`           | `Decision`           | `id`         | Unique decision identifier (session distillation).
+| `community_id`          | `Community`          | `id`         | Unique identifier of a community of entities (session distillation).
 | `reasoning_trace_id`    | `ReasoningTrace`     | `id`         | Unique reasoning-trace identifier.
 | `reasoning_step_id`     | `ReasoningStep`      | `id`         | Unique reasoning-step identifier.
 | `tool_name`             | `Tool`               | `name`       | One `Tool` node per unique tool name (used for aggregated stats).
@@ -34,13 +94,16 @@ file for the complete current inventory used in deployments.
 | `user_identifier`       | `User`               | `identifier` | Unique user identifier (multi-tenancy).
 | `consolidation_run_id`  | `ConsolidationRun`   | `id`         | Unique consolidation-job run identifier.
 | `memory_read_audit_id`  | `MemoryReadAudit`    | `id`         | Unique memory-read audit event identifier.
+| `ontology_id`           | `Ontology`           | `id`         | Unique stored-ontology identifier (bolt `client.ontology`).
+| `ontology_version_id`   | `OntologyVersion`    | `id`         | Unique ontology-version identifier.
+| `ontology_lock_id`      | `OntologyLock`       | `id`         | Backs the single lock node that serializes concurrent ontology activations.
 |===
 
 == Regular indexes
 
 Lookup indexes for common filter / equality queries.
 
-[cols="1,1,1,3"]
+[cols="4,3,2,3"]
 |===
 | Name | Label | Property | Purpose
 
@@ -51,6 +114,7 @@ Lookup indexes for common filter / equality queries.
 | `entity_type_idx`            | `Entity`            | `type`           | Filter entities by POLE+O (or custom) type.
 | `entity_name_idx`            | `Entity`            | `name`           | Look up entities by display name.
 | `entity_canonical_idx`       | `Entity`            | `canonical_name` | Look up entities by deduplicated canonical name.
+| `entity_name_key_idx`        | `Entity`            | `name_key`       | Entity resolution: names starting with a mention's first token.
 | `preference_category_idx`    | `Preference`        | `category`       | Filter preferences by category.
 | `trace_session_idx`          | `ReasoningTrace`    | `session_id`     | Reasoning traces for a session.
 | `trace_success_idx`          | `ReasoningTrace`    | `success`        | Successful vs. failed traces.
@@ -58,6 +122,19 @@ Lookup indexes for common filter / equality queries.
 | `consolidation_run_kind_idx` | `ConsolidationRun`  | `kind`           | Filter consolidation runs by kind.
 | `memory_read_audit_kind_idx` | `MemoryReadAudit`   | `kind`           | Filter memory-read audit events by kind.
 | `tool_call_status_idx`       | `ToolCall`          | `status`         | Filter tool calls by status.
+| `ontology_name_idx`          | `Ontology`          | `name`           | Look up stored ontologies by name.
+|===
+
+== Text indexes
+
+Back the `CONTAINS` and `ENDS WITH` lookups of entity resolution, which runs on every ingested message.
+
+[cols="4,3,2,3"]
+|===
+| Name | Label | Property | Purpose
+
+| `entity_surface_keys_idx`   | `Entity` | `surface_keys` | Entity resolution: exact match on any surface form (name, canonical name, alias).
+| `entity_name_key_text_idx`  | `Entity` | `name_key`     | Entity resolution: names ending with a mention's last token.
 |===
 
 == Vector indexes
@@ -65,11 +142,11 @@ Lookup indexes for common filter / equality queries.
 Created with the embedding dimensions configured at construction time
 (`SchemaManager(client, vector_dimensions=...)`). Default is 1536.
 
-NOTE: Vector indexes require Neo4j 5.11+. On older databases the library
-silently skips creation — semantic search via these indexes won't
-work, but the rest of the library functions normally.
+Vector-index creation exceptions are currently suppressed, including failures unrelated to server version. A successful connection therefore does not prove every index exists or is online. Point-index creation also suppresses errors. Inspect `SHOW INDEXES` when validating deployment permissions and semantic/geospatial query behavior.
 
-[cols="1,1,1,3"]
+After setup, MemoryClient validates the dimensions of existing managed vector indexes against the configured embedder. Mismatches raise EmbeddingDimensionMismatchError; unrelated index names are not checked. Changing a model requires the migration workflow, not just changing this setting.
+
+[cols="4,3,2,3"]
 |===
 | Name | Label | Property | Purpose
 
@@ -77,15 +154,33 @@ work, but the rest of the library functions normally.
 | `entity_embedding_idx`      | `Entity`          | `embedding`      | Semantic search over entity descriptions.
 | `preference_embedding_idx`  | `Preference`      | `embedding`      | Semantic search over preferences.
 | `fact_embedding_idx`        | `Fact`            | `embedding`      | Semantic search over facts.
+| `decision_embedding_idx`    | `Decision`        | `embedding`      | Semantic search over decisions.
+| `summary_embedding_idx`     | `Summary`         | `embedding`      | Semantic search over the summaries of a conversation outline.
+| `community_embedding_idx`   | `Community`       | `embedding`      | Semantic search over community (thread) summaries.
 | `task_embedding_idx`        | `ReasoningTrace`  | `task_embedding` | Search past reasoning traces by task similarity.
 | `step_embedding_idx`        | `ReasoningStep`   | `embedding`      | Semantic search over individual reasoning steps (used by `search_steps`).
+|===
+
+== Full-text indexes
+
+Created for keyword search during hybrid context assembly
+(`get_context(strategy="hybrid", keyword=True)`). A failure to create one is
+logged as a warning and does not stop setup: keyword search is then skipped.
+
+[cols="4,3,3,3"]
+|===
+| Name | Label | Properties | Purpose
+
+| `message_content_fulltext_idx`   | `Message`   | `content`          | Keyword search over message text.
+| `fact_text_fulltext_idx`         | `Fact`      | `text`             | Keyword search over distilled statements.
+| `community_summary_fulltext_idx` | `Community` | `title`, `summary` | Keyword search over community (thread) summaries.
 |===
 
 == Point indexes
 
 Created for geospatial queries on Location entities.
 
-[cols="1,1,1,3"]
+[cols="4,3,2,3"]
 |===
 | Name | Label | Property | Purpose
 
@@ -96,9 +191,9 @@ Created for geospatial queries on Location entities.
 
 `SchemaManager.drop_all()` removes every constraint and index whose name
 starts with one of `conversation_`, `message_`, `entity_`,
-`preference_`, `fact_`, `reasoning_`, `trace_`, `tool_`, `task_`,
-`step_`, `user_`, `consolidation_`, or `memory_read_`. It does not
-delete data — only schema definitions.
+`preference_`, `fact_`, `summary_`, `decision_`, `community_`,
+`reasoning_`, `trace_`, `tool_`, `task_`, `step_`, `user_`,
+`consolidation_`, `memory_read_`, or `ontology_`. It does not delete data, but its prefix matching can also remove application-owned schema objects using those prefixes. Inspect the current inventory before deliberately calling it.
 
 [source,python]
 ----
@@ -106,7 +201,8 @@ async with MemoryClient(settings) as client:
     await client.schema.drop_all()
 ----
 
-== See Also
+== See also
 
-* xref:reference/configuration.adoc[Configuration Reference] — how to override `vector_dimensions` and other schema-related options.
-* xref:explanation/graph-architecture.adoc[Graph Architecture] — the relationships these constraints/indexes support.
+* xref:reference/configuration.adoc[Configuration reference] — provider dimensions and other configuration options.
+* xref:how-to/migrate-embedding-model.adoc[Migrate embedding models] — recreate indexes and re-embed stored data.
+* xref:explanation/graph-architecture.adoc[Graph memory architecture] — the relationships these constraints/indexes support.

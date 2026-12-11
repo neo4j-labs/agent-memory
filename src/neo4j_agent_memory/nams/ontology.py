@@ -5,8 +5,9 @@ graph: entity types (each mapped onto a POLE+O ``pole_type``) with typed
 properties (``required`` / ``unique`` / ``enum`` constraints) and typed
 relationships. NAMS ships ~28 system templates and supports
 workspace-owned ontologies with immutable revisions, activation, and a
-per-version ``validation_mode`` (``permissive`` records non-conforming
-writes; ``strict`` rejects them).
+per-version ``validation_mode`` (``permissive`` or ``strict``). Enforcement
+depends on the service operation; activation alone does not verify a write
+constraint.
 
 This module exposes :class:`NamsOntology` — the ``client.ontology``
 accessor — plus the Pydantic models that hide the wire shape (notably the
@@ -16,9 +17,9 @@ into :class:`OntologyDocument`).
 Contract note
 =============
 
-The ontology endpoints are **not** documented in the staging OpenAPI;
-the routes and payloads below were verified empirically against the
-development/staging deployment:
+The routes below use the service’s snake_case ontology contract. The
+active response carries its bound version, which can be older than the
+latest revision:
 
 * ``GET    /ontologies``                          → list (summaries)
 * ``GET    /ontologies/{id}``                      → ``{record, versions[]}``
@@ -32,239 +33,59 @@ development/staging deployment:
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING, Annotated, Any
-
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from typing import TYPE_CHECKING, Any
 
 from neo4j_agent_memory.core.exceptions import NotSupportedError
 from neo4j_agent_memory.nams.endpoints import EndpointSpec
+
+# The document model moved to ``neo4j_agent_memory.ontology.models`` in 0.7 so
+# both backends share one shape. Everything is re-exported here unchanged —
+# ``from neo4j_agent_memory.nams.ontology import OntologyDocument`` still works,
+# and the wire shapes and class names are identical.
+from neo4j_agent_memory.ontology.models import (
+    ActiveOntology,
+    DomainInfo,
+    EntityTypeDef,
+    ImportWarning,
+    MigrationJob,
+    Ontology,
+    OntologyDiff,
+    OntologyDocument,
+    OntologyImportResult,
+    OntologyRecord,
+    OntologySummary,
+    OntologyVersion,
+    PropertyDef,
+    RelationshipDef,
+    _as_document_dict,
+    _parse_document_strict,
+    _parse_version,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.nams.transport import HttpTransport
 
 
-def _none_to_list(v: Any) -> Any:
-    """Coerce a ``null`` collection to ``[]`` (the service emits null for empty)."""
-    return [] if v is None else v
-
-
-# -----------------------------------------------------------------------------
-# Models — lenient (extra="ignore") so server additions don't break parsing.
-# -----------------------------------------------------------------------------
-
-
-class _Lenient(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-
-class PropertyDef(_Lenient):
-    """A typed property on an entity type."""
-
-    name: str
-    type: str  # string | datetime | date | float | integer
-    required: bool = False
-    unique: bool = False
-    enum: list[str] | None = None
-
-
-class EntityTypeDef(_Lenient):
-    """A typed entity in the ontology, mapped onto a POLE+O ``pole_type``."""
-
-    label: str
-    pole_type: str  # PERSON | ORGANIZATION | LOCATION | EVENT | OBJECT
-    subtype: str | None = None
-    color: str | None = None
-    icon: str | None = None
-    properties: Annotated[list[PropertyDef], BeforeValidator(_none_to_list)] = Field(
-        default_factory=list
-    )
-
-
-class RelationshipDef(_Lenient):
-    """A typed relationship between two entity labels."""
-
-    type: str  # UPPER_SNAKE
-    source: str
-    target: str
-
-
-class DomainInfo(_Lenient):
-    """Display + identity metadata for an ontology."""
-
-    id: str
-    name: str
-    description: str | None = None
-    tagline: str | None = None
-    emoji: str | None = None
-
-
-class OntologyDocument(_Lenient):
-    """The parsed schema body — domain + entity types + relationships."""
-
-    domain: DomainInfo
-    entity_types: Annotated[list[EntityTypeDef], BeforeValidator(_none_to_list)] = Field(
-        default_factory=list
-    )
-    relationships: Annotated[list[RelationshipDef], BeforeValidator(_none_to_list)] = Field(
-        default_factory=list
-    )
-
-
-class OntologySummary(_Lenient):
-    """One row from ``list()`` — system templates + workspace-owned."""
-
-    id: str
-    name: str
-    display_name: str | None = None
-    description: str | None = None
-    emoji: str | None = None
-    tagline: str | None = None
-    is_system: bool = False
-    current_revision: int | None = None
-    is_active: bool = False
-
-
-class OntologyVersion(_Lenient):
-    """An immutable ontology revision. ``document`` is the parsed schema.
-
-    The field is named ``document`` (not ``schema``) to avoid shadowing
-    Pydantic's reserved ``BaseModel.schema``.
-    """
-
-    id: str
-    ontology_id: str
-    revision: int
-    validation_mode: str  # permissive | strict
-    document: OntologyDocument | None = None
-    schema_hash: str | None = None
-    created_at: str | None = None
-    message: str | None = None
-
-
-class OntologyRecord(_Lenient):
-    """Identity row for a workspace-owned or system ontology."""
-
-    id: str
-    name: str
-    description: str | None = None
-    workspace_id: str | None = None
-    is_system: bool = False
-    created_at: str | None = None
-
-
-class Ontology(_Lenient):
-    """A single ontology with its full revision history."""
-
-    record: OntologyRecord
-    versions: list[OntologyVersion] = Field(default_factory=list)
-
-
-class ActiveOntology(_Lenient):
-    """The currently-bound ontology, with version metadata composed in.
-
-    ``validation_mode`` / ``revision`` / ``version_id`` are populated by a
-    second lookup (the ``/ontologies/active`` response itself carries no
-    version metadata).
-    """
-
-    document: OntologyDocument
-    validation_mode: str | None = None
-    revision: int | None = None
-    ontology_id: str | None = None
-    version_id: str | None = None
-
-
-class _AllowExtra(BaseModel):
-    """Base for shapes we pass through faithfully (server-defined, deep)."""
-
-    model_config = ConfigDict(extra="allow")
-
-
-class ImportWarning(_Lenient):
-    """A non-fatal conversion warning from :meth:`NamsOntology.import_`."""
-
-    code: str | None = None
-    message: str | None = None
-    path: str | None = None
-
-
-class OntologyImportResult(_Lenient):
-    """A *non-persisted* ontology draft converted from an external format.
-
-    Returned by :meth:`NamsOntology.import_`. The service converts an
-    Arrows / Neo4j Data Importer / RDF / GraphQL / Cypher / LinkML / native
-    document into a native ontology body but does **not** save it — persist
-    via :meth:`create` (pass ``result.document``).
-    """
-
-    document: OntologyDocument | None = None
-    warnings: list[ImportWarning] = Field(default_factory=list)
-    detected_format: str | None = None
-    suggested_name: str | None = None
-
-
-class OntologyDiff(_AllowExtra):
-    """Structural diff between two ontology revisions.
-
-    ``entity_types`` and ``relationships`` carry ``added`` / ``removed`` /
-    ``renamed`` / ``modified`` lists; they are passed through as dicts since
-    their leaf shapes mirror the full ontology type system.
-    """
-
-    from_revision: int | None = None
-    to_revision: int | None = None
-    entity_types: dict[str, Any] = Field(default_factory=dict)
-    relationships: dict[str, Any] = Field(default_factory=dict)
-    mode_change: dict[str, Any] | None = None
-
-
-class MigrationJob(_Lenient):
-    """An asynchronous label-rename migration job.
-
-    Enqueued by :meth:`NamsOntology.migrate`; poll :meth:`get_migration`
-    for ``status`` / ``processed`` / ``total`` until it completes.
-    """
-
-    id: str
-    ontology_id: str | None = None
-    workspace_id: str | None = None
-    status: str | None = None  # pending | running | completed | failed | paused
-    total: int | None = None
-    processed: int | None = None
-    errored: int | None = None
-    error_message: str | None = None
-    spec: dict[str, Any] | None = None
-    created_at: str | None = None
-    updated_at: str | None = None
-    started_at: str | None = None
-    completed_at: str | None = None
-    created_by: str | None = None
-
-
-# -----------------------------------------------------------------------------
-# Parsing helpers
-# -----------------------------------------------------------------------------
-
-
-def _parse_document(raw: Any) -> OntologyDocument | None:
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (ValueError, TypeError):
-            return None
-    if isinstance(raw, dict):
-        return OntologyDocument.model_validate(raw)
-    return None
-
-
-def _parse_version(raw: dict[str, Any]) -> OntologyVersion:
-    data = dict(raw)
-    schema_json = data.pop("schema_json", None)
-    doc = _parse_document(schema_json) if schema_json is not None else None
-    return OntologyVersion.model_validate({**data, "document": doc})
+def _parse_active_version(raw: Any) -> OntologyVersion:
+    """Validate a supplied binding without changing other version parsers."""
+    if not isinstance(raw, dict):
+        raise ValueError("Invalid active ontology version metadata: expected an object.")
+    for key in ("id", "ontology_id"):
+        if not isinstance(raw.get(key), str) or not raw[key].strip():
+            raise ValueError(f"Invalid active ontology version metadata: {key} is required.")
+    revision = raw.get("revision")
+    if type(revision) is not int or revision < 1:
+        raise ValueError(
+            "Invalid active ontology version metadata: revision must be a positive integer."
+        )
+    if raw.get("validation_mode") not in ("permissive", "strict"):
+        raise ValueError("Invalid active ontology version metadata: unknown validation_mode.")
+    if raw.get("schema_json") is not None and not isinstance(raw["schema_json"], str):
+        raise ValueError("Invalid active ontology version metadata: schema_json must be a string.")
+    version = _parse_version(raw)
+    if raw.get("schema_json") is not None and version.document is None:
+        raise ValueError("Invalid active ontology version metadata: schema_json is not a document.")
+    return version
 
 
 # -----------------------------------------------------------------------------
@@ -332,9 +153,9 @@ class NamsOntology:
         await client.ontology.activate(v.id)             # bind the version
         active = await client.ontology.get_active()      # parsed body + mode
 
-    From activation onward, server-side extraction validates entity writes
-    against the active schema (``strict`` rejects non-conforming writes →
-    :class:`ValidationError`).
+    Activation selects the workspace schema and validation mode. The service
+    applies validation according to the write path; reading the active binding
+    does not prove that a particular entity constraint was enforced.
     """
 
     def __init__(self, transport: HttpTransport) -> None:
@@ -368,18 +189,18 @@ class NamsOntology:
         return Ontology(record=OntologyRecord.model_validate(record), versions=versions)
 
     async def get_active(self) -> ActiveOntology:
-        """Return the active ontology's parsed body + composed version metadata.
+        """Return the bound document and the response's exact version metadata.
 
-        ``GET /ontologies/active`` returns the schema body but no version
-        metadata, so we resolve the active ontology id (via the ``is_active``
-        flag from :meth:`list`) and read its current version to surface
-        ``validation_mode`` / ``revision`` / ``version_id``.
+        Missing/null legacy version records leave the binding unknown. Supplied
+        malformed metadata, a malformed active document or conflicting schema
+        documents raise ``ValueError``; only an absent document means nothing
+        is bound.
         """
         self._guard_rest()
         payload = await self._transport.request(_SPEC_GET_ACTIVE)
         payload = payload or {}
-        body = payload.get("ontology") or payload
-        document = _parse_document(body)
+        body = payload.get("ontology") if "ontology" in payload else payload
+        document = _parse_document_strict(body)
         if document is None:
             raise NotSupportedError(
                 backend="nams",
@@ -387,22 +208,20 @@ class NamsOntology:
                 message="No active ontology bound for this workspace.",
             )
 
-        active = ActiveOntology(document=document)
-        # Compose version metadata via a second lookup.
-        summaries = await self.list()
-        match = next((s for s in summaries if s.is_active), None)
-        if match is None:
-            # Fall back to matching the active document's domain id to a name.
-            match = next((s for s in summaries if s.name == document.domain.id), None)
-        if match is not None:
-            active.ontology_id = match.id
-            detail = await self.get(match.id)
-            current = _current_version(detail, match.current_revision)
-            if current is not None:
-                active.validation_mode = current.validation_mode
-                active.revision = current.revision
-                active.version_id = current.id
-        return active
+        raw_version = payload.get("version")
+        if raw_version is None:
+            return ActiveOntology(document=document)
+        version = _parse_active_version(raw_version)
+        if version.document is not None and version.document != document:
+            raise ValueError("Active ontology version schema conflicts with the active document.")
+        return ActiveOntology(
+            document=document,
+            validation_mode=version.validation_mode,
+            revision=version.revision,
+            ontology_id=version.ontology_id,
+            version_id=version.id,
+            schema_hash=version.schema_hash,
+        )
 
     async def clone(self, template_name: str) -> OntologyVersion:
         """Clone a system template into an editable workspace copy (revision 1)."""
@@ -448,7 +267,7 @@ class NamsOntology:
         return _parse_version(payload or {})
 
     async def activate(self, version_id: str) -> OntologyVersion:
-        """Bind a version; subsequent entity writes validate against it."""
+        """Bind this schema version and its validation mode to the workspace."""
         self._guard_rest()
         payload = await self._transport.request(_SPEC_ACTIVATE, json={"version_id": version_id})
         return _parse_version(payload or {})
@@ -491,7 +310,7 @@ class NamsOntology:
             body["url"] = url
         payload = await self._transport.request(_SPEC_IMPORT, json=body)
         payload = payload or {}
-        document = _parse_document(payload.get("ontology"))
+        document = _parse_document_strict(payload.get("ontology"))
         return OntologyImportResult(
             document=document,
             warnings=[
@@ -554,36 +373,20 @@ class NamsOntology:
         return MigrationJob.model_validate(payload or {})
 
 
-def _current_version(ontology: Ontology, revision: int | None) -> OntologyVersion | None:
-    if not ontology.versions:
-        return None
-    if revision is not None:
-        for v in ontology.versions:
-            if v.revision == revision:
-                return v
-    return max(ontology.versions, key=lambda v: v.revision)
-
-
-def _as_document_dict(schema: OntologyDocument | dict[str, Any]) -> dict[str, Any]:
-    if isinstance(schema, OntologyDocument):
-        return schema.model_dump(exclude_none=True)
-    return schema
-
-
 __all__ = [
-    "NamsOntology",
-    "Ontology",
-    "OntologySummary",
-    "OntologyVersion",
-    "OntologyRecord",
-    "OntologyDocument",
     "ActiveOntology",
     "DomainInfo",
     "EntityTypeDef",
+    "ImportWarning",
+    "MigrationJob",
+    "NamsOntology",
+    "Ontology",
+    "OntologyDiff",
+    "OntologyDocument",
+    "OntologyImportResult",
+    "OntologyRecord",
+    "OntologySummary",
+    "OntologyVersion",
     "PropertyDef",
     "RelationshipDef",
-    "OntologyImportResult",
-    "ImportWarning",
-    "OntologyDiff",
-    "MigrationJob",
 ]

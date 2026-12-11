@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from neo4j_agent_memory.integrations.base import AsyncBridge as _AsyncBridge
@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     from strands.types.tools import ToolUse
 
     from neo4j_agent_memory import MemoryClient, MemorySettings
-    from neo4j_agent_memory.core.protocols import ShortTermProtocol
     from neo4j_agent_memory.memory.short_term import Message as StoredMessage
     from neo4j_agent_memory.nams.endpoints import TransportMode
 
@@ -57,6 +56,12 @@ logger = logging.getLogger(__name__)
 
 #: Conversation-metadata key linking a Conversation to a Strands session id.
 _SESSION_KEY = "strands_session_id"
+
+#: Shared by the double-extraction ValueError and the double-injection warning.
+_COEXISTENCE_HINT = (
+    "Set extraction=False on Neo4jMemoryStore (recall only, recommended), or "
+    "extract_entities=False on Neo4jSessionManager (let the store own extraction)."
+)
 
 __all__ = ["Neo4jRetrievalConfig", "Neo4jSessionManager"]
 
@@ -71,6 +76,17 @@ class Neo4jSessionManager(SessionManager):
     Provide exactly one of ``memory_client`` (bolt or NAMS; left open on
     close unless we connected it) or ``settings`` (a client is
     constructed and owned by the manager).
+
+    Single-``Agent`` scope. The base class registers multi-agent
+    (``MultiAgentInitializedEvent`` / ``AfterNodeCallEvent`` /
+    ``AfterMultiAgentInvocationEvent``) and bidirectional-agent hooks
+    unconditionally, and its implementations of them raise
+    ``NotImplementedError`` naming this class — so attaching this manager to a
+    Strands Graph/Swarm or a ``BidiAgent`` fails at the first dispatch. Those
+    topologies want one of Strands' own repository-backed managers
+    (``FileSessionManager`` / ``S3SessionManager`` / ``RepositorySessionManager``);
+    the "shared brain" pattern this manager is built for is N independent
+    ``Agent`` instances, each with its own manager, over one graph.
     """
 
     def __init__(
@@ -113,6 +129,7 @@ class Neo4jSessionManager(SessionManager):
         self._last_persisted: StoredMessage | None = None  # last stored (late redaction)
         self._trace_id: UUID | None = None  # lazy reasoning trace (record_tool_calls)
         self._closed = False
+        self._warned_double_injection = False
 
     @property
     def _is_nams(self) -> bool:
@@ -161,25 +178,16 @@ class Neo4jSessionManager(SessionManager):
         """
         if not self._is_nams:
             return self.session_id
-        # Deferred core fix (tracked as a follow-up): ``MemoryClient.short_term``
-        # is statically the concrete bolt ``ShortTermMemory``, but
-        # ``list_conversations`` / ``create_conversation`` live on
-        # ``ShortTermProtocol`` (implemented by the NAMS backend; bolt omits them).
-        # Until the property return type is widened to ``ShortTermProtocol``, this
-        # cast is required on the NAMS path. Bolt and the protocol are not in one
-        # inheritance hierarchy, so reinterpret via ``object`` — the
-        # checker-sanctioned form for a deliberate cross-type cast.
-        nams_short_term = cast("ShortTermProtocol", cast(object, self._client.short_term))
-        # Narrow server-side where possible; explicit limit extends coverage
-        # beyond the server's default page (full pagination isn't exposed by
-        # the API).
-        conversations = await nams_short_term.list_conversations(
+        short_term = self._client.short_term
+        # Narrow server-side to this user; the NAMS client pages past the
+        # service's 200-per-page cap with next_cursor up to this limit.
+        conversations = await short_term.list_conversations(
             user_identifier=self._user_id, limit=1000
         )
         for conversation in conversations:
             if (conversation.metadata or {}).get(_SESSION_KEY) == self.session_id:
                 return str(conversation.id)
-        created = await nams_short_term.create_conversation(
+        created = await short_term.create_conversation(
             session_id=self.session_id,
             metadata={_SESSION_KEY: self.session_id, "session_type": "AGENT"},
             user_identifier=self._user_id,
@@ -208,8 +216,59 @@ class Neo4jSessionManager(SessionManager):
 
     # ----------------------------------------------------- SessionManager API
 
+    def _our_stores(self, agent: Agent) -> list[Any]:
+        """Neo4jMemoryStore instances registered on the agent's MemoryManager.
+
+        Reads ``MemoryManager._stores`` — a private, pinned by
+        ``test_strands_coexistence.py::TestPrivateAttributeCoupling``.
+        """
+        manager = getattr(agent, "memory_manager", None)
+        if manager is None:
+            return []
+        from neo4j_agent_memory.integrations.strands.memory_store import Neo4jMemoryStore
+
+        stores = getattr(manager, "_stores", None) or []
+        return [store for store in stores if isinstance(store, Neo4jMemoryStore)]
+
+    def _check_memory_manager_coexistence(self, agent: Agent) -> None:
+        """Guard the two overlaps possible with a paired Neo4jMemoryStore.
+
+        Pairing itself is supported: this manager persists/restores the
+        transcript, the store feeds the agent loop. Not supported: both
+        sides extracting the same turns, both sides injecting into the
+        same user message.
+        """
+        stores = self._our_stores(agent)
+        if not stores:
+            return
+
+        extracting = [store for store in stores if store.extraction]
+        if extracting:
+            # NAMS extracts every write server-side (add_message drops
+            # extraction kwargs there), so our own extract_entities flag
+            # cannot avert the duplication on that backend.
+            if self._extract_entities or self._is_nams:
+                raise ValueError(
+                    f"Neo4jSessionManager and Neo4jMemoryStore "
+                    f"'{extracting[0].name}' would write and extract the same "
+                    f"turns twice. {_COEXISTENCE_HINT}"
+                )
+
+        if self._retrieval_config is not None and not self._warned_double_injection:
+            manager = getattr(agent, "memory_manager", None)
+            if getattr(manager, "_injection_config", None) is not False:
+                self._warned_double_injection = True
+                logger.warning(
+                    "Memory is being injected twice: Neo4jRetrievalConfig on this "
+                    "session manager and MemoryManager injection from "
+                    "Neo4jMemoryStore '%s'. Drop retrieval_config, or pass "
+                    "injection=False to MemoryManager.",
+                    stores[0].name,
+                )
+
     def initialize(self, agent: Agent, **kwargs: Any) -> None:
         """Restore the agent's conversation history from the graph."""
+        self._check_memory_manager_coexistence(agent)
         try:
             restored = self._bridge.run(self._ainitialize())
         except Exception as e:
@@ -235,6 +294,14 @@ class Neo4jSessionManager(SessionManager):
         so external AfterInvocationEvent hooks observe the final turn while it is
         still un-persisted; hooks that need the persisted message should read it
         on the next turn instead.
+
+        Both orderings hold *within one ``HookOrder`` priority group*: since
+        strands 1.5x, ``HookRegistry.add_callback`` takes a keyword-only
+        ``order`` and sorts by it first (lower runs first), preserving —
+        or, for reverse-dispatch events, inverting — registration order only
+        inside a group. Every callback registered here uses the default
+        priority, so a hook deliberately registered at ``HookOrder.SDK_FIRST``
+        or ``SDK_LAST`` can still straddle our flush.
         """
         super().register_hooks(registry, **kwargs)
         registry.add_callback(AfterInvocationEvent, self._on_after_invocation)
@@ -266,7 +333,13 @@ class Neo4jSessionManager(SessionManager):
             return  # no text block, or already injected (event re-fired)
         try:
             block = self._bridge.run(
-                _retrieve_context(self._client.long_term, query, cfg, nams=self._is_nams)
+                _retrieve_context(
+                    self._client.long_term,
+                    query,
+                    cfg,
+                    nams=self._is_nams,
+                    user_id=self._user_id,
+                )
             )
         except Exception as e:
             logger.warning(

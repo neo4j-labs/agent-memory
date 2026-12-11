@@ -47,35 +47,21 @@ class TestSnippetSyntax:
     def test_snippet_is_valid_python(self, snippet: CodeSnippet):
         """Every Python snippet should be valid Python syntax.
 
-        For async snippets without a wrapper function, the code is automatically
-        wrapped in an async function for syntax checking.
-
-        Signature documentation snippets (used in API reference to show method
-        parameters) are skipped as they are intentionally not runnable Python.
+        Snippets are compiled as written, with top-level ``await`` allowed, so
+        reference signatures written as ``def ...: ...`` stubs are checked too.
+        Only snippets that use ``...`` as a stand-in for omitted arguments or
+        items are skipped.
         """
-        # Skip signature documentation snippets (used in API reference docs)
-        if snippet.is_signature_doc:
-            pytest.skip("Signature documentation snippet - not runnable Python")
-
-        # Skip placeholder snippets that use ... as a placeholder
         if snippet.is_placeholder_snippet:
             pytest.skip("Placeholder snippet with ellipsis - not runnable Python")
 
-        # Use syntax-checkable code which wraps async snippets if needed
-        checkable_code = snippet.get_syntax_checkable_code()
         try:
-            compile(checkable_code, f"{snippet.file_path}:{snippet.line_number}", "exec")
+            snippet.check_compiles()
         except SyntaxError as e:
-            # Provide helpful error message
-            error_line = e.lineno
-            # Adjust line number if we wrapped the code
-            if snippet.needs_async_wrapper and error_line is not None:
-                error_line = max(1, error_line - 1)  # Account for wrapper line
-
             pytest.fail(
                 f"Syntax error in {snippet.file_path.name} line {snippet.line_number}\n"
                 f"Section: {snippet.section}\n"
-                f"Error: {e.msg} at line {error_line}\n"
+                f"Error: {e.msg} at line {e.lineno}\n"
                 f"Code:\n{snippet.code[:500]}"
             )
 
@@ -143,133 +129,28 @@ class TestSnippetImports:
     """Test that imports in snippets are resolvable."""
 
     def test_neo4j_agent_memory_imports_exist(self, python_snippets: list[CodeSnippet]):
-        """Verify that imported names from neo4j_agent_memory exist."""
-        # Collect all imports from neo4j_agent_memory
-        import_pattern = re.compile(r"from\s+neo4j_agent_memory(?:\.\w+)*\s+import\s+([^#\n]+)")
+        """Resolve the actual source module, including multiline imports/aliases.
 
-        all_imports: set[str] = set()
+        This is a declaration check; optional framework runtime contracts run in
+        their declared dependency environments. No missing-name allowlist hides
+        nonexistent APIs.
+        """
+        from tests.docs.utils.extract_code import local_import_errors
+
+        root = Path(__file__).resolve().parents[2] / "src"
+        failures = []
         for snippet in python_snippets:
-            for match in import_pattern.finditer(snippet.code):
-                imports_str = match.group(1)
-                # Parse comma-separated imports, handling parentheses
-                imports_str = imports_str.replace("(", "").replace(")", "").replace("\n", " ")
-                for name in imports_str.split(","):
-                    name = name.strip()
-                    if name and not name.startswith("#"):
-                        # Handle "as" aliases
-                        if " as " in name:
-                            name = name.split(" as ")[0].strip()
-                        all_imports.add(name)
-
-        # Try to import each name
-        import neo4j_agent_memory
-
-        missing = []
-        for name in all_imports:
-            # Check if name exists in the package
-            if not hasattr(neo4j_agent_memory, name):
-                # Try submodules
-                found = False
-                for submodule in ["extraction", "models", "config", "memory"]:
-                    try:
-                        mod = getattr(neo4j_agent_memory, submodule, None)
-                        if mod and hasattr(mod, name):
-                            found = True
-                            break
-                    except Exception:
-                        pass
-                if not found:
-                    missing.append(name)
-
-        # Allow some names that might be in submodules not checked
-        # These are classes that exist in submodules but are imported via
-        # submodule paths in docs (e.g., from neo4j_agent_memory.integrations.langchain import ...)
-        allowed_missing = {
-            # Schema and extraction
-            "EntitySchemaConfig",
-            "EntityTypeConfig",
-            "RelationTypeConfig",
-            "StreamingExtractor",
-            "GLiNERWithRelationsExtractor",
-            "SpacyEntityExtractor",
-            "GLiNEREntityExtractor",
-            "LLMEntityExtractor",
-            "ExtractionPipeline",
-            "MergeStrategy",
-            # Enrichment providers
-            "BackgroundEnrichmentService",
-            "WikimediaEnrichmentProvider",
-            "DiffbotEnrichmentProvider",
-            "WikimediaProvider",
-            "WikimediaEnricher",
-            "DiffbotProvider",
-            "EnrichmentResult",
-            "EnrichmentStatus",
-            # Integration classes (imported from submodules)
-            "Neo4jAgentMemory",
-            "Neo4jChatMessageHistory",
-            "Neo4jChatStore",
-            "Neo4jCrewMemory",
-            "Neo4jLlamaIndexMemory",
-            "Neo4jOpenAIMemory",
-            "Neo4jMemoryRetriever",
-            "Neo4jMemoryVectorStore",
-            "MemoryDependency",
-            "create_memory_tools",
-            "execute_memory_tool",
-            # Microsoft Agent integration classes
-            "Neo4jContextProvider",
-            "Neo4jChatMessageStore",
-            "Neo4jMicrosoftMemory",
-            "GDSConfig",
-            "GDSAlgorithm",
-            "GDSIntegration",
-            "record_agent_trace",
-            "get_similar_traces",
-            "format_traces_for_prompt",
-            # Schema config
-            "SchemaConfig",
-            "SchemaModel",
-            # Observability
-            "ObservabilityConfig",
-            "TracingProvider",
-            # Resolution
-            "DeduplicationStrategy",
-            # AWS/Strands integration classes (imported from submodules)
-            "BedrockEmbedder",
-            "context_graph_tools",
-            "nams_context_graph_tools",
-            "Neo4jSessionManager",
-            "Neo4jRetrievalConfig",
-            "HybridMemoryProvider",
-            "StrandsConfig",
-            "MemoryType",
-            # Observability (imported from neo4j_agent_memory.observability)
-            "get_tracer",
-            # v0.3 reasoning models (imported from neo4j_agent_memory.schema.models)
-            "EntityRef",
-            "TraceOutcome",
-            "AdoptionLabelReport",
-            "AdoptionReport",
-            # v0.3 pluggable LLM/embedding providers
-            # (from neo4j_agent_memory.llm and neo4j_agent_memory.llm.adapters.*)
-            "ChatMessage",
-            "from_provider",
-            "schema_aligned_extract",
-            "ProviderRateLimitError",
-            "ProviderTimeoutError",
-            "AnthropicProvider",
-            "LiteLLMProvider",
-            "OpenAIEmbeddingProvider",
-            "BedrockEmbeddingProvider",
-            "VertexAIEmbeddingProvider",
-            # CrewAI bridge (from neo4j_agent_memory.integrations.crewai)
-            "llm_provider_from_crewai",
-        }
-        actual_missing = set(missing) - allowed_missing
-
-        if actual_missing:
-            pytest.fail(f"Imports not found in neo4j_agent_memory: {sorted(actual_missing)}")
+            if snippet.is_placeholder_snippet:
+                continue
+            try:
+                failures.extend(
+                    f"{snippet.file_path.name}:{snippet.line_number}: {error}"
+                    for error in local_import_errors(snippet.code, root)
+                )
+            except SyntaxError:
+                # The syntax test reports invalid program blocks separately.
+                continue
+        assert not failures, "Invalid source imports:\n" + "\n".join(failures)
 
 
 @pytest.mark.docs
@@ -346,8 +227,10 @@ class TestSnippetCoverage:
 @pytest.mark.imports
 class TestStrandsDocImports:
     """Guard: docs import these names from integrations.strands.
-    allowed_missing in TestSnippetImports would silently mask a rename, so
-    verify the real import path whenever strands-agents is installed."""
+
+    The static import check reads source declarations, which a lazy export or a
+    failing optional import can satisfy, so import the real path whenever
+    strands-agents is installed."""
 
     def test_strands_session_manager_doc_imports_resolve(self) -> None:
         pytest.importorskip("strands", reason="strands-agents not installed")
@@ -355,6 +238,13 @@ class TestStrandsDocImports:
             Neo4jRetrievalConfig,
             Neo4jSessionManager,
             nams_context_graph_tools,
+        )
+
+    def test_strands_memory_store_doc_imports_resolve(self) -> None:
+        pytest.importorskip("strands", reason="strands-agents not installed")
+        from neo4j_agent_memory.integrations.strands import (  # noqa: F401
+            Neo4jMemoryStore,
+            Neo4jMemoryStoreConfig,
         )
 
 
@@ -439,6 +329,30 @@ class TestSettingsFieldDrift:
     }
 
     @staticmethod
+    def _foreign_names(tree: ast.AST) -> set[str]:
+        """Names a snippet imported from somewhere other than this library.
+
+        Class names are not unique across the ecosystem: ``ExtractionConfig``
+        is both ``neo4j_agent_memory.config.settings.ExtractionConfig`` and
+        ``strands.memory.ExtractionConfig``, and the two share no fields. A
+        name-only lookup reports the wrong model's fields for the wrong class,
+        so a snippet that explicitly imports the third-party one is skipped.
+        Bare, un-imported usages are still checked — fragment snippets rely on
+        that.
+        """
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                if (node.module or "").startswith("neo4j_agent_memory"):
+                    continue
+                names.update(alias.asname or alias.name for alias in node.names)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if not alias.name.startswith("neo4j_agent_memory"):
+                        names.add((alias.asname or alias.name).split(".")[0])
+        return names
+
+    @staticmethod
     def _resolve_model_fields(class_name: str) -> set[str] | None:
         spec = TestSettingsFieldDrift._MODELS_TO_CHECK.get(class_name)
         if spec is None:
@@ -458,13 +372,15 @@ class TestSettingsFieldDrift:
         violations: list[str] = []
 
         for snippet in python_snippets:
-            if snippet.is_signature_doc or snippet.is_placeholder_snippet:
+            if snippet.is_placeholder_snippet:
                 continue
             try:
-                tree = ast.parse(snippet.get_syntax_checkable_code())
+                tree = snippet.parse()
             except SyntaxError:
                 # Syntax test owns this — skip here so we only report drift.
                 continue
+
+            foreign = self._foreign_names(tree)
 
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -476,6 +392,9 @@ class TestSettingsFieldDrift:
                 elif isinstance(func, ast.Attribute):
                     class_name = func.attr
                 else:
+                    continue
+
+                if class_name in foreign:
                     continue
 
                 fields = self._resolve_model_fields(class_name)

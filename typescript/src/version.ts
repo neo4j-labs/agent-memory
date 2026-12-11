@@ -3,4 +3,4 @@
  * dedicated version-check script run in CI. Imported by the transports to build
  * the default User-Agent header.
  */
-export const VERSION = "0.4.0";
+export const VERSION = "0.6.0";

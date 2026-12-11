@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+from pydantic import BaseModel, Field, create_model
 
 from neo4j_agent_memory.core.exceptions import ExtractionError
 from neo4j_agent_memory.extraction._payloads import ExtractionPayload
@@ -33,6 +35,7 @@ from neo4j_agent_memory.extraction.base import (
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.llm.protocol import LLMProvider, StructuredExtractor
+    from neo4j_agent_memory.ontology.models import OntologyDocument
 
 
 logger = logging.getLogger(__name__)
@@ -115,6 +118,113 @@ SYSTEM_MESSAGE = (
     "You follow the configured entity-type schema. Always respond with valid JSON."
 )
 
+# Prompt for the labelled path: a custom ontology and a provider with
+# structured output. The model picks one of the ontology's own labels for each
+# entity (the response schema allows nothing else), so nothing depends on it
+# reproducing a POLE+O type *and* the right subtype, and the POLE+O guidelines
+# of the default prompt, which do not describe a custom ontology, are left out.
+LABELLED_EXTRACTION_PROMPT = """Extract entities, relationships, and preferences from the text below.
+
+The graph is governed by this ontology.
+
+{fragment}
+
+## Entities
+Give each entity the label of the entity type that fits it best, exactly as the
+type is named above (the part before the parentheses). Use a general type only
+when none of the more specific ones applies. Use the name as it appears in the text.
+
+## Relationships
+Use only the relationship types listed above, and only between entities you
+extracted, in the direction and for the pair of entity types the ontology declares.
+{relation_note}
+## Preferences
+The user's likes, dislikes and opinions, each with a short category.
+
+Confidence: 0.0-1.0 based on how certain the extraction is.
+
+## Text to Analyze
+{text}"""
+
+
+def _labelled_payload_model(ontology: OntologyDocument) -> type[BaseModel] | None:
+    """A response schema whose entity labels and relation types are the ontology's.
+
+    Returns None for the built-in POLE+O ontology (its labels are the POLE+O
+    types the default path already asks for) and for an ontology without entity
+    types. Every field is required, as OpenAI's strict mode demands.
+    """
+    labels = tuple(dict.fromkeys(et.label for et in ontology.entity_types))
+    if not labels or ontology.domain.id == "poleo":
+        return None
+    relation_types = tuple(dict.fromkeys(r.type.upper() for r in ontology.relationships))
+
+    # Types built at run time from the ontology, which no type checker can
+    # follow: Literal and list are subscripted through Any.
+    literal, list_of = cast("Any", Literal), cast("Any", list)
+    label_type: Any = literal[labels]
+    relation_type: Any = literal[relation_types] if relation_types else str
+    entity: Any = create_model(
+        "LabelledEntity",
+        name=(str, Field(description="Entity name, as it appears in the text.")),
+        label=(label_type, Field(description="The ontology label that fits best.")),
+        confidence=(float, Field(description="Confidence, 0.0 to 1.0.")),
+    )
+    relation: Any = create_model(
+        "LabelledRelation",
+        source=(str, Field(description="Source entity name; must be an extracted entity.")),
+        target=(str, Field(description="Target entity name; must be an extracted entity.")),
+        relation_type=(relation_type, Field(description="A relationship type of the ontology.")),
+        confidence=(float, Field(description="Confidence, 0.0 to 1.0.")),
+    )
+    preference: Any = create_model(
+        "LabelledPreference",
+        category=(str, Field(description="Preference category.")),
+        preference=(str, Field(description="The preference.")),
+        context=(str | None, Field(description="When or where it applies, or null.")),
+        confidence=(float, Field(description="Confidence, 0.0 to 1.0.")),
+    )
+    model: type[BaseModel] = create_model(
+        "LabelledExtraction",
+        entities=(list_of[entity], Field(description="Entities found in the text.")),
+        relations=(list_of[relation], Field(description="Relationships between them.")),
+        preferences=(list_of[preference], Field(description="Preferences stated.")),
+    )
+    return model
+
+
+# Wrapper for the ontology-derived guidance, which replaces the hardcoded
+# POLE+O subtype list in the prompt's ``{subtype_info}`` slot.
+ONTOLOGY_INFO_TEMPLATE = """
+The graph is governed by this ontology. Use only the entity types and
+relationship names it declares; emit the POLE+O type shown in parentheses as
+``type`` and the part after the colon (when present) as ``subtype``. Emit a
+relation only when the ontology declares that exact source/target pair.
+
+{fragment}
+"""
+
+
+def _ontology_entity_types(ontology: OntologyDocument) -> list[str]:
+    """POLE+O type names the ontology declares, in declaration order."""
+    seen: dict[str, None] = {}
+    for entity_type in ontology.entity_types:
+        seen.setdefault(entity_type.pole_type.upper(), None)
+    return list(seen) or list(DEFAULT_ENTITY_TYPES)
+
+
+def _ontology_subtypes(ontology: OntologyDocument) -> dict[str, list[str]]:
+    """Subtypes the ontology declares, grouped by POLE+O type."""
+    subtypes: dict[str, list[str]] = {}
+    for entity_type in ontology.entity_types:
+        if not entity_type.subtype:
+            continue
+        bucket = subtypes.setdefault(entity_type.pole_type.upper(), [])
+        subtype = entity_type.subtype.upper()
+        if subtype not in bucket:
+            bucket.append(subtype)
+    return subtypes
+
 
 class LLMEntityExtractor(EntityExtractor):
     """LLM-based entity, relation, and preference extraction.
@@ -152,7 +262,30 @@ class LLMEntityExtractor(EntityExtractor):
         temperature: float = 0.0,
         extract_relations: bool = True,
         extract_preferences: bool = True,
+        ontology: OntologyDocument | None = None,
     ) -> None:
+        """Initialize the extractor.
+
+        Args:
+            provider: An :class:`LLMProvider` or :class:`StructuredExtractor`.
+                When omitted, one is built from ``model``/``api_key``.
+            model: Legacy model id used to build a default provider.
+            api_key: Legacy API key used to build a default provider.
+            entity_types: Flat type names the model should emit. Defaults to
+                the POLE+O types, or — when ``ontology`` is set — to its
+                declared ``pole_type`` values.
+            subtypes: Per-type subtype hints. Defaults to the POLE+O table,
+                or — when ``ontology`` is set — to the subtypes it declares.
+            extraction_prompt: Override for the prompt template.
+            temperature: Sampling temperature.
+            extract_relations: Whether to request relations.
+            extract_preferences: Whether to request preferences.
+            ontology: Optional ontology. When set, the prompt's type guidance
+                comes from :func:`~neo4j_agent_memory.ontology.compile.prompt_fragment`
+                (annotation guidelines plus the legal
+                ``SOURCE -[REL]-> TARGET`` catalogue) so the model emits
+                declared relationship names rather than inventing its own.
+        """
         # Resolve the provider: explicit > legacy-args > default(gpt-4o-mini)
         if provider is None:
             resolved_model = model or "openai/gpt-4o-mini"
@@ -166,12 +299,24 @@ class LLMEntityExtractor(EntityExtractor):
             kwargs: dict[str, Any] = {}
             if api_key is not None:
                 kwargs["api_key"] = api_key
-            provider = from_provider(resolved_model, kind="llm", **kwargs)  # type: ignore[assignment]
+            provider = from_provider(resolved_model, kind="llm", **kwargs)
         self._provider = provider
         self._model_label = getattr(provider, "model", "unknown")
-        self._entity_types = entity_types or list(DEFAULT_ENTITY_TYPES)
-        self._subtypes = subtypes if subtypes is not None else dict(POLEO_SUBTYPES)
+        self._ontology = ontology
+        if ontology is not None:
+            self._entity_types = entity_types or _ontology_entity_types(ontology)
+            self._subtypes = subtypes if subtypes is not None else _ontology_subtypes(ontology)
+        else:
+            self._entity_types = entity_types or list(DEFAULT_ENTITY_TYPES)
+            self._subtypes = subtypes if subtypes is not None else dict(POLEO_SUBTYPES)
         self._prompt = extraction_prompt or DEFAULT_EXTRACTION_PROMPT
+        # With a custom ontology (and no caller-supplied prompt) the structured
+        # path asks for the ontology's labels directly.
+        self._labelled_model = (
+            _labelled_payload_model(ontology)
+            if ontology is not None and extraction_prompt is None
+            else None
+        )
         self._temperature = temperature
         self._extract_relations = extract_relations
         self._extract_preferences = extract_preferences
@@ -182,7 +327,24 @@ class LLMEntityExtractor(EntityExtractor):
         return "LLMEntityExtractor"
 
     def _build_subtype_info(self, types_to_use: list[str]) -> str:
-        """Build subtype information string for the prompt."""
+        """Build the type guidance block for the prompt.
+
+        With an ontology configured this is the compiled prompt fragment —
+        annotation guidelines per label plus the legal relationship
+        catalogue. Without one it is the historic POLE+O subtype list.
+
+        Args:
+            types_to_use: The entity types this call extracts.
+
+        Returns:
+            The rendered block, or ``""`` when there is nothing to say.
+        """
+        if self._ontology is not None:
+            from neo4j_agent_memory.ontology.compile import prompt_fragment
+
+            fragment = prompt_fragment(self._ontology, include_relations=self._extract_relations)
+            return ONTOLOGY_INFO_TEMPLATE.format(fragment=fragment)
+
         subtype_lines = []
         for entity_type in types_to_use:
             subtypes = self._subtypes.get(entity_type, [])
@@ -260,6 +422,11 @@ class LLMEntityExtractor(EntityExtractor):
         assert isinstance(self._provider, StructuredExtractor)
         provider = self._provider
 
+        if self._labelled_model is not None and self._ontology is not None:
+            return await self._extract_labelled(
+                provider, text, include_relations, include_preferences
+            )
+
         prompt = self._build_prompt(text, types_to_use)
         messages = [
             ChatMessage(role="system", content=SYSTEM_MESSAGE),
@@ -277,6 +444,75 @@ class LLMEntityExtractor(EntityExtractor):
             payload, text, types_to_use, include_relations, include_preferences
         )
 
+    async def _extract_labelled(
+        self,
+        provider: Any,
+        text: str,
+        include_relations: bool,
+        include_preferences: bool,
+    ) -> ExtractionResult:
+        """Structured extraction against a custom ontology's own labels."""
+        from neo4j_agent_memory.llm.types import ChatMessage
+        from neo4j_agent_memory.ontology.compile import prompt_fragment
+
+        assert self._ontology is not None and self._labelled_model is not None
+        ontology = self._ontology
+        prompt = LABELLED_EXTRACTION_PROMPT.format(
+            fragment=prompt_fragment(ontology, include_relations=include_relations),
+            relation_note="" if include_relations else "Return no relationships.\n",
+            text=text,
+        )
+        payload: Any = await provider.complete_structured(
+            [
+                ChatMessage(role="system", content=SYSTEM_MESSAGE),
+                ChatMessage(role="user", content=prompt),
+            ],
+            self._labelled_model,
+            temperature=self._temperature,
+        )
+
+        types = ontology.label_map()
+        entities = [
+            ExtractedEntity(
+                name=ent.name,
+                type=types[ent.label.lower()][0],
+                subtype=types[ent.label.lower()][1],
+                confidence=max(0.0, min(1.0, ent.confidence)),
+                extractor="llm",
+            )
+            for ent in payload.entities
+            if ent.name.strip() and ent.label.lower() in types
+        ]
+        relations: list[ExtractedRelation] = []
+        if include_relations:
+            names = {e.name.lower() for e in entities}
+            relations = [
+                ExtractedRelation(
+                    source=rel.source,
+                    target=rel.target,
+                    relation_type=str(rel.relation_type).upper(),
+                    confidence=max(0.0, min(1.0, rel.confidence)),
+                )
+                for rel in payload.relations
+                if rel.source.lower() in names and rel.target.lower() in names
+            ]
+        preferences = (
+            [
+                ExtractedPreference(
+                    category=pref.category,
+                    preference=pref.preference,
+                    context=pref.context,
+                    confidence=max(0.0, min(1.0, pref.confidence)),
+                )
+                for pref in payload.preferences
+            ]
+            if include_preferences
+            else []
+        )
+        return ExtractionResult(
+            entities=entities, relations=relations, preferences=preferences, source_text=text
+        )
+
     async def _extract_with_complete(
         self,
         text: str,
@@ -290,7 +526,20 @@ class LLMEntityExtractor(EntityExtractor):
         :class:`StructuredExtractor`. Less reliable than the structured
         path but still works for any LLM.
         """
+        from neo4j_agent_memory.llm.protocol import LLMProvider
         from neo4j_agent_memory.llm.types import ChatMessage
+
+        # Reached only for the non-structured path (extract() dispatches
+        # StructuredExtractor providers elsewhere), so the provider is a
+        # plain LLMProvider with .complete(). Guard explicitly (not via
+        # assert, which -O strips) to narrow off the None/structured union
+        # arms and fail loudly on a misconfigured provider.
+        provider = self._provider
+        if not isinstance(provider, LLMProvider):
+            raise ExtractionError(
+                "LLM extraction requires a provider implementing LLMProvider.complete(); "
+                f"got {type(provider).__name__}."
+            )
 
         prompt = self._build_prompt(text, types_to_use)
         messages = [
@@ -298,7 +547,7 @@ class LLMEntityExtractor(EntityExtractor):
             ChatMessage(role="user", content=prompt),
         ]
         try:
-            completion = await self._provider.complete(  # type: ignore[union-attr]
+            completion = await provider.complete(
                 messages,
                 temperature=self._temperature,
             )

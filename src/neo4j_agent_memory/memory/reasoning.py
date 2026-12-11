@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
 from neo4j_agent_memory.core.memory import BaseMemory, MemoryEntry
+from neo4j_agent_memory.core.memory import ToolCallStatus as ToolCallStatus  # re-export
+from neo4j_agent_memory.core.protocols import ReasoningProtocol
 from neo4j_agent_memory.graph import queries
 from neo4j_agent_memory.schema.models import EntityRef, TraceOutcome
 
@@ -47,30 +48,19 @@ def _deserialize_json(data_str: str | None) -> dict[str, Any] | list[Any] | None
 def _to_python_datetime(neo4j_datetime: Any) -> datetime:
     """Convert Neo4j DateTime to Python datetime."""
     if neo4j_datetime is None:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
     if isinstance(neo4j_datetime, datetime):
         return neo4j_datetime
     # Neo4j DateTime has to_native() method — cast because neo4j ships no stubs
     try:
         return cast(datetime, neo4j_datetime.to_native())
     except AttributeError:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.embeddings.base import Embedder
     from neo4j_agent_memory.graph.client import Neo4jClient
-
-
-class ToolCallStatus(str, Enum):
-    """Status of a tool call."""
-
-    PENDING = "pending"
-    SUCCESS = "success"
-    FAILURE = "failure"
-    ERROR = "error"
-    TIMEOUT = "timeout"
-    CANCELLED = "cancelled"
 
 
 class ToolCall(MemoryEntry):
@@ -106,7 +96,7 @@ class ReasoningTrace(MemoryEntry):
     outcome: str | None = Field(default=None, description="Final outcome")
     success: bool | None = Field(default=None, description="Whether task succeeded")
     started_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc), description="Start time"
+        default_factory=lambda: datetime.now(UTC), description="Start time"
     )
     completed_at: datetime | None = Field(default=None, description="Completion time")
 
@@ -244,7 +234,7 @@ class StreamingTraceRecorder:
         if self.trace is None:
             raise RuntimeError("Trace not started. Use within 'async with' context.")
 
-        self._step_start_time = datetime.now(timezone.utc)
+        self._step_start_time = datetime.now(UTC)
         self.current_step = await self.memory.add_step(
             self.trace.id,
             thought=thought,
@@ -295,9 +285,7 @@ class StreamingTraceRecorder:
 
         # Calculate duration if not provided
         if duration_ms is None and self._step_start_time is not None:
-            duration_ms = int(
-                (datetime.now(timezone.utc) - self._step_start_time).total_seconds() * 1000
-            )
+            duration_ms = int((datetime.now(UTC) - self._step_start_time).total_seconds() * 1000)
 
         return await self.memory.record_tool_call(
             current_step.id,
@@ -391,7 +379,7 @@ class HookContext:
         await self.memory._record_touched_edge(self.step_id, ref)
 
 
-class ReasoningMemory(BaseMemory[ReasoningStep]):
+class ReasoningMemory(BaseMemory[ReasoningStep], ReasoningProtocol):
     """
     Reasoning memory stores reasoning traces and tool usage patterns.
 
@@ -1250,25 +1238,29 @@ class ReasoningMemory(BaseMemory[ReasoningStep]):
         steps_data = row.get("steps", [])
         tool_calls_data = row.get("tool_calls", [])
 
-        # Parse tool calls
+        # Parse tool calls. Each entry pairs a step id with a tool-call node,
+        # derived from the (ReasoningStep)-[:USES_TOOL]->(ToolCall) relationship
+        # (the association is not stored as a property on the node).
         tool_calls_by_step: dict[str, list[ToolCall]] = {}
-        for tc_data in tool_calls_data:
+        for entry in tool_calls_data:
+            entry = dict(entry)
+            tc_data = entry.get("tool_call")
+            step_id = entry.get("step_id")
+            if tc_data is None or step_id is None:
+                continue  # step with no tool call, or trace with no steps
             tc = dict(tc_data)
-            step_id = tc.get("step_id")
-            if step_id:
-                if step_id not in tool_calls_by_step:
-                    tool_calls_by_step[step_id] = []
-                tool_calls_by_step[step_id].append(
-                    ToolCall(
-                        id=UUID(tc["id"]),
-                        tool_name=tc["tool_name"],
-                        arguments=json.loads(tc.get("arguments", "{}")),
-                        result=json.loads(tc["result"]) if tc.get("result") else None,
-                        status=ToolCallStatus(tc.get("status", "success")),
-                        duration_ms=tc.get("duration_ms"),
-                        error=tc.get("error"),
-                    )
+            tool_calls_by_step.setdefault(step_id, []).append(
+                ToolCall(
+                    id=UUID(tc["id"]),
+                    step_id=UUID(step_id),
+                    tool_name=tc["tool_name"],
+                    arguments=json.loads(tc.get("arguments", "{}")),
+                    result=json.loads(tc["result"]) if tc.get("result") else None,
+                    status=ToolCallStatus(tc.get("status", "success")),
+                    duration_ms=tc.get("duration_ms"),
+                    error=tc.get("error"),
                 )
+            )
 
         # Parse steps
         steps = []

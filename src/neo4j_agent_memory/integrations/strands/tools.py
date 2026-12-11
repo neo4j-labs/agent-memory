@@ -6,7 +6,10 @@ semantic memory, entity retrieval, and knowledge graph operations.
 
 Example:
     from strands import Agent
-    from neo4j_agent_memory.integrations.strands import context_graph_tools
+    from neo4j_agent_memory.integrations.strands import (
+        bedrock_llm_model,
+        context_graph_tools,
+    )
 
     tools = context_graph_tools(
         neo4j_uri=os.environ["NEO4J_URI"],
@@ -16,7 +19,7 @@ Example:
     )
 
     agent = Agent(
-        model="anthropic.claude-sonnet-4-20250514-v1:0",
+        model=bedrock_llm_model(),
         tools=tools,
     )
 """
@@ -704,7 +707,10 @@ def context_graph_tools(
 
     Example:
         from strands import Agent
-        from neo4j_agent_memory.integrations.strands import context_graph_tools
+        from neo4j_agent_memory.integrations.strands import (
+            bedrock_llm_model,
+            context_graph_tools,
+        )
 
         tools = context_graph_tools(
             neo4j_uri="neo4j+s://xxx.databases.neo4j.io",
@@ -714,7 +720,7 @@ def context_graph_tools(
         )
 
         agent = Agent(
-            model="anthropic.claude-sonnet-4-20250514-v1:0",
+            model=bedrock_llm_model(),
             tools=tools,
         )
 
@@ -876,13 +882,12 @@ def _nams_set_entity_feedback_tool(
         raise ImportError("strands-agents is required for Strands integration.") from e
 
     @tool
-    def set_entity_feedback(entity_id: str, feedback: str, user_id: str | None = None) -> str:
+    def set_entity_feedback(entity_id: str, feedback: str) -> str:
         """Record feedback on an entity in NAMS.
 
         Args:
             entity_id: Entity UUID.
             feedback: Feedback string ("positive" or "negative").
-            user_id: Optional per-user scoping.
 
         Returns:
             Confirmation message.
@@ -891,10 +896,9 @@ def _nams_set_entity_feedback_tool(
         async def _set() -> str:
             client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
             async with client:
-                # Platinum-tier — present on NamsLongTermMemory at runtime.
-                await client.long_term.set_entity_feedback(  # type: ignore[attr-defined]
-                    entity_id, feedback, user_identifier=user_id
-                )
+                # Platinum-tier — NAMS records the feedback (bolt would
+                # raise NotSupportedError, but this tool is NAMS-only).
+                await client.long_term.set_entity_feedback(entity_id, feedback)
             return f"Recorded {feedback!r} feedback on entity {entity_id}."
 
         return str(_run_async(_set()))
@@ -925,7 +929,7 @@ def _nams_get_entity_provenance_tool(
         async def _get() -> dict[str, Any]:
             client = _get_or_create_nams_client(endpoint, api_key, transport_mode)
             async with client:
-                return await client.long_term.get_entity_provenance(entity_id)  # type: ignore[arg-type]
+                return await client.long_term.get_entity_provenance(entity_id)
 
         result = _run_async(_get())
         return result if isinstance(result, dict) else {}
@@ -997,11 +1001,12 @@ def nams_context_graph_tools(
 
         from strands import Agent
         from neo4j_agent_memory.integrations.strands import (
+            bedrock_llm_model,
             nams_context_graph_tools,
         )
 
         tools = nams_context_graph_tools()  # picks up MEMORY_API_KEY from env
-        agent = Agent(model="anthropic.claude-sonnet-4-20250514-v1:0", tools=tools)
+        agent = Agent(model=bedrock_llm_model(), tools=tools)
     """
     from neo4j_agent_memory.integrations.strands.config import resolve_nams_connection
 

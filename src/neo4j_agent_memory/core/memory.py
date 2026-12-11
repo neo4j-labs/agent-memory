@@ -2,11 +2,12 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.embeddings.base import Embedder
@@ -17,19 +18,37 @@ if TYPE_CHECKING:
 T = TypeVar("T", bound="MemoryEntry")
 
 
+class ToolCallStatus(str, Enum):
+    """Status of a tool call.
+
+    Lives in ``core.memory`` (not ``memory.reasoning``, where it is
+    re-exported for backward compatibility) so that
+    ``core.protocols`` — which needs it as a default value in
+    ``ReasoningProtocol.record_tool_call`` — has no runtime dependency
+    on ``memory.reasoning``. That one-way dependency is what lets
+    ``memory.reasoning`` import ``ReasoningProtocol`` from
+    ``core.protocols`` at class-definition time (for nominal
+    inheritance) without a cycle.
+    """
+
+    PENDING = "pending"
+    SUCCESS = "success"
+    FAILURE = "failure"
+    ERROR = "error"
+    TIMEOUT = "timeout"
+    CANCELLED = "cancelled"
+
+
 class MemoryEntry(BaseModel):
     """Base model for all memory entries."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID = Field(default_factory=uuid4)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime | None = None
     embedding: list[float] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-    class Config:
-        """Pydantic configuration."""
-
-        from_attributes = True
 
 
 class MemoryStore(Protocol[T]):
