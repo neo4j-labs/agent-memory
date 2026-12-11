@@ -535,11 +535,11 @@ class TestMCPServerIntegration:
 
     @pytest.mark.asyncio
     async def test_server_has_extended_tools(self, memory_client):
-        """Test server exposes all 16 tools via FastMCP Client (extended profile)."""
+        """Test server exposes all 19 tools via FastMCP Client (extended profile)."""
         server = _create_server_with_client(memory_client, profile="extended")
         async with Client(server) as client:
             tools = await client.list_tools()
-            assert len(tools) == 16
+            assert len(tools) == 19
             tool_names = {t.name for t in tools}
             assert tool_names == {
                 "memory_search",
@@ -558,6 +558,9 @@ class TestMCPServerIntegration:
                 "memory_complete_trace",
                 "memory_get_observations",
                 "graph_query",
+                "memory_delete_fact",
+                "memory_delete_preference",
+                "memory_delete_entity",
             }
 
     @pytest.mark.asyncio

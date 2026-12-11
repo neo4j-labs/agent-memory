@@ -245,6 +245,43 @@ class TestAddFact:
         assert result["triple"] == "Earth -> has_radius_km -> 6371"
 
 
+class TestDeleteOperations:
+    """Tests for delete delegation and user scoping."""
+
+    @pytest.mark.asyncio
+    async def test_delete_fact(self, integration, mock_client):
+        mock_client.long_term.delete_fact = AsyncMock(return_value=True)
+        result = await integration.delete_fact("f-1")
+        assert result == {"deleted": True, "id": "f-1"}
+        mock_client.long_term.delete_fact.assert_awaited_once_with("f-1")
+
+    @pytest.mark.asyncio
+    async def test_delete_preference_uses_configured_user(self, mock_client):
+        mock_client.long_term.delete_preference = AsyncMock(return_value=False)
+        integration = MemoryIntegration(mock_client, user_id="alice")
+        result = await integration.delete_preference("p-1")
+        assert result == {"deleted": False, "id": "p-1"}
+        mock_client.long_term.delete_preference.assert_awaited_once_with(
+            "p-1", user_identifier="alice"
+        )
+
+    @pytest.mark.asyncio
+    async def test_delete_preference_explicit_user_wins(self, integration, mock_client):
+        mock_client.long_term.delete_preference = AsyncMock(return_value=True)
+        result = await integration.delete_preference("p-1", user_identifier="bob")
+        assert result["deleted"] is True
+        mock_client.long_term.delete_preference.assert_awaited_once_with(
+            "p-1", user_identifier="bob"
+        )
+
+    @pytest.mark.asyncio
+    async def test_delete_entity(self, integration, mock_client):
+        mock_client.long_term.delete_entity = AsyncMock(return_value=True)
+        result = await integration.delete_entity("e-1")
+        assert result == {"deleted": True, "id": "e-1"}
+        mock_client.long_term.delete_entity.assert_awaited_once_with("e-1")
+
+
 class TestClientProperty:
     """Tests for client property access."""
 

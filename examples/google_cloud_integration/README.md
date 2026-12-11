@@ -114,7 +114,7 @@ Phase 1: Vertex AI Embeddings        → skipped (GOOGLE_CLOUD_PROJECT not set)
 Phase 2: Google ADK MemoryService
   ✓ Stored session: pipeline-20260910165524-1
   Query: 'Sarah Chen' (person entity) — 3 entr(ies)
-Phase 3: MCP Server Tools            → 16 tools listed, 5 called
+Phase 3: MCP Server Tools            → 19 tools listed, 5 called
 Phase 4: Reasoning Trace + TOUCHED Audit Query
   task='Summarise what we know about the GraphRAG project'
     action="search_entities(query='GraphRAG')" entities=['Sarah Chen']
@@ -173,7 +173,7 @@ for the measured version.
 | `memory_add_preference` | Record a user preference | `category`, `preference` |
 | `memory_add_fact` | Store a fact triple | `subject`, `predicate`, `object_value` |
 
-### Extended profile (adds 10, for 16 total)
+### Extended profile (adds 13, for 19 total)
 
 | Tool | Description |
 |------|-------------|
@@ -187,6 +187,9 @@ for the measured version.
 | `memory_complete_trace` | Complete reasoning trace |
 | `memory_get_observations` | Session observations and insights |
 | `graph_query` | Execute read-only Cypher (takes `parameters`) |
+| `memory_delete_fact` | Delete a fact and its relationships (Bolt) |
+| `memory_delete_preference` | Delete a preference with ownership enforcement (Bolt) |
+| `memory_delete_entity` | Delete an entity and its relationships (Bolt/NAMS) |
 
 Run `python mcp_server_demo.py --schemas --no-tools` for every tool's JSON input
 schema.

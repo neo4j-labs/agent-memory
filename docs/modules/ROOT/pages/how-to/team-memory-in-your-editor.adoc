@@ -136,7 +136,7 @@ The two servers are not the same tool surface. Decide once:
 
 | Tools
 | Scope-dependent; inspect the authenticated `tools/list` result
-| **6** registered with `--profile core`; extended registers **16** on Bolt or **20** on NAMS. Backend support still applies.
+| **6** registered with `--profile core`; extended registers **19** on Bolt or **23** on NAMS. Backend support still applies.
 
 | Operate
 | Nothing to run
@@ -265,7 +265,7 @@ the local Bolt core/extended counts can be checked against the installed package
 | `core` (6)
 | A smaller tool inventory. Preferences/facts are usable with Bolt only; NAMS callers must also avoid unsupported preference searches in default context paths.
 
-| `extended` (16 Bolt / 20 NAMS registrations)
+| `extended` (19 Bolt / 23 NAMS registrations)
 | Investigating memory itself: `graph_query` for ad-hoc read-only Cypher, the
 reasoning-trace trio, `memory_export_graph`, session browsing.
 

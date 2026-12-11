@@ -67,7 +67,7 @@ That is the graph-shaped payoff: a read the writer never planned for.
 
 ---
 
-## Demo 2 — `core` (6 tools) vs `extended` (16 tools)
+## Demo 2 — `core` (6 tools) vs `extended` (19 tools)
 
 Tool definitions are tokens in every request. The profile flag is the dial.
 

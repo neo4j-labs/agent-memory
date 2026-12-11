@@ -27,7 +27,7 @@ CORE_TOOL_NAMES = {
     "memory_add_fact",
 }
 
-# ── Extended tool names (10 additional, 16 total) ────────────────────
+# ── Extended tool names (13 additional, 19 total) ────────────────────
 
 EXTENDED_TOOL_NAMES = CORE_TOOL_NAMES | {
     "memory_get_conversation",
@@ -40,6 +40,9 @@ EXTENDED_TOOL_NAMES = CORE_TOOL_NAMES | {
     "memory_complete_trace",
     "memory_get_observations",
     "graph_query",
+    "memory_delete_fact",
+    "memory_delete_preference",
+    "memory_delete_entity",
 }
 
 
@@ -68,12 +71,12 @@ class TestToolRegistration:
             assert names == CORE_TOOL_NAMES
 
     @pytest.mark.asyncio
-    async def test_extended_profile_registers_16_tools(self, mock_client):
-        """Extended profile should register 16 tools (6 core + 10 extended)."""
+    async def test_extended_profile_registers_19_tools(self, mock_client):
+        """Extended profile should register 19 tools (6 core + 13 extended)."""
         server = create_tool_server(mock_client, profile="extended")
         async with Client(server) as client:
             tools = await client.list_tools()
-            assert len(tools) == 16
+            assert len(tools) == 19
 
     @pytest.mark.asyncio
     async def test_extended_profile_tool_names(self, mock_client):
@@ -99,7 +102,7 @@ class TestToolRegistration:
         server = create_tool_server(mock_client)
         async with Client(server) as client:
             tools = await client.list_tools()
-            assert len(tools) == 16
+            assert len(tools) == 19
 
 
 class TestToolAnnotations:
@@ -133,6 +136,12 @@ class TestToolAnnotations:
         "memory_complete_trace",
     }
 
+    DELETE_TOOLS = {
+        "memory_delete_fact",
+        "memory_delete_preference",
+        "memory_delete_entity",
+    }
+
     @pytest.mark.asyncio
     async def test_every_tool_advertises_annotations(self):
         server = create_tool_server(make_mock_client(), profile="extended")
@@ -141,7 +150,7 @@ class TestToolAnnotations:
         for tool in tools:
             assert tool.annotations is not None, f"{tool.name} has no annotations"
             assert tool.annotations.read_only_hint is not None, tool.name
-            assert tool.annotations.destructive_hint is False, tool.name
+            assert tool.annotations.destructive_hint == (tool.name in self.DELETE_TOOLS), tool.name
 
     @pytest.mark.asyncio
     async def test_read_tools_are_read_only_and_idempotent(self):
@@ -162,6 +171,17 @@ class TestToolAnnotations:
             annotations = tools[name].annotations
             assert annotations.read_only_hint is False, name
             assert annotations.idempotent_hint is False, name
+
+    @pytest.mark.asyncio
+    async def test_delete_tools_are_destructive_and_idempotent(self):
+        server = create_tool_server(make_mock_client(), profile="extended")
+        async with Client(server) as client:
+            tools = {t.name: t for t in await client.list_tools()}
+        for name in self.DELETE_TOOLS:
+            annotations = tools[name].annotations
+            assert annotations.read_only_hint is False, name
+            assert annotations.destructive_hint is True, name
+            assert annotations.idempotent_hint is True, name
 
     def test_annotation_dicts_use_sdk2_field_names(self):
         """The dicts key on the SDK 2 field names, not the legacy camelCase aliases.
@@ -186,6 +206,36 @@ class TestToolAnnotations:
         assert (write.read_only_hint, write.idempotent_hint) == (False, False)
         assert read.destructive_hint is False
         assert write.destructive_hint is False
+
+
+class TestDeleteToolExecution:
+    """Delete tools delegate to the integration layer and return its result."""
+
+    @pytest.mark.parametrize(
+        ("tool_name", "method_name", "id_field"),
+        [
+            ("memory_delete_fact", "delete_fact", "fact_id"),
+            ("memory_delete_preference", "delete_preference", "preference_id"),
+            ("memory_delete_entity", "delete_entity", "entity_id"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_delete_tool_returns_integration_result(self, tool_name, method_name, id_field):
+        mock_client = make_mock_client()
+        integration = make_mock_integration(mock_client)
+        method = AsyncMock(return_value={"deleted": True, "id": "record-1"})
+        setattr(integration, method_name, method)
+        server = create_tool_server(
+            mock_client,
+            profile="extended",
+            mock_integration=integration,
+        )
+
+        async with Client(server) as client:
+            result = await client.call_tool(tool_name, {id_field: "record-1"})
+
+        assert json.loads(result.content[0].text) == {"deleted": True, "id": "record-1"}
+        assert method.await_count == 1
 
 
 class TestCoreToolParameters:

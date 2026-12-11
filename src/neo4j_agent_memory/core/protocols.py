@@ -292,6 +292,23 @@ class LongTermProtocol(Protocol):
         """Record a subject-predicate-object fact."""
         ...
 
+    async def delete_fact(self, fact_id: UUID | str) -> bool:
+        """Delete a fact and its relationships by ID; return whether it existed."""
+        ...
+
+    async def delete_preference(
+        self,
+        preference_id: UUID | str,
+        *,
+        user_identifier: str | None = None,
+    ) -> bool:
+        """Delete a preference by ID, enforcing ownership when user-linked."""
+        ...
+
+    async def delete_entity(self, entity_id: UUID | str) -> bool:
+        """Delete an entity and its relationships by ID; return whether it existed."""
+        ...
+
     async def add_relationship(
         self,
         source: Entity | UUID,

@@ -20,7 +20,7 @@ SDK.
 This is **not** the same as the self-hosted Python MCP server
 (`neo4j-agent-memory mcp serve`) documented in xref:reference/mcp-tools.adoc[MCP
 Tools]. That one you run yourself against a bolt or NAMS backend and it exposes
-6 core tools, or 16 Bolt / 20 NAMS extended registrations. The server described here is *operated by NAMS*, authenticated
+6 core tools, or 19 Bolt / 23 NAMS extended registrations. The server described here is *operated by NAMS*, authenticated
 with API keys or OAuth. Its visible tool surface depends on the service deployment and caller scopes.
 ====
 

@@ -169,7 +169,7 @@ Bolt's `short_term.search_messages` accepts a `session_id` argument but does not
 [#mcp]
 == MCP surfaces
 
-The Python self-hosted server's core profile registers six tools. Its extended profile registers 16 tools with Bolt and 20 with NAMS, including four NAMS-specific tools. Registration does not mean every underlying operation works on every backend: core preference/fact tools can still raise `NotSupportedError` with NAMS. See xref:reference/mcp-tools.adoc[self-hosted tool applicability].
+The Python self-hosted server's core profile registers six tools. Its extended profile registers 19 tools with Bolt and 23 with NAMS, including four NAMS-specific tools. Registration does not mean every underlying operation works on every backend: preference/fact creation and deletion can still raise `NotSupportedError` with NAMS. See xref:reference/mcp-tools.adoc[self-hosted tool applicability].
 
 The separately hosted NAMS MCP server has its own scope-dependent tool surface. Use `tools/list` for the authenticated principal and consult xref:reference/nams-mcp.adoc[the hosted reference]; a self-hosted registration count does not describe that service.
 

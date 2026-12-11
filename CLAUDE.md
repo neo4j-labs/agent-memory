@@ -1835,7 +1835,7 @@ The MCP server exposes tools organized into two profiles:
 | `memory_add_preference` | Record user preference with category |
 | `memory_add_fact` | Store subject-predicate-object triple |
 
-**Extended Profile (16 tools, default) adds:**
+**Extended Profile (19 tools, default) adds:**
 
 | Tool | Description |
 |------|-------------|
@@ -1849,6 +1849,9 @@ The MCP server exposes tools organized into two profiles:
 | `memory_complete_trace` | Complete trace with outcome |
 | `memory_get_observations` | Session observations from observational memory |
 | `graph_query` | Read-only Cypher queries |
+| `memory_delete_fact` | Delete a fact and its relationships (Bolt) |
+| `memory_delete_preference` | Delete a preference with ownership enforcement (Bolt) |
+| `memory_delete_entity` | Delete an entity and its relationships (Bolt/NAMS) |
 
 **Server Instructions:** Sent during MCP initialization to guide the LLM on memory tool usage (defined in `_instructions.py`).
 
@@ -2150,7 +2153,7 @@ agent = ChatAgent(
         props = {}
     ```
 
-28. **MCP Tool Profiles**: The MCP server supports two profiles: `core` (6 tools) and `extended` (16 tools, default). Tools are registered via `register_tools(mcp, profile="extended")` which calls `_register_core_tools()` and optionally `_register_extended_tools()`. Resources and prompts follow the same pattern. The profile is set at server startup via `--profile` CLI flag or `profile` parameter on `create_mcp_server()`.
+28. **MCP Tool Profiles**: The MCP server supports two profiles: `core` (6 tools) and `extended` (19 tools, default). Tools are registered via `register_tools(mcp, profile="extended")` which calls `_register_core_tools()` and optionally `_register_extended_tools()`. Resources and prompts follow the same pattern. The profile is set at server startup via `--profile` CLI flag or `profile` parameter on `create_mcp_server()`.
 
 29. **MCP Server Instructions**: Server instructions are sent during MCP initialization via FastMCP's `instructions` parameter. They guide the LLM to call `memory_get_context` at conversation start, `memory_store_message` for important messages, and `memory_search` when asked about past interactions. Instructions vary by profile (core vs extended).
 

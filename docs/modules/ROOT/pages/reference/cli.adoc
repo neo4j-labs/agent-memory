@@ -327,7 +327,7 @@ The runnable Bolt commands below use the Aura environment in <<_environment_vari
 | `--transport` | `stdio` | MCP transport (default: stdio). 'http' is Streamable HTTP; 'streamable-http' is a synonym. 'sse' is deprecated and serves Streamable HTTP with a warning. Choices: `stdio`, `http`, `streamable-http`, `sse`.
 | `--host` | `127.0.0.1` | Host to bind for --transport http (use 0.0.0.0 to expose it).
 | `--port` | `8080` | Port to bind for --transport http. The MCP endpoint is /mcp.
-| `--profile` | `extended` | Tool profile: core (6 tools) or extended (16 tools on bolt, 20 on NAMS). Choices: `core`, `extended`.
+| `--profile` | `extended` | Tool profile: core (6 tools) or extended (19 tools on bolt, 23 on NAMS). Choices: `core`, `extended`.
 | `--session-strategy` | `per_conversation` | Session identity strategy. Choices: `per_conversation`, `per_day`, `persistent`.
 | `--user-id` | `unset` | User ID for per_day/persistent session strategies. Environment: `MCP_USER_ID`.
 | `--observation-threshold` | `30000` | Token threshold for observational memory compression.

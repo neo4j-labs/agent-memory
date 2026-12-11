@@ -200,7 +200,7 @@ Top-to-bottom flow:
       [Python MCP server: stdio or Streamable HTTP]
            |                              |
 [Core profile              ]   [Extended profile                  ]
-[6 registered tools        ]   [16 Bolt / 20 NAMS registered tools]
+[6 registered tools        ]   [19 Bolt / 23 NAMS registered tools]
 [1 conversation prompt     ]   [3 prompts                         ]
            |                              |
 [MemoryClient connects to your Neo4j database or NAMS]

@@ -981,6 +981,9 @@ RETURN true AS deleted
 
 DELETE_PREFERENCE = """
 MATCH (p:Preference {id: $id})
+OPTIONAL MATCH (u:User)-[:HAS_PREFERENCE]->(p)
+WITH p, collect(u.identifier) AS owners
+WHERE size(owners) = 0 OR $user_identifier IN owners
 DETACH DELETE p
 RETURN true AS deleted
 """

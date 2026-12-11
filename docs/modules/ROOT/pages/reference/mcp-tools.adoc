@@ -31,14 +31,14 @@ Registration and operation support are different. With NAMS, `memory_add_prefere
 Tools are organized into two profiles:
 
 * **Core** (6 tools): Essential read/write cycle for memory operations
-* **Extended** (16 registered tools on Bolt; 20 on NAMS): Adds reasoning, entity, graph and query tools; four extra registrations are NAMS-specific
+* **Extended** (19 registered tools on Bolt; 23 on NAMS): Adds reasoning, entity, deletion, graph and query tools; four extra registrations are NAMS-specific
 
 Start the server with a specific profile:
 
 [source,bash]
 ----
 neo4j-agent-memory mcp serve --profile core      # 6 tools
-neo4j-agent-memory mcp serve --profile extended   # 16 on Bolt / 20 on NAMS (default profile)
+neo4j-agent-memory mcp serve --profile extended   # 19 on Bolt / 23 on NAMS (default profile)
 ----
 
 == Core profile tools
@@ -387,6 +387,27 @@ Execute a read-only Cypher query against the knowledge graph.
 |===
 
 Write operations (`CREATE`, `MERGE`, `DELETE`, `SET`, `REMOVE`) are blocked for safety.
+
+=== Delete tools
+
+These tools are destructive and idempotent. They return JSON text with
+`{"deleted": boolean, "id": string}`; `deleted=false` means the ID was absent
+or, for a user-linked preference, the supplied user did not own it. Operation
+errors are returned as JSON text with an `error` field.
+
+[cols="1,2,4",options="header"]
+|===
+| Tool | Parameters | Backend and deletion behavior
+| `memory_delete_fact`
+| Required `fact_id` (the UUID returned by `memory_add_fact`)
+| Bolt only. Deletes the fact and all its relationships. NAMS returns `NotSupportedError` in the JSON error result.
+| `memory_delete_preference`
+| Required `preference_id`; optional `user_identifier`
+| Bolt only. Deletes the preference and all its relationships. A user-linked preference requires a matching `user_identifier`; the configured MCP user is used when the argument is omitted. NAMS returns `NotSupportedError` in the JSON error result.
+| `memory_delete_entity`
+| Required `entity_id`
+| Bolt and NAMS. Deletes the entity and its relationships; NAMS uses `DELETE /entities/{id}`. Repeating a deletion returns `deleted=false`.
+|===
 
 == NAMS-specific extended registrations
 

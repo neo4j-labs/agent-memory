@@ -9,7 +9,7 @@ MCP server extension for Claude Desktop that provides persistent graph memory ba
 - **Knowledge graph**: Entities linked by typed relationships in Neo4j
 - **Automatic preference detection**: Learns user preferences from natural conversation
 - **Observational memory**: Context compression for long conversations
-- **Two tool profiles**: Core (6 tools) or Extended (16 tools)
+- **Two tool profiles**: Core (6 tools) or Extended (19 tools)
 
 ## Requirements
 
