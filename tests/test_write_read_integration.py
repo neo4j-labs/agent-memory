@@ -1,9 +1,9 @@
-"""Where the four phase-3 tracks of 2026-11-27 (second wave) meet, on both backends:
-reconciliation and summaries (phase-3-write), communities and graph retrieval
-(phase-3-gds), traces, learn and decisions (phase-3-context), and the llm mapping
-(phase-3, ADR 0075). Scripted fakes and deterministic embedders only; no real model is
-called. The Graph Data Science step itself (communities.enabled) is not used: the
-communities are put in place with `write_partition`, so everything runs on both backends."""
+"""Every model-calling stage and the assembled context in one Memory, on both backends: the llm
+mapping resolves each stage's model, reconciliation and summaries read what the stages wrote,
+communities and their summaries are read by the sections, traces and decisions are learned, and
+`forget` takes all of it. Scripted fakes and deterministic embedders only; no real model is
+called. The Graph Data Science step itself (`communities.enabled`) is not used: the communities
+are put in place with `write_partition`, so everything runs on both backends."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ async def test_a_mapping_entry_s_params_are_what_learn_s_settings_digest_reads(s
 # --- forget() over what every track writes ----------------------------------------------------
 
 
-async def test_forgetting_a_conversation_and_then_the_user_over_every_track(store):
+async def test_forgetting_a_conversation_and_then_the_user_over_every_enabled_stage(store):
     memory, _, ids = await everything(store)
     c1 = Scope("u1", conversation_id="c1")
     before = {
@@ -181,7 +181,7 @@ async def supersede(store: Any, user: str, earlier: str, later: str) -> None:
 
 
 async def test_hide_leaves_out_a_superseded_statement_the_spread_leg_brings(store):
-    """The graph legs (row 8) feed the Statements section's fusion before row 5's selection."""
+    """The graph legs feed the Statements section's fusion before reconciliation's selection."""
     cfg = BASE.with_values({"context.assemble": True, "context.statements": True, "context.spread_leg": True,
                             "context.expansion_min_entities": 1})
     memory = Memory(store, config=cfg)
@@ -220,7 +220,7 @@ async def test_a_community_summary_leaves_out_a_fact_reconciliation_closed(store
 
 
 async def test_a_superseded_decision_is_not_a_precedent(store):
-    """learn's precedent pass (row 17) skips a decision a later one replaced (row 5)."""
+    """learn's precedent pass skips a decision a later one replaced."""
     cfg = BASE.with_values({"learn.enabled": True, "learn.rules": True, "learn.prompt": "skills-v2", "learn.decisions": True})
     memory = Memory(store, Embedder(), cfg, llm=LearnLLM(), clock=ticking())
     await memory.setup()
@@ -321,7 +321,7 @@ async def test_outline_and_communities_sections_together_and_after_forget(store)
 
 # --- The composed note over every section, each line in the form its sentence names ------------
 #
-# decisions-2026-11-27-second.md section 6 and 03-reading-guidance.md, "The composed note": every
+# The composed note: every
 # sentence is true of what is rendered below it. The Traces, Contradictions, Communities and
 # Outline sentences are checked here on a store that renders those sections (the review of the
 # decisions track's build, 2026-11-27).

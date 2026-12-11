@@ -1,6 +1,6 @@
-"""Queue rows 22 and 23, the read side (docs/candidates/22-time-based-forgetting.md A6, A7): what
-`context()` and `search()` do with retention states, and row 22's recency term. States are set
-directly here; the step that sets them is tests/test_retention.py's. No model is called."""
+"""The read side of retention: what `context()` and `search()` do with retention states, and the
+recency term. States are set directly here; the step that sets them is tests/test_retention.py's.
+No model is called."""
 
 from __future__ import annotations
 

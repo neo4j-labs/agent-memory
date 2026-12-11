@@ -1,8 +1,6 @@
-"""Two `learn` defect fixes (docs/candidates/hardening-2026-11-27.md sections 5.4 and 5.5), on
-both backends, with the scripted fake model of `tests/test_learn.py`. Since the owner's decision
-of 2026-11-28 (ADR 0108, accepted) the fixes are the defaults; the old values
-(`learn.linear_history = False`, `learn.later_runs = "family"`) still give the defects, which
-the off cases pin."""
+"""Two `learn` defect fixes, on both backends, with the scripted fake model of `tests/test_learn.py`.
+The fixes are the defaults (ADR 0108); the old values (`learn.linear_history = False`,
+`learn.later_runs = "family"`) still give the defects, which the off cases pin."""
 
 from __future__ import annotations
 

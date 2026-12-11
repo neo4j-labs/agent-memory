@@ -1,6 +1,6 @@
-"""`memory.reasoning.record_decision` and `get_precedents` and the `Decision` type (ADR 0098;
-docs/candidates/hardening-2026-11-27.md section 2), on both backends. No model is called;
-the embedder is deterministic."""
+"""`reasoning.record_decision` and `get_precedents` (ADR 0098), on both backends: what a recorded
+decision holds, its grounding, and how past decisions are found and rendered. No model is called;
+the writes are direct."""
 
 from __future__ import annotations
 
@@ -299,7 +299,7 @@ async def test_a_hit_the_search_found_is_returned_though_its_decision_is_deleted
     racing = _ForgetsAfterTheFirstSearch(store, trains.id)
     found = await Memory(racing, Embedder(), BASE).reasoning.get_precedents(U1, "train")
     assert [h.id for h in found.hits] == [trains.id] and found.hits[0].item == trains
-    assert set(racing.reads) == {Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
+    assert set(racing.reads) == {Q.FORGET_JOB, Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
 
 
 async def test_each_hits_decision_is_the_decision_as_recorded(store):
@@ -359,7 +359,7 @@ async def test_the_decision_legs_keep_the_rows_the_statement_legs_found(store):
 
 
 async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
-    """The owner's decision for issue 409: after score and `saidAt`, tied statements order by kind
+    """After score and `saidAt`, tied statements order by kind
     (the first of `Decision`, `Fact`, `Preference` and `Rule`), then text, then id, on both engines."""
     from support.fulltext import T0
     from neo4j_agent_memory.search import FULLTEXT, run_legs
@@ -408,7 +408,7 @@ async def test_recall_procedures_renders_an_explicit_precedent_first(store):
 
 
 async def test_a_precedent_slots_links_come_from_the_decision_legs(store):
-    """Issue 409: the decision legs' rows carry the links, so recall reads the decisions by id and
+    """The decision legs' rows carry the links, so recall reads the decisions by id and
     no links read of its own: one fewer read per call with decision hits."""
     from support.recording import RecordingStore
 

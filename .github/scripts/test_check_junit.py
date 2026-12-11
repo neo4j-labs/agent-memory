@@ -115,11 +115,11 @@ class CheckJunit(unittest.TestCase):
         self.assert_green(xml, *RELATE_MODE, "--neo4j-test", r"tests\.test_c::test_both_backends")
 
     def test_a_scoped_allowance_holds_only_on_its_tests(self):
-        allow = ["--allow", r"tests\.test_cognee::test_real_cognee_end_to_end", "needs BEAM_COGNEE_E2E=1 and uv"]
+        allow = ["--allow", r"tests\.test_cognee::test_real_cognee_end_to_end", "needs EXAMPLE_COGNEE_E2E=1 and uv"]
         right = junit(case("tests.test_store::test_ok"),
-                      case("tests.test_cognee::test_real_cognee_end_to_end", "skipped", "needs BEAM_COGNEE_E2E=1 and uv"))
+                      case("tests.test_cognee::test_real_cognee_end_to_end", "skipped", "needs EXAMPLE_COGNEE_E2E=1 and uv"))
         wrong = junit(case("tests.test_store::test_ok"),
-                      case("tests.test_store::test_other", "skipped", "needs BEAM_COGNEE_E2E=1 and uv"))
+                      case("tests.test_store::test_other", "skipped", "needs EXAMPLE_COGNEE_E2E=1 and uv"))
         self.assert_green(right, *allow, backends=False)
         self.assert_red(wrong, *allow, expect="tests.test_store::test_other skipped", backends=False)
 

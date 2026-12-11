@@ -6,7 +6,7 @@ Uses only the protocol (`neo4j_agent_memory.api`), `Scope` and the tool specific
 (`neo4j_agent_memory.tools`), so it runs over the core's async `Memory` on embedded Relate
 or Neo4j, and over any other implementation of the protocol. The scope is bound by the
 caller, or taken from the run's dependencies; a model chooses only a tool's arguments.
-Specification: docs/candidates/phase4-06-pydantic-ai-adapter.md. See README.md.
+See README.md.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def _clip(text: str, limit: int = _OUTCOME_CHARS) -> str:
 
 
 def _rows(message: ModelMessage) -> list[dict[str, Any]]:
-    """The stored messages one framework message becomes (specification section 5.2), each
+    """The stored messages one framework message becomes, each
     with its part's position as `place`."""
     if isinstance(message, ModelResponse):
         text = "\n".join(p.content for p in message.parts if isinstance(p, TextPart) and p.content)
@@ -190,8 +190,8 @@ class MemoryCapability(AbstractCapability[Any]):
     Load the history with `load_history` and pass it as `message_history=`. After a run, a
     failure to store or trace is logged (`strict=False`, the default) or raised.
 
-    `authority` is the framework's capability authority (ADR 0128, the owner's decision of
-    2026-11-28): at `"user"`, the default, the memory text reaches the model in the user's
+    `authority` is the framework's capability authority (ADR 0128): at `"user"`, the default, the
+    memory text reaches the model in the user's
     turn, framed as data the application attached on the user's behalf, since it is what
     was said earlier; `"operator"` gives it as instructions in the application's voice."""
 

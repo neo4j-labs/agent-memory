@@ -1,8 +1,7 @@
-"""The sync facade (docs/candidates/phase4-02-sync-facade.md section 7), on both backends.
+"""The synchronous facade over an async `Memory`, on both backends.
 
-The tests are plain functions: the facade is for callers with no event loop, and its
-store is opened by `phase4_support.fresh_store` so that no other loop has used it.
-"""
+The tests are plain functions: the facade is for callers with no event loop, and its store is
+opened by `sync_support.fresh_store` so that no other loop has used it."""
 
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory.stores import Neo4jStore
 from neo4j_agent_memory.sync import SyncMemory
-from phase4_support import BACKENDS, CONFIG, fresh_store, sync_memory
+from sync_support import BACKENDS, CONFIG, fresh_store, sync_memory
 
 S = Scope("u1", conversation_id="c1")
 U = Scope("u1")
@@ -76,8 +75,7 @@ def test_every_top_level_verb(sync):
 
 def test_every_coroutine_verb_of_memory_is_written_out_with_its_signature():
     """Each public coroutine method of `Memory` is an explicit method of the facade with the same
-    parameters (phase4-02-sync-facade.md section 2), not only reachable through `__getattr__`;
-    `recall_traces` (ADR 0143) was not when phase-3 was merged on 2026-12-02."""
+    parameters, not only reachable through `__getattr__`; `recall_traces` (ADR 0143) included."""
     verbs = [n for n, f in inspect.getmembers(Memory) if not n.startswith("_") and inspect.iscoroutinefunction(f)]
     assert "recall_traces" in verbs
     for name in verbs:
@@ -109,7 +107,7 @@ def _public_coroutine_methods(obj: Any) -> set[str]:
 
 def test_every_namespace_of_memory_is_wrapped_by_the_facade():
     """Each namespace object of `Memory` is a real attribute of the facade whose coroutine methods
-    are synchronous (phase4-02-sync-facade.md section 2; ADR 0109, point 2). The facade's list of
+    are synchronous (ADR 0109, point 2). The facade's list of
     namespaces (`_NAMESPACES` in sync.py) is kept by hand, and `memory.retention` (ADR 0114) was
     missing from it at an earlier merge; the test above catches a missing top-level verb but not a
     missing namespace, which `__getattr__` would hand back raw, its calls returning coroutines.
@@ -189,8 +187,8 @@ def test_the_namespaces(sync):
 
 
 def test_the_retention_namespace(sync):
-    """`memory.retention` (ADR 0114, merged from phase-3 on 2026-11-28) is offered like the other
-    namespaces: its coroutine methods synchronous, as real attributes (ADR 0109, point 2)."""
+    """`memory.retention` (ADR 0114) is offered like the other namespaces: its coroutine methods
+    synchronous, as real attributes (ADR 0109, point 2)."""
     message = sync.short_term.add_message(S, "user", "Hello there")
     assert "retention" in vars(sync) and "archived" in vars(sync.retention)
     assert sync.retention.archived(U) == []
@@ -425,7 +423,7 @@ def test_asyncio_run_per_call_is_what_the_facade_avoids(tmp_path):
 
     if neo4j_unreachable():
         pytest.skip("Neo4j is unreachable")
-    from phase4_support import wipe_neo4j_sync
+    from sync_support import wipe_neo4j_sync
 
     wipe_neo4j_sync()
     memory = Memory(Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE), config=CONFIG)

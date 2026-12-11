@@ -1,5 +1,5 @@
-"""`Memory.recall_traces(task, scope, k, char_budget)` (ADR 0143; DESIGN.md 8.3;
-docs/candidates/16-reasoning-memory.md), on both backends."""
+"""`Memory.recall_traces()`, on both backends: the user's past runs most similar to a task, keyword
+and vector legs, and what the render shows."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ async def test_scope_isolation(store):
 
 
 async def test_no_embedder_finds_a_trace_by_keywords(store):
-    """Issue 411, decision 4(c): recall_traces()'s fulltext leg runs with or without an embedder."""
+    """recall_traces()'s fulltext leg runs with or without an embedder."""
     memory = await make(store)
     shown = await trace(memory, "u1", "c1", "booking", ["a"])
     found = await Memory(store, None, ON).recall_traces(QUERY, Scope("u1"))

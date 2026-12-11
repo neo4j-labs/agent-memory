@@ -1,4 +1,6 @@
-"""The Memory facade and its namespaces, on Neo4j and on embedded Relate."""
+"""The core `Memory` verbs and namespaces: storing and reading messages, entities, facts and
+preferences, the read-only store, id conflicts, scopes, and the argument and limit checks, on
+both backends."""
 
 from __future__ import annotations
 
@@ -188,7 +190,7 @@ async def test_read_only_refuses_every_write(store, config):
 
 
 async def test_a_write_before_setup_is_refused_and_leaves_the_store_usable(store, config):
-    """Issue 10: a write to a store with no schema record says to call setup() first and writes
+    """A write to a store with no schema record says to call setup() first and writes
     nothing, so setup() still creates the schema and the write then succeeds."""
     from neo4j_agent_memory import SchemaError
 
@@ -379,7 +381,7 @@ async def test_a_trace_records_steps_and_tool_calls(memory):
 
 
 async def test_tool_stats_count_only_the_scopes_conversation_and_sessions_stay_user_wide(memory):
-    """Issue 12: with a scope that names a conversation, get_tool_stats counts that conversation's
+    """With a scope that names a conversation, get_tool_stats counts that conversation's
     tool calls only, as list_traces narrows to it; list_sessions lists every conversation of the
     user whatever the scope names."""
     for conversation, tool in (("c1", "search"), ("c2", "calc")):
@@ -412,7 +414,7 @@ async def test_traces_list_by_conversation_and_search_by_task(memory):
     assert [hit.id for hit in plain.hits] == [first.id] and plain.hits[0].legs == ("fulltext",)
 
 
-# --- Regressions from the Phase 1 review -------------------------------------------
+# --- Regression checks --------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -559,7 +561,7 @@ async def test_tool_payloads_round_trip_and_raw_strings_are_returned_unchanged(m
 
 
 def test_reconcile_and_summarize_configs_are_exported():
-    """The owner's decision of 2026-11-27 (second walkthrough): exported like the other sections."""
+    """Exported like the other sections."""
     import neo4j_agent_memory as package
     from neo4j_agent_memory import MemoryConfig, ReconcileConfig, SummarizeConfig
 
@@ -638,7 +640,7 @@ async def counting_memory(store, config) -> tuple[Memory, CountingStore]:
 
 @pytest.mark.parametrize("bad", [0, -1, True, 2.0, "5", None])
 async def test_every_positive_limit_and_k_is_checked_by_one_rule_before_any_query(store, config, bad):
-    """Issue 13: one rule (an integer, not a bool, of at least 1), one error type and a message
+    """One rule (an integer, not a bool, of at least 1), one error type and a message
     naming the argument the caller passed, before anything reaches the store, on either engine."""
     memory, counting = await counting_memory(store, config)
     for name, made in _positive_counts(memory, bad).items():

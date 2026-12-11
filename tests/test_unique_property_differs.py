@@ -1,8 +1,6 @@
-"""Two values of a unique property (the owner's decision of 2026-11-28, D10; ADR 0124;
-docs/candidates/decisions-2026-11-28.md section 2), on both backends, with row 24's values on and
-the shipped general ontology, whose one unique property is a person's `email`. The pair never
-merges on its score: extraction keys the second mention apart, and resolution sends the pair to
-the judge with both values shown, or with the judge off leaves it pending. Scripted fakes only."""
+"""Two values of a unique property (ADR 0124), on both backends, with property-aware resolution on
+and off: same names with different identifiers stay apart; same identifiers merge; a differing
+value splits the key only while the values are on."""
 
 from __future__ import annotations
 
@@ -101,7 +99,7 @@ async def test_a_unique_difference_stops_a_merge_the_names_would_make(store, sec
 
 
 @pytest.mark.parametrize("cfg", [STRICT, FACTS.with_values({"resolve.enabled": False})])
-async def test_with_row_24_off_the_two_mentions_are_one_entity(store, cfg):
+async def test_with_property_resolution_off_the_two_mentions_are_one_entity(store, cfg):
     memory = await make(store, cfg, DANA, embedder=Names())
     await say(memory, "u1", "c1", FRIEND)
     await say(memory, "u1", "c2", LANDLORD, start=1)

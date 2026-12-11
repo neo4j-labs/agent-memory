@@ -1507,11 +1507,11 @@ async def assemble(
     # nothing of them is imported or read while all four values are off.
     graph_on = config.community_leg or config.communities or config.spread_leg or config.pagerank_leg
     # The salience, structural and path legs and the paths section.
-    row10_on = (config.salience or config.paths or config.structural_leg or config.structural_feature
+    salience_or_paths_on = (config.salience or config.paths or config.structural_leg or config.structural_feature
                 or config.path_leg)
     anchors_on = (config.entities or config.entity_leg or graph_on or config.paths or config.structural_leg
                   or config.structural_feature or config.path_leg)
-    graph_on = graph_on or row10_on or config.betweenness_feature  # the betweenness feature leg
+    graph_on = graph_on or salience_or_paths_on or config.betweenness_feature  # the betweenness feature leg
     forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
     if forgotten:
         return Context("", (), tuple(_forgetting_context_reports(config, anchors_on)), 0, tokens)

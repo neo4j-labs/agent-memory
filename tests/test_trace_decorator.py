@@ -1,5 +1,5 @@
-"""The trace decorator (docs/candidates/phase4-05-trace-decorator.md section 7), on both
-backends: an async Memory for coroutine functions, a SyncMemory for plain ones."""
+"""The trace decorator, on both backends: an async Memory for coroutine functions, a SyncMemory for
+plain ones."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, ReadOnlyError, Scope
 from neo4j_agent_memory.tracing import ActiveTrace, current_trace, tool, traced
-from phase4_support import BACKENDS, CONFIG, AsyncStandIn, SyncStandIn, sync_memory
+from sync_support import BACKENDS, CONFIG, AsyncStandIn, SyncStandIn, sync_memory
 
 S = Scope("u1", conversation_id="c1")
 

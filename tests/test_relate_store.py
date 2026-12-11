@@ -1,6 +1,4 @@
-"""RelateStore's own behaviour, beyond the GraphStore contract: retries, a failed rollback, opening
-and its failure paths, and where its calls run, natively on one owner thread and, where
-`sys.platform` is "emscripten" (Pyodide, which cannot start a thread), on the caller's thread."""
+"""The Relate store: opening, concurrency, autocommit failures and the query limits it reports."""
 
 from __future__ import annotations
 
@@ -257,7 +255,7 @@ async def test_relate_open_failure_raises_and_leaves_no_owner_thread(tmp_path, m
 
 async def test_relate_open_cancelled_after_connecting_closes_the_connection(tmp_path, monkeypatch, platform):
     """`open()` cancelled after relate.connect has returned but before the connection reached the
-    awaiting task: the connection is closed, by the owner thread (natively, which then stops) or on
+    awaiting task: the connection is closed, by the owning thread (natively, which then stops) or on
     the caller's thread (inline)."""
     import relate
 
@@ -309,7 +307,7 @@ async def test_relate_a_committed_batch_whose_autocommit_cannot_be_restored_rais
 
 
 async def test_memory_passes_on_a_committed_store_error_and_the_messages_are_stored(tmp_path):
-    """Issue 411, decision 1(b): remember() does not turn the committed write into a retry or a
+    """remember() does not turn the committed write into a retry or a
     successful return; the same StoreError reaches its caller, and reopening proves the write stored."""
     store = await RelateStore.open(tmp_path / "remember-committed.rl")
     memory = Memory(store)

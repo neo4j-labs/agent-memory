@@ -1,16 +1,14 @@
-"""`Memory.context()` with `context.traces` on is unchanged by ADR 0143's refactor, which moved
-the Traces section's reader and ordering into one function shared with `Memory.recall_traces`.
+"""`Memory.context()` with `context.traces` on: the Traces section's reader and ordering are the one
+function `Memory.recall_traces()` shares, and the recording below is what the section returns.
 
-The recording in `fixtures/traces_unchanged.json` was made by `record()` below on the unchanged
-code, at commit 187a02e on branch phase-3-f-traces, before the refactor:
+The recording in `fixtures/traces_unchanged.json` was made by `record()` below:
 `NAM_RECORD_TRACES_FIXTURE=1 uv run pytest tests/test_traces_unchanged.py` rewrites the entry of
 each backend it runs on. Do not rewrite it to make this test pass: a difference is a change in
 what `context()` renders, or in the statements it sends, with the section on.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -23,7 +21,7 @@ from conftest import DIM, axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from support.recording import RecordingStore, plain
 from test_off_means_unchanged import T0
-from support.w0_recordings import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded, expected_recording
 
 FIXTURE = Path(__file__).parent / "fixtures" / "traces_unchanged.json"
 QUERY = "move my booking"

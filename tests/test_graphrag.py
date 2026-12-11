@@ -1,6 +1,7 @@
-"""The neo4j-graphrag subclasses (docs/candidates/phase4-01-graphrag.md section 9), on both
-backends. The LLM is spike S2's stub, which records its input and answers "stub answer";
-no real model is called."""
+"""The neo4j-graphrag subclasses (`neo4j_agent_memory.graphrag`), on both backends: the retrievers,
+the message history, the entity resolver and the KG writer over the core's stores, and a GraphRAG
+pipeline answering from memory. The LLM is a stub that records its input and answers "stub
+answer"; no real model is called."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from neo4j_agent_memory.graphrag import (
     MemorySearchRetriever,
 )
 from neo4j_agent_memory.keys import derived_id, entity_key
-from phase4_support import BACKENDS, CONFIG, sync_memory
+from sync_support import BACKENDS, CONFIG, sync_memory
 from test_write_resolve import CLOSE, Names
 from write_fakes import ScriptedLLM, ent, extract_reply
 
@@ -71,7 +72,7 @@ def sync(kind, tmp_path):
 
 
 def test_graphrag_answers_from_memory(sync):
-    """Phase 4's exit: a neo4j-graphrag GraphRAG pipeline answers from memory."""
+    """A neo4j-graphrag GraphRAG pipeline answers from memory."""
     stored = sync.remember(S, [{"role": "user", "content": BUDGET}])
     llm = StubLLM()
     rag = GraphRAG(retriever=MemoryContextRetriever(sync, U), llm=llm)
@@ -119,7 +120,7 @@ def test_the_history_round_trip(sync):
 
 
 def test_the_base_classs_methods_on_the_driverless_retrievers(sync):
-    """The pin on neo4j-graphrag's internals (spike S2): Retriever's other methods work
+    """A pinned internal behaviour of neo4j-graphrag: Retriever's other methods work
     for a subclass that never called its constructor."""
     sync.remember(S, [{"role": "user", "content": BUDGET}])
     for retriever, optional in ((MemoryContextRetriever(sync, U), "token_budget"), (MemorySearchRetriever(sync, U), "top_k")):
@@ -147,7 +148,7 @@ def test_the_search_retriever(sync):
     assert {s["kind"] for s in only.metadata["skipped"]} == {"message"}
     with pytest.raises(ValueError):
         MemorySearchRetriever(sync, U, top_k=0)
-    # Issue 13: one rule for top_k, in the constructor and per search; 0 is refused, not replaced
+    # One rule for top_k, in the constructor and per search; 0 is refused, not replaced
     # by the default, and a bool or a float is refused too.
     for bad in (0, -1, True, 2.0, "3"):
         with pytest.raises(ValueError, match=rf"^top_k must be a positive integer, got {bad!r}$"):
@@ -339,7 +340,7 @@ async def test_the_resolver_refuses_a_judge_without_an_llm(store):
 
 async def test_a_malformed_judge_reply_writes_nothing(store):
     """With the judge on, a reply that does not validate merges nothing and writes no review
-    edge; the stage's own handling (row 7), reached through the resolver."""
+    edge; the stage's own handling, reached through the resolver."""
     from test_write_resolve import BAND
 
     llm = ScriptedLLM(lambda text: "this is not JSON", model_name="judge-model")

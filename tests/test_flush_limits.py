@@ -1,8 +1,7 @@
-"""The flush ceilings (`flush.max_model_calls`, `flush.max_input_tokens`,
-`flush.deadline_seconds`) and the call timeouts (`flush.call_timeout_seconds`,
-`embedding.timeout_seconds`) of issue 405. Every ceiling is off by default; with
-one on, a `flush()` stops between its work units, reports the rest as deferred,
-and the next one resumes. Every model is a scripted fake; no real model is called."""
+"""Flush ceilings and model timeouts (`flush.max_model_calls`, `flush.max_input_tokens`,
+`flush.deadline_seconds`, `flush.call_timeout_seconds`, `embedding.timeout_seconds`). Every
+ceiling is off by default; with one set, the flush stops cleanly at it. On both backends. No
+model is called; the LLM and embedder are scripted fakes."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
-"""The Traces section of `Memory.context()` (queue row 16, docs/candidates/16-reasoning-memory.md),
-on both backends."""
+"""The Traces section of `Memory.context()`, on both backends: what it renders, its budget, and the
+recall it prepares."""
 
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ async def test_scope_isolation(store):
 
 
 async def test_no_embedder_finds_a_trace_by_keywords(store):
-    """Issue 411, decision 4(c): context()'s trace fulltext leg runs without an embedder."""
+    """context()'s trace fulltext leg runs without an embedder."""
     memory = await make(store)
     shown = await trace(memory, "u1", "c1", "booking", ["a"])
     plain = Memory(store, None, ON)

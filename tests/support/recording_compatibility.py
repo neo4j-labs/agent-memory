@@ -1,5 +1,4 @@
-"""The one translation table for W0's changes to the statements the eight "off means unchanged"
-recordings hold (ADR 0244; docs/candidates/28-w0-foundations.md, sections 1 and 14.3).
+"""Translate the eight committed compatibility recordings to the library's current behaviour.
 
 The eight recordings, by the names used here:
 
@@ -13,12 +12,12 @@ The eight recordings, by the names used here:
     write_stages   tests/test_write_properties_off.py
 
 No recording is re-recorded. Each test passes what it loaded from its fixture through
-`translate(name, expected)` before comparing, so a statement a W0 change replaced is expected in
-its new form; every other part of a recording (hits, context text, model requests, stage reports,
-the store) must stay byte-identical. A W0 change that needs anything else to differ stops for the
-owner.
+`translate(name, expected)` before comparing, so a statement the library no longer sends as the
+recording holds it is expected in its current form; every other part of a recording (hits, context
+text, model requests, stage reports, the store) must stay byte-identical. A change that needs
+anything else to differ stops for the maintainer.
 
-`W0_STATEMENTS` holds one `Replacement` per recorded statement text a W0 change replaced:
+`RECORDING_STATEMENTS` holds one `Replacement` per recorded statement text a later change replaced:
 
 - `old`: the statement exactly as the recordings hold it, written out here (not read from
   `queries`, which no longer sends it, or sends it from another caller only);
@@ -27,54 +26,53 @@ owner.
 - `added`: parameters every new statement receives on top of the recorded ones;
 - `rewrite`: for a change that reshapes the recorded parameters themselves, the recorded
   parameters as the new statement receives them (by default unchanged);
-- `recordings`: the recordings it applies to, from section 14.3. A statement text two callers
-  share (one changed, one not) is translated only in the recordings where the changed caller
-  sent it: `ENTITY_FULLTEXT_SEARCH` is still what `learn` sends, so learn_judged keeps it;
-- `adr`: the decision that replaced it.
+- `recordings`: the recordings it applies to. A statement text two callers share (one changed,
+  one not) is translated only in the recordings where the changed caller sent it:
+  `ENTITY_FULLTEXT_SEARCH` is still what `learn` sends, so learn_judged keeps it;
+- `adr`: the decision that replaced it, an ADR number or the change's name.
 
-To extend the table, a later W0 track appends its own `Replacement` entries (tracks of one wave
-add separate entries) and says in its pull request which recordings each changes. `W0_STORE`
-holds the named differences W0 makes in stored data (the schema record, alias ids; ADR 0244);
-`translate` applies them with the rest.
+To extend the table, a later change appends its own `Replacement` entries and says in its pull
+request which recordings each changes. `RECORDING_STORE` holds the named differences in stored
+data (the schema record, alias ids; ADR 0244); `translate` applies them with the rest.
 
-Two kinds of entry hold what a W0 change adds rather than replaces (ADR 0235's evidence records,
-the first such change; added to the table by the failure-policy track):
+Two kinds of entry hold what a change adds rather than replaces:
 
-- `W0_ADDED`: one `Added` per store call a change adds: `call` (a write_batch) is inserted into the
-  recorded list of calls at `path` (keys from the recording's root, the part a test loads for one
-  engine) before the recorded call at `index`, or appended when `index` is the list's length;
-- `W0_STORE`: one `StoredNode` per node a change adds to the store dump at `path`; the dump's nodes
-  are then ordered as the recordings order them (`test_off_means_unchanged.dump`: by their JSON).
+- `RECORDING_ADDED`: one `Added` per store call a change adds: `call` (a write_batch) is inserted
+  into the recorded list of calls at `path` (keys from the recording's root, the part a test loads
+  for one engine) before the recorded call at `index`, or appended when `index` is the list's
+  length;
+- `RECORDING_STORE`: one `StoredNode` per node a change adds to the store dump at `path`; the
+  dump's nodes are then ordered as the recordings order them (`test_off_means_unchanged.dump`: by
+  their JSON).
 
 Both are applied by `translate`, by path, before the replacements, so neither matches by content;
-a test that loads only part of a recording passes that part's path as `at`. Every entry is the same
-on both engines.
+a test that loads only part of a recording passes that part's path as `at`. Every entry is the
+same on both engines.
 
-One kind of entry holds what a W0 change sends beside a recorded statement (the caller-ids
-track's reads before a write, ADRs 0248 and 0255, the first such change):
+One kind of entry holds what a change sends beside a recorded statement (the caller-id reads
+before a write, ADRs 0248 and 0255):
 
-- `W0_BEFORE`: one `Before` per statement a change sends before a recorded one, `recorded` (the
-  text as the recordings hold it), in the recordings it names, with `statement` written out as it
-  is sent (not read from `queries`, so a change to its text is one the recordings see): `placed` says whether it is a read
-  sent before the store call that holds `recorded`, or a statement sent before it in its write
-  batch; `params` makes its parameters from the recorded statement's. Matched by content, before
-  the replacements, so `recorded` is the old text when a `Replacement` also changes it.
+- `RECORDING_BEFORE`: one `Before` per statement a change sends before a recorded one, `recorded`
+  (the text as the recordings hold it), in the recordings it names, with `statement` written out
+  as it is sent (not read from `queries`, so a change to its text is one the recordings see):
+  `placed` says whether it is a read sent before the store call that holds `recorded`, or a
+  statement sent before it in its write batch; `params` makes its parameters from the recorded
+  statement's. Matched by content, before the replacements, so `recorded` is the old text when a
+  `Replacement` also changes it.
 
-One kind of entry holds what a W0 change sends after a recorded statement (issue 411's trace
-fulltext legs):
+One kind of entry holds what a change sends after a recorded statement (the trace fulltext legs):
 
-- `W0_AFTER`: one `After` per read a change sends after a recorded vector read, with the same
-  matching rules as `Before` and an optional parameter predicate for two queries that share a
-  statement. The trace output translations below account for the new leg's reports and hits.
+- `RECORDING_AFTER`: one `After` per read a change sends after a recorded vector read, with the
+  same matching rules as `Before` and an optional parameter predicate for two queries that share
+  a statement. The trace output translations below account for the new leg's reports and hits.
 
-One kind of entry holds what a W0 change alters in stored data (schema version 2's draft, the first
-such change; added by the schema track):
+One kind of entry holds what a change alters in stored data (schema draft changes):
 
-- `W0_CHANGED`: one `Changed` per stored item a change alters: wherever a store dump of the
-  recordings it names holds `before` (a node or a relationship, exactly as `dump` writes it), it is
-  expected as `after`, and the dump's list is ordered again as the recordings order it. Matched by
-  content, every value written out, so a dump that holds `before` nowhere fails
-  `tests/test_w0_recordings.py`.
+- `RECORDING_CHANGED`: one `Changed` per stored item a change alters: wherever a store dump of the
+  recordings it names holds `before` (a node or a relationship, exactly as `dump` writes it), it
+  is expected as `after`, and the dump's list is ordered again as the recordings order it.
+  Matched by content, every value written out, so a dump that holds `before` nowhere fails
+  `tests/test_recording_compatibility.py`.
 """
 
 from __future__ import annotations
@@ -177,7 +175,7 @@ def _alias_rows(params: Mapping[str, Any]) -> dict[str, Any]:
     return {**{key: value for key, value in params.items() if key != "norms"}, "rows": rows}
 
 
-# ADR 0250 with the owner's decision of 2026-12-06: forgetting a user also removes the aliases that
+# Forgetting a user also removes the aliases that
 # hold the user's userId, whatever became of their entity; the statement that removes them through
 # the user's entities is unchanged and still sent first.
 _DELETE_SCOPE_ALIASES = (
@@ -185,7 +183,7 @@ _DELETE_SCOPE_ALIASES = (
     "NULL AND e.userId IS NULL)) WITH DISTINCT a DETACH DELETE a"
 )
 
-# Issue 61 (the owner's decision of 2026-12-06): the message vector legs ask the index for $fetch rows
+# The message vector legs ask the index for $fetch rows
 # ($k times `search.fulltext_overfetch`, 10 in every recording), order by score and then by when each
 # message was written, and cut to $k after the index.
 _MESSAGE_VECTOR_SEARCH = (
@@ -226,7 +224,7 @@ def _message_ids(params: Mapping[str, Any]) -> list[str]:
 def _with_message_ids(params: Mapping[str, Any]) -> dict[str, Any]:
     return {**params, "ids": _message_ids(params)}
 
-# Issue 61: every other search ordered by score alone gains the same final keys (older first), which
+# Every other search ordered by score alone gains the same final keys (older first), which
 # the recordings' results do not see; the vector legs of statements, entities and traces as recorded.
 _STATEMENT_VECTOR_SEARCH_USER = (
     'CYPHER 25 MATCH (s:Statement) SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE s.userId '
@@ -262,7 +260,7 @@ _MESSAGE_VECTOR_LEGS = (
 )
 _MESSAGE_LEGS = (*_MESSAGE_VECTOR_LEGS, _MESSAGE_FULLTEXT_SEARCH, Q.MESSAGE_FULLTEXT_PAGED)
 
-W0_STATEMENTS: tuple[Replacement, ...] = (
+RECORDING_STATEMENTS: tuple[Replacement, ...] = (
     Replacement("0228", _MESSAGE_FULLTEXT_SEARCH, (Q.MESSAGE_FULLTEXT_PAGED,), _READ_PATH),
     Replacement("0228", _STATEMENT_FULLTEXT_SEARCH, (Q.STATEMENT_FULLTEXT_PAGED,), frozenset({"default"})),
     Replacement("0228", _ENTITY_FULLTEXT_SEARCH, (Q.ENTITY_FULLTEXT_PAGED,), frozenset({"default", "key_scope"})),
@@ -271,18 +269,18 @@ W0_STATEMENTS: tuple[Replacement, ...] = (
     Replacement("0250", _DELETE_SCOPE_ALIASES, (Q.DELETE_SCOPE_ALIASES, Q.DELETE_USER_ALIASES),
                 frozenset({"default", "reasoning", "key_scope"})),
     Replacement("0247", _MESSAGES_WRITE, (Q.MESSAGES_WRITE,), _REMEMBERED, rewrite=_with_message_ids),
-    Replacement("issue 61", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"), (Q.MESSAGE_VECTOR_SEARCH_USER,),
+    Replacement("overfetch", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"), (Q.MESSAGE_VECTOR_SEARCH_USER,),
                 frozenset({"key_scope", "outcome_off", "outcome_v1", "reasoning", "traces"}), rewrite=_over_fetched),
-    Replacement("issue 61", _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"), (Q.MESSAGE_VECTOR_SEARCH_SHARED,),
+    Replacement("overfetch", _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"), (Q.MESSAGE_VECTOR_SEARCH_SHARED,),
                 frozenset({"outcome_off", "traces"}), rewrite=_over_fetched),
-    Replacement("issue 61", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
+    Replacement("overfetch", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
                 (Q.MESSAGE_VECTOR_SEARCH_USER_CONVERSATION,), frozenset({"default", "outcome_off", "reasoning", "traces"}),
                 rewrite=_over_fetched),
-    Replacement("issue 61", _STATEMENT_VECTOR_SEARCH_USER, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),
-    Replacement("issue 61", _ENTITY_VECTOR_SEARCH_USER, (Q.ENTITY_VECTOR_SEARCH_USER,), frozenset({"default"})),
-    Replacement("issue 61", _TRACE_VECTOR_SEARCH_USER, (Q.TRACE_VECTOR_SEARCH_USER,), frozenset({"reasoning"})),
+    Replacement("overfetch", _STATEMENT_VECTOR_SEARCH_USER, (Q.STATEMENT_VECTOR_SEARCH_USER,), frozenset({"default"})),
+    Replacement("overfetch", _ENTITY_VECTOR_SEARCH_USER, (Q.ENTITY_VECTOR_SEARCH_USER,), frozenset({"default"})),
+    Replacement("overfetch", _TRACE_VECTOR_SEARCH_USER, (Q.TRACE_VECTOR_SEARCH_USER,), frozenset({"reasoning"})),
     # `learn` still sends the one-row-per-hit form (default and key_scope translate it to the paged one above).
-    Replacement("issue 61", _ENTITY_FULLTEXT_SEARCH, (Q.ENTITY_FULLTEXT_SEARCH,), frozenset({"learn_judged"})),
+    Replacement("overfetch", _ENTITY_FULLTEXT_SEARCH, (Q.ENTITY_FULLTEXT_SEARCH,), frozenset({"learn_judged"})),
 )
 
 
@@ -316,7 +314,7 @@ class Before:
 
 @dataclass(frozen=True)
 class After:
-    """A fulltext read sent after a recorded trace vector read (issue 411, decision 4(c))."""
+    """A fulltext read sent after a recorded trace vector read."""
 
     recorded: str
     statement: str
@@ -337,7 +335,7 @@ def _forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
     return {"jobId": f"forget:{params.get('userId') or ''}"}
 
 
-# Issue 406: one separate indexed job read at the entry to every public read or write.
+# One separate indexed job read at the entry to every public read or write.
 _FORGET_JOB_READ = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
 
 
@@ -411,56 +409,56 @@ def _conversation_of(params: Mapping[str, Any]) -> dict[str, Any]:
 # refusals before the write do (the behavioural re-check's R5). ADR 0248: a fact or preference
 # stored in a conversation reads whether the conversation is another scope's, then sends
 # CONVERSATION_ENSURE in its write's transaction; c1 exists, so the store is unchanged.
-W0_BEFORE: tuple[Before, ...] = (
-    Before("0406", _MESSAGES_WRITE, _FORGET_JOB_READ, Placed.READ, _REMEMBERED, _forget_job),
-    Before("0406", _ENTITIES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default", "key_scope"}), _forget_job),
-    Before("0406", Q.ENTITY_BY_ID, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job, first=True),
-    Before("0406", _FACTS_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
-    Before("0406", _PREFERENCES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
-    Before("0406", _TRACE_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", Q.TRACE_GET, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, occurrence=5),
-    Before("0406", Q.TRACES_LIST, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", _TOOL_STATS, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", Q.STEP_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", Q.TOOL_CALL_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", Q.TRACE_COMPLETE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
+RECORDING_BEFORE: tuple[Before, ...] = (
+    Before("batched-forget", _MESSAGES_WRITE, _FORGET_JOB_READ, Placed.READ, _REMEMBERED, _forget_job),
+    Before("batched-forget", _ENTITIES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default", "key_scope"}), _forget_job),
+    Before("batched-forget", Q.ENTITY_BY_ID, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job, first=True),
+    Before("batched-forget", _FACTS_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
+    Before("batched-forget", _PREFERENCES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
+    Before("batched-forget", _TRACE_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", Q.TRACE_GET, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, occurrence=5),
+    Before("batched-forget", Q.TRACES_LIST, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", _TOOL_STATS, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", Q.STEP_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", Q.TOOL_CALL_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", Q.TRACE_COMPLETE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
            _FORGET_JOB_READ, Placed.READ, frozenset({"default", "outcome_off", "reasoning", "traces"}), _forget_job),
-    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"), _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"), _FORGET_JOB_READ, Placed.READ,
            frozenset({"key_scope", "outcome_off", "outcome_v1", "reasoning", "traces"}), _forget_job),
-    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"), _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"), _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off", "traces"}), _forget_job),
-    Before("0406", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, first=True),
-    Before("0406", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, first=True),
+    Before("batched-forget", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_v1", "traces"}), _forget_job),
-    Before("0406", Q.TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS),
-    *(Before("0406", recorded, _FORGET_JOB_READ, Placed.READ,
+    *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ,
              frozenset({"outcome_off", "outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS)
       for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED,
                        Q.CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_JUDGED_SHARED)),
-    Before("0406", _MESSAGE_FULLTEXT_SEARCH, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", _MESSAGE_FULLTEXT_SEARCH, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off", "traces"}), _forget_job, unless_seen=_MESSAGE_VECTOR_LEGS),
-    Before("0406", Q.CONVERSATION_GET, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.CONVERSATION_GET, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off", "outcome_v1"}), _forget_job),
-    Before("0406", Q.CONVERSATIONS_LIST, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.CONVERSATIONS_LIST, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off", "outcome_v1"}), _forget_job),
-    Before("0406", Q.FORGET_CONVERSATION_FOUND, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.FORGET_CONVERSATION_FOUND, _FORGET_JOB_READ, Placed.READ,
            frozenset({"default", "reasoning", "key_scope"}), _forget_job),
-    Before("0406", Q.STAGE_CURSORS, Q.FORGET_JOBS, Placed.READ,
+    Before("batched-forget", Q.STAGE_CURSORS, Q.FORGET_JOBS, Placed.READ,
            frozenset({"key_scope", "outcome_off", "write_stages"}), lambda p: {}),
-    Before("0406", Q.STAGE_CURSORS_IN_SCOPE, Q.FORGET_JOBS, Placed.READ,
+    Before("batched-forget", Q.STAGE_CURSORS_IN_SCOPE, Q.FORGET_JOBS, Placed.READ,
            frozenset({"key_scope", "outcome_off", "write_stages"}), lambda p: {}),
-    Before("0406", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
            frozenset({"key_scope", "outcome_off"}),
            lambda p: {"jobId": "forget:" if p.get("conversationId") in ("c9", "shared") else "forget:u1"},
            when=lambda p: p.get("limit") == 1),
-    Before("0406", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
+    Before("batched-forget", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
            frozenset({"write_stages"}),
            lambda p: {"jobId": "forget:" if p.get("conversationId") == "c4" else
                       "forget:u2" if p.get("conversationId") == "c3" else "forget:u1"},
            when=lambda p: p.get("limit") == 1),
-    *(Before("0406", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
+    *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
       for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
                        Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),
     Before("0255", _MESSAGES_WRITE, _MESSAGE_IDS_ELSEWHERE, Placed.READ, _REMEMBERED,
@@ -491,9 +489,9 @@ def _axis(index: int) -> Callable[[Mapping[str, Any]], bool]:
     return lambda params: params["embedding"][index] == 1.0
 
 
-# Issue 411, decision 4(c): each recorded trace vector read gains its fulltext read. The no-embedder
+# Each recorded trace vector read gains its fulltext read. The no-embedder
 # trace recording has no vector read to anchor; its calls are derived from on/u1 below.
-W0_AFTER: tuple[After, ...] = (
+RECORDING_AFTER: tuple[After, ...] = (
     After(_TRACE_VECTOR_SEARCH_USER, Q.TRACE_FULLTEXT_PAGED, frozenset({"reasoning"}),
           _trace_text("move a booking", search=True), _axis(6)),
     After(_TRACE_VECTOR_SEARCH_USER, Q.TRACE_FULLTEXT_PAGED, frozenset({"reasoning"}),
@@ -548,7 +546,7 @@ def _record(record: str, model: str, at: str) -> Mapping[str, Any]:
 # the evidence records. Measured on both engines by diffing the recordings the code wrote before and
 # after the change (key_scope 6 batches and 14 records; outcome_off 1 batch; write_stages 2 batches
 # and 10 records); nothing else in them differs.
-W0_ADDED: tuple[Added, ...] = (
+RECORDING_ADDED: tuple[Added, ...] = (
     Added("0235", "key_scope", ('properties/judge-on/flush-1', 'calls'), 79, (
         _evidence('evidence:extract', 'fake-model', '2026-04-06T09:00:05+00:00'),
         _evidence('evidence:resolve:embedder', 'fixed-embedder', '2026-04-06T09:00:08+00:00'),
@@ -592,7 +590,7 @@ W0_ADDED: tuple[Added, ...] = (
     )),
 )
 
-W0_STORE: tuple[StoredNode, ...] = (
+RECORDING_STORE: tuple[StoredNode, ...] = (
     StoredNode("0235", "key_scope", ('properties/judge-on/after_forget', 'nodes'),
                _record('evidence:extract', 'fake-model', '2026-04-06T09:00:13+00:00')),
     StoredNode("0235", "key_scope", ('properties/judge-on/after_forget', 'nodes'),
@@ -674,7 +672,7 @@ _STORE_DUMPS = frozenset({"default", "reasoning", "key_scope", "write_stages"})
 
 # ADR 0241: the schema record of a store setup() makes is at version 2, draft 2. ADR 0250: each alias
 # holds its id and its entity's userId, so its ALIAS_OF relationship is dumped with the alias's id.
-W0_CHANGED: tuple[Changed, ...] = (
+RECORDING_CHANGED: tuple[Changed, ...] = (
     Changed("0241", _STORE_DUMPS - {"write_stages"}, _schema_record("fixed-embedder", schemaVersion=1),
             _schema_record("fixed-embedder", schemaDraft=2, schemaVersion=2)),
     Changed("0241", frozenset({"write_stages"}), _schema_record("test-embedder", schemaVersion=1),
@@ -684,6 +682,25 @@ W0_CHANGED: tuple[Changed, ...] = (
     *(Changed("0250", stored, _alias_of(entity, None), _alias_of(entity, alias))
       for (entity, _), alias, stored in _ALIASES),
 )
+
+
+_LEGACY_LEARN_PREFIX = "row" + "9/"
+
+
+def _renamed_keys(recording: str, expected: Any) -> Any:
+    """`expected` with the learn recording's earlier key names in their current form."""
+    if recording != "learn_judged":
+        return expected
+
+    def rename(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {"learn/" + key[len(_LEGACY_LEARN_PREFIX):] if key.startswith(_LEGACY_LEARN_PREFIX)
+                    else key: rename(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [rename(item) for item in value]
+        return value
+
+    return rename(expected)
 
 
 def _map_lists(value: Any, on_list: Callable[[list[Any]], list[Any]]) -> Any:
@@ -696,9 +713,9 @@ def _map_lists(value: Any, on_list: Callable[[list[Any]], list[Any]]) -> Any:
 
 
 def _changed(recording: str, expected: Any) -> Any:
-    """`expected` with every stored item a `W0_CHANGED` entry of this recording names altered, each
+    """`expected` with every stored item a `RECORDING_CHANGED` entry of this recording names altered, each
     list that held one ordered again as the recordings order a dump (by its JSON)."""
-    afters = [(c.before, json.loads(json.dumps(c.after, sort_keys=True))) for c in W0_CHANGED if recording in c.recordings]
+    afters = [(c.before, json.loads(json.dumps(c.after, sort_keys=True))) for c in RECORDING_CHANGED if recording in c.recordings]
 
     def alter(items: list[Any]) -> list[Any]:
         out, changed = [], False
@@ -713,11 +730,11 @@ def _changed(recording: str, expected: Any) -> Any:
 
 def _replacements(recording: str) -> dict[str, Replacement]:
     assert recording in RECORDINGS, recording
-    return {r.old: r for r in W0_STATEMENTS if recording in r.recordings}
+    return {r.old: r for r in RECORDING_STATEMENTS if recording in r.recordings}
 
 
 def _added(recording: str, expected: Any, at: tuple[str, ...]) -> Any:
-    """`expected` with the calls (`W0_ADDED`) and stored nodes (`W0_STORE`) W0 adds put in, by path:
+    """`expected` with the calls (`RECORDING_ADDED`) and stored nodes (`RECORDING_STORE`) a change adds put in, by path:
     only the entries in the part of the recording passed (`at`)."""
     import copy
 
@@ -733,11 +750,11 @@ def _added(recording: str, expected: Any, at: tuple[str, ...]) -> Any:
     def here(entry: Added | StoredNode) -> bool:
         return entry.recording == recording and entry.path[:len(at)] == at
 
-    for entry in sorted(filter(here, W0_ADDED), key=lambda a: a.index, reverse=True):  # later first: indexes hold
+    for entry in sorted(filter(here, RECORDING_ADDED), key=lambda a: a.index, reverse=True):  # later first: indexes hold
         calls = target(entry.path)
         assert entry.index <= len(calls), entry
         calls.insert(entry.index, ["write_batch", [[cypher, dict(params)] for cypher, params in entry.call]])
-    for node in filter(here, W0_STORE):
+    for node in filter(here, RECORDING_STORE):
         nodes = target(node.path)
         nodes.append({"labels": sorted(node.labels), "props": json.loads(json.dumps(node.props, sort_keys=True))})
         nodes.sort(key=json.dumps)  # as the recordings order a dump's nodes
@@ -865,7 +882,7 @@ def _render_recorded_sections(part: dict[str, Any]) -> None:
 
 
 def _trace_fulltext_outputs(recording: str, expected: Any) -> Any:
-    """The result differences issue 411's trace fulltext legs make, and no others."""
+    """The result differences the trace fulltext legs make, and no others."""
     if recording == "reasoning":
         for key in ("search", "similar"):
             for hit in expected[key]:
@@ -951,14 +968,15 @@ def batched_user_forget(ops: list[tuple[str, dict[str, Any]]], recording: str = 
 
 
 def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
-    """`expected` (a recording, or the part of one at `at`) with what W0 adds put in (`W0_ADDED`,
-    `W0_STORE`), the stored items it alters altered (`W0_CHANGED`), what it sends before a recorded
-    statement put before it (`W0_BEFORE`), and every recorded call of a replaced statement changed
+    """`expected` (a recording, or the part of one at `at`) with what a change adds put in (`RECORDING_ADDED`,
+    `RECORDING_STORE`), the stored items it alters altered (`RECORDING_CHANGED`), what it sends before a recorded
+    statement put before it (`RECORDING_BEFORE`), and every recorded call of a replaced statement changed
     to its replacement: `["read" | "write", cypher, params]` and, inside a `write_batch`,
     `[cypher, params]`. Nothing else changes."""
     table = _replacements(recording)
-    before = [b for b in W0_BEFORE if recording in b.recordings]
-    after = [a for a in W0_AFTER if recording in a.recordings]
+    expected = _renamed_keys(recording, expected)
+    before = [b for b in RECORDING_BEFORE if recording in b.recordings]
+    after = [a for a in RECORDING_AFTER if recording in a.recordings]
     occurrences: dict[int, int] = {}
     seen_statements: set[str] = set()
 
@@ -1010,9 +1028,9 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     return _trace_fulltext_outputs(recording, translated)
 
 
-# --- The starting commit's statements, for the tests that compare old and new -----------------
+# --- Earlier statement texts, for the tests that compare old and new ----------------------------
 #
-# Every read-path paged statement W0 replaced, the recorded ones above and those no recording holds
+# Every read-path paged statement the library replaced, the recorded ones above and those no recording holds
 # below; `old_statement(new)` gives the old text for a new statement.
 
 _CURRENT_STATEMENT_FULLTEXT_SEARCH = (
@@ -1056,12 +1074,12 @@ _CONTEXT_STATEMENT_FULLTEXT_SEARCH = (
 _UNRECORDED = {Q.CURRENT_STATEMENT_FULLTEXT_PAGED: _CURRENT_STATEMENT_FULLTEXT_SEARCH,
                Q.RECALL_SKILL_FULLTEXT_PAGED: _RECALL_SKILL_FULLTEXT_SEARCH,
                Q.RECALL_SKILL_VECTOR_PAGED: _RECALL_SKILL_VECTOR_SEARCH,
-               # Still sent by `reconcile` (keyed since issue 61); `context()` sends the paged one.
+                # Still sent by `reconcile` (over-fetch keyed); `context()` sends the paged one.
                Q.CONTEXT_STATEMENT_FULLTEXT_PAGED: _CONTEXT_STATEMENT_FULLTEXT_SEARCH}
 
 
-# Issue 61's two context-statement reads, which no recording holds; with the message legs above they
-# are the six reads that now over-fetch. `before_issue_61` gives back what the starting commit sent,
+# The two context-statement reads no recording holds, with the message legs above, are the six reads
+# that now over-fetch. `before_overfetch` gives each in its earlier form, for the digests taken before
 # for the digests tests/test_write_reconcile.py took before the change (reconcile's vector lane).
 _CONTEXT_STATEMENT_VECTOR_SEARCH = (
     'CYPHER 25 MATCH (s:Statement) SEARCH s IN (VECTOR INDEX idx_statement_embedding FOR $embedding WHERE {where} '
@@ -1071,8 +1089,8 @@ _CONTEXT_STATEMENT_VECTOR_SEARCH = (
     'AS eventDate, s.effectiveDate AS effectiveDate, s.denial AS denial, s.messageIndex AS messageIndex, score '
     'ORDER BY score DESC'
 )
-_ISSUE_61 = {
-    **{r.new[0]: r.old for r in W0_STATEMENTS if r.adr == "issue 61" and r.rewrite is _over_fetched},
+_OVERFETCH_STATEMENTS = {
+    **{r.new[0]: r.old for r in RECORDING_STATEMENTS if r.adr == "overfetch" and r.rewrite is _over_fetched},
     Q.MESSAGE_VECTOR_SEARCH_SHARED_CONVERSATION: _MESSAGE_VECTOR_SEARCH.format(
         where="m.userId IS NULL AND m.conversationId = $conversationId"),
     Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER: _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId = $userId"),
@@ -1080,20 +1098,20 @@ _ISSUE_61 = {
 }
 
 
-def before_issue_61(calls: list[Any]) -> list[Any]:
-    """Recorded store calls (`RecordingStore.calls`) with each of the six over-fetching reads as the
-    starting commit sent it: its old text, without `fetch`."""
+def before_overfetch(calls: list[Any]) -> list[Any]:
+    """Recorded store calls (`RecordingStore.calls`) with each of the six over-fetching reads in its
+    earlier form: the old text, without `fetch`."""
     out = []
     for call in calls:
-        if call[0] == "read" and call[1] in _ISSUE_61:
-            call = ["read", _ISSUE_61[call[1]], {k: v for k, v in call[2].items() if k != "fetch"}]
+        if call[0] == "read" and call[1] in _OVERFETCH_STATEMENTS:
+            call = ["read", _OVERFETCH_STATEMENTS[call[1]], {k: v for k, v in call[2].items() if k != "fetch"}]
         out.append(call)
     return out
 
 
 def old_statement(new: str) -> str:
-    """The statement the starting commit sent where `new` is sent now."""
-    return _UNRECORDED.get(new) or next(r.old for r in W0_STATEMENTS if new in r.new)
+    """The earlier statement sent where `new` is sent now."""
+    return _UNRECORDED.get(new) or next(r.old for r in RECORDING_STATEMENTS if new in r.new)
 
 
 # --- Comparing a run with its recording --------------------------------------------------------

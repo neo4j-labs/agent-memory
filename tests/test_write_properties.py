@@ -1,8 +1,7 @@
-"""Property-aware entity resolution, queue row 24 (docs/candidates/24-property-aware-entity-resolution.md),
-on both backends: the ontology's properties asked for on the schema path, stored as facts about
-their entity (ADR 0081), and read by resolution. The fake LLM answers neo4j-graphrag's text
-prompt with its JSON graph format; the embedder is a table from names to chosen vectors. No
-real model is called."""
+"""Property-aware entity resolution, on both backends: the ontology's properties asked for on the
+schema path, stored as facts about their entity (ADR 0081), and read by resolution. The fake LLM
+answers neo4j-graphrag's text prompt with its JSON graph format; the embedder is a table from
+names to chosen vectors. No real model is called."""
 
 from __future__ import annotations
 
@@ -30,10 +29,10 @@ CLOCK = datetime(2030, 1, 1, tzinfo=timezone.utc)
 BASE = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimensions=DIM))
 SCHEMA = BASE.with_values({"extract.enabled": True, "extract.schema": "general"})
 FACTS = SCHEMA.with_values({"extract.properties": True})  # part A and B
-STRICT = FACTS.with_values({"resolve.enabled": True})  # row 7's rule, with facts written
-ON = STRICT.with_values({"resolve.properties": True})  # row 24
-# The identifying list before the owner's decision of 2026-11-27 (second walkthrough), which
-# made employer and home_location descriptive: the tests that pin the mechanism use it.
+STRICT = FACTS.with_values({"resolve.enabled": True})  # resolution with facts written
+ON = STRICT.with_values({"resolve.properties": True})  # property-aware scoring on
+# An identifying list that also treats employer and home_location as identifying: the tests that
+# pin the mechanism use it to show what identifying and descriptive classes change.
 OLD_IDENTIFYING = ["date_of_birth", "employer", "home_location", "headquarters", "country", "date", "place"]
 ON_OLD = ON.with_values({"resolve.identifying": OLD_IDENTIFYING})
 OTHER = axis(DIM - 1)
@@ -144,13 +143,13 @@ async def test_template_asks_for_properties(store, tmp_path):
             assert (PROPERTIES_RULE in prompt) is properties
             cursor = await target.read("MATCH (p:PipelineMeta {id: 'stage:extract:c1'}) RETURN p.prompt AS prompt", {})
             assert cursor == [{"prompt": "graphrag-core-properties" if properties else "graphrag-core"}]
-    # Everything but rule 7 and the node paragraph is row 13's template.
+    # Everything but the properties rule and the node paragraph is the schema-free template.
     assert CORE_PROPERTIES_TEMPLATE.replace(PROPERTIES_RULE, "").replace(
         ', may hold "description", and may hold the other properties of rule 7.', ' and may hold "description".') == CORE_TEMPLATE
 
 
 async def test_properties_with_the_graphrag_template(store):
-    """Section 5.4: extract.properties with graphrag_prompt "graphrag" (neo4j-graphrag's own
+    """extract.properties with graphrag_prompt "graphrag" (neo4j-graphrag's own
     template) asks with the properties ontology's schema, and the reply's property values are
     validated and stored as facts as on the core path."""
     llm = ScriptedLLM(script(("Ana", "Person", "Ana", {"employer": "Acme", "date_of_birth": "1990-05-02"})))
@@ -260,7 +259,7 @@ async def test_a_changed_reply_prunes_only_property_facts(store):
 
 
 async def test_same_name_different_employers_are_kept_apart(store, tmp_path):
-    """The mechanism (ADR 0089), with employer identifying as it was before the owner's decision."""
+    """The mechanism (ADR 0089), with employer identifying instead of descriptive."""
     reply = script(("Acme", "Person", "John Smith", {"employer": "Acme"}),
                    ("Globex", "Person", "John Smith", {"employer": "Globex"}),
                    ("phoned", "Person", "John Smith", {}))
@@ -341,11 +340,11 @@ async def test_identifying_agreement_lifts_a_held_pair(store):
     assert await live(store, "u1") == ["John Smith", "Jon Smith"] and await live(store, "u2") == ["Jon Smith"]
 
 
-# --- The second agent's review of 2026-11-27 (spec section 15) ------------------------------------
+# --- Near names, shared identifying details, and what a unique property decides -------------------
 
 
 async def test_one_shared_identifying_detail_does_not_merge_look_alike_names_without_the_judge(store, tmp_path):
-    """Two different people with near names and one shared employer: row 7's same_words rule
+    """Two different people with near names and one shared employer: the same-words rule
     holds the pair, and one identifying agreement does not override it (two would)."""
     reply = script(("Maria", "Person", "Maria Garcia", {"employer": "Acme"}),
                    ("Mario", "Person", "Mario Garcia", {"employer": "Acme"}))
@@ -389,8 +388,7 @@ async def test_entities_keyed_apart_stay_apart_when_the_conflicting_facts_are_fo
     assert [edge["props"]["status"] for edge in await same_as(store)] == ["pending"]
 
 
-# --- The owner's decision of 2026-11-27 (second walkthrough) on the classes, and row 24's limits
-# (decisions-2026-11-27-second.md section 5) -------------------------------------------------------
+# --- Identifying and descriptive classes, and the limits of property-aware scoring ----------------
 
 
 async def test_two_employers_one_name_is_one_entity(store, tmp_path):
@@ -427,7 +425,7 @@ async def test_a_disagreeing_employer_does_not_block_a_merge(store, tmp_path):
 
 
 async def test_a_shared_website_is_ordinary_evidence(store, tmp_path):
-    """Two organizations with one website and names row 7 does not merge stay two; with a schema
+    """Two organizations with one website and names the same-words rule does not merge stay two; with a schema
     that declares website unique they merge (the mechanism is unchanged)."""
     reply = script(("Northwind", "Organization", "Northwind Traders", {"website": "northwind.example"}),
                    ("Contoso", "Organization", "Contoso Ltd", {"website": "northwind.example"}))
@@ -455,7 +453,7 @@ async def test_email_is_still_unique():
 
 
 async def test_facts_written_with_properties_on_survive_a_rerun_with_them_off(store):
-    """Section 5.4, row 1: distillation's prune leaves property facts alone whatever
+    """Distillation's prune leaves property facts alone whatever
     extract.properties says now, so a store written with it on loses none when a window is
     distilled again with it off."""
     reply = script(("Ana", "Person", "Ana", {"employer": "Acme"}))
@@ -515,7 +513,7 @@ async def test_blocked_by_conflict_counts_each_pair_once(store):
 
 
 async def test_a_split_is_undone_by_merging(store):
-    """Section 5.4: a conflict-driven split is a keying decision, not a merge, so unmerge has
+    """A conflict-driven split is a keying decision, not a merge, so unmerge has
     nothing to reverse; the undo is long_term.merge_duplicate_entities."""
     reply = script(("1980", "Person", "John Smith", {"date_of_birth": "1980-01-01"}),
                    ("1991", "Person", "John Smith", {"date_of_birth": "1991-02-02"}))
@@ -529,7 +527,7 @@ async def test_a_split_is_undone_by_merging(store):
     assert await live(store) == ["John Smith"]
 
 
-# The synthetic set of row 7's test (never benchmark data).
+# Synthetic name pairs written to exercise distinct and similar spellings.
 DISTINCT = [("Maria Garcia", "Mario Garcia"), ("John Smith Jr", "John Smith Sr")]
 SAME = [("Maria Lopez", "Maria López"), ("Lopez Maria", "Maria Lopez")]
 

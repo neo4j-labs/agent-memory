@@ -1,4 +1,4 @@
-"""The model-call wrapper: cache keyed on the request, and the usage ledger."""
+"""Model calls: metering, caching and failure policy around one LLM call."""
 
 from __future__ import annotations
 
@@ -208,7 +208,7 @@ async def test_a_call_that_never_reached_the_model_leaves_no_row():
 
 
 async def test_a_failed_call_of_a_caller_that_knows_nothing_of_the_lifecycle_is_ledgered():
-    """ModelCaller.call is public: a caller's own run (a routed chat client, a benchmark adapter)
+    """ModelCaller.call is public: a caller's own run (a routed chat client, an adapter of its own)
     says nothing about sending, and its failed call is still a failed request."""
     calls = ModelCaller()
 

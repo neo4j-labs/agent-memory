@@ -1,7 +1,6 @@
-"""Ontology-driven extraction, queue row 13 (docs/candidates/13-ontology-driven-extraction.md),
-on both backends: neo4j-graphrag's extractor and pruning, then the pipeline row 12 shares.
-The fake LLM answers neo4j-graphrag's text prompt with its JSON graph format; no real model
-is called."""
+"""Ontology-driven extraction, on both backends: neo4j-graphrag's extractor and pruning, then the
+pipeline schema-free extraction shares. Every model is a scripted fake (`write_fakes`); no real
+model is called."""
 
 from __future__ import annotations
 

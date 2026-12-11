@@ -1,21 +1,16 @@
 """With `outcome.prompt` at its default `outcome-v1`, the outcome stage and its readers do exactly
-what they did before the second prompt `outcome-v2` was added (docs/candidates/25-outcome-scoring.md
-section 15; ADR 0158): every statement the stage sends, every model request, every report and what
-the readers return are byte-identical.
+what the first prompt selected (ADR 0158): every statement the stage sends, every model request,
+every report and what the readers return are byte-identical.
 
-The recording in `fixtures/outcome_v1_unchanged.json` was made by `record()` below on the unchanged
-code, an export of commit 66c803d (branch phase-3, the base of this change on phase-3-f-outcome),
-before any change for `outcome-v2`: `NAM_RECORD_OUTCOME_V1_FIXTURE=1 uv run pytest
-tests/test_outcome_v1_unchanged.py` rewrites the entry of each backend it runs on. The Relate entry
-was recorded on 2026-12-01; the Neo4j entry on 2026-12-02, the same way, in a detached worktree of
-66c803d holding this file, against a disposable test container. The two entries are identical. Do not rewrite the
-recording to make this test pass: a difference is a change in what the library does with `outcome-v1`
-selected. Every model is a scripted fake; none is called.
+The recording in `fixtures/outcome_v1_unchanged.json` was made by `record()` below:
+`NAM_RECORD_OUTCOME_V1_FIXTURE=1 uv run pytest tests/test_outcome_v1_unchanged.py` rewrites the
+entry of each backend it runs on. Do not rewrite the recording to make this test pass: a
+difference is a change in what the library does with `outcome-v1` selected. Every model is a
+scripted fake; none is called.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -32,7 +27,7 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM
-from support.w0_recordings import translate
+from support.recording_compatibility import translate
 
 FIXTURE = Path(__file__).parent / "fixtures" / "outcome_v1_unchanged.json"
 T0 = datetime(2026, 4, 6, 10, 0, tzinfo=timezone.utc)

@@ -1,8 +1,6 @@
-"""Phase 4's surfaces over what `phase-3` holds since the merge of 2026-11-27: the sync facade
-reaches the calls the protocol does not name yet (`record_decision`, `get_precedents`, ADR
-0098), a run recorded through the trace decorator is a trace `record_decision` can rest on,
-and `forget` through the facade removes everything of its scope, whatever the switches say
-(ADR 0100). Both backends. No model."""
+"""The synchronous facade over the reasoning verbs and `forget`: it records and finds decisions,
+rests a recorded decision on a run recorded through the trace decorator, and forgets everything of
+its scope whatever the switches say (ADR 0100). Both backends. No model."""
 
 from __future__ import annotations
 
@@ -11,7 +9,7 @@ import pytest
 from neo4j_agent_memory import Decision, Scope
 from neo4j_agent_memory.api import MemoryAPI, SyncMemoryAPI
 from neo4j_agent_memory.tracing import tool, traced
-from phase4_support import BACKENDS, CONFIG, sync_memory
+from sync_support import BACKENDS, CONFIG, sync_memory
 
 S = Scope("u1", conversation_id="c1")
 U = Scope("u1")
@@ -55,7 +53,7 @@ def test_the_facade_records_and_finds_decisions_and_forgets_them(kind, tmp_path)
 
 
 def test_the_composed_guidance_reaches_a_sync_context(kind, tmp_path):
-    """A phase-3 value set on the facade's Memory changes what its context returns, as on Memory."""
+    """A value set on the facade's Memory changes what its context returns, as on Memory."""
     sync = sync_memory(kind, tmp_path, config=CONFIG.with_values({
         "context.assemble": True, "context.guidance": True, "context.guidance_compose": True}))
     try:

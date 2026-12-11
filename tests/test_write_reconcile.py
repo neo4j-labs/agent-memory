@@ -1,7 +1,8 @@
-"""Reconciliation, queue row 5 (docs/candidates/05-reconciliation.md and its review, section 17),
-on both backends. Statements come from the distill stage with a scripted fake LLM; the judge is
-a fake keyed on the rendered pairs; the embedder is a table from texts to chosen vectors. No
-real model is called."""
+"""Reconciliation, on both backends: the rules and lanes that find an earlier statement a later one
+replaces or contradicts, the judge that decides the rest, and the repairs when a closer statement
+goes. Statements come from the distill stage with a scripted fake LLM; the judge is a fake keyed
+on the rendered pairs; the embedder is a table from texts to chosen vectors. No real model is
+called."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, ReconcileStage, _slot_order, render_pairs, undo
-from support.w0_recordings import before_issue_61
+from support.recording_compatibility import before_overfetch
 from support.recording import RecordingStore
 from write_fakes import ScriptedLLM, calls_without_evidence, item, targets
 
@@ -190,9 +191,9 @@ async def test_rule_denial_supersedes(store):
 
 
 async def test_property_rules_by_class(store):
-    """Review R2: an identifying property that changed supersedes; a lasting one contradicts; a
-    date and its prefix agree; a unique property may hold several values; a descriptive one is
-    judged. Property facts are seeded as row 24 writes them and reconciled with run_stage."""
+    """An identifying property that changed supersedes; a lasting one contradicts; a date and its
+    prefix agree; a unique property may hold several values; a descriptive one is judged.
+    Property facts are seeded as the extract stage writes them and reconciled with run_stage."""
     model = llm({}, {("Ana, occupation: teacher", "Ana, occupation: painter"): ("supersedes", 0.9)})
     cfg = ON.with_values({"extract.schema": "general", "extract.properties": True})
     memory = await make(store, model, cfg=cfg)
@@ -221,10 +222,9 @@ async def test_property_rules_by_class(store):
 
 
 async def test_reconciliation_classes_follow_resolution_when_its_two_values_are_empty(store):
-    """decisions-2026-11-27-second.md section 5.3: employer is descriptive in resolution since
-    the owner's decision; reconcile.changing_properties keeps it a rule-decided change by
-    default (above); set empty, an employer change goes to the judge, and a second website,
-    with reconcile.multi_valued_properties empty, is judged too."""
+    """Employer is descriptive in resolution; reconcile.changing_properties keeps it a
+    rule-decided change by default (above); set empty, an employer change goes to the judge,
+    and a second website, with reconcile.multi_valued_properties empty, is judged too."""
     model = llm({}, {("Ana, employer: Acme", "Ana, employer: Globex"): ("supersedes", 0.9),
                      ("Acme, website: a.example", "Acme, website: b.example"): ("supersedes", 0.9)})
     cfg = ON.with_values({"extract.schema": "general", "extract.properties": True,
@@ -538,9 +538,9 @@ async def test_without_embedder_uses_fulltext(store):
 
 
 async def test_a_statement_past_what_the_index_accepts_does_not_stop_flush(store):
-    """Issue 58: the fulltext lane's lookup is built from a statement's text, which distillation keeps
-    up to `distill.max_statement_chars`, a value with no upper bound; it is cut to what the statement
-    index accepts on the engine, so flush() reconciles it. Before, the engine refused the query."""
+    """The fulltext lane's lookup is built from a statement's text, which distillation keeps up to
+    `distill.max_statement_chars`, a value with no upper bound; it is cut to what the statement index
+    accepts on the engine, so flush() reconciles it. Before, the engine refused the query."""
     long = pref("The user said " + " ".join(f"w{i}" for i in range(1100)) + ".")
     b = pref("The user wants replies in French.")
     model = llm({"x": [long], "y": [b]})
@@ -772,8 +772,7 @@ LINKS = {(A, B, "SUPERSEDED_BY", 0.9), (A, C, "CONTRADICTS", 0.9), (A, D, "SUPER
 
 
 class CutReply(RuntimeError):
-    """What an LLM raises for a reply cut at its output ceiling, marked as unusable (as the
-    benchmark harness's IngestReplyError is)."""
+    """What an LLM raises for a reply cut at its output ceiling, marked as unusable."""
 
     unusable_reply = True
 
@@ -852,7 +851,7 @@ async def test_a_failed_call_is_never_split_and_sends_the_calls_it_sent_before(s
 @pytest.mark.parametrize("how", ["unreadable", "cut"])
 async def test_a_single_pair_that_stays_unreadable_fails_the_unit_and_a_later_flush_asks_again(store, how):
     """Every call holding (B, D) is unreadable: the pack is split down to that pair alone, whose
-    reply stays unreadable, so the unit fails as before (section 17, R3): nothing of the batch is
+    reply stays unreadable, so the unit fails as before: nothing of the batch is
     written and the cursor stays. The next flush asks again, and with a judge that answers it
     writes everything."""
     memory, model = await _four(store, failing_judge(holds(B, D), how), TRIED)
@@ -951,7 +950,7 @@ async def test_an_incomplete_reply_is_not_cached_so_a_retry_asks_again(store):
     assert [(x, y, k) for x, y, k, _ in await links(store)] == [(a["text"], b["text"], "SUPERSEDED_BY")]
 
 
-# --- The same-kind lane (`reconcile.kind_candidates`, the owner's decision F14 of 2026-11-30) ---
+# --- The same-kind lane (`reconcile.kind_candidates`) ---------------------------------------------------
 #
 # Two conversations a day apart. The changed instruction (French, then English) is far below
 # the similarity floor, as `rec-13` of the reconciliation precision set was; the two food
@@ -1028,8 +1027,8 @@ async def test_with_the_kind_lane_off_every_request_and_write_is_unchanged(store
     judged = [request for stage, request in calls.requests if stage == "reconcile"]
     assert _digest(judged) == LANE_OFF_DIGESTS["judge"], _digest(judged)
     # Recorded before the evidence records (ADR 0235); the one EVIDENCE_WRITE batch a flush now adds is left out.
-    # And before issue 61's over-fetch: the vector lane's statement is read back as it was then.
-    sent = before_issue_61(calls_without_evidence(recording.calls))
+    # And in its earlier, non-over-fetching form: the vector lane's statement as it was then.
+    sent = before_overfetch(calls_without_evidence(recording.calls))
     assert _digest(sent) == LANE_OFF_DIGESTS["store"], _digest(sent)
     assert _digest(await _state(store)) == LANE_OFF_DIGESTS["state"], _digest(await _state(store))
 
@@ -1078,7 +1077,7 @@ async def test_with_the_new_values_unset_the_context_text_is_unchanged(store, cf
 
 @pytest.mark.parametrize("statement", [FRENCH_I, TRIP], ids=["tied", "not-tied"])
 async def test_a_row_entered_into_the_index_again_does_not_change_the_context(store, statement):
-    """Issue 61: the context text does not depend on the order in which tied rows entered the vector
+    """The context text does not depend on the order in which tied rows entered the vector
     index. Five statements score exactly alike for "drinks" at depth five, and six for "answer
     language", so the index had more tied rows than places; on Neo4j it returned those that entered
     it first. Writing a statement's embedding again (the value unchanged) re-enters it, and on Neo4j
@@ -1203,7 +1202,7 @@ async def test_what_the_kind_lane_decides_reads_as_any_supersession(store):
     assert "[2023-05-10] instruction (language): Always answer the user in French. (replaced on 2023-05-11)" in block
 
 
-# --- Section 22: the kind lane's cut and read, the conversation filter, reconcile-v2, "flag" ---
+# --- The kind lane's cut and read, the conversation filter, reconcile-v2, "flag" ------------------
 #
 # Seven earlier food preferences: one 0.95 similar to the new one and said first, six others far
 # below the floor, said after it; the new one a day later.
@@ -1235,7 +1234,7 @@ def _offered(model: ScriptedLLM, later: str) -> list[str]:
 
 @pytest.mark.parametrize("n", [0, 1, 3, 5, 8])
 async def test_the_kind_lane_never_pushes_a_similar_candidate_out(store, n):
-    """The review's probe: whatever `kind_candidates` is, the 0.95-similar earlier preference is
+    """Whatever `kind_candidates` is, the 0.95-similar earlier preference is
     offered with its vector lane, and the kind lane fills only the slots left under
     `max_candidates` (5), with the most recently said of the same category."""
     _, model = await _food(store, n)
@@ -1393,7 +1392,7 @@ REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 def test_reconcile_v2_is_a_built_in_name_and_v1_stays_the_default():
     from neo4j_agent_memory.config import RECONCILE_PROMPTS
 
-    assert RECONCILE_PROMPTS == ("reconcile-v1", "reconcile-v2", "reconcile-v3")  # v3 since section 24
+    assert RECONCILE_PROMPTS == ("reconcile-v1", "reconcile-v2", "reconcile-v3")
     assert MemoryConfig().reconcile.prompt == "reconcile-v1"
     assert ON.with_values({"reconcile.prompt": "reconcile-v2"}).reconcile.prompt == "reconcile-v2"
     with pytest.raises(ConfigError):
@@ -1411,7 +1410,7 @@ def _grams(words: list[str], n: int = 4) -> set[tuple[str, ...]]:
 async def test_reconcile_v2_is_sent_when_selected_and_its_links_carry_its_name(store):
     """Selected, the stage sends v2's text with the same user message, reads the reply as before
     and names v2 on the link; run again under v1, the pair is judged again (a link of another
-    prompt, section 19) and the link is v1's."""
+    prompt) and the link is v1's."""
     from neo4j_agent_memory.write.reconcile import RECONCILE_V2
 
     a, b = pref("Old pref."), pref("New pref.")
@@ -1491,8 +1490,8 @@ async def test_slot_candidates_zero_turns_the_slot_lane_off(store, slots):
 
 
 def test_a_slot_candidate_whose_saidAt_is_not_a_datetime_is_broken():
-    """Issue 408's decision: a slot candidate's `saidAt` must be a datetime. Before, a row with
-    any other value (or none) sorted as the oldest, and could still be judged; now it raises."""
+    """A slot candidate's `saidAt` must be a datetime. Before, a row with any other value (or
+    none) sorted as the oldest, and could still be judged; now it raises."""
     late = datetime(2023, 5, 11, tzinfo=timezone.utc)
     assert _slot_order({"saidAt": late, "id": "b"}) == (-late.timestamp(), "b")
     with pytest.raises(TypeError, match=r"a slot candidate's saidAt must be a datetime, got 'yesterday'"):
@@ -1500,9 +1499,9 @@ def test_a_slot_candidate_whose_saidAt_is_not_a_datetime_is_broken():
 
 
 async def test_other_conversations_stops_at_the_vector_max_fetch():
-    """Issue 408's decision: `_other_conversations` reads deeper while the new statement's own
-    conversation fills the pool, but stops doubling at `search.vector_max_fetch` (the default is
-    no ceiling), as the read path's paged vector reads do."""
+    """`_other_conversations` reads deeper while the new statement's own conversation fills the
+    pool, but stops doubling at `search.vector_max_fetch` (the default is no ceiling), as the
+    read path's paged vector reads do."""
     class Crowded:
         config = MemoryConfig().with_values({"search.vector_max_fetch": 80})
 
@@ -1522,16 +1521,16 @@ async def test_other_conversations_stops_at_the_vector_max_fetch():
 
 
 async def test_reconcile_has_no_upstream_when_distill_and_extract_are_off(store):
-    """Issue 408's decision: with neither distill nor extract on, reconcile has no upstream, and
-    runs to the conversation's last message, not to the off distill stage's (empty) cursor."""
+    """With neither distill nor extract on, reconcile has no upstream, and runs to the
+    conversation's last message, not to the off distill stage's (empty) cursor."""
     stage = ReconcileStage(Memory(store, None, BASE))
     assert stage.upstreams == () and stage.upstream is None
 
 
 def test_reconcile_v2_keeps_a_new_value_apart_from_a_contradiction():
-    """The review of 2026-11-30 (section 22.10): a new value or a correction is a replacement and
-    never a contradiction; a contradiction is a disagreement about what does not change or about
-    one moment; a standing instruction is a lasting state, a one-off request is not."""
+    """A new value or a correction is a replacement and never a contradiction; a contradiction
+    is a disagreement about what does not change or about one moment; a standing instruction
+    is a lasting state, a one-off request is not."""
     from neo4j_agent_memory.write.reconcile import RECONCILE_V2
 
     assert "When the LATER statement gives a new value or corrects the EARLIER one, choose supersedes, not contradicts." in RECONCILE_V2
@@ -1633,7 +1632,7 @@ async def test_the_conversation_filter_over_fetches_knn_on_neo4j(neo4j_store):
         POOL_OTHER["text"]]
 
 
-# reconcile-v3 (section 24): v2 with its contradiction clause rewritten, built behind its name
+# reconcile-v3: v2 with its contradiction clause rewritten, built behind its name
 
 
 def test_reconcile_v3_is_a_built_in_name_and_v1_stays_the_default():
@@ -1645,7 +1644,7 @@ def test_reconcile_v3_is_a_built_in_name_and_v1_stays_the_default():
 
 
 def test_reconcile_v3_changes_only_v2s_supersedes_and_contradicts_clauses():
-    """Section 24: outside the two relation bullets the text is v2's; a replacement needs an
+    """Outside the two relation bullets the text is v2's; a replacement needs an
     attribute that can change; a different later account of something fixed, with no correction,
     is a contradiction; a value that can change stays a replacement."""
     from neo4j_agent_memory.write.reconcile import RECONCILE_V2, RECONCILE_V3
@@ -1687,7 +1686,7 @@ async def test_reconcile_v3_is_sent_when_selected_and_its_links_carry_its_name(s
 
 
 async def test_selecting_reconcile_v3_changes_nothing_but_the_prompt(store):
-    """The off-means-unchanged script of section 22.6 run with `reconcile.prompt = "reconcile-v3"`:
+    """The off-means-unchanged script run with `reconcile.prompt = "reconcile-v3"`:
     with v3's text read as v1's and its name as v1's, the store calls, the judge's requests and the
     links and statements left are exactly the digests recorded at `dc7a52a`. So the prompt is the
     only thing the value changes: the same pairs, the same user message, the same reply model."""
@@ -1708,7 +1707,7 @@ async def test_selecting_reconcile_v3_changes_nothing_but_the_prompt(store):
     judged = [request for stage, request in calls.requests if stage == "reconcile"]
     assert all(r["messages"][0]["content"] == RECONCILE_V3 for r in judged) and judged
     assert as_v1(judged) == LANE_OFF_DIGESTS["judge"]
-    assert as_v1(before_issue_61(calls_without_evidence(recording.calls))) == LANE_OFF_DIGESTS["store"]
+    assert as_v1(before_overfetch(calls_without_evidence(recording.calls))) == LANE_OFF_DIGESTS["store"]
     state = await _state(store)
     assert any(link[3].get("prompt") == "reconcile-v3" for link in state[0])
     assert as_v1(state) == LANE_OFF_DIGESTS["state"]

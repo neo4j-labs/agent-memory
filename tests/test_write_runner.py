@@ -1,7 +1,6 @@
-"""The write path's stage runner (docs/candidates/write-path-runner.md), proved end
-to end with the internal probe stage on both backends: pending work is found,
-processed once, resumed after a failure, safe to run twice, and scoped per user.
-Every model is a scripted fake (`write_fakes`); no real model is called."""
+"""The write path's stage runner: passes, windows, cursors, discovery, failures and repair, proved
+end to end through `Memory.flush()` on both backends. Every model is a scripted fake; no real
+model is called."""
 
 from __future__ import annotations
 
@@ -561,7 +560,7 @@ async def test_forget_removes_cursors_whatever_the_switches(store):
 
     # Every stage off: the same fixed list, and the conversation's cursors go (ADR 0100). Its one
     # read asks whether the store holds anything of the conversation (the review of 2026-11-27); the
-    # new Memory then reads the schema record once before its first write (issue 10).
+    # a new Memory then reads the schema record once before its first write.
     recording = RecordingStore(store)
     await Memory(recording, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
     assert [call[0] for call in recording.calls] == ["read", "read", "read", "write_batch"]

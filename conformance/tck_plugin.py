@@ -69,7 +69,7 @@ def _heavy_loaded() -> list[str]:
 
 
 def pytest_sessionfinish(session, exitstatus):
-    # The Relate run must not need these (PLAN.md Phase 1 exit); loading one fails the run.
+    # The Relate run must not need these; loading one fails the run.
     if session.config.getoption("--nam-backend") == "relate" and _heavy_loaded():
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 

@@ -136,9 +136,9 @@ async def test_a_user_with_nothing_to_project_is_a_named_error(neo4j_store):
     assert await neo4j_store.read("CALL gds.graph.list() YIELD graphName RETURN graphName", {}) == []
 
 
-# The graph rows' own outputs (row 19's STRUCT_SIMILAR, row 21a's SUGGESTED_RELATION) are not
+# The graph-analytics steps' own outputs (`STRUCT_SIMILAR` and `SUGGESTED_RELATION`) are not
 # edges of the memory: neither the GDS topology projection nor the in-process fallback's edge
-# reads count them, as row 8's projection does not (after the fifth wave's review).
+# reads count them, as the spreading projection does not.
 
 
 async def small_user_graph(store) -> None:
@@ -154,7 +154,7 @@ async def add_own_outputs(store) -> None:
         await store.write("MATCH (a {id: $a}), (b {id: $b}) CREATE (a)-[:%s {score: 0.9}]->(b)" % kind, {"a": a, "b": b})
 
 
-async def test_the_topology_projection_leaves_out_the_graph_rows_own_outputs(neo4j_store):
+async def test_the_topology_projection_leaves_out_the_graph_analytics_outputs(neo4j_store):
     await small_user_graph(neo4j_store)
 
     async def counts():
@@ -169,7 +169,7 @@ async def test_the_topology_projection_leaves_out_the_graph_rows_own_outputs(neo
     assert (await counts())[1] == 8  # an edge of a memory type added the same way is projected
 
 
-async def test_the_fallback_edge_reads_leave_out_the_graph_rows_own_outputs(store):
+async def test_the_fallback_edge_reads_leave_out_the_graph_analytics_outputs(store):
     from neo4j_agent_memory.pagerank import fetch_user_graph
 
     await small_user_graph(store)

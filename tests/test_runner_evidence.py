@@ -1,11 +1,5 @@
-"""Evidence that a stage's model, or its embedder, works, recorded in the store and used across
-flushes (`write.failures`, ADR 0235 and the owner's follow-ups of 2026-12-05), on both engines.
-
-One conversation with pending work stands for a scoped flush, which is not built yet; a fresh
-answer for another conversation comes from `run_stage` over assistant messages (the targets
-whatever their role), which a flush sees as windows needing no call, so no flush below has
-evidence of its own unless a test says so.
-"""
+"""The evidence records and reports of model calls that fail or are repaired during flushes
+(`write.failures`, ADR 0235 and its follow-ups), on both engines."""
 
 from __future__ import annotations
 

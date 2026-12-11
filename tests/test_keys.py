@@ -1,4 +1,5 @@
-"""Client-side keys and ids, which must agree with NAMS's resolver. No database."""
+"""The entity key and its forms: the three-part user key, conversation keys (ADR 0154), and
+property-qualified keys (ADR 0089)."""
 
 from __future__ import annotations
 
@@ -81,7 +82,7 @@ def test_derived_ids_are_stable_uuids():
     assert derived_id("a|b") != derived_id("a", "b")
 
 
-# --- Conversation-scoped keys (ADR 0154; docs/candidates/12-conversation-scoped-entity-keys.md 4.3) ---
+# --- Conversation-scoped keys (ADR 0154) ----------------------------------------------------------
 
 
 @pytest.mark.parametrize("conversation", ["c1", "conv|1", "50%", "a@b", "@c=nested", "%7C", "|@c=|"])

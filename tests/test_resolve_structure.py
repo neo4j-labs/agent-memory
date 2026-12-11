@@ -1,8 +1,6 @@
-"""Row 7's GDS parts and row 21c (docs/candidates/07-entity-resolution.md section 14,
-21-gds-experiments.md part C): neighbourhood embeddings (G6), component clusters (G5) and node
-similarity's pairs, decided after the passes by the cascade's own rule (`resolve_structure`).
-The decisions run on both backends over neighbourhood embeddings an internal writer wrote; the
-GDS steps on Neo4j. Every judge is a scripted fake; no model is called."""
+"""Entity resolution's graph-analytics parts (ADR 0105): structural neighbourhood vectors and node
+similarity, both GDS on Neo4j, and the portable scoring over what they write. No model is
+called."""
 
 from __future__ import annotations
 
@@ -269,7 +267,7 @@ async def test_resolve_structure_is_idempotent_and_scoped(store):
 
 async def test_with_every_value_off_resolution_decides_as_before(store):
     # The cascade's own examination is unchanged with the values off (test_write_resolve.py passes as it
-    # was); here the structural term reaches it only with resolve.structure on (section 14.6).
+    # was); here the structural term reaches it only with resolve.structure on.
     memory, a, b = await lisbon(store, RESOLVE)
     resolver = ResolveStage(memory)
     run = runner.StageRun(memory, resolver, asyncio.Semaphore(1))
@@ -278,7 +276,7 @@ async def test_with_every_value_off_resolution_decides_as_before(store):
 
     rows = {i: (await memory._read(Q.RESOLVE_ENTITY, {**Scope("u1").params(), "entityId": i}))[0] for i in (a, b)}
     scored, semantic = await resolver.score_pair(run, Scope("u1"), rows[a], rows[b])
-    assert semantic and scored.combined == pytest.approx(0.6 * 0.85 + 0.4 * 0.8333, abs=1e-3)  # section 13's band pair
+    assert semantic and scored.combined == pytest.approx(0.6 * 0.85 + 0.4 * 0.8333, abs=1e-3)  # the review band pair
     assert e["id"] == a
     lifted = await resolver._structured(memory, Scope("u1"), a, [scored])
     assert lifted[0].combined == scored.combined and lifted[0].structure is None  # resolve.structure off: no term

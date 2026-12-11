@@ -1,8 +1,6 @@
-"""Writes that refuse leave the store as it was, and the rules of the conversations and ids they
-name (docs/candidates/28-w0-foundations.md section 9): issue 23 (`set_decision_outcome`, ADR 0240),
-issue 24 (a batch of messages all or nothing, ADR 0247), issue 33 (facts, preferences and decisions
-create their conversation or refuse another user's, ADR 0248), refusals made before the write
-(ADR 0255), and `ToolCallStatus` (ADR 0257)."""
+"""Refusals before any store access, by method name: a decision's outcome alone, a batch of messages
+all or nothing, facts/preferences/decisions in a conversation, and every other write that checks
+its arguments first. On both backends; no model is called."""
 
 from __future__ import annotations
 
@@ -42,7 +40,7 @@ async def make(store: Any) -> Memory:
     return await recording_memory(store, Embedder(), CONFIG, T0)
 
 
-# --- Issue 23: a decision's outcome alone --------------------------------------------------------
+# --- A decision's outcome alone -------------------------------------------------------------------
 
 
 async def test_set_decision_outcome_changes_the_outcome_and_nothing_else(store):
@@ -86,7 +84,7 @@ async def test_set_decision_outcome_refuses_what_record_decision_refuses(store):
     assert await dump(store) == before
 
 
-# --- Issue 24 and ADR 0255: a batch of messages, all or nothing ----------------------------------
+# --- ADR 0255: a batch of messages, all or nothing ------------------------------------------------
 
 
 async def test_a_batch_with_an_id_of_another_conversation_writes_nothing(store):
@@ -269,7 +267,7 @@ async def test_a_message_resent_with_its_id_is_replaced(store):
     assert (again.content, again.index) == ("corrected", first.index)
 
 
-# --- Issue 33: facts, preferences and decisions in a conversation --------------------------------
+# --- Facts, preferences and decisions in a conversation --------------------------------------------
 
 
 async def test_another_users_conversation_is_refused_by_facts_preferences_and_decisions(store):

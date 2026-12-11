@@ -1,6 +1,6 @@
-"""Fixes for the review of branch phase-3 at 8769238 (2026-11-27), each test failing without its
-fix where a store can show it (embedded Relate serialises writes, so the concurrency tests can
-fail on Neo4j only). Nothing here calls a model: the LLMs are scripted."""
+"""Regressions in concurrent writes, duplicate ids and `forget`, each test failing without its fix
+where a store can show it (embedded Relate serialises writes, so the concurrency tests can fail on
+Neo4j only). Nothing here calls a model: the LLMs are scripted."""
 
 from __future__ import annotations
 

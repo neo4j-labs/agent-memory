@@ -1,7 +1,6 @@
 """The analytics, PageRank, model-call and snapshot modules stay off the heavy import path.
 
-A fresh interpreter, because this test process has already imported `neo4j`.
-"""
+A fresh interpreter, because this test process has already imported `neo4j`."""
 
 from __future__ import annotations
 
@@ -38,7 +37,7 @@ print(json.dumps({"loaded": loaded}))
 """
 
 
-def test_the_phase_1_modules_import_none_of_the_heavy_packages():
+def test_the_lightweight_modules_import_none_of_the_heavy_packages():
     result = subprocess.run([sys.executable, "-I", "-c", SCRIPT], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip().splitlines()[-1])["loaded"] == []

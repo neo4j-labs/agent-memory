@@ -84,7 +84,7 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 # engines; the statements are in the schema changelog's "Version 2 (draft)" entry. Of ADR 0249's
 # candidates, `Message(conversationId, index)` and `Entity(userId, normName)` removed no scan on
 # either engine, so they are left out; ADR 0250's `Alias(userId)` serves DELETE_USER_ALIASES.
-# Draft 2 adds the trace task's fulltext index (issue 411, decision 4(c)).
+# Draft 2 adds the trace task's fulltext index.
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     SchemaObject("idx_community_user", SchemaKind.RANGE, "Community", ("userId",), "cm"),
     SchemaObject("idx_entitypath_user", SchemaKind.RANGE, "EntityPath", ("userId",), "p"),
