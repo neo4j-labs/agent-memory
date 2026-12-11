@@ -27,6 +27,9 @@ class GraphStore(Protocol):
     - `read_only: bool`: whether the store refuses writes (ADR 0251). A `Memory` over a
       read-only store is read-only, and `setup()`, `migrate()` and `restore_graph()` write
       nothing to it. A store that does not declare it is writable.
+    - `supports_forget_jobs: bool`: whether the store supports the bounded, resumable jobs used
+      by whole-user `forget()`. A store that does not declare it keeps the one-transaction
+      contract; a declaration that is not a bool raises StoreError.
     - `fulltext_limits(properties: int) -> tuple[int, int]`: the most terms, repeats included,
       and the most distinct terms, that one fulltext query over an index of `properties`
       properties may hold on its engine, two positive integers. A long query is cut to them
@@ -80,6 +83,12 @@ def is_read_only(store: Any) -> bool:
     here. A store that declares nothing is writable; a value that is not a bool is a StoreError
     naming the store, never a silent fallback."""
     return _declared(store, "read_only", False, lambda value: isinstance(value, bool), "a bool")
+
+
+def supports_forget_jobs(store: Any) -> bool:
+    """The store's declared capability for bounded, resumable whole-user forget jobs. A store that
+    declares nothing keeps the one-transaction forget contract; a non-bool declaration is a StoreError."""
+    return _declared(store, "supports_forget_jobs", False, lambda value: isinstance(value, bool), "a bool")
 
 
 def fulltext_limits_of(store: Any, properties: int) -> tuple[int, int]:

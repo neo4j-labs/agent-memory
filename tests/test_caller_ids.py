@@ -317,6 +317,10 @@ class Blind:
     def __init__(self, inner: Any) -> None:
         self.inner = inner
 
+    @property
+    def supports_forget_jobs(self) -> bool:
+        return getattr(self.inner, "supports_forget_jobs", False)
+
     async def read(self, cypher, params):
         return [] if cypher in self.HELD else await self.inner.read(cypher, params)
 

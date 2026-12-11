@@ -135,6 +135,10 @@ class Recording:
         self.store = store
         self.reads: list[str] = []
 
+    @property
+    def supports_forget_jobs(self) -> bool:
+        return getattr(self.store, "supports_forget_jobs", False)
+
     async def read(self, cypher, params):
         self.reads.append(cypher)
         return await self.store.read(cypher, params)

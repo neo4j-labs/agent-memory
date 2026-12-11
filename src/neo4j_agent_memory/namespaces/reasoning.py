@@ -76,15 +76,16 @@ class ReasoningMemory:
         compared with nothing, and leaves the conversation's as it is).
         `started_at` is when the trace started (now by default)."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         _conversation(scope)
         _aware(started_at, "started_at")
+        trace_id = caller_id(trace_id, "trace_id")
         # The trace stores no session_id of its own: the conversation's is what a replay compares,
         # when the caller gave one (`None` is not "clear it", so it is compared with nothing).
         given = {"conversationId": scope.conversation_id, "task": task}
         if session_id is not None:
             given["sessionId"] = session_id
         values = Values(given, {"startedAt": started_at})
+        await self._m._refuse_forgetting(scope)
 
         async def send(statement: str, new_id: str) -> None:
             # Another user's conversation is refused before the task is embedded; the write's own
@@ -102,7 +103,7 @@ class ReasoningMemory:
             async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
                 await self._m._write([(statement, params)])
 
-        _, row = await write_once(self._io, scope, TRACE, caller_id(trace_id, "trace_id"), values, send,
+        _, row = await write_once(self._io, scope, TRACE, trace_id, values, send,
                                   lambda new_id: self._row(Q.TRACE_GET, {**scope.params(), "traceId": new_id}))
         if row is None:
             raise ScopeError(f"conversation {scope.conversation_id} belongs to another scope")
@@ -127,10 +128,11 @@ class ReasoningMemory:
         ScopeError, before anything is written. `created_at` is when the step was taken (now by
         default)."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         _aware(created_at, "created_at")
+        step_id = caller_id(step_id, "step_id")
         step = {"reasoning": thought, "actionTaken": action, "result": observation}
         values = Values({"traceId": trace_id, **step}, {"createdAt": created_at})
+        await self._m._refuse_forgetting(scope)
 
         async def send(statement: str, new_id: str) -> None:
             now = self._m._now()
@@ -139,7 +141,7 @@ class ReasoningMemory:
             async with self._m._serial(f"trace:{trace_id}"):  # the write reads the highest step number, then writes
                 await self._m._write([(statement, params)])
 
-        _, row = await write_once(self._io, scope, STEP, caller_id(step_id, "step_id"), values, send,
+        _, row = await write_once(self._io, scope, STEP, step_id, values, send,
                                   lambda new_id: self._row(Q.STEP_GET, {**scope.params(), "stepId": new_id}))
         if row is None:
             raise NotFoundError(f"no trace {trace_id} in this scope")
@@ -168,9 +170,9 @@ class ReasoningMemory:
         holds raises ScopeError, before anything is written. `created_at` is when the call was
         made (now by default)."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         status = _status(status)
         _aware(created_at, "created_at")
+        tool_call_id = caller_id(tool_call_id, "tool_call_id")
         call = {
             "toolName": tool_name,
             "input": encode_json(arguments),
@@ -181,6 +183,7 @@ class ReasoningMemory:
             "error": error,
         }
         values = Values({"stepId": step_id, **call}, {"createdAt": created_at})
+        await self._m._refuse_forgetting(scope)
 
         async def send(statement: str, new_id: str) -> None:
             now = self._m._now()
@@ -189,7 +192,7 @@ class ReasoningMemory:
             async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
                 await self._m._write([(statement, params)])
 
-        _, row = await write_once(self._io, scope, TOOL_CALL, caller_id(tool_call_id, "tool_call_id"), values, send,
+        _, row = await write_once(self._io, scope, TOOL_CALL, tool_call_id, values, send,
                                   lambda new_id: self._row(Q.TOOL_CALL_GET, {**scope.params(), "toolCallId": new_id}))
         if row is None:
             raise NotFoundError(f"no step {step_id} in this scope")
@@ -215,9 +218,9 @@ class ReasoningMemory:
         of two programs completing one trace at the same moment exactly one wins: the other
         reads the winner's values back and raises IdConflictError."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         _aware(completed_at, "completed_at")
         replay = Values({"outcome": outcome, "success": success}, {"completedAt": completed_at})
+        await self._m._refuse_forgetting(scope)
         missing = NotFoundError(f"no trace {trace_id} in this scope")
         params = {**scope.params(), "traceId": trace_id}
         async with self._m._serial(f"trace:{trace_id}"):
@@ -303,7 +306,6 @@ class ReasoningMemory:
         changes the outcome alone). Without a `trace_id`, a conversation in the scope is created
         on first use, and one of another scope is refused before anything is written."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         chosen = _text_arg(chosen, "chosen")
         if not chosen:
             raise ValueError("chosen must be a non-empty string")
@@ -312,6 +314,9 @@ class ReasoningMemory:
         decision_id = caller_id(decision_id, "decision_id")
         alternatives = _list_arg(alternatives, "alternatives", fold=True)
         based_on, entities, rules = (_list_arg(v, n) for v, n in ((based_on, "based_on"), (entities, "entities"), (rules, "rules")))
+        if precedent is not None and precedent == decision_id:
+            raise ValueError("a decision cannot be its own precedent")
+        await self._m._refuse_forgetting(scope)
         if text is None:
             text = "Chose " + chosen
             if alternatives:
@@ -328,8 +333,6 @@ class ReasoningMemory:
         await self._owned_entities(scope, entities)
         await self._owned_statements(scope, rules, RULE_LABEL, "is not a policy rule")
         if precedent is not None:
-            if precedent == decision_id:
-                raise ValueError("a decision cannot be its own precedent")
             await self._owned_statements(scope, [precedent], "Decision", "is not a decision")
         conversation_id = scope.conversation_id
         if trace_id is not None:
@@ -377,8 +380,8 @@ class ReasoningMemory:
         `record_decision` refuses it. An id another user's decision holds is not told from an
         unknown one: both raise NotFoundError."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
         decision_id, outcome = required_id(decision_id, "decision_id"), _text_arg(outcome, "outcome")
+        await self._m._refuse_forgetting(scope)
         missing = NotFoundError(f"no decision {decision_id} in this scope")
         try:
             found = await self._recorded_decision(scope, decision_id)

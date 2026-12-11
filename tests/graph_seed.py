@@ -24,6 +24,10 @@ class RecordingStore:
         self.calls: list[tuple[str, Any]] = []
         self.fail = fail
 
+    @property
+    def supports_forget_jobs(self) -> bool:
+        return getattr(self.inner, "supports_forget_jobs", False)
+
     def _check(self, kind: str, payload: Any) -> None:
         if self.fail is not None and self.fail(kind, payload):
             raise RuntimeError("injected failure")

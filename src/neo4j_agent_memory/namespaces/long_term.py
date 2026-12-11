@@ -283,6 +283,7 @@ class LongTermMemory:
         With a conversation in the scope, the conversation is created on first use, and one of
         another scope is refused before anything is written."""
         self._m._writable()
+        statement_id = caller_id(statement_id, "statement_id")
         await self._m._refuse_forgetting(scope)
         given = {**props, "conversationId": scope.conversation_id}
 
@@ -297,8 +298,7 @@ class LongTermMemory:
             rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})
             return rows[0] if rows else None
 
-        new_id, row = await write_once(self._io, scope, rule, caller_id(statement_id, "statement_id"), Values(given),
-                                       send, read_back)
+        new_id, row = await write_once(self._io, scope, rule, statement_id, Values(given), send, read_back)
         if row is None:
             raise ScopeError(f"statement {new_id} was not written: the id belongs to another scope or kind")
         return row
