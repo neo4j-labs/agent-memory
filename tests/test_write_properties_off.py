@@ -36,6 +36,8 @@ from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, distill_reply, edge, ent, judge_reply, node, rel
 from support.recording_compatibility import translate
 
+pytestmark = pytest.mark.w0_exit
+
 FIXTURE = Path(__file__).parent / "fixtures" / "write_stages_unchanged.json"
 T0 = datetime(2023, 5, 10, 9, 0, tzinfo=timezone.utc)
 CLOCK = datetime(2030, 1, 1, tzinfo=timezone.utc)

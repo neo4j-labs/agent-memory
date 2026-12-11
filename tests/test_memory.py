@@ -18,6 +18,7 @@ from neo4j_agent_memory import (
     Scope,
     ScopeError,
 )
+from support.recording import dump
 
 ALICE = Scope("alice", conversation_id="c-alice")
 BOB = Scope("bob", conversation_id="c-bob")
@@ -87,12 +88,17 @@ async def test_metadata_round_trips_and_no_message_chain_is_written(memory, stor
     assert await count(store, "MATCH ()-[r]->() WHERE type(r) IN ['NEXT_MESSAGE', 'FIRST_MESSAGE'] RETURN count(r) AS n") == 0
 
 
+@pytest.mark.w0_exit
 async def test_replaying_a_write_changes_nothing(memory, store):
     batch = [{"role": "user", "content": "one", "id": "m-1"}, {"role": "user", "content": "two", "id": "m-2"}]
     first = await memory.remember(ALICE, batch)
+    before = await dump(store)
+    indexes = await store.read("SHOW INDEXES YIELD name, type, labelsOrTypes, properties RETURN *", {})
     again = await memory.remember(ALICE, batch)
     assert [(m.id, m.index) for m in again] == [(m.id, m.index) for m in first] == [("m-1", 0), ("m-2", 1)]
     assert await count(store, "MATCH (m:Message) RETURN count(m) AS n") == 2
+    assert await dump(store) == before
+    assert await store.read("SHOW INDEXES YIELD name, type, labelsOrTypes, properties RETURN *", {}) == indexes
 
 
 async def test_another_users_conversation_is_refused(memory):

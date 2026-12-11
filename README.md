@@ -546,6 +546,15 @@ make install   # uv sync --extra relate --extra tck
 make test      # embedded Relate only; the Neo4j half skips
 ```
 
+Run W0's exit test with the `w0_exit` marker:
+
+```bash
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -m w0_exit      # Relate half
+NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... uv run pytest -m w0_exit   # both engines; wipes that database
+```
+
+Passing means the Relate run passes and the second run passes both engine halves with nothing skipped on Neo4j.
+
 `make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain` and `make test-pydantic-ai` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. There are no root example-application, Ruff, mypy or publishing targets in 1.0.
 
 Each store-level test runs on Neo4j and on embedded Relate. The suite reads Neo4j from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, and **wipes that database before every test**; unset, the URI defaults to the project's test container on port 17687. Point it only at a database you can lose. The password comes from `NAM_TEST_NEO4J_PASSWORD`: its default is a placeholder that no database accepts, so against a server that answers, the Neo4j tests fail with an authentication error until it is set. `tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.

@@ -35,6 +35,8 @@ from support.recording import RecordingStore, plain
 from write_fakes import LearnLLM
 from support.recording_compatibility import assert_as_recorded, translate
 
+pytestmark = pytest.mark.w0_exit
+
 FIXTURE = Path(__file__).parent / "fixtures" / "learn_judged_off_unchanged.json"
 T0 = datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc)
 MODEL = "fake-model"

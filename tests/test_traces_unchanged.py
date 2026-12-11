@@ -17,11 +17,15 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conftest import DIM, axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from support.recording import RecordingStore, plain
 from test_off_means_unchanged import T0
 from support.recording_compatibility import assert_as_recorded, expected_recording
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "traces_unchanged.json"
 QUERY = "move my booking"

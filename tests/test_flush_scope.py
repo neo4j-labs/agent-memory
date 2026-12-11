@@ -118,6 +118,7 @@ def user_dump(state: dict[str, Any], user: str) -> dict[str, Any]:
     return {"nodes": nodes, "relationships": relationships}
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("scope_kind", ["user", "conversation"])
 async def test_scoped_then_unscoped_equals_unscoped_alone(store, monkeypatch, scope_kind):
     """The selected work is a prefix of the same unscoped flush, including per-user analyses."""

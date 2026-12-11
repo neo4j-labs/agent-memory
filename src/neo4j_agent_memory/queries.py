@@ -203,19 +203,22 @@ MESSAGE_IDS_ELSEWHERE = _HELD_ELSEWHERE + "WITH collect(x.id) AS ids " + _CONVER
 # createdAt, ingestedAt, extractionStatus) are set only when the message is
 # first written, so re-sending the batch moves nothing and does not reset the
 # processing status. `row.props` (role, content, metadata, embedding, an
-# explicit createdAt) is set every time. There is no NEXT_MESSAGE chain.
+# explicit createdAt) is set every time. The conversation's updatedAt moves
+# only when the batch creates a message. There is no NEXT_MESSAGE chain.
 # All or nothing: when any id of the batch is held by another conversation's
 # message, nothing at all is written, not even the conversation.
 MESSAGES_WRITE = scoped(
     _HELD_ELSEWHERE + "WITH count(x) AS elsewhere WHERE elsewhere = 0 "
-    + _CONVERSATION_MERGE + "WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) "
+    + _CONVERSATION_FOUND + "SET c.sessionId = coalesce(c.sessionId, $sessionId) "
+    "WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) "
     "WITH c, coalesce(max(x.index), -1) AS last "
     "UNWIND $messages AS row "
     "MERGE (m:Message {id: row.id}) "
     "ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps "
     "WITH c, m, row WHERE m.conversationId = c.id "
     "SET m += row.props, m.userId = c.userId "
-    "MERGE (c)-[:HAS_MESSAGE]->(m)"
+    "MERGE (c)-[:HAS_MESSAGE]->(m) "
+    "WITH c, m WHERE m.ingestedAt = $now SET c.updatedAt = $now"
 )
 
 MESSAGES_BY_ID = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN {_MESSAGE_ROW}")
