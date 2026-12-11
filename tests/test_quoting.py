@@ -280,15 +280,15 @@ async def test_procedure_rule_and_precedent_lines(sep):
         Q.RECALL_SKILL_MEMBERS: [{"versionId": "v1", "traceId": "t1", "success": True}],
         Q.RECALL_DECISIONS: [{"id": "d1", "text": stored(sep), "chosen": stored(sep), "alternatives": [stored(sep)],
                               "reason": stored(sep), "outcome": stored(sep)}],
-        Q.RECALL_STATEMENT_LINKS: [{"statementId": "d1", "type": "GOVERNED_BY", "targetId": "r1",
-                                    "targetText": stored(sep)}],
     })
     memory = SimpleNamespace(store=store, config=config)
     scope = Scope("u1")
     items = await _skill_items(memory, scope, [("vector", [{"id": "s1", "versionId": "v1", "name": stored(sep),
-                                                             "description": stored(sep)}])], True)
+                                                             "description": stored(sep)}])])
     items += await _rule_items(memory, scope, [("vector", [{"id": "r1", "text": stored(sep), "category": stored(sep)}])])
-    items += await _precedent_items(memory, scope, [("vector", [{"id": "d1"}])])
+    items += await _precedent_items(memory, scope, [("vector", [{"id": "d1", "links": [
+        {"type": "GOVERNED_BY", "targetId": "r1", "targetText": stored(sep)},
+    ]}])])
     assert {item.kind for item in items} == {"procedure", "anti_pattern", "success_criteria", "rule", "precedent"}
     for item in items:
         assert_quoted(render(item.pieces, 5000)[0])

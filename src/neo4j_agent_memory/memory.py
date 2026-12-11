@@ -414,15 +414,27 @@ class Memory:
             out[i] = vector
         return out
 
-    async def _search(self, kind: str, query: str, scope: Scope, *, limit: int, **options: Any) -> SearchResult:
+    async def _search(
+        self,
+        kind: str,
+        query: str,
+        scope: Scope,
+        *,
+        limit: int,
+        threshold: float | None = None,
+        category: str | None = None,
+        success_only: bool = False,
+    ) -> SearchResult:
         """One kind's search, the namespaces' and `get_precedents`' seam: the kind's own options
         (`threshold`, `category`, `success_only`) are passed by the caller that has them."""
         check_count(limit, "limit")
         if await self._forgetting(scope):
             return SearchResult((), tuple(_search.forgetting_reports((kind,))))
         embedding = await _search.query_embedding(self.embedder, self.config, query, self.calls)
-        hits, reports = await _search.search_kind(self.store, self.config, query, scope, kind, limit, embedding,
-                                                  **options)
+        hits, reports = await _search.search_kind(
+            self.store, self.config, query, scope, kind, limit, embedding,
+            threshold=threshold, category=category, success_only=success_only,
+        )
         return SearchResult(tuple(hits), tuple(reports))
 
 
