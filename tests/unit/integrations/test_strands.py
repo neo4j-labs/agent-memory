@@ -220,15 +220,18 @@ class TestContextGraphToolsFactory:
         """Test clearing the client cache."""
         from neo4j_agent_memory.integrations.strands.tools import (
             _client_cache,
+            _nams_client_cache,
             clear_client_cache,
         )
 
         # Add something to the cache
         _client_cache["test-key"] = MagicMock()
+        _nams_client_cache[("https://memory.test/v1", "auto")] = [MagicMock()]
 
         clear_client_cache()
 
         assert len(_client_cache) == 0
+        assert len(_nams_client_cache) == 0
 
 
 class TestToolDescriptions:
@@ -268,6 +271,24 @@ class TestToolDescriptions:
             assert "top_k" in params
             assert "min_score" in params
             assert "include_relationships" in params
+
+    def test_nams_feedback_tool_does_not_expose_ignored_user_id(
+        self, mock_strands: MagicMock
+    ) -> None:
+        with patch.dict("sys.modules", {"strands": mock_strands}):
+            from neo4j_agent_memory.integrations.strands.tools import (
+                _nams_set_entity_feedback_tool,
+            )
+
+            tool = _nams_set_entity_feedback_tool(
+                endpoint="https://memory.test/v1",
+                api_key="test-key",
+                transport_mode="rest",
+            )
+
+            import inspect
+
+            assert list(inspect.signature(tool).parameters) == ["entity_id", "feedback"]
 
     def test_get_entity_graph_tool_signature(self, mock_strands: MagicMock) -> None:
         """Test get_entity_graph tool has correct parameters."""
@@ -370,6 +391,176 @@ class TestRunAsync:
         assert result == 5
 
 
+class TestGetOrCreateClient:
+    """Tests for _get_or_create_client helper."""
+
+    @staticmethod
+    def _patch_provider_capture(
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> tuple[dict[str, object], object]:
+        import neo4j_agent_memory as nam
+        import neo4j_agent_memory.config.settings as settings_mod
+        import neo4j_agent_memory.llm as llm_mod
+        from neo4j_agent_memory.integrations.strands import tools
+
+        captured: dict[str, object] = {}
+
+        def fake_from_provider(model: str, *, kind: str = "llm", **kwargs: object) -> object:
+            captured["model"] = model
+            captured["kind"] = kind
+            captured["kwargs"] = kwargs
+            return object()
+
+        class _FakeSettings:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeNeo4jConfig:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeClient:
+            def __init__(self, settings: object) -> None:
+                self.settings = settings
+
+        monkeypatch.setattr(llm_mod, "from_provider", fake_from_provider)
+        monkeypatch.setattr(nam, "MemorySettings", _FakeSettings)
+        monkeypatch.setattr(nam, "MemoryClient", _FakeClient)
+        monkeypatch.setattr(settings_mod, "Neo4jConfig", _FakeNeo4jConfig)
+        tools.clear_client_cache()
+        return captured, tools
+
+    def test_non_bedrock_embedding_does_not_forward_aws_kwargs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured, tools = self._patch_provider_capture(monkeypatch)
+
+        tools._get_or_create_client(
+            neo4j_uri="neo4j+s://test.databases.neo4j.io",
+            neo4j_user="neo4j",
+            neo4j_password="password",
+            neo4j_database="neo4j",
+            embedding_provider="openai",
+            embedding_model="text-embedding-3-small",
+            aws_region="us-east-1",
+            aws_profile="default",
+        )
+
+        assert captured["model"] == "openai/text-embedding-3-small"
+        assert captured["kind"] == "embedding"
+        assert captured["kwargs"] == {}
+
+    def test_sentence_transformers_bare_model_is_normalized(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured, tools = self._patch_provider_capture(monkeypatch)
+
+        tools._get_or_create_client(
+            neo4j_uri="neo4j+s://test.databases.neo4j.io",
+            neo4j_user="neo4j",
+            neo4j_password="password",
+            neo4j_database="neo4j",
+            embedding_provider="sentence_transformers",
+            embedding_model="all-MiniLM-L6-v2",
+        )
+
+        assert captured["model"] == "sentence-transformers/all-MiniLM-L6-v2"
+        assert captured["kind"] == "embedding"
+        assert captured["kwargs"] == {}
+
+    def test_sentence_transformers_full_hf_id_is_preserved(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured, tools = self._patch_provider_capture(monkeypatch)
+
+        tools._get_or_create_client(
+            neo4j_uri="neo4j+s://test.databases.neo4j.io",
+            neo4j_user="neo4j",
+            neo4j_password="password",
+            neo4j_database="neo4j",
+            embedding_provider="sentence_transformers",
+            embedding_model="BAAI/bge-small-en-v1.5",
+        )
+
+        assert captured["model"] == "BAAI/bge-small-en-v1.5"
+        assert captured["kind"] == "embedding"
+        assert captured["kwargs"] == {}
+
+
+class TestNamsClientCache:
+    def test_nams_cache_key_uses_hashed_api_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import neo4j_agent_memory as nam
+        import neo4j_agent_memory.config.settings as settings_mod
+        from neo4j_agent_memory.integrations.strands import tools
+
+        created_settings: list[object] = []
+
+        class _FakeNamsConfig:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeSettings:
+            def __init__(self, **kwargs: object) -> None:
+                created_settings.append(kwargs)
+
+        class _FakeClient:
+            def __init__(self, settings: object) -> None:
+                self.settings = settings
+
+        monkeypatch.setattr(nam, "NamsConfig", _FakeNamsConfig)
+        monkeypatch.setattr(nam, "MemorySettings", _FakeSettings)
+        monkeypatch.setattr(nam, "MemoryClient", _FakeClient)
+        monkeypatch.setattr(settings_mod, "NamsConfig", _FakeNamsConfig)
+        tools.clear_client_cache()
+
+        api_key = "nams_sameprefix_1234567890"
+        tools._get_or_create_nams_client("https://memory.test/v1", api_key, "bridge")
+
+        bucket = tools._get_nams_cache_bucket("https://memory.test/v1", "bridge")
+        cached_entries = tools._nams_client_cache[bucket]
+        assert list(tools._nams_client_cache) == [bucket]
+        assert api_key[:8] not in repr(bucket)
+        assert api_key[:8] not in repr(cached_entries[0])
+        assert len(created_settings) == 1
+
+    def test_nams_cache_distinguishes_same_prefix_keys(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import neo4j_agent_memory as nam
+        import neo4j_agent_memory.config.settings as settings_mod
+        from neo4j_agent_memory.integrations.strands import tools
+
+        class _FakeNamsConfig:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeSettings:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeClient:
+            def __init__(self, settings: object) -> None:
+                self.settings = settings
+
+        monkeypatch.setattr(nam, "NamsConfig", _FakeNamsConfig)
+        monkeypatch.setattr(nam, "MemorySettings", _FakeSettings)
+        monkeypatch.setattr(nam, "MemoryClient", _FakeClient)
+        monkeypatch.setattr(settings_mod, "NamsConfig", _FakeNamsConfig)
+        tools.clear_client_cache()
+
+        client_a = tools._get_or_create_nams_client(
+            "https://memory.test/v1",
+            "nams_sameprefix_AAAAAAAA",
+        )
+        client_b = tools._get_or_create_nams_client(
+            "https://memory.test/v1",
+            "nams_sameprefix_BBBBBBBB",
+        )
+
+        assert client_a is not client_b
+        assert len(tools._nams_client_cache[("https://memory.test/v1", "auto")]) == 2
+
+
 class TestBedrockModels:
     """Tests for Bedrock model constants."""
 
@@ -395,3 +586,62 @@ class TestBedrockModels:
         from neo4j_agent_memory.integrations.strands.config import BEDROCK_EMBEDDING_MODELS
 
         assert BEDROCK_EMBEDDING_MODELS["titan-v2"] == "amazon.titan-embed-text-v2:0"
+
+    def test_llm_defaults_are_inference_profile_ids(self) -> None:
+        """Current-generation Claude on Bedrock needs an inference-profile id."""
+        from neo4j_agent_memory.integrations.strands.config import BEDROCK_LLM_MODELS
+
+        for alias, model_id in BEDROCK_LLM_MODELS.items():
+            region_prefix, _, base = model_id.partition(".")
+            assert region_prefix in {"us", "eu", "apac", "global"}, alias
+            assert base.startswith("anthropic."), alias
+
+    def test_no_retired_claude_generations(self) -> None:
+        """Guard against the ids this map used to carry rotting back in."""
+        from neo4j_agent_memory.integrations.strands.config import (
+            BEDROCK_CLAUDE_BASE_MODELS,
+            BEDROCK_LLM_MODELS,
+        )
+
+        for model_id in (*BEDROCK_LLM_MODELS.values(), *BEDROCK_CLAUDE_BASE_MODELS.values()):
+            assert "claude-3-" not in model_id
+            assert "claude-sonnet-4-2025" not in model_id
+
+    def test_bedrock_llm_model_applies_prefix_override(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        """BEDROCK_INFERENCE_PROFILE_PREFIX swaps the cross-region prefix."""
+        from neo4j_agent_memory.integrations.strands.config import (
+            BEDROCK_CLAUDE_BASE_MODELS,
+            bedrock_llm_model,
+        )
+
+        monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
+        monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_PREFIX", "eu")
+
+        assert bedrock_llm_model() == f"eu.{BEDROCK_CLAUDE_BASE_MODELS['claude-sonnet']}"
+
+    def test_bedrock_llm_model_env_override_wins(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        """BEDROCK_MODEL_ID is used verbatim, prefix included."""
+        from neo4j_agent_memory.integrations.strands.config import bedrock_llm_model
+
+        monkeypatch.setenv("BEDROCK_MODEL_ID", "global.anthropic.claude-opus-5")
+        monkeypatch.setenv("BEDROCK_INFERENCE_PROFILE_PREFIX", "eu")
+
+        assert bedrock_llm_model("claude-haiku") == "global.anthropic.claude-opus-5"
+
+    def test_bedrock_embedding_model_resolution(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        """Embedding ids take no inference-profile prefix; env still overrides."""
+        from neo4j_agent_memory.integrations.strands.config import bedrock_embedding_model
+
+        monkeypatch.delenv("BEDROCK_EMBEDDING_MODEL_ID", raising=False)
+        assert bedrock_embedding_model() == "amazon.titan-embed-text-v2:0"
+
+        monkeypatch.setenv("BEDROCK_EMBEDDING_MODEL_ID", "cohere.embed-english-v3")
+        assert bedrock_embedding_model("titan-v2") == "cohere.embed-english-v3"
+
+    def test_embedding_models_are_embedder_supported_shapes(self) -> None:
+        """Only payload shapes BedrockEmbedder can build may be listed."""
+        from neo4j_agent_memory.embeddings.bedrock import BEDROCK_MODEL_DIMENSIONS
+        from neo4j_agent_memory.integrations.strands.config import BEDROCK_EMBEDDING_MODELS
+
+        for model_id in BEDROCK_EMBEDDING_MODELS.values():
+            assert model_id in BEDROCK_MODEL_DIMENSIONS

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "src/index.ts",
+    "src/middleware/vercel-ai.ts",
+    "src/mcp/index.ts",
+    "src/mcp/register.ts",
+    "src/integrations/langchain.ts",
+    "src/integrations/mastra.ts",
+    "src/integrations/strands/index.ts",
+    "src/testing.ts"
+  ],
+  "out": "../docs/modules/ROOT/attachments/api/typescript",
+  "name": "@neo4j-labs/agent-memory",
+  "includeVersion": false,
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "excludeExternals": true,
+  "categorizeByGroup": true,
+  "navigationLinks": {
+    "GitHub": "https://github.com/neo4j-labs/agent-memory",
+    "Docs": "https://neo4j.com/labs/agent-memory/sdks/typescript",
+    "Community": "https://community.neo4j.com"
+  }
+}

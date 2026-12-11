@@ -2,6 +2,12 @@ site:
   title: Neo4j Agent Memory
   start_page: agent-memory::index.adoc
 
+antora:
+  extensions:
+    - require: ./extensions/example-files.js
+    - require: ./extensions/tutorial-ui.js
+    - require: ./extensions/sitemap.js
+
 content:
   sources:
     - url: ..
@@ -9,6 +15,7 @@ content:
       start_path: docs
 
 ui:
+  supplemental_files: ./ui
   bundle:
     url: https://static-content.neo4j.com/build/ui-bundle-latest.zip
     snapshot: true
@@ -20,7 +27,5 @@ asciidoc:
     experimental: true
     source-highlighter: highlight.js
     icons: font
-    toc: left
     toclevels: 3
     sectanchors: ""
-    sectlinks: ""

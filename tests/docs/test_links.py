@@ -21,7 +21,7 @@ class TestXrefLinks:
         broken_links: list[str] = []
 
         for adoc_file in all_adoc_files:
-            content = adoc_file.read_text()
+            content = adoc_file.read_text(encoding="utf-8")
             file_dir = adoc_file.parent
 
             # For nav.adoc (in modules/ROOT), xrefs are relative to pages dir
@@ -78,7 +78,7 @@ class TestXrefLinks:
         violations = []
 
         for adoc_file in all_adoc_files:
-            content = adoc_file.read_text()
+            content = adoc_file.read_text(encoding="utf-8")
             if empty_pattern.search(content):
                 violations.append(str(adoc_file.relative_to(docs_dir)))
 
@@ -148,32 +148,19 @@ class TestNavigationConsistency:
         if not index.exists():
             pytest.skip("index.adoc not found")
 
-        content = index.read_text()
+        content = index.read_text(encoding="utf-8")
         quadrants = ["tutorials", "how-to", "reference", "explanation"]
 
         for quadrant in quadrants:
             # Should have a link to this quadrant
             assert quadrant in content.lower(), f"No link to {quadrant} in index.adoc"
 
-    def test_quadrant_indexes_link_to_content(self, quadrant_dirs: dict[str, Path]):
-        """Quadrant indexes should link to their content files."""
-        for name, path in quadrant_dirs.items():
-            index = path / "index.adoc"
-            if not index.exists():
-                continue
+    def test_quadrant_indexes_link_to_content(self, docs_dir: Path):
+        """Every leaf is reachable directly or through a linked subindex."""
+        from scripts.check_docs import source_report
 
-            content = index.read_text()
-
-            # Get other files in the quadrant
-            content_files = [f for f in path.glob("*.adoc") if f.name != "index.adoc"]
-
-            # Check that each content file is linked
-            for content_file in content_files[:5]:  # Check first 5
-                file_stem = content_file.stem
-                # Should reference this file somehow
-                if file_stem not in content and content_file.name not in content:
-                    # Allow some files to not be linked (e.g., coming soon)
-                    pass
+        errors = source_report(docs_dir)["errors"]
+        assert not errors, "\n".join(errors)
 
 
 @pytest.mark.docs
@@ -185,10 +172,12 @@ class TestImageReferences:
         image_pattern = re.compile(r"image::?([^\[]+)\[")
         missing_images: list[str] = []
 
-        assets_dir = docs_dir / "assets"
+        # Antora resolves image::path[] against modules/ROOT/images/, which is a
+        # sibling of the pages directory.
+        images_dir = docs_dir.parent / "images"
 
         for adoc_file in all_adoc_files:
-            content = adoc_file.read_text()
+            content = adoc_file.read_text(encoding="utf-8")
 
             for match in image_pattern.finditer(content):
                 image_path = match.group(1)
@@ -197,21 +186,19 @@ class TestImageReferences:
                 if image_path.startswith("http"):
                     continue
 
-                # Check in assets/images
-                full_path = assets_dir / "images" / image_path
+                # Check in the Antora images directory
+                full_path = images_dir / image_path
                 if not full_path.exists():
                     # Also check relative to file
                     alt_path = adoc_file.parent / image_path
                     if not alt_path.exists():
-                        relative_source = adoc_file.relative_to(docs_dir)
+                        try:
+                            relative_source = adoc_file.relative_to(docs_dir)
+                        except ValueError:
+                            relative_source = adoc_file.name
                         missing_images.append(f"{relative_source}: {image_path}")
 
-        # Allow placeholder images (documented as coming later)
-        if missing_images:
-            # Only fail if there are non-placeholder missing images
-            real_missing = [m for m in missing_images if "placeholder" not in m.lower()]
-            if len(real_missing) > 10:
-                pytest.fail(f"Missing images: {real_missing[:10]}")
+        assert not missing_images, "Missing images:\n" + "\n".join(missing_images)
 
 
 @pytest.mark.docs
@@ -228,7 +215,7 @@ class TestOrphanedFiles:
 
         # For nav.adoc, xrefs are relative to pages directory
         for adoc_file in all_adoc_files:
-            content = adoc_file.read_text()
+            content = adoc_file.read_text(encoding="utf-8")
             file_dir = adoc_file.parent
             is_nav_file = adoc_file.name == "nav.adoc"
 
@@ -269,16 +256,13 @@ class TestOrphanedFiles:
             # Index files and main landing pages are not orphaned
             if adoc_file.name == "index.adoc":
                 continue
-            if adoc_file.name in ["product-improvements.adoc", "faq.adoc"]:
+            if ":page-role: legacy-redirect" in adoc_file.read_text():
                 continue
 
             if relative not in referenced_files:
                 orphaned.append(relative)
 
-        # Some orphaned files are okay (legacy files, etc.)
-        # But warn if there are many
-        if len(orphaned) > 15:
-            pytest.fail(f"Too many orphaned files ({len(orphaned)}). Examples: {orphaned[:5]}")
+        assert not orphaned, "Unlinked documentation pages:\n" + "\n".join(orphaned)
 
 
 @pytest.mark.docs
@@ -292,7 +276,7 @@ class TestExternalLinks:
         malformed = []
 
         for adoc_file in all_adoc_files:
-            content = adoc_file.read_text()
+            content = adoc_file.read_text(encoding="utf-8")
 
             for match in url_pattern.finditer(content):
                 url = match.group(0)

@@ -1,0 +1,193 @@
+= Ingest documents and inspect extracted entities (TypeScript)
+:page-product: agent-memory
+:page-pagination:
+:description: anchor:whatyoulllearn[] anchor:timerequired[] anchor:whatwerebuilding[] We will store two synthetic documents as conversation messages, wait for a specific...
+:page-role: code-nocollapse
+:ts-program: src/tutorials/knowledge-graph.ts
+:ts-seed: seed
+:ts-next-state: knowledge-graph-2.json
+:source-highlighter: rouge
+
+anchor:_what_youll_learn[]
+anchor:_time_required[]
+anchor:_what_were_building[]
+We will store two synthetic documents as conversation messages, wait for a
+specific extracted entity, and inspect graph records linked to those messages.
+This lesson demonstrates ingestion and inspection. The service's
+extraction pipeline decides which entities and relationships it produces; this
+lesson does not promise a particular relationship or multi-hop traversal result.
+
+anchor:_prerequisites[]
+anchor:_step_1_project_setup[]
+
+== Step 1: Build the SDK and install the lesson project
+
+You need a workspace-scoped `MEMORY_API_KEY` for a dedicated test workspace on
+link:https://memory.neo4jlabs.com/[NAMS]. This lesson does not call a model, so `OPENAI_API_KEY` is not required.
+
+include::partial$typescript-tutorial-project.adoc[]
+
+anchor:_step_2_prepare_sample_documents[]
+anchor:_step_5_persist_the_extraction_into_the_knowledge_graph[]
+
+== Step 2: Inspect the complete ingestion program
+
+Open `src/tutorials/knowledge-graph.ts`. The program adds a run-specific
+suffix to the fictional organization name to reduce confusion with an earlier
+run. It obtains entity IDs from the saved messages' graph links, rather than
+searching unrelated workspace data. In general, the hosted service can merge a
+newly created entity onto an existing one it considers the same; when that
+happens, the entity you read back carries the canonical name rather than the
+one you passed in, and `metadata.nams_resolution` records the merge (see
+xref:reference/typescript-api.adoc[the TypeScript SDK reference]).
+
+[source,typescript]
+----
+import { TutorialRun, isTutorialEntryPoint } from "../../../shared/tutorial-state.js";
+import { inspectGraph, runTutorialCommand, waitForTerminalExtraction } from "../../../shared/tutorial-cleanup.js";
+
+export async function inspectDocuments(run: TutorialRun, timeoutMs = 60_000) {
+  const conversation = await run.createConversation();
+  console.log(`CONVERSATION_ID=${conversation.id}`);
+  await run.bulkAddMessages([
+    { role: "user", content: `${run.name} is a fictional organization that designs garden sensors.` },
+    { role: "user", content: `Mira Vale ${run.state.runId} is an engineer at ${run.name}.` },
+  ]);
+  return observeDocuments(run, timeoutMs);
+}
+
+// This phase reads the existing run; it never creates another conversation or message.
+export async function observeDocuments(run: TutorialRun, timeoutMs = 60_000) {
+  const stored = await run.verify();
+  console.log(`Stored document messages verified: ${stored.messages}`);
+  await waitForTerminalExtraction(run, timeoutMs);
+  const graph = await inspectGraph(run);
+  const entityIds = [...new Set(graph.map(row => String(row.entity_id)))];
+  let expectedNameFound = false;
+  for (const id of entityIds) {
+    // These IDs came from the owned messages' provenance edges, not workspace search.
+    run.retain({ kind: "entity", id, origin: "derived", disposition: "present" });
+    const entity = await run.client.longTerm.getEntity(id);
+    expectedNameFound ||= entity.name.toLowerCase() === run.name.toLowerCase();
+    console.log(`Linked entity: ${entity.id} ${entity.name} (${entity.type})`);
+  }
+  console.log(`Run graph: ${graph.length} message/entity links`);
+  if (!entityIds.length) throw new Error("Extraction finished without linked entities. Keep the state and inspect the messages before claiming graph success.");
+  if (!expectedNameFound) throw new Error("Linked entities did not include this run's expected organization name. Keep the state; graph presence alone is not the lesson's success condition.");
+  return { conversationId: run.conversationId, entityIds };
+}
+
+if (isTutorialEntryPoint(import.meta.url)) {
+  runTutorialCommand("knowledge-graph", process.argv.slice(2), "seed", ["seed", "observe"],
+    (mode, run) => mode === "observe" ? observeDocuments(run) : inspectDocuments(run))
+    .catch(error => { console.error(error); process.exitCode = 1; });
+}
+----
+
+The maintained state and cleanup helpers are in `typescript/examples/shared/`.
+Keep the private `.tutorial-state/` directory with this checkout. Each run binds
+its saved IDs to the endpoint, workspace selector and credential; a changed
+identity stops authenticated use of those IDs; local `inspect` remains available. Reseeding an existing state is refused.
+
+include::partial$typescript-tutorial-api.adoc[]
+
+anchor:_step_6_query_the_knowledge_graph[]
+anchor:_step_3_define_an_extraction_schema_with_zod[]
+anchor:_step_4_extract_structured_entities_with_the_llm[]
+
+anchor:_step_3_run_and_distinguish_storage_from_extraction[]
+
+== Step 3: Store documents and inspect extraction
+
+[source,bash]
+----
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/knowledge-graph.ts seed .tutorial-state/knowledge-graph.json
+----
+
+Expect `Stored document messages verified: 2`. The program waits up to 60
+seconds for those messages' extraction to finish, then inspects graph links
+starting from only their saved IDs. At least one linked entity must match the
+run's exact organization name, ignoring case. A nonempty graph alone is not
+success.
+
+A timeout means terminal extraction was not observed in time; it does not mean
+the messages were not stored. Missing or unexpected entities also fail the
+lesson check and retain state. Do not seed another run to bypass either result.
+
+After a timeout, observe the same run again in a new process:
+
+[source,bash]
+----
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/knowledge-graph.ts observe .tutorial-state/knowledge-graph.json
+----
+
+`observe` verifies the saved messages, waits for terminal extraction and repeats
+the exact-name and scoped graph checks. It creates no conversation, message or
+entity; it can add discovered entity IDs to the private local ledger. A normal
+exit establishes that the expected organization was found. If the named
+predicate still fails after extraction finishes, retain that result for review
+and cleanup; graph presence alone is insufficient.
+
+Inspect `Linked entity:` and `Run graph:` output alongside the saved message
+IDs and relationship names. This scoped view does not enumerate unrelated
+workspace data or promise a particular relationship or extraction-quality score.
+Cleanup independently rechecks terminal status before considering deletion.
+
+anchor:_what_youve_built[]
+
+== Verify in a fresh process
+
+Run these commands from the same directory, using the state created above:
+
+[source,bash]
+----
+npx tsx src/tutorials/knowledge-graph.ts \
+  inspect .tutorial-state/knowledge-graph.json
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/knowledge-graph.ts verify .tutorial-state/knowledge-graph.json
+----
+
+`inspect` shows local saved IDs and operation status without loading `.env`
+or contacting NAMS. `verify` opens another authenticated client and reads the
+recorded conversation and exact message IDs, roles and content digests. Expect
+`Verified stored messages:` with the conversation ID and message count.
+Verification makes no model calls and creates no records. It establishes
+persistence across client processes; it does not imply that the hosted service
+restarted.
+
+anchor:_clean_up_the_conversation[]
+
+== Clean up and inspect the disposition
+
+From the same lesson directory, clean up this run using its saved state:
+
+[source,bash]
+----
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/knowledge-graph.ts cleanup .tutorial-state/knowledge-graph.json
+npx tsx src/tutorials/knowledge-graph.ts \
+  inspect .tutorial-state/knowledge-graph.json
+----
+
+The cleanup command waits for the recorded messages' extraction to finish,
+checks the entities derived from those messages and any explicitly created
+entities, and deletes only records with proven exclusive ownership. It verifies
+deleted records are absent. Shared, merged or uncertain records remain listed;
+inspect their disposition instead of treating partial cleanup as a complete
+reset. A timeout or failed readback stops cleanup and preserves the state.
+
+Keep the state until every resource has a verified disposition. Closing the
+client alone does not delete data. Do not remove the state file to bypass an
+unfinished run or bulk-delete workspace entities.
+
+include::partial$typescript-tutorial-lifecycle.adoc[]
+
+== Next steps
+
+anchor:_step_7_use_the_graph_from_a_different_agent[]anchor:_extending_the_knowledge_graph[]anchor:_see_also[]
+
+* xref:tutorials/mcp-server-typescript.adoc[Expose memory through MCP].
+* xref:reference/typescript-api.adoc[TypeScript entities and reasoning reference].
+* xref:explanation/multi-agent-sharing.adoc[Understand sharing within a workspace].

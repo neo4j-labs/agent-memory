@@ -1,0 +1,121 @@
+{
+  "name": "@neo4j-labs/agent-memory",
+  "version": "0.6.0",
+  "description": "Neo4j Labs: TypeScript client for the Neo4j Agent Memory Service (NAMS)",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Neo4j Labs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/neo4j-labs/agent-memory",
+    "directory": "typescript"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./middleware/vercel-ai": {
+      "import": "./dist/middleware/vercel-ai.js",
+      "types": "./dist/middleware/vercel-ai.d.ts"
+    },
+    "./mcp": {
+      "import": "./dist/mcp/index.js",
+      "types": "./dist/mcp/index.d.ts"
+    },
+    "./mcp/register": {
+      "import": "./dist/mcp/register.js",
+      "types": "./dist/mcp/register.d.ts"
+    },
+    "./integrations/langchain": {
+      "import": "./dist/integrations/langchain.js",
+      "types": "./dist/integrations/langchain.d.ts"
+    },
+    "./integrations/mastra": {
+      "import": "./dist/integrations/mastra.js",
+      "types": "./dist/integrations/mastra.d.ts"
+    },
+    "./integrations/strands": {
+      "import": "./dist/integrations/strands.js",
+      "types": "./dist/integrations/strands.d.ts"
+    },
+    "./testing": {
+      "import": "./dist/testing.js",
+      "types": "./dist/testing.d.ts"
+    }
+  },
+  "homepage": "https://neo4j.com/labs/agent-memory/sdks/typescript",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "npm run check:version && tsup",
+    "check:version": "node ./scripts/check-version-sync.mjs",
+    "dev": "tsup --watch",
+    "test": "vitest run test/unit test/integration",
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration",
+    "test:e2e": "vitest run test/e2e",
+    "test:all": "vitest run",
+    "test:watch": "vitest",
+    "test:tck": "RUN_TCK_BRIDGE=1 vitest run test/tck",
+    "tck:bronze": "RUN_TCK_BRIDGE=1 vitest run test/tck --grep Bronze",
+    "lint": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "docs:api": "typedoc",
+    "conformance:server": "tsx conformance/server.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "^4.0.10",
+    "@mastra/core": "^1.66.0",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@opentelemetry/api": "^1.9.1",
+    "@strands-agents/sdk": "^1.16.0",
+    "@types/node": "^22.0.0",
+    "dotenv": "^18.0.6",
+    "msw": "^2.14.3",
+    "tsup": "^9.0.0",
+    "tsx": "^4.0.0",
+    "typedoc": "^0.28.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.0.0",
+    "zod": "^4.6.0"
+  },
+  "peerDependencies": {
+    "@ai-sdk/provider": ">=4.0.0 <5",
+    "@modelcontextprotocol/sdk": ">=1.30.0 <2",
+    "@opentelemetry/api": "^1.9.0",
+    "@strands-agents/sdk": ">=1.16.0 <2",
+    "zod": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/provider": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    },
+    "@strands-agents/sdk": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "overrides": {
+    "@strands-agents/sdk": {
+      "@ai-sdk/provider": "$@ai-sdk/provider"
+    }
+  }
+}

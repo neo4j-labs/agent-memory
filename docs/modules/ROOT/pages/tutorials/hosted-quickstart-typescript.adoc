@@ -1,0 +1,142 @@
+= Store and read back hosted memory with TypeScript
+:page-product: agent-memory
+:page-pagination:
+:page-role: code-nocollapse
+:ts-program: src/tutorials/hosted-quickstart.ts
+:ts-seed: seed
+:ts-next-state: hosted-quickstart-2.json
+:description: Store and read back a conversation using the hosted REST service and TypeScript SDK.
+:source-highlighter: rouge
+
+We will create a conversation, store a message, retrieve its context, and verify
+the same record in a fresh process. This path needs a NAMS key and no model API
+key.
+
+anchor:_prerequisites[]
+anchor:_step_2_install_a_client[]
+
+== Step 1: Build the SDK and install the lesson project
+
+You need a workspace-scoped `MEMORY_API_KEY` for a dedicated test workspace on
+link:https://memory.neo4jlabs.com/[NAMS]. This lesson does not call a model, so `OPENAI_API_KEY` is not required.
+
+include::partial$typescript-tutorial-project.adoc[]
+
+anchor:_step_3_create_a_conversation_and_add_messages[]
+anchor:_step_5_reasoning_provenance[]
+
+== Step 2: Inspect the complete program
+
+Open `src/tutorials/hosted-quickstart.ts`:
+
+[source,typescript]
+----
+import { TutorialRun, isTutorialEntryPoint } from "../../../shared/tutorial-state.js";
+import { runTutorialCommand } from "../../../shared/tutorial-cleanup.js";
+
+export async function hostedQuickstart(run: TutorialRun) {
+  const conversation = await run.createConversation();
+  console.log(`CONVERSATION_ID=${conversation.id}`);
+  await run.addMessage("user", `I am planning the fictional ${run.name} project.`);
+  const stored = await run.verify();
+  const context = await run.client.shortTerm.getContext(conversation.id);
+  console.log(`Stored messages verified: ${stored.messages}`);
+  console.log(`Recent context messages: ${context.recentMessages.length}`);
+  console.log(`Keep run state: ${run.path}`);
+  return conversation.id;
+}
+
+if (isTutorialEntryPoint(import.meta.url)) {
+  runTutorialCommand("hosted-quickstart", process.argv.slice(2), "seed", ["seed"],
+    (_mode, run) => hostedQuickstart(run)).catch(error => { console.error(error); process.exitCode = 1; });
+}
+----
+
+The maintained state and cleanup helpers are in `typescript/examples/shared/`.
+Keep the private `.tutorial-state/` directory with this checkout. Each run binds
+its saved IDs to the endpoint, workspace selector and credential; a changed
+identity stops authenticated use of those IDs; local `inspect` remains available. Reseeding an existing state is refused.
+
+include::partial$typescript-tutorial-api.adoc[]
+
+anchor:_step_1_sanity_check_the_service[]
+
+anchor:_step_3_run_the_storage_check[]
+
+== Step 3: Store and inspect one message
+
+[source,bash]
+----
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/hosted-quickstart.ts seed .tutorial-state/hosted-quickstart.json
+----
+
+Expect `Stored messages verified: 1` and a `Recent context messages:` count.
+The separate message readback checks the returned ID and fictional project
+content; a context count alone would not prove those contents. The run
+prints its actual IDs; search ranking and model output are not part of this
+storage check. A successful write does not mean asynchronous extraction has
+finished.
+
+This introductory path creates no reasoning steps: the service has no
+verified delete route for steps or tool calls, so lesson cleanup could not
+remove them (see
+xref:reference/backend-capabilities.adoc#hosted-cleanup[Hosted cleanup and retained resources]).
+The reasoning methods are listed in
+xref:reference/typescript-api.adoc[the TypeScript API reference].
+
+== Verify in a fresh process
+
+Run these commands from the same directory, using the state created above:
+
+[source,bash]
+----
+npx tsx src/tutorials/hosted-quickstart.ts \
+  inspect .tutorial-state/hosted-quickstart.json
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/hosted-quickstart.ts verify .tutorial-state/hosted-quickstart.json
+----
+
+`inspect` shows local saved IDs and operation status without loading `.env`
+or contacting NAMS. `verify` opens another authenticated client and reads the
+recorded conversation and exact message IDs, roles and content digests. Expect
+`Verified stored messages:` with the conversation ID and message count.
+Verification makes no model calls and creates no records. It establishes
+persistence across client processes; it does not imply that the hosted service
+restarted.
+
+anchor:_clean_up_the_conversation[]
+
+== Clean up and inspect the disposition
+
+From the same lesson directory, clean up this run using its saved state:
+
+[source,bash]
+----
+npx tsx --env-file-if-exists=.env \
+  src/tutorials/hosted-quickstart.ts cleanup .tutorial-state/hosted-quickstart.json
+npx tsx src/tutorials/hosted-quickstart.ts \
+  inspect .tutorial-state/hosted-quickstart.json
+----
+
+The cleanup command waits for the recorded messages' extraction to finish,
+checks the entities derived from those messages and any explicitly created
+entities, and deletes only records with proven exclusive ownership. It verifies
+deleted records are absent. Shared, merged or uncertain records remain listed;
+inspect their disposition instead of treating partial cleanup as a complete
+reset. A timeout or failed readback stops cleanup and preserves the state.
+
+Keep the state until every resource has a verified disposition. Closing the
+client alone does not delete data. Do not remove the state file to bypass an
+unfinished run or bulk-delete workspace entities.
+
+include::partial$typescript-tutorial-lifecycle.adoc[]
+
+== Next steps
+
+anchor:_step_4_inspect_the_entity_graph[]
+
+* xref:tutorials/first-agent-memory-typescript.adoc[Use stored context in a model call].
+* xref:tutorials/knowledge-graph-typescript.adoc[Ingest documents and inspect extracted entities].
+* xref:how-to/typescript/authenticate.adoc[Authenticate and rotate credentials].
+* xref:reference/rest-api.adoc[Hosted REST API reference].

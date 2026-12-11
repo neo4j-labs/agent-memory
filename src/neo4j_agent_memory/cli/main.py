@@ -13,8 +13,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import click
 from rich.console import Console
@@ -25,7 +26,9 @@ from rich.table import Table
 from neo4j_agent_memory.extraction import (
     ExtractionResult,
     ExtractorBuilder,
+    list_schemas,
 )
+from neo4j_agent_memory.ontology import load_ontology
 from neo4j_agent_memory.schema import (
     EntitySchemaConfig,
     EntityTypeConfig,
@@ -36,7 +39,10 @@ console = Console()
 error_console = Console(stderr=True)
 
 
-def run_async(coro):
+_T = TypeVar("_T")
+
+
+def run_async(coro: Coroutine[Any, Any, _T]) -> _T:
     """Run an async coroutine synchronously."""
     try:
         loop = asyncio.get_running_loop()
@@ -48,7 +54,9 @@ def run_async(coro):
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            return pool.submit(asyncio.run, coro).result()
+            # pool.submit's ParamSpec cannot unify asyncio.run's private _T with our
+            # _T@run_async.  Cast coro to Any at this genuine external boundary.
+            return cast(_T, pool.submit(asyncio.run, cast(Any, coro)).result())
     else:
         return asyncio.run(coro)
 
@@ -146,11 +154,11 @@ def result_to_dict(result: ExtractionResult) -> dict[str, Any]:
 
 @click.group()
 @click.version_option()
-def cli():
+def cli() -> None:
     """Neo4j Agent Memory - Entity Extraction CLI.
 
     Extract entities, relations, and preferences from text using
-    GLiNER and LLM-based extractors.
+    GLiNER2.5 and LLM-based extractors.
     """
     pass
 
@@ -173,7 +181,18 @@ def cli():
 @click.option(
     "--schema",
     type=click.Path(exists=True, path_type=Path),
-    help="Path to a schema YAML file.",
+    help="Path to an EntitySchemaConfig YAML file.",
+)
+@click.option(
+    "--ontology",
+    type=click.Path(exists=True, path_type=Path),
+    help="Path to an ontology document (JSON or YAML) to extract against.",
+)
+@click.option(
+    "--gliner-schema",
+    type=click.Choice(list_schemas()),
+    default=None,
+    help="Built-in domain schema for the GLiNER2.5 extractor.",
 )
 @click.option(
     "--entity-types",
@@ -185,12 +204,13 @@ def cli():
     "--extractor",
     type=click.Choice(["gliner", "llm", "hybrid"]),
     default="gliner",
-    help="Extractor to use (default: gliner).",
+    help="Extractor to use (default: gliner, i.e. GLiNER2.5).",
 )
 @click.option(
     "--model",
     default=None,
-    help="Model name for GLiNER or LLM extractor.",
+    help="Model name for the GLiNER2.5 or LLM extractor "
+    "(GLiNER2.5 default: fastino/gliner2.5-base-v1).",
 )
 @click.option(
     "--relations/--no-relations",
@@ -219,6 +239,8 @@ def extract(
     file: Path | None,
     format: str,
     schema: Path | None,
+    ontology: Path | None,
+    gliner_schema: str | None,
     entity_types: tuple[str, ...],
     extractor: str,
     model: str | None,
@@ -226,7 +248,7 @@ def extract(
     preferences: bool,
     confidence_threshold: float,
     quiet: bool,
-):
+) -> None:
     """Extract entities from text.
 
     TEXT can be provided as an argument, from a file (--file), or piped via stdin.
@@ -241,6 +263,10 @@ def extract(
         neo4j-agent-memory extract --file document.txt --format json
 
         neo4j-agent-memory extract "..." --entity-types Person --entity-types Organization
+
+        neo4j-agent-memory extract "..." --gliner-schema podcast
+
+        neo4j-agent-memory extract "..." --ontology my-ontology.yaml
     """
     # Get text from argument, file, or stdin
     if text == "-" or (text is None and file is None and not sys.stdin.isatty()):
@@ -251,15 +277,26 @@ def extract(
         error_console.print("[red]Error:[/red] No text provided. Use --help for usage.")
         sys.exit(1)
 
+    # Narrow: all branches above either assign text or call sys.exit(1).
+    assert isinstance(text, str)  # type narrowing for ty — sys.exit() is not NoReturn in stubs
+
     if not text.strip():
         error_console.print("[red]Error:[/red] Empty text provided.")
         sys.exit(1)
 
-    async def do_extract():
-        # Build the extractor
+    # Capture the narrowed str for the inner closure so ty sees str, not str|None.
+    text_str: str = text
+
+    async def do_extract() -> ExtractionResult:
+        # Build the extractor. The schema flags below only say *what* to extract
+        # against; --extractor alone decides which stages run, so
+        # `--extractor llm --ontology x.yaml` is an LLM-only run whose prompt
+        # carries the ontology.
         builder = ExtractorBuilder()
 
-        if schema:
+        if ontology:
+            builder = builder.with_ontology(load_ontology(ontology))
+        elif schema:
             schema_config = load_schema_from_file(schema)
             builder = builder.with_schema(schema_config)
         elif entity_types:
@@ -272,10 +309,10 @@ def extract(
 
         # Configure extractor type
         if extractor == "gliner":
-            if model:
-                builder = builder.with_gliner(model_name=model)
+            if gliner_schema:
+                builder = builder.with_gliner_schema(gliner_schema, model=model)
             else:
-                builder = builder.with_gliner()
+                builder = builder.with_gliner(model_name=model)
         elif extractor == "llm":
             if model:
                 builder = builder.with_llm(model=model)
@@ -290,12 +327,13 @@ def extract(
 
         # Set confidence threshold
         builder = builder.with_confidence_threshold(confidence_threshold)
+        builder = builder.extract_relations(relations)
 
         ext = builder.build()
 
         # Run extraction
         result = await ext.extract(
-            text,
+            text_str,
             extract_relations=relations,
             extract_preferences=preferences,
         )
@@ -386,7 +424,7 @@ def extract(
 
 
 @cli.group()
-def schemas():
+def schemas() -> None:
     """Manage extraction schemas."""
     pass
 
@@ -416,7 +454,7 @@ def schemas():
     envvar="NEO4J_PASSWORD",
     help="Neo4j password (or NEO4J_PASSWORD env var).",
 )
-def schemas_list(format: str, uri: str, user: str, password: str | None):
+def schemas_list(format: str, uri: str, user: str, password: str | None) -> None:
     """List saved schemas from Neo4j."""
     if not password:
         error_console.print(
@@ -424,17 +462,20 @@ def schemas_list(format: str, uri: str, user: str, password: str | None):
         )
         sys.exit(1)
 
-    from neo4j import AsyncGraphDatabase
+    from pydantic import SecretStr
 
-    from neo4j_agent_memory.schema import SchemaManager
+    from neo4j_agent_memory.config.settings import Neo4jConfig
+    from neo4j_agent_memory.graph.client import Neo4jClient
+    from neo4j_agent_memory.schema import SchemaListItem, SchemaManager
 
-    async def do_list():
-        driver = AsyncGraphDatabase.driver(uri, auth=(user, password))
-        try:
-            manager = SchemaManager(driver)
+    # ty does not recognise sys.exit() as NoReturn; assert narrows cleanly.
+    assert password is not None
+
+    async def do_list() -> list[SchemaListItem]:
+        config = Neo4jConfig(uri=uri, username=user, password=SecretStr(password))
+        async with Neo4jClient(config) as client:
+            manager = SchemaManager(client)
             return await manager.list_schemas()
-        finally:
-            await driver.close()
 
     try:
         schema_list = run_async(do_list())
@@ -513,25 +554,28 @@ def schemas_list(format: str, uri: str, user: str, password: str | None):
 )
 def schemas_show(
     name: str, version: str | None, format: str, uri: str, user: str, password: str | None
-):
+) -> None:
     """Show details of a saved schema."""
     if not password:
         error_console.print("[red]Error:[/red] Neo4j password required.")
         sys.exit(1)
 
-    from neo4j import AsyncGraphDatabase
+    from pydantic import SecretStr
 
+    from neo4j_agent_memory.config.settings import Neo4jConfig
+    from neo4j_agent_memory.graph.client import Neo4jClient
     from neo4j_agent_memory.schema import SchemaManager
 
-    async def do_show():
-        driver = AsyncGraphDatabase.driver(uri, auth=(user, password))
-        try:
-            manager = SchemaManager(driver)
+    # ty does not recognise sys.exit() as NoReturn; assert narrows cleanly.
+    assert password is not None
+
+    async def do_show() -> EntitySchemaConfig | None:
+        config = Neo4jConfig(uri=uri, username=user, password=SecretStr(password))
+        async with Neo4jClient(config) as client:
+            manager = SchemaManager(client)
             if version:
                 return await manager.load_schema_version(name, version)
             return await manager.load_schema(name)
-        finally:
-            await driver.close()
 
     try:
         schema_config = run_async(do_show())
@@ -543,18 +587,21 @@ def schemas_show(
         error_console.print(f"[red]Error:[/red] Schema '{name}' not found.")
         sys.exit(1)
 
+    # ty does not recognise sys.exit() as NoReturn; assert narrows cleanly.
+    assert schema_config is not None
+
     if format == "json":
-        click.echo(json.dumps(schema_config.to_dict(), indent=2))
+        click.echo(json.dumps(schema_config.model_dump(), indent=2))
     else:
         # YAML output
         import yaml
 
-        click.echo(yaml.dump(schema_config.to_dict(), default_flow_style=False, sort_keys=False))
+        click.echo(yaml.dump(schema_config.model_dump(), default_flow_style=False, sort_keys=False))
 
 
 @schemas.command("validate")
 @click.argument("file", type=click.Path(exists=True, path_type=Path))
-def schemas_validate(file: Path):
+def schemas_validate(file: Path) -> None:
     """Validate a schema YAML file."""
     try:
         schema = load_schema_from_file(file)
@@ -567,6 +614,76 @@ def schemas_validate(file: Path):
     except Exception as e:
         error_console.print(f"[red]✗ Invalid schema:[/red] {e}")
         sys.exit(1)
+
+
+@cli.group()
+def ontology() -> None:
+    """Validate and compile ontology documents."""
+    pass
+
+
+@ontology.command("validate")
+@click.argument("file", type=click.Path(exists=True, path_type=Path))
+def ontology_validate(file: Path) -> None:
+    """Validate an ontology document (.json/.yaml).
+
+    Loads the file through ``load_ontology`` — so an ``EntitySchemaConfig``
+    file is accepted and converted — then reports everything
+    ``OntologyDocument.validate_structure()`` finds. Exits 1 on any problem.
+    """
+    try:
+        doc = load_ontology(file)
+    except Exception as e:
+        error_console.print(f"[red]✗ Could not load ontology:[/red] {e}")
+        sys.exit(1)
+
+    problems = doc.validate_structure()
+    if problems:
+        error_console.print(
+            f"[red]✗ Ontology '{doc.domain.name}' has {len(problems)} problem(s):[/red]"
+        )
+        for problem in problems:
+            error_console.print(f"  - {problem}")
+        sys.exit(1)
+
+    console.print(f"[green]✓[/green] Ontology '{doc.domain.name}' is valid.")
+    console.print(f"  Entity types: {', '.join(doc.labels()) or '(none)'}")
+    relation_types = doc.relationship_types()
+    if relation_types:
+        console.print(f"  Relationship types: {', '.join(relation_types)}")
+    console.print(f"  Relationship patterns: {len(doc.relationships)}")
+
+
+@ontology.command("compile")
+@click.argument("file", type=click.Path(exists=True, path_type=Path))
+def ontology_compile(file: Path) -> None:
+    """Compile an ontology into the GLiNER2.5 JointIE schema and print it.
+
+    Useful while authoring: it shows exactly which entity labels and typed
+    relationships the model will decode against. Requires ``gliner2``.
+    """
+    from neo4j_agent_memory.ontology import compile_joint_schema
+
+    try:
+        doc = load_ontology(file)
+    except Exception as e:
+        error_console.print(f"[red]✗ Could not load ontology:[/red] {e}")
+        sys.exit(1)
+
+    try:
+        schema = compile_joint_schema(doc)
+    except ImportError:
+        error_console.print(
+            "[red]✗ gliner2 is not installed.[/red] Install with: "
+            # Escaped: Rich would read the bare brackets as markup and drop them.
+            'pip install "neo4j-agent-memory\\[gliner2]"'
+        )
+        sys.exit(1)
+    except ValueError as e:
+        error_console.print(f"[red]✗ Could not compile ontology:[/red] {e}")
+        sys.exit(1)
+
+    click.echo(json.dumps(schema.to_dict(), indent=2, default=str))
 
 
 @cli.command()
@@ -594,7 +711,7 @@ def schemas_validate(file: Path):
     envvar="NEO4J_PASSWORD",
     help="Neo4j password.",
 )
-def stats(format: str, uri: str, user: str, password: str | None):
+def stats(format: str, uri: str, user: str, password: str | None) -> None:
     """Show extraction statistics from Neo4j.
 
     Displays counts of entities, relations, and extractors stored in the database.
@@ -605,19 +722,22 @@ def stats(format: str, uri: str, user: str, password: str | None):
         )
         sys.exit(1)
 
-    from neo4j import AsyncGraphDatabase
+    from pydantic import SecretStr
 
+    from neo4j_agent_memory.config.settings import Neo4jConfig
+    from neo4j_agent_memory.graph.client import Neo4jClient
     from neo4j_agent_memory.memory import LongTermMemory
 
-    async def do_stats():
-        driver = AsyncGraphDatabase.driver(uri, auth=(user, password))
-        try:
-            memory = LongTermMemory(driver)
+    # ty does not recognise sys.exit() as NoReturn; assert narrows cleanly.
+    assert password is not None
+
+    async def do_stats() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        config = Neo4jConfig(uri=uri, username=user, password=SecretStr(password))
+        async with Neo4jClient(config) as client:
+            memory = LongTermMemory(client)
             extraction_stats = await memory.get_extraction_stats()
             extractor_stats = await memory.get_extractor_stats()
             return extraction_stats, extractor_stats
-        finally:
-            await driver.close()
 
     try:
         extraction_stats, extractor_stats = run_async(do_stats())
@@ -678,7 +798,7 @@ def stats(format: str, uri: str, user: str, password: str | None):
 
 
 @cli.group()
-def mcp():
+def mcp() -> None:
     """MCP (Model Context Protocol) server commands.
 
     Start an MCP server that exposes memory tools, resources, and prompts
@@ -713,26 +833,30 @@ def mcp():
 )
 @click.option(
     "--transport",
-    type=click.Choice(["stdio", "sse", "http"]),
+    type=click.Choice(["stdio", "http", "streamable-http", "sse"]),
     default="stdio",
-    help="MCP transport type (default: stdio).",
+    help=(
+        "MCP transport (default: stdio). 'http' is Streamable HTTP; "
+        "'streamable-http' is a synonym. 'sse' is deprecated and serves "
+        "Streamable HTTP with a warning."
+    ),
 )
 @click.option(
     "--host",
     default="127.0.0.1",
-    help="Host for network transports.",
+    help="Host to bind for --transport http (use 0.0.0.0 to expose it).",
 )
 @click.option(
     "--port",
     type=int,
     default=8080,
-    help="Port for network transports.",
+    help="Port to bind for --transport http. The MCP endpoint is /mcp.",
 )
 @click.option(
     "--profile",
     type=click.Choice(["core", "extended"]),
     default="extended",
-    help="Tool profile: core (6 tools) or extended (16 tools).",
+    help="Tool profile: core (6 tools) or extended (16 tools on bolt, 20 on NAMS).",
 )
 @click.option(
     "--session-strategy",
@@ -762,17 +886,78 @@ def mcp():
     "--no-parent-death-check",
     is_flag=True,
     default=False,
-    help=(
-        "Disable parent-death detection on stdio transport. By default, "
-        "the server self-terminates if its parent process exits (avoids "
-        "orphaned servers when an MCP client crashes)."
-    ),
+    help="Disable parent-death detection on stdio transport.",
 )
 @click.option(
     "--parent-death-poll-interval",
-    type=float,
+    type=click.FloatRange(min=0.0, min_open=True),
     default=5.0,
-    help="Seconds between parent-process checks (default: 5.0).",
+    help="Seconds between parent-process checks; must be greater than 0 (default: 5.0).",
+)
+@click.option(
+    "--llm",
+    envvar="NAM_LLM",
+    default=None,
+    help=(
+        "LLM provider string (e.g. 'openai/gpt-4o-mini', "
+        "'anthropic/claude-3-5-sonnet-latest', 'ollama/llama3.2'). "
+        "Resolved via neo4j_agent_memory.llm.from_provider."
+    ),
+)
+@click.option(
+    "--llm-api-key",
+    envvar="NAM_LLM_API_KEY",
+    default=None,
+    help="API key for the LLM provider (overrides provider-default env var).",
+)
+@click.option(
+    "--llm-api-base",
+    default=None,
+    help=(
+        "Base URL for the LLM provider (e.g. for vLLM, Ollama, or an "
+        "internal endpoint). Passed through to the adapter constructor."
+    ),
+)
+@click.option(
+    "--embedding",
+    envvar="NAM_EMBEDDING",
+    default=None,
+    help=(
+        "Embedding provider string (e.g. 'openai/text-embedding-3-small', "
+        "'BAAI/bge-small-en-v1.5'). Resolved via from_provider."
+    ),
+)
+@click.option(
+    "--embedding-dimensions",
+    type=int,
+    default=None,
+    help="Embedding dimensions override (for models not in the defaults table).",
+)
+@click.option(
+    "--backend",
+    type=click.Choice(["bolt", "nams"]),
+    default=None,
+    envvar="NAM_BACKEND",
+    help=(
+        "Storage backend (v0.4). 'bolt' uses direct Neo4j; 'nams' uses the "
+        "hosted Neo4j Agent Memory Service REST API. Defaults to NAMS if "
+        "MEMORY_API_KEY is set, otherwise bolt."
+    ),
+)
+@click.option(
+    "--api-key",
+    envvar="MEMORY_API_KEY",
+    default=None,
+    help="NAMS API key (or set MEMORY_API_KEY env var). Required when --backend=nams.",
+)
+@click.option(
+    "--endpoint",
+    envvar="MEMORY_ENDPOINT",
+    default=None,
+    help=(
+        "NAMS endpoint base URL. Defaults to MEMORY_ENDPOINT env var, or "
+        "https://memory.neo4jlabs.com/v1 when neither is set."
+    ),
 )
 def mcp_serve(
     uri: str,
@@ -789,12 +974,20 @@ def mcp_serve(
     no_auto_preferences: bool,
     no_parent_death_check: bool,
     parent_death_poll_interval: float,
-):
+    llm: str | None,
+    llm_api_key: str | None,
+    llm_api_base: str | None,
+    embedding: str | None,
+    embedding_dimensions: int | None,
+    backend: str | None,
+    api_key: str | None,
+    endpoint: str | None,
+) -> None:
     """Start the MCP server for Claude Desktop and other MCP hosts.
 
     The server exposes memory tools, resources, and prompts via the
     Model Context Protocol. Use stdio transport for Claude Desktop
-    or SSE/HTTP for network deployments.
+    and Streamable HTTP for network deployments.
 
     \b
     Examples:
@@ -802,18 +995,41 @@ def mcp_serve(
         neo4j-agent-memory mcp serve --password mypassword
 
     \b
-        # Start with SSE transport on port 8080
-        neo4j-agent-memory mcp serve --transport sse --port 8080
+        # Start with Streamable HTTP on port 8080
+        neo4j-agent-memory mcp serve --transport http --port 8080
 
     \b
         # Start with core profile (fewer tools, less context overhead)
         neo4j-agent-memory mcp serve --profile core
     """
-    if not password:
+    if transport == "sse":
         error_console.print(
-            "[red]Error:[/red] Neo4j password required. Set NEO4J_PASSWORD or use --password."
+            "[yellow]Warning:[/yellow] --transport sse is deprecated. The MCP spec "
+            "replaced HTTP+SSE with Streamable HTTP; serving Streamable HTTP "
+            "instead. Use --transport http."
         )
-        sys.exit(1)
+
+    # Resolve backend: explicit --backend wins; otherwise infer from env.
+    resolved_backend = backend or ("nams" if api_key else "bolt")
+
+    if resolved_backend == "nams":
+        if not api_key:
+            error_console.print(
+                "[red]Error:[/red] NAMS backend requires an API key. "
+                "Set MEMORY_API_KEY or use --api-key."
+            )
+            sys.exit(1)
+    else:
+        # bolt: password required, api-key irrelevant.
+        if not password:
+            error_console.print(
+                "[red]Error:[/red] Neo4j password required. Set NEO4J_PASSWORD or use --password."
+            )
+            sys.exit(1)
+        if api_key:
+            error_console.print(
+                "[yellow]Warning:[/yellow] --api-key is set but --backend is bolt; ignoring."
+            )
 
     try:
         from neo4j_agent_memory.mcp.server import run_server
@@ -824,11 +1040,31 @@ def mcp_serve(
         )
         sys.exit(1)
 
+    # Windows deadlock guard: when a local sentence-transformers embedder is
+    # configured, import its native stack (scipy/torch) up-front on the main
+    # thread, before the event loop starts. Importing it lazily inside the
+    # running loop on the first embed() call deadlocks in the Windows DLL loader
+    # lock (see SentenceTransformerEmbedder / preload()). No-op for cloud
+    # embedders and when sentence-transformers isn't installed.
+    if embedding:
+        from neo4j_agent_memory.embeddings.sentence_transformers import preload
+        from neo4j_agent_memory.llm.adapters.sentence_transformers import (
+            SentenceTransformersProvider,
+        )
+        from neo4j_agent_memory.llm.factory import from_provider
+
+        try:
+            resolved_embedder = from_provider(embedding, kind="embedding")
+        except Exception:
+            resolved_embedder = None
+        if isinstance(resolved_embedder, SentenceTransformersProvider):
+            preload()
+
     asyncio.run(
         run_server(
             neo4j_uri=uri,
             neo4j_user=user,
-            neo4j_password=password,
+            neo4j_password=password or "",
             neo4j_database=database,
             transport=transport,
             host=host,
@@ -840,11 +1076,19 @@ def mcp_serve(
             auto_preferences=not no_auto_preferences,
             parent_death_check=not no_parent_death_check,
             parent_death_poll_interval=parent_death_poll_interval,
+            llm=llm,
+            llm_api_key=llm_api_key,
+            llm_api_base=llm_api_base,
+            embedding=embedding,
+            embedding_dimensions=embedding_dimensions,
+            backend=resolved_backend,
+            nams_api_key=api_key,
+            nams_endpoint=endpoint,
         )
     )
 
 
-def main():
+def main() -> None:
     """Entry point for the CLI."""
     cli()
 

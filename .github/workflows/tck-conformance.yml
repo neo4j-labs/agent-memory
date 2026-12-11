@@ -1,0 +1,79 @@
+name: TCK Conformance (Published Package)
+
+# Runs the agent-memory-tck Bronze conformance suite against the
+# *published* @neo4j-labs/agent-memory npm package. Distinct from the
+# opt-in in-tree typescript/test/tck/ suite (`npm run test:tck`), which
+# ci-typescript.yml does not run — this verifies what users actually install.
+#
+# Activated only after the TCK-side companion PR lands and
+# clients/typescript-pkg-runner/ exists in the TCK repo (see Step 7 of
+# the relocation plan). Until then, run manually via workflow_dispatch.
+
+on:
+  schedule:
+    - cron: "0 6 * * *"  # 06:00 UTC, same slot as nams-integration.yml
+  workflow_dispatch:
+    inputs:
+      package_version:
+        description: 'npm version to test (default: latest)'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  bronze:
+    runs-on: ubuntu-latest
+    # Until the TCK companion PR lands, default to manual-only
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout TCK
+        uses: actions/checkout@v7
+        with:
+          repository: neo4j-labs/agent-memory-tck
+          path: tck
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install TCK dependencies
+        working-directory: tck
+        run: uv sync --group dev
+
+      - name: Install published TS client
+        working-directory: tck/clients/typescript-pkg-runner
+        run: |
+          npm install @neo4j-labs/agent-memory@${{ github.event.inputs.package_version || 'latest' }}
+
+      - name: Start bridge server
+        working-directory: tck/clients/typescript-pkg-runner
+        run: |
+          npm run bridge &
+          sleep 5
+
+      - name: Run Bronze conformance suite
+        working-directory: tck
+        run: uv run pytest tests/ -m bronze --bridge-url http://localhost:3002
+
+      - name: File issue on failure
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `TCK Bronze conformance failed against published @neo4j-labs/agent-memory@latest`,
+              body: `The nightly TCK conformance run failed. See [the run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}).`,
+              labels: ['typescript', 'tck', 'bug']
+            })
