@@ -34,11 +34,9 @@ fixed for its name; a change is a new name.
 from __future__ import annotations
 
 import json
-import unicodedata
-from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -49,8 +47,22 @@ from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_n
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
-from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.llm import parse, with_retries
+from neo4j_agent_memory.write.resolve_candidates import (
+    Scored,
+    _norm_name,
+    _norms,
+    _round,
+    candidate_order,
+    fuzzy,
+    gather_candidates,
+    holds,
+    same_words,
+    score_candidate,
+    score_pair as score_candidate_pair,
+    with_structure,
+    with_structural_scores,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import ResolveConfig
@@ -220,39 +232,6 @@ class Judgement(BaseModel):
         return self
 
 
-def _norms(names: Iterable[object], *, exclude: str = "") -> list[str]:
-    """Each name that is a string, normalised, once each and in order, leaving out an empty one and
-    `exclude`."""
-    return list(dict.fromkeys(n for n in (normalise_name(x) for x in names if isinstance(x, str)) if n and n != exclude))
-
-
-def _norm_name(row: Mapping[str, Any]) -> str:
-    """An entity row's normalised name: the stored `normName`, or `normalise_name` of the name."""
-    return row.get("normName") or normalise_name(row.get("name") or "")
-
-
-def fold(text: str) -> str:
-    """Accents removed: NFKD, then the combining marks dropped."""
-    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
-
-
-def same_words(a: str, b: str) -> bool:
-    """True when two normalised names have the same words once accents are folded, in any
-    order, or differ only in where the spaces fall ("open ai", "openai"). A pair that is not
-    exact can be merged without the judge only then: the name embedding sees the name alone,
-    so it cannot tell "maria garcia" from "mario garcia" any better than difflib can."""
-    a_words, b_words = fold(a).split(), fold(b).split()
-    return sorted(a_words) == sorted(b_words) or "".join(a_words) == "".join(b_words)
-
-
-def fuzzy(a: str, b: str) -> float:
-    """The higher of the plain and the token-sorted `difflib` ratio of two folded names."""
-    a, b = fold(a), fold(b)
-    plain = SequenceMatcher(None, a, b, autojunk=False).ratio()
-    ordered = SequenceMatcher(None, " ".join(sorted(a.split())), " ".join(sorted(b.split())), autojunk=False).ratio()
-    return max(plain, ordered)
-
-
 # With `resolve.properties`: identifying agreements that let a pair at `auto_merge` merge without
 # the same-words name rule. One shared employer or home town is weak evidence; two are not.
 MERGE_IDENTIFYING = 2
@@ -263,21 +242,6 @@ def keyed_apart(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     extraction keyed it apart from a same-named entity on a conflicting identifying value. A
     conversation part (ADR 0154) is not a qualifier."""
     return any(isinstance(row.get("key"), str) and bool(key_parts(row["key"])[2]) for row in (a, b))
-
-
-def keyed_by_conversation(row: Mapping[str, Any]) -> bool:
-    """True when an entity's own `Entity.key` has a conversation part (ADR 0154)."""
-    key = row.get("key")
-    return isinstance(key, str) and key_parts(key)[1] is not None
-
-
-def holds(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
-    """The same-name rule (ADR 0154), for a pair matched as exact (equal normName, an alias, or an
-    Alias node) or whose names have the same words (`same_words`): held for the judge when at
-    least one of the two keys has a conversation part. It reads the keys only, not the
-    configuration, so a store keeps holding its pairs after `extract.key_scope` is set back to
-    "user"."""
-    return keyed_by_conversation(a) or keyed_by_conversation(b)
 
 
 def _judge_items(evidence: Any) -> list[dict[str, Any]]:
@@ -291,67 +255,6 @@ def _judge_items(evidence: Any) -> list[dict[str, Any]]:
     return [dict(i) for i in items if isinstance(i, Mapping) and i.get("method") == "llm"] if isinstance(items, list) else []
 
 
-@dataclass
-class Scored:
-    row: dict[str, Any]
-    combined: float
-    method: str  # "exact", "fuzzy", "semantic", or "property" (a unique property agrees)
-    evidence: list[dict[str, Any]] = field(default_factory=list)
-    unique: bool = False  # a unique property agrees (`resolve.properties`)
-    identifying: int = 0  # identifying properties that agree (`resolve.properties`)
-    structure: float | None = None  # the cosine of the two neighbourhood embeddings, when both have one
-    # ADR 0124: the unique properties whose value sets share no value. Such a pair is never merged
-    # on its score; it goes to the judge, or is held for review.
-    unique_differs: tuple[str, ...] = ()
-    # ADR 0154: matched as exact, or with the same words, with a conversation part on either key.
-    # Merged only on the judge's confident "yes".
-    held: bool = False
-
-    @property
-    def id(self) -> str:
-        return self.row["id"]
-
-
-@dataclass(frozen=True)
-class Candidates:
-    """What one examination gathers before scoring: the candidate rows by id, those matched
-    exactly, the semantic scores when the name-embedding step ran (None when it did not, empty
-    when it ran and found nothing), and the entity's own property facts."""
-
-    rows: dict[str, dict[str, Any]]
-    exact: set[str]
-    semantic: dict[str, float] | None
-    own_facts: list[dict[str, Any]]
-
-
-def _cosine(a: Sequence[float], b: Sequence[float]) -> float | None:
-    na = sum(x * x for x in a) ** 0.5
-    nb = sum(x * x for x in b) ** 0.5
-    if na == 0 or nb == 0 or len(a) != len(b):
-        return None
-    return sum(x * y for x, y in zip(a, b)) / (na * nb)
-
-
-def with_structure(config: ResolveConfig, s: Scored, cos: float | None, similarity: float | None) -> Scored:
-    """The name score `n` moved by the structural terms, within [0, 1]. An exact
-    or unique pair keeps its 1, and a pair whose name score is below the review band keeps it,
-    so no pair is decided on structure alone. The terms' items join the evidence."""
-    evidence = list(s.evidence)
-    if cos is not None:
-        evidence.append({"method": "structure", "score": _round(cos)})
-    if similarity is not None:
-        evidence.append({"method": "node_similarity", "score": _round(similarity)})
-    combined = s.combined
-    if s.method != "exact" and not s.unique and s.combined >= config.review:
-        struct = 0.0
-        if cos is not None:
-            struct = max(-1.0, min(1.0, (cos - config.structure_floor) / (1 - config.structure_floor)))
-        combined = min(1.0, max(0.0, s.combined + config.structure_weight * struct
-                                + config.node_similarity_weight * (similarity or 0.0)))
-    return Scored(s.row, combined, s.method, evidence, unique=s.unique, identifying=s.identifying, structure=cos,
-                  unique_differs=s.unique_differs, held=s.held)
-
-
 def _judged(evidence: Any) -> bool:
     """True when a SAME_AS edge's evidence holds a judge's verdict."""
     if not isinstance(evidence, str):
@@ -361,10 +264,6 @@ def _judged(evidence: Any) -> bool:
     except ValueError:
         return False
     return isinstance(items, list) and any(isinstance(i, Mapping) and i.get("method") == "llm" for i in items)
-
-
-def _round(value: float) -> float:
-    return round(float(value), 6)
 
 
 def _work_order(rows: Sequence[Mapping[str, Any]], message_ids: Sequence[str]) -> list[str]:
@@ -484,7 +383,7 @@ class ResolveStage:
         norm = _norm_name(e)
         if not norm or not kind:
             return
-        found = await self._candidates(run, scope, e, kind, norm)
+        found = await gather_candidates(self, run, scope, e, kind, norm)
         candidates, semantic, own_facts = found.rows, found.semantic, found.own_facts
         if not candidates:
             return
@@ -509,7 +408,8 @@ class ResolveStage:
                     earlier[i] = evidence[i]
                 else:
                     skip.add(i)
-        scored = [self._score(e, norm, row, row["id"] in found.exact, semantic) for i, row in candidates.items() if i not in skip]
+        scored = [score_candidate(config, e, norm, row, row["id"] in found.exact, semantic)
+                  for i, row in candidates.items() if i not in skip]
         if self.properties:
             scored = await self._with_properties(run, scope, kind, e["id"], own_facts, scored, judged, semantic)
         if config.structure:  # embeddings an earlier flush's after-pass wrote: both need one
@@ -517,10 +417,7 @@ class ResolveStage:
         if not scored:
             return
 
-        def order(s: Scored) -> tuple[float, bool, int, str]:
-            return (-s.combined, s.method != "exact", -(s.row.get("mentionCount") or 0), s.id)
-
-        held = sorted((s for s in scored if s.held), key=order)
+        held = sorted((s for s in scored if s.held), key=candidate_order)
         if held:
             # ADR 0154: every held candidate in order, up to `resolve.candidates`,
             # until one merges; then, without a merge, the best candidate that is not held.
@@ -532,51 +429,8 @@ class ResolveStage:
             scored = [s for s in scored if not s.held]
             if not scored:
                 return
-        best = min(scored, key=order)
+        best = min(scored, key=candidate_order)
         await self._act(run, scope, e, norm, kind, best, semantic, pending)
-
-    async def _candidates(self, run: Any, scope: Scope, e: Mapping[str, Any], kind: str,
-                          norm: str) -> Candidates:
-        """The candidate rows of one examination, in the order the lanes found them: exact and
-        alias, then the name fulltext index, then (`resolve.properties`) the property lane, then
-        the name-embedding index. The fulltext lookup is built by `search.keyword_query`: nothing
-        is read when `search.fulltext` is off or the name sanitises to nothing."""
-        memory = run.memory
-        params = scope.params()
-        base = {**params, "entityType": kind, "entityId": e["id"]}
-        candidates: dict[str, dict[str, Any]] = {}
-        exact: set[str] = set()
-        norms = list(dict.fromkeys([norm, *_norms(e["aliases"] or ())]))
-        for row in [*await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
-                    *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})]:
-            candidates[row["id"]] = row
-            exact.add(row["id"])
-        k = self.config.candidates
-        text = keyword_query(memory.store, memory.config, Q.RESOLVE_FULLTEXT_CANDIDATES, e["name"] or "")
-        if text:
-            for row in await memory._read(Q.RESOLVE_FULLTEXT_CANDIDATES,
-                                          {**base, "text": text, "k": k, "fetch": lookup_fetch(k, memory.config)}):
-                candidates.setdefault(row["id"], row)
-        own_facts: list[dict[str, Any]] = []
-        if self.properties:  # entities sharing a unique or identifying value
-            own_facts = await self._facts(memory, scope, [e["id"]])
-            for row in await self._property_candidates(memory, scope, base, kind, own_facts):
-                candidates.setdefault(row["id"], row)
-        candidates = {i: row for i, row in candidates.items() if not is_user(row)}
-        semantic: dict[str, float] | None = None
-        if memory.embedder is not None:
-            lacking = [row for row in (e, *candidates.values()) if not row.get("hasNameEmbedding")]
-            made = await self._name_embeddings(run, scope, lacking)
-            vector = e.get("nameEmbedding") or made.get(e["id"])
-            if vector is not None:
-                semantic = {}
-                search = Q.for_user(scope, user=Q.ENTITY_NAME_VECTOR_SEARCH_USER, shared=Q.ENTITY_NAME_VECTOR_SEARCH_SHARED)
-                # Its own fetch: the vector read is a different lookup from the keyword one above.
-                for row in await memory._read(search, {**base, "embedding": vector, "k": k,
-                                                       "fetch": lookup_fetch(k, memory.config)}):
-                    candidates.setdefault(row["id"], row)
-                    semantic[row["id"]] = float(row["score"])
-        return Candidates({i: row for i, row in candidates.items() if not is_user(row)}, exact, semantic, own_facts)
 
     @staticmethod
     def _held(e: Mapping[str, Any], norm: str, row: Mapping[str, Any], exact: bool) -> bool:
@@ -669,71 +523,13 @@ class ResolveStage:
 
     async def _structured(self, memory: Any, scope: Scope, entity_id: str, scored: list[Scored],
                           similarity: Mapping[str, float] | None = None) -> list[Scored]:
-        """The structural terms on each candidate: the neighbourhood embeddings' cosine, when both
-        have one, and node similarity's Jaccard when given."""
-        if not scored:
-            return scored
-        vectors: dict[str, list[float]] = {}
-        if self.config.structure:
-            ids = sorted({entity_id, *(s.id for s in scored)})
-            vectors = {row["id"]: row["v"] for row in await memory._read(Q.NEIGHBOURHOOD_OF, {**scope.params(), "ids": ids})}
-        mine = vectors.get(entity_id)
-        out = []
-        for s in scored:
-            theirs = vectors.get(s.id)
-            cos = _cosine(mine, theirs) if mine is not None and theirs is not None else None
-            out.append(with_structure(self.config, s, cos, (similarity or {}).get(s.id)))
-        return out
+        """The structural terms on each candidate, preserving the after-pass's internal interface."""
+        return await with_structural_scores(self.config, memory, scope, entity_id, scored, similarity)
 
     async def score_pair(self, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any]
                          ) -> tuple[Scored | None, bool]:
-        """The cascade's own score for one candidate `x` of the examined entity `e`
-        (rows of `Q.RESOLVE_ENTITY`), as `examine` scores it: exact or alias, else the fuzzy and
-        semantic scores (the semantic one from the two name embeddings, on the vector index's
-        `(1 + cos) / 2` scale), and with `resolve.properties` the property facts' adjustments. None
-        when those facts block the pair. The second value says whether the semantic step ran."""
-        memory = run.memory
-        params = scope.params()
-        kind = (e["type"] or "").strip().lower()
-        norm = _norm_name(e)
-        base = {**params, "entityType": kind, "entityId": e["id"]}
-        norms = [n for n in dict.fromkeys([norm, *(normalise_name(a) for a in e["aliases"] or () if isinstance(a, str))]) if n]
-        exact = any(row["id"] == x["id"] for row in [
-            *await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
-            *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})])
-        semantic: dict[str, float] | None = None
-        if memory.embedder is not None:
-            made = await self._name_embeddings(run, scope, [row for row in (e, x) if not row.get("nameEmbedding")])
-            a, b = e.get("nameEmbedding") or made.get(e["id"]), x.get("nameEmbedding") or made.get(x["id"])
-            if a is not None:
-                cos = _cosine(a, b) if b is not None else None
-                semantic = {} if cos is None else {x["id"]: (1 + cos) / 2}
-        scored = [self._score(e, norm, x, exact, semantic)]
-        if self.properties:
-            own = await self._facts(memory, scope, [e["id"]])
-            scored = await self._with_properties(run, scope, kind, e["id"], own, scored, set(), semantic is not None)
-        return (scored[0] if scored else None), semantic is not None
-
-    def _score(self, e: Mapping[str, Any], norm: str, row: Mapping[str, Any], exact: bool,
-               semantic: dict[str, float] | None) -> Scored:
-        config = self.config
-        if exact:
-            return Scored(dict(row), 1.0, "exact", [{"method": "exact", "score": 1.0}], held=holds(e, row))
-        other = _norm_name(row)
-        held = holds(e, row) and same_words(norm, other)  # the same words, held like an exact pair
-        short = min(len(norm), len(other)) < config.min_fuzzy_chars
-        f = 0.0 if short else fuzzy(norm, other)
-        f = 0.0 if f < config.fuzzy_min else f
-        evidence = [{"method": "fuzzy", "score": _round(f)}] if f else []
-        if semantic is None:
-            return Scored(dict(row), f, "fuzzy", evidence, held=held)
-        s = 0.0 if short else semantic.get(row["id"], 0.0)
-        s = 0.0 if s < config.semantic_min else s
-        if s:
-            evidence.append({"method": "semantic", "score": _round(s)})
-        w = config.embedding_weight
-        combined = w * s + (1 - w) * f
-        return Scored(dict(row), combined, "semantic" if w * s >= (1 - w) * f else "fuzzy", evidence, held=held)
+        """Score one candidate pair, preserving the after-pass's internal interface."""
+        return await score_candidate_pair(self, run, scope, e, x)
 
     # --- `resolve.properties`: the facts about each entity --------------------------------
 
