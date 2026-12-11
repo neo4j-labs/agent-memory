@@ -162,12 +162,12 @@ async def crowded_skills(store, others: int, config: MemoryConfig = SKILLS) -> M
     return memory
 
 
-async def skill_legs(memory: Memory):
+async def skill_legs(memory: Memory, task: str = TASK):
     from neo4j_agent_memory.search import query_embedding, run_legs
 
     recording = RecordingStore(memory.store)
-    legs, reports = await run_legs(recording, memory.config, TASK, Scope("alice"), "skill",
-                                   memory.config.procedures.pool, await query_embedding(memory.embedder, memory.config, TASK))
+    legs, reports = await run_legs(recording, memory.config, task, Scope("alice"), "skill",
+                                   memory.config.procedures.pool, await query_embedding(memory.embedder, memory.config, task))
     fetches = [call[2]["fetch"] for call in recording.calls if call[1] == Q.RECALL_SKILL_VECTOR_PAGED]
     vector = next(r for r in reports if r.leg == "vector")
     return [row["id"] for row in dict(legs)["vector"]], vector, fetches, recording.calls
@@ -208,6 +208,17 @@ async def test_a_vector_skill_leg_uses_the_lower_configured_ceiling(store, monke
     assert ids == [] and fetches == [100, 110]
     assert (report.status, report.hits, report.crowded, report.reason) == (
         "ran", 0, True, "possibly crowded: 0 of the index's first 110 rows are in scope")
+
+
+async def test_a_fulltext_skill_leg_uses_the_lower_configured_ceiling(store, monkeypatch):
+    from dataclasses import replace
+
+    from neo4j_agent_memory import search
+
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
+    memory = await crowded_skills(store, 150, SKILLS.with_values({"search.fulltext_max_fetch": 110}))
+    _, _, _, calls = await skill_legs(memory, "unrelated")
+    assert [call[2]["fetch"] for call in calls if call[1] == Q.RECALL_SKILL_FULLTEXT_PAGED] == [100, 110]
 
 
 async def test_a_short_vector_skill_leg_from_a_page_that_is_not_full_reads_once(store):

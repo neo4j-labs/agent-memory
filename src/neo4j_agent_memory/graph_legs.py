@@ -1,7 +1,6 @@
 """Graph retrieval for `Memory.context`: legs fused with the
 first round's, and the Communities section. Imported by `context.assemble` only when
-one of `context.community_leg`, `context.communities`, `context.spread_leg` or
-`context.pagerank_leg` is on.
+its leg plan has graph work to do.
 
 Every leg starts from the first round of fusion (`ranked0`): the entities the query
 names (the anchors) and the live entities its first hits mention, the user's own entity
@@ -26,6 +25,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from neo4j_agent_memory import _leg_gates
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
 from neo4j_agent_memory._render import end_name, is_user, relation_label, sentence
@@ -48,8 +48,7 @@ STATEMENT = "statement"
 NAMED_MEMBERS = 3
 
 
-def any_on(config: ContextConfig) -> bool:
-    return config.community_leg or config.communities or config.spread_leg or config.pagerank_leg
+any_on = _leg_gates.any_on
 
 
 async def require_gds(memory: Memory) -> None:
@@ -137,15 +136,13 @@ class GraphRead:
         return {e: self._communities[e] for e in entities if e in self._communities}
 
     async def legs(self, kind: str, reports: list[LegReport]) -> list[tuple[str, list[dict[str, Any]]]]:
-        """The graph legs that ran for `kind` ("message" or "statement"), in the fixed order
-        community, spread, pagerank; a report for each leg that is on."""
+        """The enabled graph search legs for `kind`, in their planned order, with a report each."""
         out: list[tuple[str, list[dict[str, Any]]]] = []
-        for on, leg, build in ((self.config.community_leg, COMMUNITY, self._community_leg),
-                               (self.config.spread_leg, SPREAD, self._spread_leg),
-                               (self.config.pagerank_leg, PAGERANK, self._pagerank_leg),
-                               (self.config.structural_leg, STRUCTURAL, self._structural_leg),
-                               (self.config.path_leg, PATH, self._path_leg)):
-            if not on:
+        enabled = _leg_gates.graph_legs(self.config)
+        for leg, build in ((COMMUNITY, self._community_leg), (SPREAD, self._spread_leg),
+                           (PAGERANK, self._pagerank_leg), (STRUCTURAL, self._structural_leg),
+                           (PATH, self._path_leg)):
+            if leg not in enabled:
                 continue
             rows, reason = await build(kind)
             if reason is not None:
@@ -408,8 +405,7 @@ PATHS = "paths"  # the section
 SHARED_SCOPE = "a shared scope has no per-user analysis"
 
 
-def features_on(config: ContextConfig) -> bool:
-    return config.salience or config.structural_feature or config.betweenness_feature
+features_on = _leg_gates.features_on
 
 
 async def feature_legs(memory: Memory, scope: Scope, config: ContextConfig, kind: str,
@@ -419,8 +415,9 @@ async def feature_legs(memory: Memory, scope: Scope, config: ContextConfig, kind
     """The feature legs that are on, in this order (salience, structural_feature, then
     betweenness): the candidates the other legs found (each id once), those with a value
     ordered by it, highest first, then id."""
-    out = await _salience_leg(memory, scope, config, kind, legs, reports) if config.salience else []
-    if config.structural_feature:
+    enabled = _leg_gates.feature_legs(config)
+    out = await _salience_leg(memory, scope, config, kind, legs, reports) if SALIENCE in enabled else []
+    if STRUCTURAL_FEATURE in enabled:
         if scope.shared:
             reports.append(LegReport(kind, STRUCTURAL_FEATURE, "skipped", reason=SHARED_SCOPE))
         else:
@@ -432,7 +429,7 @@ async def feature_legs(memory: Memory, scope: Scope, config: ContextConfig, kind
             else:
                 reports.append(LegReport(kind, STRUCTURAL_FEATURE, "ran", len(rows)))
                 out.append((STRUCTURAL_FEATURE, rows))
-    if config.betweenness_feature:
+    if BETWEENNESS in enabled:
         out += await _betweenness_leg(memory, scope, kind, legs, reports)
     return out
 

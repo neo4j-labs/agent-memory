@@ -197,8 +197,32 @@ async def test_forget_does_not_wait_for_a_delayed_flush_and_the_window_writes_no
             },
         ),
         (
+            {"context.outline_leg": True},
+            {("message", "vector"), ("message", "fulltext")},
+        ),
+        (
             {"context.outline": True, "context.outline_leg": True},
             {("message", "vector"), ("message", "fulltext"), ("message", "outline")},
+        ),
+        (
+            {
+                "context.fusion": "rrf", "context.entities": True, "context.anchor_names": True,
+                "context.entity_leg": True, "context.statements": True, "context.traces": True,
+                "context.community_leg": True, "context.communities": True, "context.spread_leg": True,
+                "context.pagerank_leg": True, "context.structural_leg": True, "context.structural_feature": True,
+                "context.path_leg": True, "context.paths": True, "context.salience": True,
+                "context.betweenness_feature": True, "context.outline": True, "context.outline_leg": True,
+            },
+            {
+                ("message", "vector"), ("message", "fulltext"), ("message", "entity"), ("message", "outline"),
+                ("statement", "vector"), ("statement", "fulltext"), ("statement", "entity"),
+                ("entity", "fulltext"), ("entity", "name"), ("trace", "vector"), ("trace", "fulltext"),
+                ("path", "connect"), ("community", "route"),
+                *((kind, leg) for kind in ("message", "statement") for leg in (
+                    "community", "spread", "pagerank", "structural", "path", "salience", "structural_feature",
+                    "betweenness",
+                )),
+            },
         ),
     ],
 )

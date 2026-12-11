@@ -79,7 +79,7 @@ The embedding model, as the store records it. Read whenever an embedder is given
 |`search.fulltext_max_fetch`
 |`None`
 |a positive integer or None
-|The most rows a fulltext leg asks its index for when it is crowded: when it kept fewer than `k` hits although the index returned every row asked for, it asks again for ten times as many, up to this many, and reports `crowded` if it is still short at the last. `None`: one fetch, and a crowded leg is only reported. No second fetch happens when `k` times `fulltext_overfetch` already reaches this value. `recall_procedures()` widens its skill legs on its own, up to 10,000 rows, whatever this value is.
+|The most rows a fulltext leg asks its index for when it is crowded: when it kept fewer than `k` hits although the index returned every row asked for, it asks again for ten times as many, up to this many, and reports `crowded` if it is still short at the last. `None`: no configured ceiling; a kind without its own ceiling makes one fetch and only reports crowding. No second fetch happens when `k` times `fulltext_overfetch` already reaches this value. `recall_procedures()` skill legs also have a 10,000-row ceiling; the lower of that and this value wins.
 
 |`search.fulltext_max_terms`
 |`1024`
@@ -89,7 +89,7 @@ The embedding model, as the store records it. Read whenever an embedder is given
 |`search.vector_max_fetch`
 |`None`
 |a positive integer or None
-|The most index rows a vector lookup asks its index for when it reads deeper after a filter crowded it. `None` (the default): no ceiling beyond the engines' own. Reconciliation's vector lane, which asks again with twice the rows while the new statement's own conversation fills the pool, stops doubling at this.
+|The most index rows a vector lookup asks its index for when it reads deeper after a filter crowded it. `None` (the default): no ceiling beyond the engines' own and any ceiling declared by the kind. Reconciliation's vector lane, which asks again with twice the rows while the new statement's own conversation fills the pool, stops doubling at this. The `recall_procedures()` skill legs also have a 10,000-row ceiling; the lower of that and this value wins.
 
 |===
 
