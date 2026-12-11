@@ -250,5 +250,5 @@ async def score_pair(stage: Any, run: Any, scope: Scope, e: Mapping[str, Any], x
     scored = [score_candidate(stage.config, e, norm, x, exact, semantic)]
     if stage.properties:
         own = await stage._facts(memory, scope, [e["id"]])
-        scored = await stage._with_properties(run, scope, kind, e["id"], own, scored, set(), semantic is not None)
+        scored = await stage._with_properties(run, scope, kind, e["id"], own, scored, set(), semantic)
     return (scored[0] if scored else None), semantic is not None

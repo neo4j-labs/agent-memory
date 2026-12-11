@@ -8,6 +8,7 @@ import json
 import math
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable
 
 import pytest
@@ -16,13 +17,16 @@ from conftest import DIM, axis, wipe_neo4j
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory.write.resolve_candidates import Scored
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import (
     EXTRACT_OFF,
     JUDGE_V2,
+    MERGE_IDENTIFYING,
     NOTHING_EXTRACTED,
     Judgement,
+    ResolveStage,
     _work_order,
     fuzzy,
     same_words,
@@ -133,6 +137,39 @@ def test_fuzzy_scores_are_difflibs():
     assert schema["additionalProperties"] is False and set(schema["required"]) == {"same", "confidence"}
     with pytest.raises(ValueError):
         Judgement.model_validate_json('{"same": "yes", "confidence": 1.5}')
+
+
+async def test_empty_semantic_mapping_keeps_resolution_decisions(store, monkeypatch):
+    """A semantic lookup that ran but found no hits must not disable name or property merges."""
+    cfg = ON.with_values({"extract.schema": "general", "extract.properties": True, "resolve.properties": True})
+    memory = await make(store, cfg=cfg, embedder=Names({}))
+    stage = ResolveStage(memory)
+    run = SimpleNamespace(memory=memory)
+    e = {"id": "a", "name": "Maria Lopez"}
+    same = Scored({"id": "b", "name": "Maria López"}, 1.0, "fuzzy")
+    assert stage._can_merge(e, "maria lopez", same, None) is False
+    assert stage._can_merge(e, "maria lopez", same, {}) is True
+    assert stage._can_merge(e, "maria lopez", same, {"b": 1.0}) is True
+
+    identifying = Scored({"id": "b", "name": "Different"}, 1.0, "fuzzy", identifying=MERGE_IDENTIFYING)
+    assert stage._can_merge(e, "maria lopez", identifying, {}) is True
+    reconsidered = await stage._with_properties(run, Scope("u1"), "person", "a", [], [identifying], {"b"}, {})
+    assert reconsidered == [identifying]
+
+    seen: list[dict[str, float] | None] = []
+
+    async def capture(run: Any, scope: Scope, kind: str, entity_id: str, own: list[Any],
+                      scored: list[Scored], judged: set[str], semantic: dict[str, float] | None) -> list[Scored]:
+        seen.append(semantic)
+        return scored
+
+    monkeypatch.setattr(stage, "_with_properties", capture)
+    # A zero vector has no cosine: the semantic step runs, but produces no score for the pair.
+    e = {"id": "a", "type": "person", "name": "Maria Lopez", "aliases": [], "nameEmbedding": axis(0)}
+    x = {"id": "b", "type": "person", "name": "Maria López", "aliases": [], "nameEmbedding": [0.0] * DIM}
+    scored, ran = await stage.score_pair(run, Scope("u1"), e, x)
+    assert ran is True and seen == [{}]
+    assert scored is not None and scored.combined == pytest.approx(0.4)
 
 
 # --- Off, and what resolve leaves alone -------------------------------------------------------
