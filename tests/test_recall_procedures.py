@@ -150,9 +150,9 @@ SKILLS = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimension
 TASK = "plan the route"  # no skill's name or description holds these words: the fulltext leg finds none
 
 
-async def crowded_skills(store, others: int) -> Memory:
+async def crowded_skills(store, others: int, config: MemoryConfig = SKILLS) -> Memory:
     """Alice's published skill, and `others` other users' published skills nearer every query."""
-    memory = Memory(store, Toward(), SKILLS)
+    memory = Memory(store, Toward(), config)
     await memory.setup()
     rows = [{"id": f"sk-{i:04d}", "props": {"userId": f"other-{i}", "name": "unrelated", "status": "published",
                                             "publishedVersionId": f"v-{i}", "embedding": axis(0)}} for i in range(others)]
@@ -195,6 +195,19 @@ async def test_a_vector_skill_leg_still_short_at_the_ceiling_is_reported_crowded
         "ran", 0, True, "possibly crowded: 0 of the index's first 120 rows are in scope")
     context = await memory.recall_procedures(TASK, Scope("alice"))
     assert [(r.leg, r.crowded) for r in context.legs if r.kind == "skill"] == [("vector", True), ("fulltext", False)]
+
+
+async def test_a_vector_skill_leg_uses_the_lower_configured_ceiling(store, monkeypatch):
+    from dataclasses import replace
+
+    from neo4j_agent_memory import search
+
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
+    memory = await crowded_skills(store, 150, SKILLS.with_values({"search.vector_max_fetch": 110}))
+    ids, report, fetches, _ = await skill_legs(memory)
+    assert ids == [] and fetches == [100, 110]
+    assert (report.status, report.hits, report.crowded, report.reason) == (
+        "ran", 0, True, "possibly crowded: 0 of the index's first 110 rows are in scope")
 
 
 async def test_a_short_vector_skill_leg_from_a_page_that_is_not_full_reads_once(store):

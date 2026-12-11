@@ -1512,14 +1512,14 @@ async def assemble(
     anchors_on = (config.entities or config.entity_leg or graph_on or config.paths or config.structural_leg
                   or config.structural_feature or config.path_leg)
     graph_on = graph_on or salience_or_paths_on or config.betweenness_feature  # the betweenness feature leg
-    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
-    if forgotten:
-        return Context("", (), tuple(_forgetting_context_reports(config, anchors_on)), 0, tokens)
     if graph_on:
         from neo4j_agent_memory import graph_legs
 
         if config.pagerank_leg:
             await graph_legs.require_gds(memory)
+    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
+    if forgotten:
+        return Context("", (), tuple(_forgetting_context_reports(config, anchors_on)), 0, tokens)
     view = None  # the retention view; nothing read while off
     if config.retention != "ignore" or config.recency:
         from neo4j_agent_memory import retention as _retention
