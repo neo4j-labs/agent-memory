@@ -343,10 +343,9 @@ class OutcomeStage:
     # --- What needs a judgement -------------------------------------------------------------
 
     async def _traces(self, run: Any) -> list[_Unit]:
-        scope = run.selection.scope
-        query = Q.OUTCOME_TRACES if scope is None else Q.OUTCOME_TRACES_IN_SCOPE
-        params = {"prompt": self.prompt} if scope is None else {**scope.params(), "prompt": self.prompt}
-        rows = await run.memory._read(query, params)
+        selection = run.selection
+        rows = await run.memory._read(
+            selection.query(Q.OUTCOME_TRACES, Q.OUTCOME_TRACES_IN_SCOPE), selection.params({"prompt": self.prompt}))
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
                 for row in sorted(rows, key=_order)]
 
@@ -354,12 +353,12 @@ class OutcomeStage:
         """The conversations due a judgement, and those whose judgement goes; counted over the
         messages of `outcome.roles` only, so a message of another role never triggers a call."""
         memory = run.memory
-        scope = run.selection.scope
-        params = {} if scope is None else scope.params()
+        selection = run.selection
+        params = selection.params()
         roles = {"roles": list(self.config.roles)}
-        count_query = Q.OUTCOME_CONVERSATION_COUNTS if scope is None else Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE
-        marker_query = Q.OUTCOME_CONVERSATIONS if scope is None else Q.OUTCOME_CONVERSATIONS_IN_SCOPE
-        through_query = Q.OUTCOME_CONVERSATIONS_THROUGH if scope is None else Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE
+        count_query = selection.query(Q.OUTCOME_CONVERSATION_COUNTS, Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE)
+        marker_query = selection.query(Q.OUTCOME_CONVERSATIONS, Q.OUTCOME_CONVERSATIONS_IN_SCOPE)
+        through_query = selection.query(Q.OUTCOME_CONVERSATIONS_THROUGH, Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE)
         counts = {row["id"]: row for row in conversation_rows(await memory._read(count_query, {**params, **roles}))}
         markers = {row["id"]: row for row in await memory._read(marker_query, params)}
         through = {row["id"]: int(row["through"]) for row in await memory._read(through_query, {**params, **roles})}
@@ -431,9 +430,7 @@ class OutcomeStage:
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
             batch = units[start:start + size]
-            budget = run.budget
-            if budget is not None and (ceiling := budget.reached()) is not None:
-                budget.defer(run, ceiling)  # this batch, and every later one, waits for the next flush
+            if not run.checkpoint():  # this batch, and every later one, waits for the next flush
                 break
             await self._render(run, batch)
             outcomes = await gather_calls(self._attempt(run, unit) for unit in batch)

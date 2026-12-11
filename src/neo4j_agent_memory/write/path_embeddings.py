@@ -192,7 +192,7 @@ async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, si
         if rows:
             ops.append((Q.PATHS_WRITE, {"userId": user, "paths": rows, "runHash": digest, "now": memory._now()}))
     ops.append(analyse.record_op(memory, PATH_EMBEDDINGS, user, fingerprint, size, digest))
-    await memory._write(ops)
+    await memory._write_for_user(user, ops)
     return len(rows), len(fresh)
 
 

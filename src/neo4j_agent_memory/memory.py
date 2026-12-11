@@ -89,7 +89,7 @@ class Memory:
         # (`_flush_lock`): an asyncio.Lock is bound to the loop that first waits on it, and a
         # Memory may be used from more than one asyncio.run.
         self._lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
-        # Set while no flush window write is in flight. Whole-user forget waits for the current
+        # Set while no delayed flush write is in flight. Whole-user forget waits for the current
         # write, never for the flush lock or a model call, before its confirming pass.
         self._window_write: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
         # Users a whole-user forget hid during this Memory's current flush. The job may already
@@ -391,12 +391,23 @@ class Memory:
         if self.read_only:
             raise ReadOnlyError("this Memory is read-only")
 
-    async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+    async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]], *, user_id: str | None = None) -> bool:
         self._writable()
         for _, params in ops:
             check_embeddings(params, self.config.embedding.dimensions)
         await _schema.require_schema_record(self.store)
-        await self.store.write_batch(ops)
+        if user_id is None:
+            await self.store.write_batch(ops)
+            return True
+        async with self._writing_window():
+            if user_id in self._forgotten_during_flush or await self._forgetting(Scope(user_id)):
+                return False
+            await self.store.write_batch(ops)
+            return True
+
+    async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
+        """Write one user's delayed work unless its whole-user forget has started; hold the write barrier."""
+        return await self._write(ops, user_id=user_id)
 
     async def _read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         return await self.store.read(cypher, params)

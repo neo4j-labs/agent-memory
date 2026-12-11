@@ -265,3 +265,95 @@ async def test_forget_job_capability_is_declared_and_forwarded(store):
 
     with pytest.raises(StoreError, match=r"^Wrong\.supports_forget_jobs must be a bool, got 'yes'$"):
         Memory(Wrong(store))
+
+
+async def assert_no_delayed_user_write(store: Any, user: str, step: str) -> None:
+    from neo4j_agent_memory.write import analyse
+
+    assert await store.read("MATCH (n) WHERE n.userId = $userId RETURN count(n) AS n", {"userId": user}) == [{"n": 0}]
+    assert await store.read(Q.ANALYSIS_RECORD, {
+        "step": step, "recordId": analyse.record_id(step, user)}) == []
+
+
+async def test_forget_wins_a_delayed_salience_after_pass(store, monkeypatch):
+    from neo4j_agent_memory.write import salience
+
+    memory = Memory(store, config=MemoryConfig().with_values({"salience.enabled": True}))
+    await memory.setup()
+    await memory.remember(Scope("u-salience", conversation_id="c"), [{"role": "user", "content": "process me"}])
+    started, release = asyncio.Event(), asyncio.Event()
+    original = salience.degree_scores
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return await original(*args)
+
+    monkeypatch.setattr(salience, "degree_scores", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-salience")), timeout=5)
+    assert not flushing.done()
+    release.set()
+    await flushing
+    await assert_no_delayed_user_write(store, "u-salience", "salience")
+
+
+async def test_forget_wins_a_delayed_community_write(store, monkeypatch):
+    from neo4j_agent_memory.write import analyse, communities, runner
+
+    memory = Memory(store, config=MemoryConfig().with_values({"communities.enabled": True}))
+    await memory.setup()
+    await store.write(
+        "CREATE (:Entity {id: 'e1', userId: 'u-community', name: 'One', normName: 'one', type: 'person'}), "
+        "(:Entity {id: 'e2', userId: 'u-community', name: 'Two', normName: 'two', type: 'person'})", {})
+    started, release = asyncio.Event(), asyncio.Event()
+
+    def graph(entities, *args):
+        return [row["id"] for row in entities], [[0.0, 1.0, 1.0]]
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return {0: [0, 1]}
+
+    async def no_preflight(*args):
+        return None
+
+    monkeypatch.setattr(runner, "_after_pass_steps", lambda m: [communities.CommunitiesStep()])
+    monkeypatch.setattr(analyse, "preflight", no_preflight)
+    monkeypatch.setattr(communities, "build_graph", graph)
+    monkeypatch.setattr(communities, "partition", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-community")), timeout=5)
+    assert not flushing.done()
+    release.set()
+    await flushing
+    await assert_no_delayed_user_write(store, "u-community", "communities")
+
+
+async def test_forget_wins_a_delayed_resolve_structure_write(store, monkeypatch):
+    from neo4j_agent_memory.write import resolve_structure, runner
+
+    memory = Memory(store, config=MemoryConfig().with_values({"resolve.enabled": True, "resolve.structure": True}))
+    await memory.setup()
+    await store.write(
+        "CREATE (:Entity {id: 'e1', userId: 'u-structure', name: 'One', normName: 'one', type: 'person'}), "
+        "(:Entity {id: 'e2', userId: 'u-structure', name: 'Two', normName: 'two', type: 'person'})", {})
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return True
+
+    monkeypatch.setattr(runner, "_after_pass_steps", lambda m: [resolve_structure.ResolveStructureStep(m)])
+    monkeypatch.setattr(resolve_structure, "decide_user", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-structure")), timeout=5)
+    assert not flushing.done()
+    release.set()
+    await flushing
+    await assert_no_delayed_user_write(store, "u-structure", "resolve_structure")

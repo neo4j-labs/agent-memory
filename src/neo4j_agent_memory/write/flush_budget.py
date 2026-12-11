@@ -69,6 +69,14 @@ class FlushBudget:
             return "flush.deadline_seconds"
         return None
 
+    def checkpoint(self, run: StageRun) -> bool:
+        """Whether the next work unit may start; otherwise defer it and the rest of the flush."""
+        ceiling = self.reached()
+        if ceiling is None:
+            return True
+        self.defer(run, ceiling)
+        return False
+
     def defer(self, run: StageRun, ceiling: str) -> None:
         """Stop the flush after the work in flight: the report of the stage that stopped
         names the ceiling, and `FlushResult.deferred` says so."""

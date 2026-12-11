@@ -205,13 +205,13 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
     config = memory.config.communities
     if not memory.config.extract.enabled:
         run.notes.append("extract.enabled is off: communities cover only entities already in the store")
-    scope = run.selection.scope
-    params = {} if scope is None else scope.params()
-    size_query = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
+    selection = run.selection
+    params = selection.params()
+    size_query = selection.query(Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_USER_SIZES_IN_SCOPE)
     sizes = {row["userId"]: row for row in await memory._read(
-        size_query, {**params, "relationTypes": relation_types(memory)})}
+        size_query, selection.params({"relationTypes": relation_types(memory)}))}
     runs: dict[str, list[dict[str, Any]]] = {}
-    run_query = Q.COMMUNITY_RUNS if scope is None else Q.COMMUNITY_RUNS_IN_SCOPE
+    run_query = selection.query(Q.COMMUNITY_RUNS, Q.COMMUNITY_RUNS_IN_SCOPE)
     for row in await memory._read(run_query, params):
         runs.setdefault(row["userId"], []).append(row)
     fingerprint = run_config(memory)
@@ -219,11 +219,12 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
     if not any(int(sizes[user]["live"] or 0) >= 2 for user in selected if user in sizes):
         run.notes.append("nothing to analyse: no user has two entities")
     for user in selected:
+        if not run.checkpoint():
+            break
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
-                if existing:
-                    await memory._write([(Q.DELETE_USER_COMMUNITIES, {"userId": user})])
+                if existing and await memory._write_for_user(user, [(Q.DELETE_USER_COMMUNITIES, {"userId": user})]):
                     run.count("users_removed")
                 continue
             size = _size(size_row)
@@ -258,9 +259,9 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
 
     lock = lock_op(memory, COMMUNITIES, user)
     if existing and all(row["runHash"] == digest for row in existing):
-        await memory._write([lock, (Q.COMMUNITY_RUN_TOUCH, {"userId": user, "runSize": size, "now": now})])
-        run.count("users_unchanged_graph")
-        after.users_run.add(user)
+        if await memory._write_for_user(user, [lock, (Q.COMMUNITY_RUN_TOUCH, {"userId": user, "runSize": size, "now": now})]):
+            run.count("users_unchanged_graph")
+            after.users_run.add(user)
         return
     groups = await partition(memory, edges) if edges else {}
     kept = sorted(sorted(nodes[i] for i in members) for members in groups.values() if len(members) >= config.min_size)
@@ -272,8 +273,8 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
         ops.append((Q.COMMUNITIES_WRITE, {"userId": user, "communities": communities, "now": now,
                                           "algorithm": config.algorithm, "runSize": size, "runConfig": fingerprint,
                                           "runHash": digest}))
-    if ops:
-        await memory._write([lock, *ops])
+    if ops and not await memory._write_for_user(user, [lock, *ops]):
+        return
     run.windows += 1
     run.count("users_run")
     run.count("communities", len(communities))
@@ -565,10 +566,9 @@ async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
                 below += 1
                 continue
             found[(user, row["id"])] = _Candidate.of(user, row)
-    scope = run.selection.scope
-    params = {} if scope is None else scope.params()
-    targets = Q.COMMUNITY_SUMMARY_TARGETS if scope is None else Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE
-    for row in await memory._read(targets, {**params, "minSize": config.summary_min_size}):
+    selection = run.selection
+    targets = selection.query(Q.COMMUNITY_SUMMARY_TARGETS, Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE)
+    for row in await memory._read(targets, selection.params({"minSize": config.summary_min_size})):
         found.setdefault((row["userId"], row["id"]), _Candidate.of(row["userId"], row))
     run.count("below_min_size", below)
     by_user: dict[str, list[_Candidate]] = {}
@@ -583,6 +583,8 @@ async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
                 work.append(target)
     batch = memory.config.flush.batch_windows
     for start in range(0, len(work), batch):
+        if not run.checkpoint():
+            break
         chunk = work[start:start + batch]
         outcomes = await gather_calls(_summarise(run, target) for target in chunk)
         for target, outcome in zip(chunk, outcomes):  # written in a fixed order, whatever the timing
@@ -599,11 +601,12 @@ def _params(target: _Target) -> dict[str, Any]:
 async def _write_summary(run: StageRun, target: _Target, outcome: CommunitySummary) -> None:
     memory = run.memory
     title, summary = _validated(run, outcome)
-    await memory._write([(Q.COMMUNITY_SUMMARY_WRITE, {
+    written = await memory._write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_WRITE, {
         **_params(target), "title": title, "summary": summary, "inputHash": target.input_hash,
         "prompt": memory.config.communities.prompt, "model": run.model, "now": memory._now()})])
-    run.windows += 1
-    run.count("summaries")
+    if written:
+        run.windows += 1
+        run.count("summaries")
 
 
 async def _write_failure(run: StageRun, target: _Target, outcome: CallFailure) -> None:
@@ -617,8 +620,9 @@ async def _write_failure(run: StageRun, target: _Target, outcome: CallFailure) -
         return  # recorded nowhere: the summary is asked for again at the next flush
     _, skip = give_up(verdict, target.candidate.failures, memory.config.flush.max_failures)
     if skip:
-        await memory._write([(Q.COMMUNITY_SUMMARY_GIVE_UP, {**params, "inputHash": target.input_hash,
-                                                            "error": message[:SUMMARY_ERROR_CHARS]})])
-        run.skipped.append(line)
+        if await memory._write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_GIVE_UP, {
+                **params, "inputHash": target.input_hash, "error": message[:SUMMARY_ERROR_CHARS]})]):
+            run.skipped.append(line)
     else:
-        await memory._write([(Q.COMMUNITY_SUMMARY_FAILURE, {**params, "error": message[:SUMMARY_ERROR_CHARS]})])
+        await memory._write_for_user(
+            target.candidate.user, [(Q.COMMUNITY_SUMMARY_FAILURE, {**params, "error": message[:SUMMARY_ERROR_CHARS]})])

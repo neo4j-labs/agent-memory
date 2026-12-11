@@ -317,10 +317,9 @@ class ResolveStage:
             run.notes.append(NO_EMBEDDER)
         if not memory.config.extract.enabled:
             run.notes.append(EXTRACT_OFF)
-            scope = run.selection.scope
-            query = Q.STAGE_CURSORS if scope is None else Q.STAGE_CURSORS_IN_SCOPE
-            params = {"stage": self.upstream} if scope is None else {**scope.params(), "stage": self.upstream}
-            if not await memory._read(query, params):
+            selection = run.selection
+            query = selection.query(Q.STAGE_CURSORS, Q.STAGE_CURSORS_IN_SCOPE)
+            if not await memory._read(query, selection.params({"stage": self.upstream})):
                 run.notes.append(NOTHING_EXTRACTED)
 
     # --- A unit ---------------------------------------------------------------------
@@ -364,8 +363,8 @@ class ResolveStage:
             batch = rows[start:start + NAME_EMBEDDING_BATCH]
             vectors = await run.embed([row["name"] for row in batch])
             written = [{"id": row["id"], "nameEmbedding": v} for row, v in zip(batch, vectors) if v is not None]
-            if written:
-                await run.memory._write([(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})])
+            if written and await run.memory._write_for_user(
+                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})]):
                 run.count("name_embeddings", len(written))
                 out.update({row["id"]: row["nameEmbedding"] for row in written})
         return out
@@ -613,8 +612,8 @@ class ResolveStage:
                       method: str | None = None, evidence: list[dict[str, Any]] | None = None,
                       reviewed_by: str | None = None) -> None:
         """A review edge or a rejection: one write, nothing else changes."""
-        await run.memory._write(self._same_as(run, scope, from_id, to_id, status, best, method=method,
-                                              evidence=evidence, reviewed_by=reviewed_by))
+        await run.memory._write_for_user(scope.user_id, self._same_as(
+            run, scope, from_id, to_id, status, best, method=method, evidence=evidence, reviewed_by=reviewed_by))
 
     def _same_as(self, run: Any, scope: Scope, from_id: str, to_id: str, status: str, best: Scored, *,
                  method: str | None = None, evidence: list[dict[str, Any]] | None = None,
@@ -688,8 +687,8 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        await memory._write(ops)
-        run.count("merges")
+        if await memory._write_for_user(scope.user_id, ops):
+            run.count("merges")
 
     async def _judge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, kind: str, *,
                      earlier: Any = None) -> JudgeOutcome:

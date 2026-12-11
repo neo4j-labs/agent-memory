@@ -297,12 +297,13 @@ class RetentionStep:
         now = memory._now()
         clock_ref = (now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
                      if self.config.reference == "clock" else None)
-        scope = run.selection.scope
-        params = {} if scope is None else scope.params()
-        references = Q.RETENTION_REFERENCES if scope is None else Q.RETENTION_REFERENCES_IN_SCOPE
-        users = {row["userId"]: row["reference"] for row in await memory._read(references, params)
+        selection = run.selection
+        references = selection.query(Q.RETENTION_REFERENCES, Q.RETENTION_REFERENCES_IN_SCOPE)
+        users = {row["userId"]: row["reference"] for row in await memory._read(references, selection.params())
                  if isinstance(row["userId"], str) and row["userId"]}
         for user in sorted(users):
+            if not run.checkpoint():
+                break
             latest = users[user]
             if not isinstance(latest, datetime):
                 run.count("users_without_time")
@@ -321,12 +322,13 @@ class RetentionStep:
                     _merge_back(buffer, user, recorded)
                 run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
                 continue
-            run.count("users_run" if wrote else "users_current")
+            if wrote is not None:
+                run.count("users_run" if wrote else "users_current")
             if wrote:
                 run.windows += 1
 
     async def _one(self, run: StageRun, user: str, ref: datetime, fingerprint: str,
-                   recorded: Mapping[str, Any] | None) -> bool:
+                   recorded: Mapping[str, Any] | None) -> bool | None:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
@@ -399,7 +401,8 @@ class RetentionStep:
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
-        await memory._write(ops)
+        if not await memory._write_for_user(user, ops):
+            return None
         return True
 
 

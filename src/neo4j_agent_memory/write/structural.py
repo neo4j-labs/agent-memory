@@ -147,4 +147,4 @@ async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple
         for start in range(0, len(rows), CHUNK):
             ops.append((Q.STRUCT_EDGES_WRITE[pair], {"userId": user, "rows": rows[start:start + CHUNK], "runHash": digest}))
     ops.append(analyse.record_op(memory, STRUCTURAL, user, config, size, digest))
-    await memory._write(ops)
+    await memory._write_for_user(user, ops)

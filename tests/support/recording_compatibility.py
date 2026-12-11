@@ -458,6 +458,10 @@ RECORDING_BEFORE: tuple[Before, ...] = (
            lambda p: {"jobId": "forget:" if p.get("conversationId") == "c4" else
                       "forget:u2" if p.get("conversationId") == "c3" else "forget:u1"},
            when=lambda p: p.get("limit") == 1),
+    Before("flush-write-barrier", Q.NAME_EMBEDDINGS_WRITE, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"key_scope", "write_stages"}), _forget_job),
+    Before("flush-write-barrier", Q.SAME_AS_UPDATE, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"key_scope", "write_stages"}), _forget_job),
     *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
       for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
                        Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),
@@ -873,7 +877,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
                 out.extend(batched)
                 continue
             cursor = next((params["cursor"] for cypher, params in ops if cypher == Q.CURSOR_WRITE), None)
-            if cursor is not None and (len(ops) > 1 or cursor["stage"] in ("distill", "extract")):
+            if cursor is not None:
                 out.append(["read", Q.FORGET_JOB, {"jobId": f"forget:{cursor['userId'] or ''}"}])
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
