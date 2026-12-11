@@ -50,12 +50,12 @@ from pydantic import BaseModel, ConfigDict
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, cut
 from neo4j_agent_memory._render import Statement
-from neo4j_agent_memory.checks import capped_terms, sanitise_fulltext, term_limits
 from neo4j_agent_memory.config import RECONCILE_PROMPTS
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import derived_id, normalise_name
 from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, parse, with_retries
 
 if TYPE_CHECKING:
@@ -250,12 +250,20 @@ def render_pairs(pairs: Sequence[tuple[Item, Item]], chars: int) -> str:
     return "Pairs:\n\n" + "\n\n".join(blocks)
 
 
+@dataclass(frozen=True, slots=True)
+class Lane:
+    """The lane a candidate came by: its name, and the similarity the vector and KNN lanes scored
+    (None in the others)."""
+
+    name: Literal["slot", "knn", "vector", "fulltext", "kind", "property"]
+    similarity: float | None = None
+
+
 @dataclass
 class Pair:
     new: Item
     candidate: Item
-    lane: str
-    similarity: float | None
+    lane: Lane
 
     @property
     def ordered(self) -> tuple[Item, Item]:
@@ -276,6 +284,15 @@ def _same_conversation(item: Item, other: Item) -> bool:
     """Both derived from messages of one conversation (`reconcile.exclude_same_conversation`)."""
     conversation = item.row.get("sourceConversationId")
     return conversation is not None and other.row.get("sourceConversationId") == conversation
+
+
+def _slot_order(row: Mapping[str, Any]) -> tuple[float, str]:
+    """A slot candidate's rank: the most recently said first, then by id. `saidAt` must be a
+    datetime: anything else is a broken row and raises, rather than sorting as the oldest."""
+    said = row["saidAt"]
+    if not isinstance(said, datetime):
+        raise TypeError(f"a slot candidate's saidAt must be a datetime, got {said!r}")
+    return (-said.timestamp(), row["id"])
 
 
 class _Standing:
@@ -358,8 +375,10 @@ class ReconcileStage:
             upstreams.append("extract")
             if config.resolve.enabled:
                 upstreams.append("resolve")  # never ahead of resolution, which decides the live entity
-        self.upstreams = tuple(upstreams) or ("distill",)
-        self.upstream = self.upstreams[0]
+        # No upstream when neither is on: the unit then runs to the conversation's last message,
+        # rather than to a stage that is off (which never moves its cursor).
+        self.upstreams = tuple(upstreams)
+        self.upstream = self.upstreams[0] if self.upstreams else None
         from neo4j_agent_memory.write.properties import classes
 
         self.classes = classes(config)
@@ -442,56 +461,13 @@ class ReconcileStage:
         another prompt (decided again now, so that link is cleared whatever the new answer)."""
         memory, config = run.memory, self.config
         user = scope.params()["userId"]
-        found: dict[str, dict[str, tuple[str, float | None]]] = {item.id: {} for item in batch}
+        found: dict[str, dict[str, Lane]] = {item.id: {} for item in batch}
         # Slot lane: facts with the same subject and predicate, the most recently said; none,
         # and no read, with `reconcile.slot_candidates` at 0.
-        facts = [item for item in batch if item.family == "fact"] if config.slot_candidates else []
-        if facts:
-            predicates = sorted({(item.row.get("predicate") or "").strip().lower() for item in facts} - {""})
-            cypher = Q.for_user(scope, user=Q.RECONCILE_SLOT_CANDIDATES_USER, shared=Q.RECONCILE_SLOT_CANDIDATES_SHARED)
-            slots = await memory._read(cypher, {"userId": user, "predicates": predicates}) if predicates else []
-            for item in facts:
-                subject, predicate = item.slot()[:2]
-                same = [row for row in slots if row["id"] != item.id
-                        and normalise_name(row["subject"] or "") == subject
-                        and normalise_name(row["predicate"] or "") == predicate]
-                same.sort(key=lambda r: (not isinstance(r["saidAt"], datetime),
-                                         -r["saidAt"].timestamp() if isinstance(r["saidAt"], datetime) else 0.0, r["id"]))
-                for row in same:
-                    found[item.id].setdefault(row["id"], ("slot", None))
+        if config.slot_candidates:
+            await self._slot_lane(memory, scope, batch, found)
         # Similarity lanes for facts, preferences and decisions.
-        knn = await self._knn_for(run, scope) if self._gds and not scope.shared else None
-        for item in batch:
-            if item.family not in ("fact", "preference", "decision"):
-                continue
-            if knn is not None:
-                for other, similarity in sorted(knn.get(item.id, {}).items(), key=lambda kv: (-kv[1], kv[0])):
-                    found[item.id].setdefault(other, ("knn", similarity))
-            elif memory.embedder is not None:
-                vector = item.row.get("embedding")
-                if vector is None:
-                    continue
-                cypher = Q.for_user(scope, user=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER,
-                                    shared=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED)
-                if config.exclude_same_conversation:
-                    rows = await self._other_conversations(memory, cypher, user, vector, item)
-                else:
-                    rows = await memory._read(cypher, {"userId": user, "embedding": vector, "k": config.pool,
-                                                       "fetch": config.pool * memory.config.search.fulltext_overfetch})
-                for row in rows:
-                    if family(row) == item.family and float(row["score"]) >= config.similarity_floor:
-                        found[item.id].setdefault(row["id"], ("vector", float(row["score"])))
-            else:
-                text = capped_terms(sanitise_fulltext(item.row.get("text") or item.row.get("preference") or ""), *term_limits(
-                    memory.store, Q.FULLTEXT_INDEX_OF[Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH],
-                    memory.config.search.fulltext_max_terms))
-                if not text:
-                    continue
-                fetch = config.pool * memory.config.search.fulltext_overfetch
-                for row in await memory._read(Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH,
-                                              {"userId": user, "text": text, "k": fetch, "fetch": fetch}):
-                    if family(row) == item.family:
-                        found[item.id].setdefault(row["id"], ("fulltext", None))
+        await self._similarity_lane(run, scope, batch, found)
         # Same-kind lane (`reconcile.kind_candidates`), after the similarity lanes: its N go to
         # statements no other lane found and pairs not yet decided.
         kinds = [item for item in batch if item.family == "preference"] if config.kind_candidates else []
@@ -500,22 +476,9 @@ class ReconcileStage:
             ranked = {item.id: self._same_kind(item, standing, position, cursors, found[item.id]) for item in kinds}
             for item_id, others in (await self._kind_choice(run, user, ranked, standing)).items():
                 for other in others:
-                    found[item_id].setdefault(other.id, ("kind", None))
+                    found[item_id].setdefault(other.id, Lane("kind"))
         # Property lane: facts about the same live entity with the same property.
-        props = [item for item in batch if item.family == "property"]
-        entity_of: dict[str, list[str]] = {}
-        if props:
-            for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": [i.id for i in props]}):
-                entity_of.setdefault(row["sourceId"], []).append(row["entityId"])
-            ids = sorted({e for es in entity_of.values() for e in es})
-            query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
-            facts_of = await memory._read(query, {"userId": user, "entityIds": ids}) if ids else []
-            for item in props:
-                mine = set(entity_of.get(item.id, ()))
-                for row in facts_of:
-                    if (row["entityId"] in mine and row["factId"] != item.id
-                            and normalise_name(row["predicate"] or "") == normalise_name(item.row.get("predicate") or "")):
-                        found[item.id].setdefault(row["factId"], ("property", None))
+        await self._property_lane(memory, scope, batch, found)
         # What each candidate is: source, family, superseded, and (for facts) its entities.
         candidate_ids = sorted({c for lanes in found.values() for c in lanes})
         if not candidate_ids:
@@ -523,7 +486,8 @@ class ReconcileStage:
         rows = await memory._read(Q.RECONCILE_STATEMENTS, {"userId": user, "ids": candidate_ids})
         details = {item.id: item for item in _distinct([Item(dict(row)) for row in rows])}
         fact_ids = sorted({i.id for i in batch if i.family == "fact"}
-                          | {c for i in batch if i.family == "fact" for c, (lane, _) in found[i.id].items() if lane != "slot"})
+                          | {c for i in batch if i.family == "fact" for c, lane in found[i.id].items()
+                             if lane.name != "slot"})
         about: dict[str, set[str]] = {}
         if fact_ids:
             for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": fact_ids}):
@@ -532,7 +496,7 @@ class ReconcileStage:
         pairs: list[Pair] = []
         for item in batch:
             kept: list[Pair] = []
-            for other, (lane, similarity) in found[item.id].items():
+            for other, lane in found[item.id].items():
                 c = details.get(other)
                 if c is None or c.id == item.id or c.family != item.family:
                     continue
@@ -548,18 +512,97 @@ class ReconcileStage:
                     continue
                 if (item.id, c.id) in decided:
                     continue
-                if item.family == "fact" and lane != "slot":
+                if item.family == "fact" and lane.name != "slot":
                     same_subject = item.slot()[0] and c.slot()[0] == item.slot()[0]
                     if not same_subject and not (about.get(item.id, set()) & about.get(c.id, set())):
                         continue
-                kept.append(Pair(item, c, lane, similarity))
-            slot = [p for p in kept if p.lane == "slot"][:config.slot_candidates]
-            rest = sorted((p for p in kept if p.lane not in ("slot", "kind")),
-                          key=lambda p: (-(p.similarity if p.similarity is not None else 0.0), p.candidate.id))
+                kept.append(Pair(item, c, lane))
+            slot = [p for p in kept if p.lane.name == "slot"][:config.slot_candidates]
+            rest = sorted((p for p in kept if p.lane.name not in ("slot", "kind")),
+                          key=lambda p: (-(p.lane.similarity if p.lane.similarity is not None else 0.0),
+                                         p.candidate.id))
             # The kind lane only fills what the slot and similarity lanes leave.
-            same_kind = [p for p in kept if p.lane == "kind"][:config.kind_candidates]  # none while the value is 0
+            same_kind = [p for p in kept if p.lane.name == "kind"][:config.kind_candidates]  # none while the value is 0
             pairs.extend([*slot, *rest, *same_kind][:config.max_candidates])
         return pairs, [p for p in pairs if (p.new.id, p.candidate.id) in linked]
+
+    async def _slot_lane(self, memory: Any, scope: Scope, batch: Sequence[Item],
+                         found: Mapping[str, dict[str, Lane]]) -> None:
+        """The slot lane's candidates, by id, on each new fact: the user's earlier facts with the
+        same normalised subject and predicate, the most recently said first. A candidate whose
+        `saidAt` is not a datetime is a broken row and raises, rather than sorting as the oldest."""
+        facts = [item for item in batch if item.family == "fact"]
+        if not facts:
+            return
+        user = scope.params()["userId"]
+        predicates = sorted({(item.row.get("predicate") or "").strip().lower() for item in facts} - {""})
+        cypher = Q.for_user(scope, user=Q.RECONCILE_SLOT_CANDIDATES_USER, shared=Q.RECONCILE_SLOT_CANDIDATES_SHARED)
+        slots = await memory._read(cypher, {"userId": user, "predicates": predicates}) if predicates else []
+        for item in facts:
+            subject, predicate = item.slot()[:2]
+            same = [row for row in slots if row["id"] != item.id
+                    and normalise_name(row["subject"] or "") == subject
+                    and normalise_name(row["predicate"] or "") == predicate]
+            same.sort(key=_slot_order)
+            for row in same:
+                found[item.id].setdefault(row["id"], Lane("slot"))
+
+    async def _similarity_lane(self, run: Any, scope: Scope, batch: Sequence[Item],
+                               found: Mapping[str, dict[str, Lane]]) -> None:
+        """The vector, KNN and fulltext lanes for facts, preferences and decisions."""
+        memory, config = run.memory, self.config
+        user = scope.params()["userId"]
+        knn = await self._knn_for(run, scope) if self._gds and not scope.shared else None
+        for item in batch:
+            if item.family not in ("fact", "preference", "decision"):
+                continue
+            if knn is not None:
+                for other, similarity in sorted(knn.get(item.id, {}).items(), key=lambda kv: (-kv[1], kv[0])):
+                    found[item.id].setdefault(other, Lane("knn", similarity))
+            elif memory.embedder is not None:
+                vector = item.row.get("embedding")
+                if vector is None:
+                    continue
+                cypher = Q.for_user(scope, user=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER,
+                                    shared=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED)
+                if config.exclude_same_conversation:
+                    rows = await self._other_conversations(memory, cypher, user, vector, item)
+                else:
+                    rows = await memory._read(cypher, {"userId": user, "embedding": vector, "k": config.pool,
+                                                       "fetch": lookup_fetch(config.pool, memory.config)})
+                for row in rows:
+                    if family(row) == item.family and float(row["score"]) >= config.similarity_floor:
+                        found[item.id].setdefault(row["id"], Lane("vector", float(row["score"])))
+            else:
+                text = keyword_query(memory.store, memory.config, Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH,
+                                     item.row.get("text") or item.row.get("preference") or "")
+                if not text:
+                    continue
+                fetch = lookup_fetch(config.pool, memory.config)
+                for row in await memory._read(Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH,
+                                              {"userId": user, "text": text, "k": fetch, "fetch": fetch}):
+                    if family(row) == item.family:
+                        found[item.id].setdefault(row["id"], Lane("fulltext"))
+
+    async def _property_lane(self, memory: Any, scope: Scope, batch: Sequence[Item],
+                             found: Mapping[str, dict[str, Lane]]) -> None:
+        """The property lane's candidates: facts about the same live entity with the same property."""
+        props = [item for item in batch if item.family == "property"]
+        if not props:
+            return
+        user = scope.params()["userId"]
+        entity_of: dict[str, list[str]] = {}
+        for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": [i.id for i in props]}):
+            entity_of.setdefault(row["sourceId"], []).append(row["entityId"])
+        ids = sorted({e for es in entity_of.values() for e in es})
+        query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
+        facts_of = await memory._read(query, {"userId": user, "entityIds": ids}) if ids else []
+        for item in props:
+            mine = set(entity_of.get(item.id, ()))
+            for row in facts_of:
+                if (row["entityId"] in mine and row["factId"] != item.id
+                        and normalise_name(row["predicate"] or "") == normalise_name(item.row.get("predicate") or "")):
+                    found[item.id].setdefault(row["factId"], Lane("property"))
 
     async def _standing_for(self, run: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
         """The user's (or the shared) preferences and instructions, read once per user per flush
@@ -644,15 +687,22 @@ class ReconcileStage:
         floor (the rows come best first, so no later row can pass)."""
         config, own = self.config, item.row.get("sourceConversationId")
         k = config.pool
+        # The read path's ceiling for a paged vector read (`search.vector_max_fetch`), applied to
+        # the index rows the query is asked for: `None`, the default, is no ceiling.
+        ceiling = memory.config.search.vector_max_fetch
+        max_k = None if ceiling is None else max(k, ceiling // lookup_fetch(1, memory.config))
         while True:
             rows = await memory._read(cypher, {"userId": user, "embedding": vector, "k": k,
-                                               "fetch": k * memory.config.search.fulltext_overfetch})
+                                               "fetch": lookup_fetch(k, memory.config)})
             other = [r for r in rows if own is None or r.get("conversationId") != own]
             passing = [r for r in other if family(r) == item.family and float(r["score"]) >= config.similarity_floor]
             if (len(passing) >= config.pool or len(rows) < k
                     or (rows and float(rows[-1]["score"]) < config.similarity_floor)):
                 return passing[:config.pool]
-            k *= 2
+            deeper = k * 2 if max_k is None else min(k * 2, max_k)
+            if deeper <= k:
+                return passing[:config.pool]
+            k = deeper
 
     def _processed(self, c: Item, item: Item, position: Mapping[str, int],
                    cursors: Mapping[str, Mapping[str, Any]] | None) -> bool:
@@ -901,14 +951,14 @@ class ReconcileStage:
             earlier, later = d.pair.ordered
             props: dict[str, Any] = {
                 "id": derived_id("reconcile", d.type, earlier.id, later.id), "probability": round(d.probability, 6),
-                "method": d.method, "reason": d.reason, "lane": d.pair.lane, "stage": self.name, "decidedAt": now,
+                "method": d.method, "reason": d.reason, "lane": d.pair.lane.name, "stage": self.name, "decidedAt": now,
             }
             if d.type == SUPERSEDED_BY:
                 props["closed"] = d.closed
             if d.method == "judge":
                 props["prompt"], props["model"] = self.prompt, run.model
-            if d.pair.similarity is not None:
-                props["similarity"] = round(d.pair.similarity, 6)
+            if d.pair.lane.similarity is not None:
+                props["similarity"] = round(d.pair.lane.similarity, 6)
             rows.setdefault((earlier.id, later.id), {"earlierId": earlier.id, "laterId": later.id, "type": d.type,
                                                      "props": props})
         chosen = list(rows.values())

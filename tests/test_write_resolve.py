@@ -24,6 +24,7 @@ from neo4j_agent_memory.write.resolve import (
     JUDGE_V2,
     NOTHING_EXTRACTED,
     Judgement,
+    _work_order,
     fuzzy,
     same_words,
     survivor,
@@ -387,6 +388,25 @@ async def test_the_candidate_lookup_is_cut_as_a_search_is(store, tmp_path):
             assert not report.failed and report.notes == ("semantic step skipped: no embedder is configured",)
 
 
+class BrokenLimits(RecordingStore):
+    """A store whose `fulltext_limits()` raises, as a store of one's own may."""
+
+    def fulltext_limits(self, properties: int) -> tuple[int, int]:
+        raise RuntimeError("no limits here")
+
+
+async def test_a_broken_fulltext_limits_still_raises_from_flush(store):
+    """With resolve on and keyword search on, the cascade's lookup meets the broken
+    `fulltext_limits()` and `flush()` raises the `StoreError` it is wrapped in."""
+    from neo4j_agent_memory import StoreError
+
+    memory = await make(BrokenLimits(store), llm=ScriptedLLM(naming(("Maria Lopez", "person"))),
+                        embedder=Names(CLOSE))
+    await say(memory, "u1", "c1", "Maria Lopez called.")
+    with pytest.raises(StoreError, match=r"BrokenLimits\.fulltext_limits raised RuntimeError: no limits here"):
+        await memory.flush()
+
+
 # --- The judge ----------------------------------------------------------------------------------
 
 
@@ -641,6 +661,14 @@ def test_the_survivor_rule():
         same = {"a": kind, "b": kind}
         assert survivor(explicit, extracted, same) == (extracted, explicit)
         assert survivor({"id": "b", "mentionCount": 2}, {"id": "a", "mentionCount": 2}, same)[0]["id"] == "a"
+
+
+def test_resolve_messages_omits_an_entity_whose_message_is_not_listed():
+    """Issue 408's decision: an entity mentioned by a message outside `message_ids` gets no rank,
+    and is left out, rather than silently examined last."""
+    rows = [{"messageId": "m-outside", "entityId": "e1"}, {"messageId": "m1", "entityId": "e1"},
+            {"messageId": "m0", "entityId": "e2"}, {"messageId": "m-outside-only", "entityId": "e3"}]
+    assert _work_order(rows, ["m0", "m1"]) == ["e2", "e1"]
 
 
 async def test_an_explicit_entity_survives_a_merge_whatever_the_mentions(store):

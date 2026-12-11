@@ -39,7 +39,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.checks import capped_terms, check_count, check_fetch, sanitise_fulltext, term_limits
+from neo4j_agent_memory.checks import TermLimits, capped_terms, check_count, check_fetch, sanitise_fulltext, term_limits
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.embedding import embed_texts
 from neo4j_agent_memory.errors import StoreError
@@ -277,7 +277,7 @@ async def run_legs(
     base = {
         **scope.params(),
         "k": k,
-        "fetch": k * config.search.fulltext_overfetch,
+        "fetch": lookup_fetch(k, config),
         "label": None,
         "category": category,
         "successOnly": success_only,
@@ -295,7 +295,7 @@ async def run_legs(
         depth = k if vector_k is None else vector_k
         # Every vector leg asks its index for more rows than it returns: for the filters some kinds
         # apply after the index, and for the order of tied rows (ADR 0271).
-        fetch = depth * config.search.fulltext_overfetch
+        fetch = lookup_fetch(depth, config)
         cypher = spec.vector(scope)
         params = {**base, "embedding": embedding}
         crowded, reason = False, None
@@ -352,12 +352,12 @@ async def fulltext_leg(
         return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.OFF, ("search.fulltext is off",)))
     if off is not None:
         return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.OFF, (off,)))
-    text = sanitise_fulltext(query)
-    if not text:
-        return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.SKIPPED, (NO_TERMS,)))
     check_fetch(k, config.search.fulltext_overfetch)  # before any read: the engines' own limit (checks.check_fetch)
-    sent = capped_terms(text, *_term_limits(store, config, cypher))
-    fetch = k * config.search.fulltext_overfetch
+    sent = keyword_query(store, config, cypher, query)
+    if sent is None:  # the query has no letter or digit
+        return [], _leg_report(kind, FULLTEXT, _LegState(_LegStatus.SKIPPED, (NO_TERMS,)))
+    text = sanitise_fulltext(query)
+    fetch = lookup_fetch(k, config)
     # The kind's own ceiling, when it declares one; otherwise the configuration's, and when neither
     # is set the first fetch (`_paged_rows` reads no deeper).
     limit = config.search.fulltext_max_fetch if ceiling is None else ceiling
@@ -414,11 +414,32 @@ def _crowding_note(kept: int, fetch: int) -> str:
     return f"possibly crowded: {kept} of the index's first {fetch} rows are in scope"
 
 
-def _term_limits(store: GraphStore, config: MemoryConfig, cypher: str) -> tuple[int, int]:
+def _term_limits(store: GraphStore, config: MemoryConfig, cypher: str) -> TermLimits:
     """The most terms and the most distinct terms the statement's query may hold: at most
     `search.fulltext_max_terms`, and at most what the statement's index accepts on the store's
     engine (`checks.term_limits`)."""
     return term_limits(store, Q.FULLTEXT_INDEX_OF[cypher], config.search.fulltext_max_terms)
+
+
+def keyword_query(store: GraphStore, config: MemoryConfig, cypher: str, text: str) -> str | None:
+    """A keyword lookup's query text, for a fulltext statement of `queries.FULLTEXT_INDEX_OF`
+    (`cypher`): the raw text sanitised and cut to the statement's index's term limits. `None`
+    when `search.fulltext` is off or the text sanitises to nothing. The limits are read only
+    when a query will be sent: with `search.fulltext` off, a store whose `fulltext_limits()`
+    raises is never asked."""
+    if not config.search.fulltext:
+        return None
+    text = sanitise_fulltext(text)
+    if not text:
+        return None
+    limits = _term_limits(store, config, cypher)
+    return capped_terms(text, limits.terms, limits.distinct)
+
+
+def lookup_fetch(k: int, config: MemoryConfig) -> int:
+    """A keyword or vector lookup's fetch size: `k` rows asked of the index, read
+    `search.fulltext_overfetch` times as deep, for the filters that run after it."""
+    return k * config.search.fulltext_overfetch
 
 
 def shown_reason(report: LegReport) -> str | None:

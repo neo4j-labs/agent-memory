@@ -44,12 +44,12 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
-from neo4j_agent_memory.checks import capped_terms, sanitise_fulltext, term_limits
 from neo4j_agent_memory.context import excerpt, query_terms
 from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
+from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.llm import parse, with_retries
 
 if TYPE_CHECKING:
@@ -226,6 +226,11 @@ def _norms(names: Iterable[object], *, exclude: str = "") -> list[str]:
     return list(dict.fromkeys(n for n in (normalise_name(x) for x in names if isinstance(x, str)) if n and n != exclude))
 
 
+def _norm_name(row: Mapping[str, Any]) -> str:
+    """An entity row's normalised name: the stored `normName`, or `normalise_name` of the name."""
+    return row.get("normName") or normalise_name(row.get("name") or "")
+
+
 def fold(text: str) -> str:
     """Accents removed: NFKD, then the combining marks dropped."""
     return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
@@ -307,6 +312,18 @@ class Scored:
         return self.row["id"]
 
 
+@dataclass(frozen=True)
+class Candidates:
+    """What one examination gathers before scoring: the candidate rows by id, those matched
+    exactly, the semantic scores when the name-embedding step ran (None when it did not, empty
+    when it ran and found nothing), and the entity's own property facts."""
+
+    rows: dict[str, dict[str, Any]]
+    exact: set[str]
+    semantic: dict[str, float] | None
+    own_facts: list[dict[str, Any]]
+
+
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float | None:
     na = sum(x * x for x in a) ** 0.5
     nb = sum(x * x for x in b) ** 0.5
@@ -348,6 +365,19 @@ def _judged(evidence: Any) -> bool:
 
 def _round(value: float) -> float:
     return round(float(value), 6)
+
+
+def _work_order(rows: Sequence[Mapping[str, Any]], message_ids: Sequence[str]) -> list[str]:
+    """The entity ids `resolve_messages` examines, in the order they are first mentioned by the
+    listed messages. A row whose message is not among `message_ids` is left out: it is another
+    message's mention, not this unit's work."""
+    order = {m: i for i, m in enumerate(message_ids)}
+    seen: dict[str, int] = {}
+    for row in rows:
+        if row["messageId"] not in order:
+            continue
+        seen[row["entityId"]] = min(seen.get(row["entityId"], len(order)), order[row["messageId"]])
+    return sorted(seen, key=lambda i: (seen[i], i))
 
 
 class ResolveStage:
@@ -415,11 +445,7 @@ class ResolveStage:
         """For `run_stage`: the entities these messages mention, as one unit."""
         query = Q.EXTRACTED_ENTITIES if self.extracted_work else Q.MENTIONED_ENTITIES
         rows = await run.memory._read(query, {**scope.params(), "messageIds": list(message_ids)})
-        order = {m: i for i, m in enumerate(message_ids)}
-        seen: dict[str, int] = {}
-        for row in rows:
-            seen[row["entityId"]] = min(seen.get(row["entityId"], len(order)), order.get(row["messageId"], len(order)))
-        ids = sorted(seen, key=lambda i: (seen[i], i))
+        ids = _work_order(rows, message_ids)
         work = await run.memory._read(Q.RESOLVE_ENTITIES_BY_IDS, {**scope.params(), "entityIds": ids})
         by_id = {row["id"]: row for row in work}
         await self.examine_all(run, scope, [by_id[i] for i in ids if i in by_id and not is_user(by_id[i])])
@@ -455,9 +481,68 @@ class ResolveStage:
             return  # merged earlier in this unit, or the user's own entity
         e = rows[0]
         kind = (e["type"] or "").strip().lower()
-        norm = e["normName"] or normalise_name(e["name"] or "")
+        norm = _norm_name(e)
         if not norm or not kind:
             return
+        found = await self._candidates(run, scope, e, kind, norm)
+        candidates, semantic, own_facts = found.rows, found.semantic, found.own_facts
+        if not candidates:
+            return
+        decided = await memory._read(Q.SAME_AS_BETWEEN, {**params, "entityId": e["id"], "candidateIds": sorted(candidates)})
+        judged = {row["otherId"] for row in decided if row["status"] == "pending" and _judged(row["evidence"])}
+        skip = {row["otherId"] for row in decided
+                if row["status"] in ("confirmed", "rejected") or (row["status"] == "pending" and _judged(row["evidence"]))}
+        if self.properties:
+            skip -= judged  # reconsidered below, kept only if the facts now merge them
+        pending = {row["otherId"] for row in decided if row["status"] == "pending"}
+        # ADR 0154: a held pair the judge left pending is asked again only on new evidence, within its
+        # allowance; the `resolve.properties` exception for facts that now merge it does not apply.
+        held_judged = {i for i in judged if self._held(e, norm, candidates[i], i in found.exact)}
+        earlier: dict[str, Any] = {}
+        if held_judged:
+            evidence = {row["otherId"]: row["evidence"] for row in decided if row["otherId"] in held_judged}
+            reopened = await self._reopenable(memory, scope, e["id"], evidence)
+            for i in held_judged:
+                judged.discard(i)
+                if i in reopened:
+                    skip.discard(i)
+                    earlier[i] = evidence[i]
+                else:
+                    skip.add(i)
+        scored = [self._score(e, norm, row, row["id"] in found.exact, semantic) for i, row in candidates.items() if i not in skip]
+        if self.properties:
+            scored = await self._with_properties(run, scope, kind, e["id"], own_facts, scored, judged, semantic)
+        if config.structure:  # embeddings an earlier flush's after-pass wrote: both need one
+            scored = await self._structured(memory, scope, e["id"], scored)
+        if not scored:
+            return
+
+        def order(s: Scored) -> tuple[float, bool, int, str]:
+            return (-s.combined, s.method != "exact", -(s.row.get("mentionCount") or 0), s.id)
+
+        held = sorted((s for s in scored if s.held), key=order)
+        if held:
+            # ADR 0154: every held candidate in order, up to `resolve.candidates`,
+            # until one merges; then, without a merge, the best candidate that is not held.
+            for s in held[:config.candidates]:
+                acted = await self._act_on(run, scope, e, norm, kind, s, semantic, pending,
+                                           earlier=earlier.get(s.id))
+                if acted.merged:
+                    return
+            scored = [s for s in scored if not s.held]
+            if not scored:
+                return
+        best = min(scored, key=order)
+        await self._act(run, scope, e, norm, kind, best, semantic, pending)
+
+    async def _candidates(self, run: Any, scope: Scope, e: Mapping[str, Any], kind: str,
+                          norm: str) -> Candidates:
+        """The candidate rows of one examination, in the order the lanes found them: exact and
+        alias, then the name fulltext index, then (`resolve.properties`) the property lane, then
+        the name-embedding index. The fulltext lookup is built by `search.keyword_query`: nothing
+        is read when `search.fulltext` is off or the name sanitises to nothing."""
+        memory = run.memory
+        params = scope.params()
         base = {**params, "entityType": kind, "entityId": e["id"]}
         candidates: dict[str, dict[str, Any]] = {}
         exact: set[str] = set()
@@ -466,12 +551,11 @@ class ResolveStage:
                     *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})]:
             candidates[row["id"]] = row
             exact.add(row["id"])
-        text = capped_terms(sanitise_fulltext(e["name"] or ""), *term_limits(
-            memory.store, Q.FULLTEXT_INDEX_OF[Q.RESOLVE_FULLTEXT_CANDIDATES], memory.config.search.fulltext_max_terms))
-        k = config.candidates
-        fetch = k * memory.config.search.fulltext_overfetch
+        k = self.config.candidates
+        text = keyword_query(memory.store, memory.config, Q.RESOLVE_FULLTEXT_CANDIDATES, e["name"] or "")
         if text:
-            for row in await memory._read(Q.RESOLVE_FULLTEXT_CANDIDATES, {**base, "text": text, "k": k, "fetch": fetch}):
+            for row in await memory._read(Q.RESOLVE_FULLTEXT_CANDIDATES,
+                                          {**base, "text": text, "k": k, "fetch": lookup_fetch(k, memory.config)}):
                 candidates.setdefault(row["id"], row)
         own_facts: list[dict[str, Any]] = []
         if self.properties:  # entities sharing a unique or identifying value
@@ -487,58 +571,12 @@ class ResolveStage:
             if vector is not None:
                 semantic = {}
                 search = Q.for_user(scope, user=Q.ENTITY_NAME_VECTOR_SEARCH_USER, shared=Q.ENTITY_NAME_VECTOR_SEARCH_SHARED)
-                for row in await memory._read(search, {**base, "embedding": vector, "k": k, "fetch": fetch}):
+                # Its own fetch: the vector read is a different lookup from the keyword one above.
+                for row in await memory._read(search, {**base, "embedding": vector, "k": k,
+                                                       "fetch": lookup_fetch(k, memory.config)}):
                     candidates.setdefault(row["id"], row)
                     semantic[row["id"]] = float(row["score"])
-        candidates = {i: row for i, row in candidates.items() if not is_user(row)}
-        if not candidates:
-            return
-        decided = await memory._read(Q.SAME_AS_BETWEEN, {**params, "entityId": e["id"], "candidateIds": sorted(candidates)})
-        judged = {row["otherId"] for row in decided if row["status"] == "pending" and _judged(row["evidence"])}
-        skip = {row["otherId"] for row in decided
-                if row["status"] in ("confirmed", "rejected") or (row["status"] == "pending" and _judged(row["evidence"]))}
-        if self.properties:
-            skip -= judged  # reconsidered below, kept only if the facts now merge them
-        pending = {row["otherId"] for row in decided if row["status"] == "pending"}
-        # ADR 0154: a held pair the judge left pending is asked again only on new evidence, within its
-        # allowance; the `resolve.properties` exception for facts that now merge it does not apply.
-        held_judged = {i for i in judged if self._held(e, norm, candidates[i], i in exact)}
-        earlier: dict[str, Any] = {}
-        if held_judged:
-            evidence = {row["otherId"]: row["evidence"] for row in decided if row["otherId"] in held_judged}
-            reopened = await self._reopenable(memory, scope, e["id"], evidence)
-            for i in held_judged:
-                judged.discard(i)
-                if i in reopened:
-                    skip.discard(i)
-                    earlier[i] = evidence[i]
-                else:
-                    skip.add(i)
-        scored = [self._score(e, norm, row, row["id"] in exact, semantic) for i, row in candidates.items() if i not in skip]
-        if self.properties:
-            scored = await self._with_properties(run, scope, kind, e["id"], own_facts, scored, judged, semantic is not None)
-        if config.structure:  # embeddings an earlier flush's after-pass wrote: both need one
-            scored = await self._structured(memory, scope, e["id"], scored)
-        if not scored:
-            return
-
-        def order(s: Scored) -> tuple[float, bool, int, str]:
-            return (-s.combined, s.method != "exact", -(s.row.get("mentionCount") or 0), s.id)
-
-        held = sorted((s for s in scored if s.held), key=order)
-        if held:
-            # ADR 0154: every held candidate in order, up to `resolve.candidates`,
-            # until one merges; then, without a merge, the best candidate that is not held.
-            for s in held[:config.candidates]:
-                acted = await self._act_on(run, scope, e, norm, kind, s, semantic is not None, pending,
-                                           earlier=earlier.get(s.id))
-                if acted.merged:
-                    return
-            scored = [s for s in scored if not s.held]
-            if not scored:
-                return
-        best = min(scored, key=order)
-        await self._act(run, scope, e, norm, kind, best, semantic is not None, pending)
+        return Candidates({i: row for i, row in candidates.items() if not is_user(row)}, exact, semantic, own_facts)
 
     @staticmethod
     def _held(e: Mapping[str, Any], norm: str, row: Mapping[str, Any], exact: bool) -> bool:
@@ -547,7 +585,7 @@ class ResolveStage:
         part."""
         if not holds(e, row):
             return False
-        return exact or same_words(norm, row.get("normName") or normalise_name(row.get("name") or ""))
+        return exact or same_words(norm, _norm_name(row))
 
     async def _reopenable(self, memory: Any, scope: Scope, entity_id: str, evidence: Mapping[str, Any]) -> set[str]:
         """ADR 0154: the held pending pairs, by the other entity's id, that may be
@@ -571,13 +609,13 @@ class ResolveStage:
                 out.add(other)
         return out
 
-    def _can_merge(self, e: Mapping[str, Any], norm: str, best: Scored, semantic: bool) -> bool:
+    def _can_merge(self, e: Mapping[str, Any], norm: str, best: Scored, semantic: Mapping[str, float] | None) -> bool:
         """Whether a pair scored at `auto_merge` may merge without the judge."""
         if best.unique_differs:
             return False  # ADR 0124: two values of a unique property never merge on the score
         if best.held:
             return False  # ADR 0154: a held same-name pair merges only on the judge's confident "yes"
-        other = best.row.get("normName") or normalise_name(best.row.get("name") or "")
+        other = _norm_name(best.row)
         can_merge = best.method == "exact" or (semantic and same_words(norm, other))
         if self.properties:  # agreeing property facts may stand in for the same-words rule
             can_merge = can_merge or best.unique or (semantic and best.identifying >= MERGE_IDENTIFYING)
@@ -593,13 +631,13 @@ class ResolveStage:
         return can_merge
 
     async def _act(self, run: Any, scope: Scope, e: Mapping[str, Any], norm: str, kind: str, best: Scored,
-                   semantic: bool, pending: set[str] | frozenset[str], *, judge: bool = True) -> Action:
+                   semantic: Mapping[str, float] | None, pending: set[str] | frozenset[str], *, judge: bool = True) -> Action:
         """The decision table for the best candidate: what was done. With `judge` False a pair the
         judge already saw is not put to it again."""
         return (await self._act_on(run, scope, e, norm, kind, best, semantic, pending, judge=judge)).action
 
     async def _act_on(self, run: Any, scope: Scope, e: Mapping[str, Any], norm: str, kind: str, best: Scored,
-                      semantic: bool, pending: set[str] | frozenset[str], *, judge: bool = True,
+                      semantic: Mapping[str, float] | None, pending: set[str] | frozenset[str], *, judge: bool = True,
                       earlier: Any = None) -> Acted:
         """`_act`, with the judge's outcome when it was asked.
         `earlier` is a held pair's stored evidence, whose verdicts the new one is written after."""
@@ -657,7 +695,7 @@ class ResolveStage:
         memory = run.memory
         params = scope.params()
         kind = (e["type"] or "").strip().lower()
-        norm = e["normName"] or normalise_name(e["name"] or "")
+        norm = _norm_name(e)
         base = {**params, "entityType": kind, "entityId": e["id"]}
         norms = [n for n in dict.fromkeys([norm, *(normalise_name(a) for a in e["aliases"] or () if isinstance(a, str))]) if n]
         exact = any(row["id"] == x["id"] for row in [
@@ -681,7 +719,7 @@ class ResolveStage:
         config = self.config
         if exact:
             return Scored(dict(row), 1.0, "exact", [{"method": "exact", "score": 1.0}], held=holds(e, row))
-        other = row.get("normName") or normalise_name(row.get("name") or "")
+        other = _norm_name(row)
         held = holds(e, row) and same_words(norm, other)  # the same words, held like an exact pair
         short = min(len(norm), len(other)) < config.min_fuzzy_chars
         f = 0.0 if short else fuzzy(norm, other)
@@ -718,7 +756,7 @@ class ResolveStage:
                 if not is_user(row)]
 
     async def _with_properties(self, run: Any, scope: Scope, kind: str, entity_id: str, own: Sequence[Mapping[str, Any]],
-                               scored: list[Scored], judged: set[str], semantic: bool) -> list[Scored]:
+                               scored: list[Scored], judged: set[str], semantic: Mapping[str, float] | None) -> list[Scored]:
         """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
         from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
 
@@ -836,7 +874,7 @@ class ResolveStage:
             ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
         merge = {**params, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
         ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
-        target_norm = target["normName"] or normalise_name(target["name"])
+        target_norm = _norm_name(target)
         norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
         if norms:
             rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]

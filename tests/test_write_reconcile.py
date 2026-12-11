@@ -17,12 +17,13 @@ import pytest
 
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
+from neo4j_agent_memory.config import ReconcileConfig
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
-from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, render_pairs, undo
+from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, ReconcileStage, _slot_order, render_pairs, undo
 from support.w0_recordings import before_issue_61
 from support.recording import RecordingStore
 from write_fakes import ScriptedLLM, calls_without_evidence, item, targets
@@ -1487,6 +1488,44 @@ async def test_slot_candidates_zero_turns_the_slot_lane_off(store, slots):
     assert (Q.RECONCILE_SLOT_CANDIDATES_USER in sent(recording)) is bool(slots)
     with pytest.raises(ConfigError, match="reconcile.slot_candidates"):
         MemoryConfig().with_values({"reconcile.slot_candidates": -1})
+
+
+def test_a_slot_candidate_whose_saidAt_is_not_a_datetime_is_broken():
+    """Issue 408's decision: a slot candidate's `saidAt` must be a datetime. Before, a row with
+    any other value (or none) sorted as the oldest, and could still be judged; now it raises."""
+    late = datetime(2023, 5, 11, tzinfo=timezone.utc)
+    assert _slot_order({"saidAt": late, "id": "b"}) == (-late.timestamp(), "b")
+    with pytest.raises(TypeError, match=r"a slot candidate's saidAt must be a datetime, got 'yesterday'"):
+        _slot_order({"saidAt": "yesterday", "id": "a"})
+
+
+async def test_other_conversations_stops_at_the_vector_max_fetch():
+    """Issue 408's decision: `_other_conversations` reads deeper while the new statement's own
+    conversation fills the pool, but stops doubling at `search.vector_max_fetch` (the default is
+    no ceiling), as the read path's paged vector reads do."""
+    class Crowded:
+        config = MemoryConfig().with_values({"search.vector_max_fetch": 80})
+
+        def __init__(self) -> None:
+            self.ks: list[int] = []
+
+        async def _read(self, cypher: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+            self.ks.append(params["k"])
+            return [{"conversationId": "own", "labels": ["Statement", "Preference"], "score": 0.9} for _ in range(params["k"])]
+
+    stage = ReconcileStage.__new__(ReconcileStage)
+    stage.config = ReconcileConfig(pool=2, exclude_same_conversation=True)
+    memory = Crowded()
+    item = Item({"sourceConversationId": "own", "labels": ["Statement", "Preference"]})
+    await stage._other_conversations(memory, "RETURN 1", "u", [1.0], item)
+    assert memory.ks == [2, 4, 8]
+
+
+async def test_reconcile_has_no_upstream_when_distill_and_extract_are_off(store):
+    """Issue 408's decision: with neither distill nor extract on, reconcile has no upstream, and
+    runs to the conversation's last message, not to the off distill stage's (empty) cursor."""
+    stage = ReconcileStage(Memory(store, None, BASE))
+    assert stage.upstreams == () and stage.upstream is None
 
 
 def test_reconcile_v2_keeps_a_new_value_apart_from_a_contradiction():

@@ -260,7 +260,7 @@ A coroutine: call it with `await`.
 async def memory.flush(scope: Scope | None = None) -> FlushResult
 ----
 
-Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model.
+Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
 
 A coroutine: call it with `await`.
 
@@ -503,7 +503,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only, even when `learn.enabled` is off.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
-|With `learn.decisions` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do).
+|With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them.
 
 |`ValueError`
 |The scope has a `conversation_id`.

@@ -413,6 +413,7 @@ def test_config_values_have_dotted_names():
         "search.archived_overfetch": 2,
         # W0 (ADRs 0229 and 0245): one fetch unless a ceiling is set; queries cut at 1,024 terms.
         "search.fulltext_max_fetch": None,
+        "search.vector_max_fetch": None,
         "search.fulltext_max_terms": 1024,
         "context.retention": "ignore",
         "context.retention_demote_factor": 0.9,
@@ -493,6 +494,9 @@ def test_config_refuses_unknown_names(name):
         lambda: SearchConfig(fulltext_max_fetch=0),
         lambda: SearchConfig(fulltext_max_fetch=True),
         lambda: SearchConfig(fulltext_max_fetch=10.0),
+        lambda: SearchConfig(vector_max_fetch=0),
+        lambda: SearchConfig(vector_max_fetch=True),
+        lambda: SearchConfig(vector_max_fetch=10.0),
         lambda: SearchConfig(fulltext_max_terms=0),
         lambda: SearchConfig(fulltext_max_terms=None),
         lambda: SearchConfig(fulltext_max_terms=False),
