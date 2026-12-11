@@ -9,6 +9,13 @@ appear in minor versions with a callout in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **REST and Bridge transports now throw `NotFoundError` for HTTP 404
+  responses** instead of `TransportError`, preserving the server error message,
+  request ID, and error-event emission. Merged-entity creation retains its
+  documented fallback when the canonical entity read returns 404.
+
 ## 0.6.0 — 2026-10-22
 
 Each entry below names the problem it fixes and the code that changed; the

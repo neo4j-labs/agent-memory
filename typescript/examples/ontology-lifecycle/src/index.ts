@@ -32,7 +32,7 @@
  * Run: `cp .env.example .env && npm install && npm start`
  */
 
-import { MemoryClient, NotSupportedError, TransportError } from "@neo4j-labs/agent-memory";
+import { MemoryClient, NotFoundError, NotSupportedError, TransportError } from "@neo4j-labs/agent-memory";
 import type {
   BulkMessageInput,
   MigrationJob,
@@ -225,7 +225,7 @@ export async function runMigration(
 
 /** `getActive()` on a workspace with nothing bound: 404, or an unparseable body. */
 function isUnbound(error: unknown): boolean {
-  if (error instanceof NotSupportedError) return true;
+  if (error instanceof NotSupportedError || error instanceof NotFoundError) return true;
   return error instanceof TransportError && error.statusCode === 404;
 }
 
