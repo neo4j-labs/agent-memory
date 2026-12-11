@@ -337,6 +337,7 @@ def test_shapes_follow_the_fragments_a_statement_holds():
     assert set(shapes(Q.RESOLVE_USER_ENTITIES, "RESOLVE_USER_ENTITIES")) == {USER, SHARED}
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("engine", ENGINES)
 async def test_no_scoped_statement_scans_where_an_index_could_serve_it(engine, tmp_path):
     found = await explain_all(engine, tmp_path)

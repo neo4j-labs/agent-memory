@@ -29,6 +29,8 @@ from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM
 from support.recording_compatibility import translate
 
+pytestmark = pytest.mark.w0_exit
+
 FIXTURE = Path(__file__).parent / "fixtures" / "outcome_v1_unchanged.json"
 T0 = datetime(2026, 4, 6, 10, 0, tzinfo=timezone.utc)
 QUERY = "tune the piano"

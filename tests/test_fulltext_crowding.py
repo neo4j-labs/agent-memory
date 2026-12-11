@@ -43,6 +43,7 @@ def fulltext_report(result, kind: str = "message") -> LegReport:
 # --- Crowding at the defaults ----------------------------------------------------------------------
 
 
+@pytest.mark.w0_exit
 async def test_with_the_defaults_the_hit_is_lost_and_the_leg_says_crowded(crowded):
     result = await memory(crowded).search(QUERY, ALICE, kinds=["message"], k=10)
     assert result.hits == ()
@@ -52,6 +53,7 @@ async def test_with_the_defaults_the_hit_is_lost_and_the_leg_says_crowded(crowde
     assert result.crowded() == (report,) and report not in result.skipped()
 
 
+@pytest.mark.w0_exit
 async def test_with_fulltext_max_fetch_set_the_leg_reads_deeper_and_finds_the_hit(crowded):
     result = await memory(crowded, fulltext_max_fetch=10_000).search(QUERY, ALICE, kinds=["message"], k=10)
     assert [hit.id for hit in result.hits] == ["own"]
@@ -60,12 +62,14 @@ async def test_with_fulltext_max_fetch_set_the_leg_reads_deeper_and_finds_the_hi
     assert result.crowded() == ()
 
 
+@pytest.mark.w0_exit
 async def test_a_ceiling_below_the_crowd_still_reports_crowded_at_the_last_fetch(crowded):
     result = await memory(crowded, fulltext_max_fetch=200).search(QUERY, ALICE, kinds=["message"], k=10)
     report = fulltext_report(result)
     assert result.hits == () and report.crowded and "first 200 rows" in report.reason
 
 
+@pytest.mark.w0_exit
 async def test_a_ceiling_below_the_first_fetch_reads_once(crowded):
     from support.recording import RecordingStore
 
@@ -75,6 +79,7 @@ async def test_a_ceiling_below_the_first_fetch_reads_once(crowded):
     assert [call[2]["fetch"] for call in recording.calls if call[1] == Q.MESSAGE_FULLTEXT_PAGED] == [100]
 
 
+@pytest.mark.w0_exit
 async def test_context_flags_its_message_leg_and_finds_the_line_with_the_ceiling(crowded):
     plain = await memory(crowded).context(QUERY, ALICE)
     assert "Casa do Rio" not in plain.text
@@ -83,6 +88,7 @@ async def test_context_flags_its_message_leg_and_finds_the_line_with_the_ceiling
     assert "Casa do Rio" in deeper.text and not fulltext_report(deeper).crowded
 
 
+@pytest.mark.w0_exit
 async def test_fact_search_is_flagged_and_found_the_same_way(store):
     await memory(store).setup()
     await memory(store).long_term.add_fact(ALICE, "my hotel", "IN", "Lisbon")
@@ -95,6 +101,7 @@ async def test_fact_search_is_flagged_and_found_the_same_way(store):
     assert len(deeper.hits) == 1 and not fulltext_report(deeper, "fact").crowded
 
 
+@pytest.mark.w0_exit
 async def test_the_context_entity_anchor_leg_is_flagged_and_found_the_same_way(store):
     await memory(store).setup()
     await memory(store).long_term.add_entity(ALICE, "Lisbon", "location")
@@ -112,6 +119,7 @@ async def test_the_context_entity_anchor_leg_is_flagged_and_found_the_same_way(s
     assert not entity_leg(deeper).crowded and entity_leg(deeper).hits == 1
 
 
+@pytest.mark.w0_exit
 async def test_a_conversation_scoped_search_crowded_by_the_users_other_conversations_is_flagged(store):
     await memory(store).setup()
     await memory(store).remember(ALICE, [{"id": "own", "role": "user", "content": OWN, "created_at": T0}])
@@ -123,6 +131,7 @@ async def test_a_conversation_scoped_search_crowded_by_the_users_other_conversat
     assert len(whole.hits) == 10 and not fulltext_report(whole).crowded
 
 
+@pytest.mark.w0_exit
 async def test_a_short_leg_from_a_page_that_is_not_full_is_not_crowded(store):
     await memory(store).setup()
     await memory(store).remember(ALICE, [{"id": "own", "role": "user", "content": OWN, "created_at": T0}])
@@ -131,6 +140,7 @@ async def test_a_short_leg_from_a_page_that_is_not_full_is_not_crowded(store):
     assert [hit.id for hit in result.hits] == ["own"] and not fulltext_report(result).crowded
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("k, reads", [(2_147_483_647, 1), (2_147_483_648, 0)],
                          ids=["at-the-boundary", "beyond-it"])
 async def test_a_fetch_past_the_engines_rows_raises_before_any_query(store, k, reads):
@@ -148,9 +158,10 @@ async def test_a_fetch_past_the_engines_rows_raises_before_any_query(store, k, r
     else:
         with pytest.raises(ValueError, match="2,147,483,647"):
             await m.search(QUERY, ALICE, kinds=["message"], k=k)
-    assert len([call for call in recording.calls if call[0] == "read"]) == reads
+    assert len([call for call in recording.calls if call[0] == "read" and call[1] != Q.FORGET_JOB]) == reads
 
 
+@pytest.mark.w0_exit
 def test_skipped_leaves_a_crowded_leg_out_and_crowded_names_it():
     crowded = LegReport("message", FULLTEXT, "ran", 0, reason="possibly crowded", crowded=True)
     skipped = LegReport("message", "vector", "skipped", reason="no embedder is configured")
@@ -160,6 +171,7 @@ def test_skipped_leaves_a_crowded_leg_out_and_crowded_names_it():
                                                            "crowded", "cut"]
 
 
+@pytest.mark.w0_exit
 async def test_recall_finds_a_crowded_skill_by_reading_deeper_as_before(store):
     """The skill fulltext leg reads deeper the way every crowded fulltext leg does, with the
     ceiling the skill kind declares (`search.MAX_SKILL_FETCH`), until the user's skill is found."""

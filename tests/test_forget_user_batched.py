@@ -62,6 +62,7 @@ async def seed_messages(store: Any, user: str, count: int) -> None:
     )
 
 
+@pytest.mark.w0_exit
 async def test_forgets_50000_messages_in_bounded_transactions(store):
     await seed_messages(store, "u-large", 50_000)
     wrapped = BatchStore(store)

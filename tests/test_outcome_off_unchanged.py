@@ -30,6 +30,8 @@ from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
 from support.recording_compatibility import assert_as_recorded, expected_recording
 
+pytestmark = pytest.mark.w0_exit
+
 FIXTURE = Path(__file__).parent / "fixtures" / "outcome_off_unchanged.json"
 T0 = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
 QUERY = "renew my parking permit"

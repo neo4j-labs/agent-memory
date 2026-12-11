@@ -7,8 +7,12 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from neo4j_agent_memory import queries as Q
 from support.recording_compatibility import RECORDING_ADDED, RECORDING_AFTER, RECORDING_BEFORE, RECORDING_CHANGED, RECORDING_STATEMENTS, RECORDING_STORE, Placed, translate
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

@@ -37,6 +37,8 @@ from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, ent, node, targets
 from support.recording_compatibility import assert_as_recorded, expected_recording
 
+pytestmark = pytest.mark.w0_exit
+
 FIXTURE = Path(__file__).parent / "fixtures" / "key_scope_off_unchanged.json"
 T0 = datetime(2026, 4, 6, 9, 0, tzinfo=timezone.utc)
 MODEL = "fake-model"

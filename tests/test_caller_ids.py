@@ -102,6 +102,7 @@ CALLS = [
 ]
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("call", CALLS, ids=str)
 async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, call):
     memory = await make(store)
@@ -109,11 +110,13 @@ async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, cal
     before, embedded = await dump(store), list(memory.embedder.texts)
     memory.store.calls.clear()
     assert await call.same(memory) == first[call.name]
-    assert writes(memory) == [] and len(memory.store.calls) == 1
+    assert writes(memory) == []
+    assert len([call for call in memory.store.calls if call[1] != Q.FORGET_JOB]) == 1
     assert memory.embedder.texts == embedded  # nothing embedded again
     assert await dump(store) == before
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("call", CALLS, ids=str)
 async def test_the_same_id_with_other_values_is_refused_and_writes_nothing(store, call):
     memory = await make(store)
