@@ -7,7 +7,7 @@ from typing import Any, Mapping, Sequence
 
 import pytest
 
-from neo4j_agent_memory import Memory, MemoryConfig, Scope, ScopeError
+from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeError, StoreError
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
 from support.recording import RecordingStore
@@ -21,6 +21,10 @@ class BatchStore:
         self.fail_after = fail_after
         self.batches = 0
         self.largest_message_batch = 0
+
+    @property
+    def supports_forget_jobs(self) -> bool:
+        return getattr(self.inner, "supports_forget_jobs", False)
 
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         return await self.inner.read(cypher, params)
@@ -130,12 +134,13 @@ async def test_pending_job_hides_reads_and_refuses_writes(store):
         memory.retention.reinstate(scope, ["u-pending-m-1"]),
         memory.retention.release(scope, ["u-pending-m-1"]),
         memory.retention.clear(scope),
-        memory.learn(Scope("u-pending")),
         memory.flush(Scope("u-pending")),
     ]
     for call in writes:
         with pytest.raises(ScopeError, match="^this user is being forgotten; write again after forget\\(\\) returns$"):
             await call
+    # Disabled learn returns before the pending-forget guard, without touching the store.
+    assert await memory.learn(Scope("u-pending")) == FlushResult((), 0, 0)
     assert await store.read("MATCH (m:Message {userId: 'u-pending'}) RETURN count(m) AS n", {}) == [{"n": 2}]
 
 
@@ -221,3 +226,18 @@ def test_forget_batch_nodes_must_be_a_positive_integer(value):
 
 def test_forget_batch_nodes_defaults_to_10000():
     assert MemoryConfig().forget.batch_nodes == 10_000
+
+
+async def test_forget_job_capability_is_declared_and_forwarded(store):
+    from neo4j_agent_memory.stores.base import supports_forget_jobs
+
+    assert store.supports_forget_jobs is True
+    assert supports_forget_jobs(store) and supports_forget_jobs(RecordingStore(store))
+    assert supports_forget_jobs(BatchStore(store))
+    assert supports_forget_jobs(object()) is False
+
+    class Wrong(BatchStore):
+        supports_forget_jobs = "yes"
+
+    with pytest.raises(StoreError, match=r"^Wrong\.supports_forget_jobs must be a bool, got 'yes'$"):
+        Memory(Wrong(store))

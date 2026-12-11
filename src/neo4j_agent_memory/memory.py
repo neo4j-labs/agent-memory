@@ -28,7 +28,7 @@ from neo4j_agent_memory.models import Context, FlushResult, Message, SearchResul
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.stores.base import GraphStore, is_read_only
+from neo4j_agent_memory.stores.base import GraphStore, is_read_only, supports_forget_jobs
 
 # The namespace classes live in `neo4j_agent_memory.namespaces`, one module per namespace; they,
 # and the public constants of two of them, are importable from here too.
@@ -77,7 +77,7 @@ class Memory:
         if llm is not None:
             llm = _check_llm(llm)
         self.store = store
-        self._forget_jobs = _supports_forget_jobs(store)
+        self._forget_jobs = supports_forget_jobs(store)
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
         # A store opened read-only makes the Memory read-only too.
@@ -178,12 +178,14 @@ class Memory:
         if scope.conversation_id is not None:
             raise ValueError("learn() reads a user's traces across conversations: pass a Scope without a conversation_id")
         self._writable()
-        await self._refuse_forgetting(scope)
         if not self.config.learn.enabled:
             return FlushResult((), 0, 0)
         from neo4j_agent_memory.write import learn as _learn  # imported only when learn is on
 
         _learn.check(self)
+        if self.config.learn.grouping == "gds":
+            await _learn.require_gds(self)
+        await self._refuse_forgetting(scope)
         async with self._flush_lock():
             return await _learn.learn(self, scope)
 
@@ -424,24 +426,6 @@ class Memory:
         hits, reports = await _search.search_kind(self.store, self.config, query, scope, kind, limit, embedding,
                                                   **options)
         return SearchResult(tuple(hits), tuple(reports))
-
-
-def _supports_forget_jobs(store: GraphStore) -> bool:
-    """Whether a shipped engine, possibly behind a recording or test wrapper, supports jobs."""
-    seen: set[int] = set()
-    current: Any = store
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if getattr(current, "_supports_forget_jobs", False):
-            return True
-        for name in ("inner", "_inner", "backend", "_backend", "store", "_store"):
-            inner = getattr(current, name, None)
-            if inner is not None and inner is not current:
-                current = inner
-                break
-        else:
-            return False
-    return False
 
 
 def _check_llm(llm: Any) -> Any:

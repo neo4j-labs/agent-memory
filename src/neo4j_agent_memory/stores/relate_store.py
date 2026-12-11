@@ -75,7 +75,7 @@ class RelateStore:
     synchronously, for callers outside an event loop.
     """
 
-    _supports_forget_jobs = True
+    supports_forget_jobs = True
 
     def __init__(self, path: str | os.PathLike[str], *, read_only: bool = False) -> None:
         opening = _Opening.start(path, read_only)

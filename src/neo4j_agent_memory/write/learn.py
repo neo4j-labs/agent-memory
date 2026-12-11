@@ -1072,15 +1072,13 @@ def _distinct(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def learn(memory: Memory, scope: Scope) -> FlushResult:
-    """See the module docstring. `Memory.learn` has checked the configuration and holds the flush lock."""
+    """See the module docstring. `Memory.learn` has run every preflight and holds the flush lock."""
     config = memory.config.learn
     stage = LearnStage(config)
     run = StageRun(memory, stage, asyncio.Semaphore(memory.config.flush.concurrency))
     assert run.model is not None
     digest = settings_digest(memory, run.model)
     params = scope.params()
-    if config.grouping == "gds":
-        await require_gds(memory)
     traces, unjudged, skipped_judged = await _read_traces(memory, scope, config)
     skills = await memory._read(Q.LEARN_SKILLS, params)
     groups = await families_for(memory, traces, config) if config.grouping == "gds" else families(traces, config)
