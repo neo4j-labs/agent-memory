@@ -433,12 +433,13 @@ async def test_forget_conversation_keeps_derived_entities_and_relations(store):
 
     recording = RecordingStore(store)
     await Memory(recording, None, cfg, clock=lambda: CLOCK).forget(c1)
-    # One read (whether the store holds anything of c1; the review of 2026-11-27), the new Memory's
-    # one read of the schema record before its first write (issue 10), then one batch: the fixed
-    # list (ADR 0100).
-    assert [call[0] for call in recording.calls] == ["read", "read", "write_batch"]
-    assert recording.calls[1][1] == Q.META_READ
-    assert [cypher for cypher, _ in recording.calls[2][1]] == list(Q.forget_statements(c1))
+    # The pending-job lookup, one read (whether the store holds anything of c1; the review of
+    # 2026-11-27), the new Memory's one read of the schema record before its first write (issue 10),
+    # then one batch: the fixed list (ADR 0100).
+    assert [call[0] for call in recording.calls] == ["read", "read", "read", "write_batch"]
+    assert recording.calls[0][1] == Q.FORGET_JOB
+    assert recording.calls[2][1] == Q.META_READ
+    assert [cypher for cypher, _ in recording.calls[3][1]] == list(Q.forget_statements(c1))
     assert {r["conversationId"] for r in await store.read(Q.STAGE_CURSORS, {"stage": "extract"})} == {"c2"}
 
     # Every entity and relation is kept, Lisbon and Bob (named only in c1) and the tombstone

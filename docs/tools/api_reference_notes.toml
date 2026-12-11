@@ -88,10 +88,16 @@ scope = "The work to process: one user, one conversation, or shared items. `None
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
 ProcessingError = "After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
-ScopeError = "A conversation scope names a conversation that does not exist or belongs to another user."
+ScopeError = "A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending."
 TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access."
 
 # --- Individual write stages and analyses ---------------------------------------------------
+
+["engine.reclaim"]
+text = "Finishes every pending whole-user forget job, resuming each at its recorded statement and deleting its job only after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout."
+returns = "The number of pending jobs finished."
+["engine.reclaim".params]
+memory = "The writable `Memory` whose store holds the jobs."
 
 ["engine.reset_stage"]
 text = "Deletes one named write stage's cursors in the scope and returns how many were deleted. The next `flush()` of those conversations processes them from the beginning; other stages and scopes keep their cursors."
@@ -177,6 +183,7 @@ returns = "One report, for the stage named `learn`."
 ["Memory.learn".params]
 scope = "Whose traces to learn from."
 ["Memory.learn".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ValueError = "The scope has a `conversation_id`."
 ReadOnlyError = "The `Memory` is read-only, even when `learn.enabled` is off."
 ConfigError = "Before any trace is read: there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science."
@@ -221,16 +228,18 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.forget"]
-text = "Deletes the scope's memory, in one transaction: with a `conversation_id`, that conversation and everything recorded in it; without one, all of the user's memory. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now."
+text = "Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now."
 scope = "With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope (`user_id` `''`) deletes every item stored with no user."
 returns = "When it finishes, the scope's items are deleted. Tool names, which are shared by every user, are kept."
 ["Memory.forget".params]
 scope = "Whose memory to delete."
 ["Memory.forget".raises]
+ScopeError = "A conversation forget is requested while the user's whole-user forget job is pending; write again after that job returns. A second whole-user `forget()` instead resumes the job."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["Memory.forget".ignore]
+ValueError = "the bounded-statement builder raises only for a statement with no terminal bounded write, which the fixed user-forget list never contains"
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
 ["Memory.close"]
@@ -333,6 +342,7 @@ returns = "`True` when the message existed in the scope and is deleted; `False`,
 scope = "Whose message it is."
 message_id = "The message's id."
 ["ShortTermMemory.delete_message".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
@@ -345,6 +355,7 @@ scope = "As `forget()` with a `conversation_id`."
 ["ShortTermMemory.clear_session".params]
 scope = "The conversation to delete."
 ["ShortTermMemory.clear_session".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`."
@@ -426,6 +437,7 @@ target_id = "The id of the entity it points to."
 relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
 properties = "Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here."
 ["LongTermMemory.add_relationship".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`."
@@ -459,6 +471,7 @@ source_id = "The entity to merge away."
 target_id = "The entity that remains."
 canonical_name = "A new canonical name for the target. `None`: the target's is kept."
 ["LongTermMemory.merge_duplicate_entities".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`."
@@ -636,6 +649,7 @@ outcome = "How it ended, in words."
 success = "Whether the task was accomplished. `None`: not recorded."
 completed_at = "When the trace ended, timezone-aware. `None`: now. Given, it makes the completion replayable: see the text above."
 ["ReasoningMemory.complete_trace".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 NotFoundError = "The scope's user has no trace with that id."
@@ -784,6 +798,7 @@ scope = "Only the scope user's items are changed."
 scope = "Whose items they are."
 ids = "The items' ids."
 ["RetentionMemory.reinstate".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
 TypeError = "`ids` is a string, or holds something other than strings."
@@ -796,6 +811,7 @@ scope = "Only the scope user's items are changed."
 scope = "Whose items they are."
 ids = "The items' ids."
 ["RetentionMemory.release".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
 TypeError = "`ids` is a string, or holds something other than strings."
@@ -807,6 +823,7 @@ scope = "Only the scope user's items are changed."
 ["RetentionMemory.clear".params]
 scope = "Whose items to clear."
 ["RetentionMemory.clear".raises]
+ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
 

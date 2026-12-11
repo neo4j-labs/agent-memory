@@ -408,6 +408,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
@@ -452,6 +455,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
@@ -782,6 +788,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
@@ -917,6 +926,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
@@ -1651,6 +1663,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
@@ -2252,6 +2267,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |`TypeError`
 |`ids` is a string, or holds something other than strings.
 
@@ -2304,6 +2322,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |`TypeError`
 |`ids` is a string, or holds something other than strings.
 
@@ -2350,6 +2371,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |`ValueError`
 |The scope is the shared scope.

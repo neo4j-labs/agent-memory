@@ -451,13 +451,14 @@ updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 # --- Bookkeeping ----------------------------------------------------------------------------
 
 [label.PipelineMeta]
-about = "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
-written = "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on."
+about = "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
+written = "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
 default = true
 
 [label.PipelineMeta.properties]
-id = { type = "STRING", present = "always", about = "Which record: `schema`, `stage:...`, `analysis:...` or `evidence:...`." }
+id = { type = "STRING", present = "always", about = "Which record: `schema`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
+nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and removed when forget finishes." }
 schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
 schemaDraft = { type = "INTEGER", present = "on the schema record, at schema version 2", about = "The draft of schema version 2 the store was made with; a store of another draft is rebuilt." }
 embeddingModel = { type = "STRING", present = "on the schema record, once a model is configured", about = "The embedding model the store was set up with (`embedding.model`)." }

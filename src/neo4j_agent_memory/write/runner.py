@@ -470,6 +470,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     if not stages and not after:
         return FlushResult((), 0, 0)
     memory._writable()
+    memory._forgotten_during_flush.clear()
     check_stages(memory, [*stages, *after])
     if after:
         from neo4j_agent_memory.write import analyse  # imported only when one of its steps is on
@@ -569,6 +570,8 @@ async def forget_gone(memory: Memory, runs: Sequence[StageRun]) -> None:
         if int((await memory._read(Q.CONVERSATION_EXISTS, {"conversationId": conversation_id}))[0]["n"]):
             continue  # it exists and holds no indexed message
         scope = Scope(gone[conversation_id] or "", conversation_id=conversation_id)
+        if await memory._forgetting(scope):
+            continue
         await memory._write(await memory._forget_ops(scope))
         runs[0].notes.append(f"conversation {conversation_id}: deleted while a flush wrote it; "
                              "what was written for it was forgotten again")
@@ -796,16 +799,22 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                 continue  # an earlier window of its conversation failed in this round
             if outcome is _ABANDON:
                 raise RuntimeError("an abandoned window follows a failed one of its conversation")
-            worked = True
             state = states[key]
             if isinstance(outcome, _Failed):
+                worked = True
                 states[key] = await _record_failure(run, window, state, outcome.error, failed_call, blocked, pass_state)
                 continue
             ops = [] if outcome is _EMPTY else list(await stage.write(run, window, outcome.output))
             moved = replace(state, position=(window.last.index, window.last.id), through_count=window.through_count,
                             failures=0, last_error=None)
             cursor = _cursor_op(memory, stage, moved)
-            await memory._write([*ops, cursor.op])
+            async with memory._writing_window():
+                scope = StageRun.scope(window.conversation)
+                if scope.user_id in memory._forgotten_during_flush or await memory._forgetting(scope):
+                    run.drop("the user is being forgotten", len(window.target_ids))
+                    continue
+                worked = True
+                await memory._write([*ops, cursor.op])
             pass_state.cursor_written(stage.name, cursor)
             states[key] = moved
             run.count("trivial_targets", window.trivial)  # messages the skip rule showed as context
@@ -914,6 +923,9 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         state = await _unit_start(run, row, own.get(row["id"]), end)
         if state is None:
             continue
+        scope = StageRun.scope(conversation)
+        if scope.user_id in memory._forgotten_during_flush or await memory._forgetting(scope):
+            continue
         after = state.position
         first = [WindowMessage.from_row(r) for r in await memory._read(Q.PENDING_MESSAGES, {
             "conversationId": conversation.id, "afterIndex": after[0] if after else None,
@@ -976,7 +988,10 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
         moved = replace(state, failures=failures, last_error=message[:ERROR_CHARS])
         failed_call.add(window.conversation.id)
     cursor = _cursor_op(memory, stage, moved)
-    await memory._write([cursor.op])
+    scope = StageRun.scope(window.conversation)
+    async with memory._writing_window():
+        if scope.user_id not in memory._forgotten_during_flush and not await memory._forgetting(scope):
+            await memory._write([cursor.op])
     pass_state.cursor_written(stage.name, cursor)
     return moved
 
@@ -997,6 +1012,7 @@ async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
     so the next flush() processes those conversations from the start. Returns how
     many were deleted. For tests and operators."""
     memory._writable()
+    await memory._refuse_forgetting(scope)
     params = {**scope.params(), "stage": stage}
     found = int((await memory._read(Q.CURSORS_IN_SCOPE, params))[0]["n"])
     if found:
@@ -1015,6 +1031,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     if is_item_stage(chosen):
         raise ConfigError(f"the {chosen.name} stage judges traces and conversations, not given messages: flush() runs it")
     memory._writable()
+    await memory._refuse_forgetting(scope)
     check_stages(memory, [chosen])
     if scope.conversation_id is None:
         raise ScopeError("run_stage needs a Scope with a conversation_id")

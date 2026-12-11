@@ -48,6 +48,7 @@ class LongTermMemory:
         name are separate until resolution's judge finds evidence that they are
         this one (ADR 0154)."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         key = entity_key(scope, entity_type, name)
         text = f"{name}: {description}" if description else name
         async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
@@ -72,7 +73,7 @@ class LongTermMemory:
         entity = Entity.from_row(stored[0])
         if entity.merged_into:
             # ENTITIES_WRITE updated the entity this one was merged into, which is live.
-            entity = await self.get_entity(scope, entity.merged_into)
+            entity = await self._get_entity(scope, entity.merged_into)
         return entity
 
     async def _check_merge_target(self, scope: Scope, key: str) -> None:
@@ -91,6 +92,11 @@ class LongTermMemory:
             )
 
     async def get_entity(self, scope: Scope, entity_id: str) -> Entity:
+        if await self._m._forgetting(scope):
+            raise NotFoundError(f"no entity {entity_id} in this scope")
+        return await self._get_entity(scope, entity_id)
+
+    async def _get_entity(self, scope: Scope, entity_id: str) -> Entity:
         rows = await self._m._read(Q.ENTITY_BY_ID, {**scope.params(), "entityId": entity_id})
         if not rows:
             raise NotFoundError(f"no entity {entity_id} in this scope")
@@ -98,6 +104,8 @@ class LongTermMemory:
 
     async def get_entity_by_name(self, scope: Scope, name: str) -> Entity | None:
         """The live entity with this exact name (or alias), or None."""
+        if await self._m._forgetting(scope):
+            return None
         rows = await self._m._read(Q.ENTITIES_BY_NAME, {**scope.params(), "name": name})
         return Entity.from_row(rows[0]) if rows else None
 
@@ -116,6 +124,7 @@ class LongTermMemory:
         """A typed edge when the type is on `long_term.allowed_relations`,
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         props = dict(properties or {})
         reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
         if reserved:
@@ -123,7 +132,7 @@ class LongTermMemory:
         kind, predicate = relation_type(relationship_type, self._allowed)
         for entity_id in (source_id, target_id):
             # The write skips a merged-away end, where the edge would be invisible; say why instead.
-            merged_into = (await self.get_entity(scope, entity_id)).merged_into
+            merged_into = (await self._get_entity(scope, entity_id)).merged_into
             if merged_into:
                 raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
         await self._write_relationships(scope, [(source_id, target_id, kind, predicate, "explicit", props)])
@@ -143,6 +152,8 @@ class LongTermMemory:
         """Live entities within `depth` hops over entity relationships, in either
         direction. With `relationship_type`, only over edges of that relation."""
         check_count(depth, "depth", maximum=Q.MAX_RELATION_DEPTH)
+        if await self._m._forgetting(scope):
+            return []
         params = {
             **scope.params(),
             "entityId": entity_id,
@@ -170,10 +181,11 @@ class LongTermMemory:
         """Merge source into target: the target gains the source's relationships
         and names, and the source is kept as a tombstone (`mergedInto`)."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         if source_id == target_id:
             raise ValueError("cannot merge an entity into itself")
         for entity_id in (source_id, target_id):
-            if (await self.get_entity(scope, entity_id)).merged_into:
+            if (await self._get_entity(scope, entity_id)).merged_into:
                 raise ValueError(f"entity {entity_id} has already been merged")
         rows = await self._m._read(
             Q.ENTITY_RELATIONSHIPS,
@@ -198,7 +210,7 @@ class LongTermMemory:
             },
         )
         await self._write_relationships(scope, copies, extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
-        return await self.get_entity(scope, target_id)
+        return await self._get_entity(scope, target_id)
 
     async def _write_relationships(
         self,
@@ -271,6 +283,7 @@ class LongTermMemory:
         With a conversation in the scope, the conversation is created on first use, and one of
         another scope is refused before anything is written."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         given = {**props, "conversationId": scope.conversation_id}
 
         async def send(statement: str, new_id: str) -> None:

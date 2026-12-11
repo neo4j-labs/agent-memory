@@ -87,6 +87,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.scope import Scope
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
@@ -251,6 +252,16 @@ _TRACE_VECTOR_SEARCH_USER = (
     'LIMIT $k'
 )
 
+_MESSAGE_VECTOR_LEGS = (
+    _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"),
+    _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"),
+    _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
+    _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL AND m.conversationId = $conversationId"),
+    Q.MESSAGE_VECTOR_SEARCH_USER, Q.MESSAGE_VECTOR_SEARCH_SHARED,
+    Q.MESSAGE_VECTOR_SEARCH_USER_CONVERSATION, Q.MESSAGE_VECTOR_SEARCH_SHARED_CONVERSATION,
+)
+_MESSAGE_LEGS = (*_MESSAGE_VECTOR_LEGS, _MESSAGE_FULLTEXT_SEARCH, Q.MESSAGE_FULLTEXT_PAGED)
+
 W0_STATEMENTS: tuple[Replacement, ...] = (
     Replacement("0228", _MESSAGE_FULLTEXT_SEARCH, (Q.MESSAGE_FULLTEXT_PAGED,), _READ_PATH),
     Replacement("0228", _STATEMENT_FULLTEXT_SEARCH, (Q.STATEMENT_FULLTEXT_PAGED,), frozenset({"default"})),
@@ -294,6 +305,10 @@ class Before:
     placed: Placed
     recordings: frozenset[str]
     params: Callable[[Mapping[str, Any]], dict[str, Any]]
+    first: bool = False  # only before the recording's first occurrence of `recorded`
+    occurrence: int | None = None  # or only before its nth occurrence (recordings are fixed scripts)
+    when: Callable[[Mapping[str, Any]], bool] | None = None
+    unless_seen: tuple[str, ...] = ()  # skip when an earlier call of this recording part used one
 
     def __post_init__(self) -> None:
         assert self.recordings <= RECORDINGS, self.recordings - RECORDINGS
@@ -316,6 +331,14 @@ class After:
 def _scope_of(params: Mapping[str, Any]) -> dict[str, Any]:
     """The scope's parameters (`Scope.params()`) of a recorded statement's."""
     return {name: params[name] for name in ("userId", "conversationId", "workspaceId")}
+
+
+def _forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
+    return {"jobId": f"forget:{params.get('userId') or ''}"}
+
+
+# Issue 406: one separate indexed job read at the entry to every public read or write.
+_FORGET_JOB_READ = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
 
 
 # The facts and preferences the default recording stores, in conversation c1 of user u1, which
@@ -389,6 +412,57 @@ def _conversation_of(params: Mapping[str, Any]) -> dict[str, Any]:
 # stored in a conversation reads whether the conversation is another scope's, then sends
 # CONVERSATION_ENSURE in its write's transaction; c1 exists, so the store is unchanged.
 W0_BEFORE: tuple[Before, ...] = (
+    Before("0406", _MESSAGES_WRITE, _FORGET_JOB_READ, Placed.READ, _REMEMBERED, _forget_job),
+    Before("0406", _ENTITIES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default", "key_scope"}), _forget_job),
+    Before("0406", Q.ENTITY_BY_ID, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job, first=True),
+    Before("0406", _FACTS_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
+    Before("0406", _PREFERENCES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
+    Before("0406", _TRACE_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", Q.TRACE_GET, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, occurrence=5),
+    Before("0406", Q.TRACES_LIST, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", _TOOL_STATS, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", Q.STEP_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", Q.TOOL_CALL_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", Q.TRACE_COMPLETE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
+           _FORGET_JOB_READ, Placed.READ, frozenset({"default", "outcome_off", "reasoning", "traces"}), _forget_job),
+    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId"), _FORGET_JOB_READ, Placed.READ,
+           frozenset({"key_scope", "outcome_off", "outcome_v1", "reasoning", "traces"}), _forget_job),
+    Before("0406", _MESSAGE_VECTOR_SEARCH.format(where="m.userId IS NULL"), _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_off", "traces"}), _forget_job),
+    Before("0406", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, first=True),
+    Before("0406", _TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_v1", "traces"}), _forget_job),
+    Before("0406", Q.TRACE_VECTOR_SEARCH_USER, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS),
+    *(Before("0406", recorded, _FORGET_JOB_READ, Placed.READ,
+             frozenset({"outcome_off", "outcome_v1", "traces"}), _forget_job, unless_seen=_MESSAGE_LEGS)
+      for recorded in (Q.CONTEXT_TRACES_USER, Q.CONTEXT_TRACES_SHARED,
+                       Q.CONTEXT_TRACES_JUDGED_USER, Q.CONTEXT_TRACES_JUDGED_SHARED)),
+    Before("0406", _MESSAGE_FULLTEXT_SEARCH, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_off", "traces"}), _forget_job, unless_seen=_MESSAGE_VECTOR_LEGS),
+    Before("0406", Q.CONVERSATION_GET, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_off", "outcome_v1"}), _forget_job),
+    Before("0406", Q.CONVERSATIONS_LIST, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_off", "outcome_v1"}), _forget_job),
+    Before("0406", Q.FORGET_CONVERSATION_FOUND, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"default", "reasoning", "key_scope"}), _forget_job),
+    Before("0406", Q.STAGE_CURSORS, Q.FORGET_JOBS, Placed.READ,
+           frozenset({"key_scope", "outcome_off", "write_stages"}), lambda p: {}),
+    Before("0406", Q.STAGE_CURSORS_IN_SCOPE, Q.FORGET_JOBS, Placed.READ,
+           frozenset({"key_scope", "outcome_off", "write_stages"}), lambda p: {}),
+    Before("0406", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"key_scope", "outcome_off"}),
+           lambda p: {"jobId": "forget:" if p.get("conversationId") in ("c9", "shared") else "forget:u1"},
+           when=lambda p: p.get("limit") == 1),
+    Before("0406", Q.PENDING_MESSAGES, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"write_stages"}),
+           lambda p: {"jobId": "forget:" if p.get("conversationId") == "c4" else
+                      "forget:u2" if p.get("conversationId") == "c3" else "forget:u1"},
+           when=lambda p: p.get("limit") == 1),
+    *(Before("0406", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
+      for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
+                       Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),
     Before("0255", _MESSAGES_WRITE, _MESSAGE_IDS_ELSEWHERE, Placed.READ, _REMEMBERED,
            lambda p: {**_conversation_of(p), "ids": _message_ids(p)}),
     Before("0255", _ENTITIES_WRITE, _ENTITY_MERGE_TARGET, Placed.READ, frozenset({"default", "key_scope"}),
@@ -695,6 +769,7 @@ def _share_flush_discovery(items: list[Any]) -> list[Any]:
     out = []
     previous: str | None = None
     seen: set[str] = set()
+    jobs_seen = False
     for i, item in enumerate(items):
         call = _recorded_call(item)
         if call is None:
@@ -707,6 +782,8 @@ def _share_flush_discovery(items: list[Any]) -> list[Any]:
         cypher, params = ops[0]
         if tag == "read" and cypher == Q.FLUSH_CONVERSATIONS:
             following = _recorded_call(items[i + 1]) if i + 1 < len(items) else None
+            if following is not None and following[1] and following[1][0][0] == Q.FORGET_JOBS:
+                following = _recorded_call(items[i + 2]) if i + 2 < len(items) else None
             stage = following[1][0][1].get("stage") if following is not None and following[0] == "read" \
                 and following[1][0][0] == Q.STAGE_CURSORS else previous
             known = stage in WRITE_STAGES and previous in WRITE_STAGES
@@ -715,8 +792,13 @@ def _share_flush_discovery(items: list[Any]) -> list[Any]:
             )
             if new_pass:
                 seen = set()
+                jobs_seen = False
                 out.append(item)
             previous = stage
+        elif tag == "read" and cypher == Q.FORGET_JOBS:
+            if not jobs_seen:
+                out.append(item)
+                jobs_seen = True
         elif tag == "read" and cypher == Q.STAGE_CURSORS and previous is not None:
             stage = params["stage"]
             if stage not in seen:
@@ -840,6 +922,34 @@ def _trace_fulltext_outputs(recording: str, expected: Any) -> Any:
     return expected
 
 
+# The statements with rows left when each recording forgets its whole user. Each gets a second
+# bounded execution, the zero-delete one that ends its loop; all the others get only that zero one.
+_FORGET_NONEMPTY = {
+    "default": {Q.DELETE_SCOPE_MESSAGES, Q.DELETE_SCOPE_ENTITIES, Q.DELETE_SCOPE_CONVERSATIONS},
+    "reasoning": {Q.DELETE_SCOPE_TRACES, Q.DELETE_SCOPE_CONVERSATIONS},
+}
+
+
+def batched_user_forget(ops: list[tuple[str, dict[str, Any]]], recording: str = "default") -> list[Any] | None:
+    """The deterministic two quiet-pass call sequence replacing a recorded whole-user forget."""
+    if not ops or ops[0][0] != Q.DELETE_SCOPE_SKILL_STEPS or ops[0][1].get("conversationId") is not None:
+        return None
+    recorded = ops[0][1]
+    scope = Scope(recorded["userId"] or "")
+    params = {**recorded, "conversationId": None, "conversationFound": True, "batchNodes": 10_000}
+    job = {"jobId": f"forget:{scope.user_id}"}
+    out: list[Any] = [["write_batch", [[Q.FORGET_JOB_START, job]]], ["read", Q.FORGET_JOB, job]]
+    for pass_index in range(2):
+        for index, statement in enumerate(Q.forget_statements(scope)):
+            nonempty = pass_index == 0 and statement in _FORGET_NONEMPTY.get(recording, set())
+            for _ in range(2 if nonempty else 1):
+                out.append(["read", Q.bounded_forget_statement(statement, remaining=True), params])
+                out.append(["write_batch", [[Q.bounded_forget_statement(statement), params]]])
+            out.append(["write_batch", [[Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1}]]])
+    out.append(["write_batch", [[Q.FORGET_JOB_DELETE, job]]])
+    return out
+
+
 def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     """`expected` (a recording, or the part of one at `at`) with what W0 adds put in (`W0_ADDED`,
     `W0_STORE`), the stored items it alters altered (`W0_CHANGED`), what it sends before a recorded
@@ -849,9 +959,21 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     table = _replacements(recording)
     before = [b for b in W0_BEFORE if recording in b.recordings]
     after = [a for a in W0_AFTER if recording in a.recordings]
+    occurrences: dict[int, int] = {}
+    seen_statements: set[str] = set()
 
     def sent_before(placed: Placed, cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-        return [(b.statement, b.params(params)) for b in before if b.placed is placed and b.recorded == cypher]
+        out = []
+        for b in before:
+            if (b.placed is not placed or b.recorded != cypher or (b.when is not None and not b.when(params))
+                    or seen_statements.intersection(b.unless_seen)):
+                continue
+            occurrence = occurrences.get(id(b), 0) + 1
+            occurrences[id(b)] = occurrence
+            if (b.first and occurrence != 1) or (b.occurrence is not None and occurrence != b.occurrence):
+                continue
+            out.append((b.statement, b.params(params)))
+        return out
 
     def sent_after(cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         return [(a.statement, a.params(params)) for a in after if a.recorded == cypher and a.matches(params)]
@@ -863,17 +985,25 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
 
     def translate_calls(items: list[Any]) -> list[Any]:
         out: list[Any] = []
+        seen_statements.clear()
         for item in items:
             call = _recorded_call(item)
             if call is None:
                 out.append(item)
                 continue
             tag, ops = call
+            if tag == _BATCH and (batched := batched_user_forget(ops, recording)) is not None:
+                out.extend(batched)
+                continue
+            cursor = next((params["cursor"] for cypher, params in ops if cypher == Q.CURSOR_WRITE), None)
+            if cursor is not None and (len(ops) > 1 or cursor["stage"] in ("distill", "extract")):
+                out.append(["read", Q.FORGET_JOB, {"jobId": f"forget:{cursor['userId'] or ''}"}])
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
             if tag != _BATCH:
                 out.extend(["read", c, p] for cypher, params in ops for c, p in sent_after(cypher, params))
+            seen_statements.update(cypher for cypher, _ in ops)
         return _share_flush_discovery(out)
 
     translated = _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)

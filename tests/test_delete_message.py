@@ -77,7 +77,7 @@ async def test_a_message_that_is_not_the_scopes_deletes_nothing_and_sends_nothin
     for scope, message in ((Scope("u2"), "c1-0"), (Scope("u1", conversation_id="c2"), "c1-0"), (Scope("u1"), "nothing"),
                            (Scope(""), "c1-0")):
         assert await other.short_term.delete_message(scope, message) is False, (scope, message)
-    assert [call[0] for call in recording.calls] == ["read"] * 4
+    assert [call[0] for call in recording.calls] == ["read"] * 8  # a job lookup and the find per call
     assert await ids_of(store, "MATCH (m:Message) RETURN m.id AS id") == ["c1-0", "c2-0", "c9-0"]
 
 

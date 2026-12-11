@@ -24,7 +24,7 @@ over-fetches.
 
 from __future__ import annotations
 
-from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
+from neo4j_agent_memory._scope_filter import ScopedStatement, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.scope import Scope
 
@@ -2870,9 +2870,43 @@ FORGET_DRAWN_USER_REFLECTIONS = scoped(
 )
 
 
+# A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
+# existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
+FORGET_JOB = (
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
+)
+FORGET_JOB_START = (
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) ON CREATE SET j.nextStatement = 0"
+)
+FORGET_JOB_ADVANCE = (
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
+)
+FORGET_JOB_DELETE = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) DELETE j"
+FORGET_JOBS = (
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' RETURN j.id AS id"
+)
+
+
+def bounded_forget_statement(statement: str, *, remaining: bool = False) -> str:
+    """One execution of a user-forget statement, limited to $batchNodes targets.
+
+    The user list's writes all end in one DELETE, DETACH DELETE or REMOVE of one variable. With
+    `remaining`, the same bounded match only counts whether another execution is needed.
+    """
+    for marker in (" DETACH DELETE ", " DELETE ", " REMOVE ", " SET "):
+        head, found, tail = statement.rpartition(marker)
+        if found:
+            variable = tail.split(None, 1)[0].split(".", 1)[0]
+            action = f"RETURN count({variable}) AS n" if remaining else marker.strip() + " " + tail
+            bounded = f"{head} WITH {variable} LIMIT $batchNodes {action}"
+            return scoped(bounded) if isinstance(statement, ScopedStatement) else bounded
+    raise ValueError(f"forget statement has no bounded write: {statement}")
+
+
 def forget_statements(scope: Scope) -> tuple[str, ...]:
-    """What `Memory.forget(scope)` sends, in order, in one transaction: one fixed list per
-    shape of scope, whatever the configuration (ADR 0100). A feature that writes something
+    """What `Memory.forget(scope)` sends, in order: one fixed list per shape of scope, whatever
+    the configuration (ADR 0100). A conversation's list runs in one transaction; a whole user's
+    runs through `bounded_forget_statement`. A feature that writes something
     these lists would leave adds its statement here in the same change. Every
     statement is sent with the scope's parameters and `conversationFound`
     (FORGET_CONVERSATION_FOUND); a statement that resets something of the whole user when a

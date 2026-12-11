@@ -297,7 +297,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only, even when no stage is on.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|A conversation scope names a conversation that does not exist or belongs to another user.
+|A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending.
 
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
@@ -502,6 +502,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only, even when `learn.enabled` is off.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them.
 
@@ -671,7 +674,7 @@ A coroutine: call it with `await`.
 async def memory.forget(scope: Scope) -> None
 ----
 
-Deletes the scope's memory, in one transaction: with a `conversation_id`, that conversation and everything recorded in it; without one, all of the user's memory. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
+Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
 
 A coroutine: call it with `await`.
 
@@ -702,6 +705,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|A conversation forget is requested while the user's whole-user forget job is pending; write again after that job returns. A second whole-user `forget()` instead resumes the job.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
@@ -724,6 +730,37 @@ A coroutine: call it with `await`.
 
 // end::Memory.close[]
 // end::Memory[]
+
+// tag::engine.reclaim[]
+[#api-reclaim]
+== `reclaim()`
+
+[source,python]
+----
+async def reclaim(memory: Memory) -> int
+----
+
+From `neo4j_agent_memory.engine`.
+
+Finishes every pending whole-user forget job, resuming each at its recorded statement and deleting its job only after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
+
+A coroutine: call it with `await`.
+
+.Parameters of `reclaim()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+memory+`
+|`+Memory+`
+|required
+|The writable `Memory` whose store holds the jobs.
+
+|===
+
+*Returns* `+int+`. The number of pending jobs finished.
+
+// end::engine.reclaim[]
 
 // tag::engine.reset_stage[]
 [#api-reset-stage]

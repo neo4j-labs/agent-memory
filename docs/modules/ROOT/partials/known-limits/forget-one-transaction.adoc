@@ -1,10 +1,9 @@
 // One wording of this known limit for every page that states it. Change it here when the behaviour changes.
 [NOTE]
-.Known limit: `forget()` is one transaction, and waits for `flush()`
+.Known limit: conversation forget is one transaction, and another process can write after a user forget
 ====
-`forget()` and `delete_message()` each send their statements as one transaction whose size grows with what they delete; for a user they find what to delete through the user's indexes, but for the shared scope most of the statements read every node of their label across all users to find the shared items.
-Forgetting a large user in a large shared database is therefore one long transaction that holds its locks while it runs, and on a server with a limit on transaction memory it can fail and roll back each time it is tried.
-How large a user has to be for that has not been measured.
-`forget()` also takes the same lock as `flush()` and `learn()`, so it waits for a `flush()` running on the same `Memory` to finish.
-Forgetting a user's conversations one at a time before the user keeps each transaction smaller; test forgetting your largest users before you rely on it.
+Forgetting a whole user first writes a forget job, which hides the user from every public read and refuses public writes, then deletes in bounded, resumable transactions without waiting for a running `flush()` on the same `Memory`.
+Until a batch runs, a caller's own Cypher or another program can still read the rows it has not deleted.
+There is no lease between processes: a flush in another process can write a window after the last pass has finished, leaving new rows for the user.
+Forgetting one conversation and `delete_message()` still send their statements in one transaction whose size grows with what they delete, under the same lock as `flush()` and `learn()`.
 ====

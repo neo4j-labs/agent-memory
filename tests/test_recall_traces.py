@@ -23,10 +23,10 @@ async def test_nothing_stored_gives_an_empty_context_and_writes_nothing(store):
     found = await memory.recall_traces(QUERY, Scope("u1"))
     assert found.sections == () and found.text == "" and found.tokens == 0 and found.token_budget is None
     assert {(l.kind, l.leg, l.status) for l in found.legs} == {("trace", "vector", "ran"), ("trace", "fulltext", "ran")}
-    assert [call[0] for call in recording.calls] == ["read", "read"]  # nothing found: no step read
+    assert [call[0] for call in recording.calls] == ["read", "read", "read"]  # the job lookup and two legs; no step read
 
 
-async def test_one_embedding_and_three_reads_and_no_write(store):
+async def test_one_embedding_and_four_reads_and_no_write(store):
     memory = await make(store)
     await trace(memory, "u1", "c1", "booking", ["a"])
     recording = RecordingStore(store)
@@ -41,7 +41,7 @@ async def test_one_embedding_and_three_reads_and_no_write(store):
     found = await reader.recall_traces(QUERY, Scope("u1"))
     assert len(section_lines(found)) == 1
     assert calls == [QUERY]
-    assert [call[0] for call in recording.calls] == ["read", "read", "read"]
+    assert [call[0] for call in recording.calls] == ["read", "read", "read", "read"]
 
 
 async def test_successful_first_then_not_recorded_then_a_warning_outside_k(store):

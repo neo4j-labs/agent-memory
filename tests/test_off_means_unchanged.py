@@ -74,7 +74,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     })
 
 
-def with_complete_forget(calls: list[Any]) -> list[Any]:
+def with_complete_forget(calls: list[Any], recording: str = "default") -> list[Any]:
     """The recorded calls with each `forget` batch replaced by the fixed list `forget` sends
     since ADR 0100, with the same parameters and `conversationFound`, after the read that
     answers it for a conversation. A forget batch is recognised by its first
@@ -82,6 +82,7 @@ def with_complete_forget(calls: list[Any]) -> list[Any]:
     call, and the stores after each forget, must still be what it recorded (a store with no
     feature data loses nothing more)."""
     from neo4j_agent_memory import queries as Q
+    from support.w0_recordings import batched_user_forget
 
     out = []
     for call in calls:
@@ -92,9 +93,13 @@ def with_complete_forget(calls: list[Any]) -> list[Any]:
                 # Since the review of 2026-11-27: one read of whether the store holds anything of
                 # the conversation, and its answer sent with every statement (both scripts forget
                 # a conversation that holds messages).
+                out.append(["read", Q.FORGET_JOB, {"jobId": f"forget:{params['userId'] or ''}"}])
                 out.append(["read", Q.FORGET_CONVERSATION_FOUND, params])
             sent = {**params, "conversationFound": True}
             call = ["write_batch", [[cypher, sent] for cypher in Q.forget_statements(scope)]]
+            if scope.conversation_id is None:
+                out.extend(batched_user_forget(call[1], recording))
+                continue
         out.append(call)
     return out
 

@@ -632,6 +632,17 @@ def _unit_float(section: str, obj: Any, *names: str) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgetConfig:
+    """How a whole user's memory is deleted after its forget job hides it."""
+
+    # The most nodes one execution of one forget statement deletes, per label.
+    batch_nodes: int = 10_000
+
+    def __post_init__(self) -> None:
+        _check_positive("forget", self, "batch_nodes")
+
+
+@dataclass(frozen=True, slots=True)
 class FlushConfig:
     """How `flush()` runs the enabled stages. Only acts when a stage is enabled.
     `concurrency` and `batch_windows` do not change what is written."""
@@ -1475,6 +1486,7 @@ class MemoryConfig:
     search: SearchConfig = field(default_factory=SearchConfig)
     long_term: LongTermConfig = field(default_factory=LongTermConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
+    forget: ForgetConfig = field(default_factory=ForgetConfig)
     flush: FlushConfig = field(default_factory=FlushConfig)
     distill: DistillConfig = field(default_factory=DistillConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)

@@ -76,6 +76,7 @@ class ReasoningMemory:
         compared with nothing, and leaves the conversation's as it is).
         `started_at` is when the trace started (now by default)."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         _conversation(scope)
         _aware(started_at, "started_at")
         # The trace stores no session_id of its own: the conversation's is what a replay compares,
@@ -126,6 +127,7 @@ class ReasoningMemory:
         ScopeError, before anything is written. `created_at` is when the step was taken (now by
         default)."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         _aware(created_at, "created_at")
         step = {"reasoning": thought, "actionTaken": action, "result": observation}
         values = Values({"traceId": trace_id, **step}, {"createdAt": created_at})
@@ -166,6 +168,7 @@ class ReasoningMemory:
         holds raises ScopeError, before anything is written. `created_at` is when the call was
         made (now by default)."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         status = _status(status)
         _aware(created_at, "created_at")
         call = {
@@ -212,6 +215,7 @@ class ReasoningMemory:
         of two programs completing one trace at the same moment exactly one wins: the other
         reads the winner's values back and raises IdConflictError."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         _aware(completed_at, "completed_at")
         replay = Values({"outcome": outcome, "success": success}, {"completedAt": completed_at})
         missing = NotFoundError(f"no trace {trace_id} in this scope")
@@ -243,6 +247,8 @@ class ReasoningMemory:
         return Trace.from_row(row)
 
     async def get_trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
+        if await self._m._forgetting(scope):
+            return None
         found = await self._get(scope, trace_id)
         if found is None:
             return None
@@ -252,12 +258,16 @@ class ReasoningMemory:
     async def list_traces(self, scope: Scope, *, limit: int = 100) -> list[Trace]:
         """The user's traces, newest first; only the conversation's when the scope has one."""
         check_count(limit, "limit", minimum=0)
+        if await self._m._forgetting(scope):
+            return []
         rows = await self._m._read(Q.TRACES_LIST, {**scope.params(), "limit": limit})
         return [Trace.from_row(row) for row in rows]
 
     async def get_tool_stats(self, scope: Scope, tool_name: str | None = None) -> list[ToolStats]:
         """Usage per tool, counted from the scope's tool calls: the user's, and only the
         conversation's when the scope has one."""
+        if await self._m._forgetting(scope):
+            return []
         rows = await self._m._read(Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
         return [ToolStats.from_row(row) for row in rows]
 
@@ -293,6 +303,7 @@ class ReasoningMemory:
         changes the outcome alone). Without a `trace_id`, a conversation in the scope is created
         on first use, and one of another scope is refused before anything is written."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         chosen = _text_arg(chosen, "chosen")
         if not chosen:
             raise ValueError("chosen must be a non-empty string")
@@ -366,6 +377,7 @@ class ReasoningMemory:
         `record_decision` refuses it. An id another user's decision holds is not told from an
         unknown one: both raise NotFoundError."""
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         decision_id, outcome = required_id(decision_id, "decision_id"), _text_arg(outcome, "outcome")
         missing = NotFoundError(f"no decision {decision_id} in this scope")
         try:

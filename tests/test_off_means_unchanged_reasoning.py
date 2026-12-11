@@ -85,5 +85,5 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 async def test_off_means_unchanged_for_reasoning(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = expected_recording("reasoning", FIXTURE, recording, "NAM_RECORD_OFF_FIXTURE")
-    expected["calls"] = with_complete_forget(expected["calls"])  # ADR 0100
+    expected["calls"] = with_complete_forget(expected["calls"], "reasoning")  # ADR 0100
     assert_as_recorded(recording, expected)

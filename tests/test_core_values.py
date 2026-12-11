@@ -167,6 +167,8 @@ def test_config_values_have_dotted_names():
         "context.entities_superseded": "show",
         "context.anchor_names": False,
         "context.instructions_complete": False,
+        # Whole-user forget is batched; conversation forget and delete_message keep one transaction.
+        "forget.batch_nodes": 10000,
         # The write path (docs/candidates/write-path-runner.md): every stage off.
         "flush.concurrency": 8,
         "flush.batch_windows": 32,

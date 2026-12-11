@@ -52,6 +52,13 @@ VECTOR = "vector"
 FULLTEXT = "fulltext"
 # The reason a leg that reads the query's words gives when it has none (`checks.sanitise_fulltext`).
 NO_TERMS = "the query has no letters or digits"
+FORGET_REASON = "the user is being forgotten"
+
+
+def forgetting_reports(kinds: Sequence[str], legs: Sequence[str] = (VECTOR, FULLTEXT)) -> list[LegReport]:
+    """The requested legs of these kinds skipped while the scope's whole-user forget job exists."""
+    return [LegReport(kind, leg, "skipped", reason=FORGET_REASON)
+            for kind in dict.fromkeys(kinds) for leg in legs]
 
 
 @dataclass(frozen=True)
@@ -182,6 +189,16 @@ def _spec(kind: str) -> _Kind:
     return KINDS[kind] if kind in KINDS else INTERNAL_KINDS[kind]
 
 
+def validate_search(kinds: Sequence[str], k: int) -> None:
+    """The public search arguments, checked before any store access."""
+    if isinstance(kinds, str):
+        raise TypeError("kinds must be a sequence of kind names, not a string")
+    unknown = sorted(set(kinds) - KINDS.keys())
+    if unknown:
+        raise ValueError(f"unknown search kinds {unknown}; known: {sorted(KINDS)}")
+    check_count(k, "k")
+
+
 async def search(
     store: GraphStore,
     embedder: Any,
@@ -195,17 +212,15 @@ async def search(
     category: str | None = None,
     success_only: bool = False,
     calls: Any = None,
+    forgotten: bool = False,
 ) -> SearchResult:
     """Run the legs for each kind; `k` and `threshold` apply per kind.
 
     `category` filters preferences and `success_only` filters traces.
     """
-    if isinstance(kinds, str):
-        raise TypeError("kinds must be a sequence of kind names, not a string")
-    unknown = sorted(set(kinds) - KINDS.keys())
-    if unknown:
-        raise ValueError(f"unknown search kinds {unknown}; known: {sorted(KINDS)}")
-    check_count(k, "k")
+    validate_search(kinds, k)
+    if forgotten:
+        return SearchResult((), tuple(forgetting_reports(kinds)))
     embedding = await query_embedding(embedder, config, query, calls)
     hits: list[Hit] = []
     reports: list[LegReport] = []
