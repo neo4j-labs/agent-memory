@@ -2,17 +2,51 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from enum import Enum
 from typing import Any, Literal
+from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 from pydantic_settings.sources import DotEnvSettingsSource
+
+from neo4j_agent_memory.embeddings.vertex_models import (
+    VERTEX_DEFAULT_EMBEDDING_MODEL,
+    VERTEX_DEFAULT_OUTPUT_DIMENSIONALITY,
+    VERTEX_EMBEDDING_MODELS,
+    VERTEX_RETIRED_EMBEDDING_MODELS,
+)
 
 # Strict config shared by every child config model. Misspelled fields raise
 # at construction time instead of being silently dropped.
 _STRICT_CONFIG = ConfigDict(extra="forbid")
+
+# Host of the managed, REST-only NAMS service. Endpoints pointed here must
+# carry a ``/v<N>`` segment (see ``nams.endpoints.detect_protocol``); a bare
+# host would otherwise fall back to the TCK bridge protocol and silently fail.
+_HOSTED_NAMS_HOST = "memory.neo4jlabs.com"
+# Matches a ``/v<digits>`` path segment — mirrors ``nams.endpoints._REST_RE``.
+_VERSION_SEGMENT_RE = re.compile(r"/v\d+(/|$)")
+
+
+def _normalize_nams_endpoint(endpoint: str) -> str:
+    """Append ``/v1`` to a bare hosted-service URL.
+
+    The managed service at ``memory.neo4jlabs.com`` is REST-only and served
+    under ``/v1``. A user who copies the base URL from the docs (without the
+    suffix) would otherwise be auto-routed to the TCK bridge protocol and fail
+    silently. Normalize only for the hosted host so version-less on-prem /
+    localhost endpoints keep their bridge behavior. See issue #129.
+    """
+    parts = urlsplit(endpoint)
+    if parts.hostname != _HOSTED_NAMS_HOST:
+        return endpoint
+    if _VERSION_SEGMENT_RE.search(parts.path):
+        return endpoint
+    new_path = parts.path.rstrip("/") + "/v1"
+    return urlunsplit(parts._replace(path=new_path))
 
 
 class EmbeddingProvider(str, Enum):
@@ -109,7 +143,13 @@ class Neo4jConfig(BaseModel):
 
 
 class EmbeddingConfig(BaseModel):
-    """Embedding provider configuration."""
+    """Embedding provider configuration.
+
+    When ``provider`` is :attr:`EmbeddingProvider.VERTEX_AI` and ``model`` is
+    left at its default, the model defaults to ``gemini-embedding-001`` and
+    ``dimensions`` to 768 (see :data:`VERTEX_DEFAULT_EMBEDDING_MODEL`).
+    Retired Vertex AI model ids are rejected at construction time.
+    """
 
     model_config = _STRICT_CONFIG
 
@@ -129,16 +169,54 @@ class EmbeddingConfig(BaseModel):
         default="RETRIEVAL_DOCUMENT",
         description="Vertex AI task type (RETRIEVAL_QUERY, RETRIEVAL_DOCUMENT, etc.)",
     )
+    output_dimensionality: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Vertex AI output dimensionality. gemini-embedding-001 emits 3072 "
+            "dimensions natively and can be truncated to 1536 or 768. Defaults "
+            "to 768 for Vertex AI so existing vector indexes keep working; pass "
+            "an explicit value to override."
+        ),
+    )
     # AWS Bedrock specific
     aws_region: str | None = Field(default=None, description="AWS region for Bedrock")
     aws_profile: str | None = Field(default=None, description="AWS credentials profile name")
+
+    @model_validator(mode="after")
+    def _apply_vertex_ai_defaults(self) -> EmbeddingConfig:
+        """Fill Vertex AI defaults and reject retired Vertex AI model ids."""
+        if self.provider != EmbeddingProvider.VERTEX_AI:
+            return self
+
+        if self.model in VERTEX_RETIRED_EMBEDDING_MODELS:
+            shutdown = VERTEX_RETIRED_EMBEDDING_MODELS[self.model]
+            raise ValueError(
+                f"Vertex AI embedding model {self.model!r} was retired by Google on "
+                f"{shutdown} and no longer serves requests. Use one of: "
+                f"{', '.join(VERTEX_EMBEDDING_MODELS)} "
+                f"(default: {VERTEX_DEFAULT_EMBEDDING_MODEL})."
+            )
+
+        # The ``model``/``dimensions`` defaults describe OpenAI; translate them
+        # to the Vertex AI equivalents when the caller did not set them.
+        fields_set = self.model_fields_set
+        if "model" not in fields_set:
+            self.model = VERTEX_DEFAULT_EMBEDDING_MODEL
+        if "output_dimensionality" not in fields_set:
+            self.output_dimensionality = VERTEX_DEFAULT_OUTPUT_DIMENSIONALITY
+        if "dimensions" not in fields_set:
+            self.dimensions = self.output_dimensionality or VERTEX_EMBEDDING_MODELS.get(
+                self.model, VERTEX_DEFAULT_OUTPUT_DIMENSIONALITY
+            )
+        return self
 
 
 class LLMConfig(BaseModel):
     """LLM provider configuration for extraction.
 
     This config is optional on `MemorySettings`. Set ``MemorySettings.llm=None``
-    to run without any LLM provider (e.g. spaCy/GLiNER-only extraction in
+    to run without any LLM provider (e.g. spaCy/GLiNER2.5-only extraction in
     air-gapped or no-API-key environments). See the "Running without an LLM"
     how-to and ``examples/no_llm/`` for a worked example.
     """
@@ -157,6 +235,24 @@ class SchemaConfig(BaseModel):
 
     Defines what entity types are valid and how the knowledge graph is structured.
     The default is the POLE+O model (Person, Object, Location, Event, Organization).
+
+    From v0.7 this config is also how a client picks the **ontology** that the
+    whole runtime agrees on — the extractors, relation validation and the write
+    paths. :meth:`MemoryClient._resolve_ontology` resolves one document per
+    connection, in this order:
+
+    1. the explicit ``ontology=`` keyword on :class:`MemoryClient`,
+    2. :attr:`ontology_path`,
+    3. :attr:`custom_schema_path`,
+    4. the active stored ``:OntologyVersion`` when :attr:`use_active_ontology`
+       is ``True`` and one is bound,
+    5. ``model=SchemaModel.CUSTOM`` plus :attr:`entity_types` (an ad-hoc
+       document built from those names),
+    6. the built-in template named by :attr:`ontology_template`.
+
+    Environment variables follow the usual nesting, e.g.
+    ``NAM_SCHEMA_CONFIG__ONTOLOGY_PATH=/etc/ontology.yaml`` and
+    ``NAM_SCHEMA_CONFIG__VALIDATION_MODE=strict``.
     """
 
     model_config = _STRICT_CONFIG
@@ -168,7 +264,56 @@ class SchemaConfig(BaseModel):
     enable_subtypes: bool = Field(default=True, description="Whether to track entity subtypes")
     strict_types: bool = Field(default=False, description="Whether to reject unknown entity types")
     custom_schema_path: str | None = Field(
-        default=None, description="Path to custom schema definition file (.json or .yaml)"
+        default=None,
+        description=(
+            "Path to a schema definition file (.json/.yaml). Loaded through "
+            "neo4j_agent_memory.ontology.load_ontology, so the file may be "
+            "either an EntitySchemaConfig or an OntologyDocument — it is "
+            "converted on the way in. Consulted after ontology_path."
+        ),
+    )
+    ontology_path: str | None = Field(
+        default=None,
+        description=(
+            "Path to an ontology document (.json/.yaml) loaded through "
+            "neo4j_agent_memory.ontology.load_ontology. Highest-priority "
+            "source after the explicit MemoryClient(ontology=...) keyword"
+        ),
+    )
+    use_active_ontology: bool = Field(
+        default=True,
+        description=(
+            "Whether to adopt the ontology version activated in the database "
+            "(client.ontology.activate) when no file or explicit document is given"
+        ),
+    )
+    ontology_template: str = Field(
+        default="poleo",
+        description=(
+            "Built-in ontology template used as the final fallback "
+            "(poleo, podcast, news, scientific, business, entertainment, medical, legal)"
+        ),
+    )
+    validation_mode: Literal["permissive", "strict"] | None = Field(
+        default=None,
+        description=(
+            "Ontology enforcement on the write paths. 'strict' rejects "
+            "undeclared entity types and relationship patterns; 'permissive' "
+            "keeps them with a warning. None defers to the active stored "
+            "version's mode, then to 'strict' if strict_types else 'permissive'"
+        ),
+    )
+    backfill_relation_types: bool = Field(
+        default=True,
+        description=(
+            "Whether connect() may run the one-shot v0.7 backfills: copying "
+            "the legacy RELATED_TO.relation_type onto r.type, and filling the "
+            "entity lookup keys (name_key, surface_keys) resolution blocking "
+            "reads. Each runs once per database (recorded on a "
+            "(:SchemaMigration) marker node); set False to skip them and run "
+            "the equivalent queries yourself in batches, e.g. via "
+            "apoc.periodic.iterate on a very large graph"
+        ),
     )
 
 
@@ -177,10 +322,17 @@ class ExtractionConfig(BaseModel):
 
     Supports multiple extraction modes:
     - LLM: Use OpenAI/Anthropic for extraction (most accurate, highest cost)
-    - GLINER: Use GLiNER zero-shot NER (good accuracy, runs locally)
+    - GLINER: GLiNER2.5 joint entity + relation decoding (runs locally)
     - SPACY: Use spaCy NER (fast, basic entity types)
     - PIPELINE: Multi-stage pipeline combining multiple extractors
     - NONE: Disable extraction
+
+    Two fields decide what the GLiNER2.5 stage extracts *against*:
+    ``gliner_schema`` names a built-in domain template and, when set, wins over
+    an ontology passed to the factory; otherwise that ontology is used, and
+    failing both, the built-in POLE+O ontology. The pipeline validates its
+    merged relations against the same document
+    (:func:`~neo4j_agent_memory.extraction.factory.resolve_ontology`).
     """
 
     model_config = _STRICT_CONFIG
@@ -191,7 +343,9 @@ class ExtractionConfig(BaseModel):
 
     # Pipeline settings (when extractor_type=PIPELINE)
     enable_spacy: bool = Field(default=True, description="Enable spaCy in extraction pipeline")
-    enable_gliner: bool = Field(default=True, description="Enable GLiNER in extraction pipeline")
+    enable_gliner: bool = Field(
+        default=True, description="Enable GLiNER2.5 in the extraction pipeline"
+    )
     enable_llm_fallback: bool = Field(
         default=True, description="Enable LLM as fallback in pipeline"
     )
@@ -209,18 +363,57 @@ class ExtractionConfig(BaseModel):
         default=0.85, ge=0.0, le=1.0, description="Default confidence score for spaCy extractions"
     )
 
-    # GLiNER settings (GLiNER2 models recommended)
+    # GLiNER2.5 settings. "gliner" means GLiNER2.5 (the ``gliner2`` package and
+    # the ``fastino/gliner2.5-*`` checkpoints); the field names are unchanged
+    # so existing configuration and NAM_EXTRACTION__* env vars keep working.
+    # The default mirrors ``extraction.gliner2_extractor.DEFAULT_GLINER2_5_MODEL``,
+    # duplicated as a literal because importing the extractor here would make
+    # config.settings and extraction.factory import each other.
     gliner_model: str = Field(
-        default="gliner-community/gliner_medium-v2.5",
-        description="GLiNER model name (GLiNER2 v2.5 recommended for best accuracy)",
+        default="fastino/gliner2.5-base-v1",
+        description="GLiNER2.5 checkpoint (small/base/multi -v1)",
     )
     gliner_threshold: float = Field(
-        default=0.5, ge=0.0, le=1.0, description="GLiNER confidence threshold"
+        default=0.5, ge=0.0, le=1.0, description="GLiNER2.5 entity confidence threshold"
     )
-    gliner_device: str = Field(default="cpu", description="Device for GLiNER model (cpu/cuda/mps)")
+    gliner_relation_threshold: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Confidence floor for decoded relations; None keeps whatever the "
+            "ontology's per-relation thresholds selected"
+        ),
+    )
+    gliner_device: str = Field(
+        default="cpu", description="Device for the GLiNER2.5 model (cpu/cuda/mps)"
+    )
     gliner_schema: str | None = Field(
         default=None,
-        description="Domain schema for GLiNER extraction (poleo, podcast, news, scientific, business, entertainment, medical, legal)",
+        description="Domain schema for GLiNER2.5 extraction (poleo, podcast, news, scientific, business, entertainment, medical, legal)",
+    )
+    gliner_max_words: int = Field(
+        default=384,
+        gt=0,
+        description="Longest input decoded in one pass; longer text is windowed",
+    )
+    gliner_chunk_overlap: int = Field(
+        default=64, ge=0, description="Word overlap between windows for long input"
+    )
+    gliner_overlap_policy: str | None = Field(
+        default=None,
+        description=(
+            "Span-overlap policy for the attribute pass (flat/nested/allow/longest); "
+            "None keeps the checkpoint default"
+        ),
+    )
+    gliner_extract_attributes: bool = Field(
+        default=False,
+        description="Run the opt-in second pass that recovers enum properties as attributes",
+    )
+    gliner_quantize: bool = Field(default=False, description="Load GLiNER2.5 weights in fp16")
+    gliner_compile: bool = Field(
+        default=False, description="Run GLiNER2.5 weights through torch.compile"
     )
 
     # LLM settings (for LLM extractor or fallback)
@@ -243,12 +436,27 @@ class ExtractionConfig(BaseModel):
         default=0.5,
         ge=0.0,
         le=1.0,
-        description="Minimum confidence threshold for extracted entities",
+        description=(
+            "Confidence floor applied to the pipeline's merged result: entities "
+            "and relations scoring below it are dropped, together with any "
+            "relation left dangling by a dropped endpoint. Distinct from "
+            "gliner_threshold, which is the floor the GLiNER2.5 decoder itself "
+            "applies; this one also covers the stages that have no threshold of "
+            "their own (spaCy, the LLM extractor)."
+        ),
     )
 
 
 class ResolutionConfig(BaseModel):
-    """Entity resolution configuration."""
+    """Entity resolution configuration.
+
+    The ``resolve_on_ingest`` block configures
+    :class:`~neo4j_agent_memory.resolution.ontology.OntologyResolver`, which is
+    what ``strategy=COMPOSITE`` builds on the bolt backend. Resolution on the
+    message-ingestion path is **on by default** as of v0.7; set
+    ``resolve_on_ingest=False`` for the pre-v0.7 behaviour (one node per
+    distinct surface form).
+    """
 
     model_config = _STRICT_CONFIG
 
@@ -263,6 +471,70 @@ class ResolutionConfig(BaseModel):
         default=0.8, ge=0.0, le=1.0, description="Semantic match threshold"
     )
     fuzzy_scorer: str = Field(default="token_sort_ratio", description="Fuzzy matching scorer")
+
+    # -- ontology-aware resolution on the ingestion path (v0.7) --------------
+    resolve_on_ingest: bool = Field(
+        default=True,
+        description=(
+            "Resolve extracted mentions against stored entities while storing "
+            "a message. The single opt-out for v0.7's ingest-time resolution."
+        ),
+    )
+    auto_merge_threshold: float = Field(
+        default=0.90,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Score at or above which a mention merges onto the matched entity. "
+            "Overridable per entity type via EntityTypeDef.resolution_threshold."
+        ),
+    )
+    review_threshold: float = Field(
+        default=0.85,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Score at or above which a mention is stored as its own node with a "
+            "pending SAME_AS edge to the matched entity, for human review. "
+            "Overridable per entity type via EntityTypeDef.review_threshold."
+        ),
+    )
+    candidate_limit: int = Field(
+        default=12,
+        ge=1,
+        description="Maximum blocking candidates fetched per mention and per bucket",
+    )
+    use_alias_gazetteer: bool = Field(
+        default=True,
+        description="Use EntityTypeDef.aliases as blocking keys and as a 1.0 match rule",
+    )
+    use_embedding_blocking: bool = Field(
+        default=True,
+        description="Also generate candidates from the entity vector index (needs an embedder)",
+    )
+    context_window_chars: int = Field(
+        default=90,
+        ge=0,
+        description="Half-width of the mention context window compared during scoring",
+    )
+    scope: Literal["global", "user"] = Field(
+        default="global",
+        description=(
+            "'global' matches against every stored entity (the pre-v0.7 "
+            "behaviour, since :Entity nodes are global); 'user' restricts "
+            "candidates to entities the tenant has mentioned."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _check_resolution_bands(self) -> ResolutionConfig:
+        """Keep the review band below (or at) the auto-merge line."""
+        if self.review_threshold > self.auto_merge_threshold:
+            raise ValueError(
+                "resolution.review_threshold must be <= resolution.auto_merge_threshold "
+                f"(got {self.review_threshold} > {self.auto_merge_threshold})"
+            )
+        return self
 
 
 class MemoryConfig(BaseModel):
@@ -328,9 +600,11 @@ class MemoryConfig(BaseModel):
     audit_read: bool = Field(
         default=False,
         description=(
-            "When True, ``client.consolidation.audit_reads(...)`` records a "
-            ":MemoryReadAudit node for the supplied query string. Off by "
-            "default — auditing every read is opt-in."
+            "Read-audit preference for application code. The library does "
+            "not apply it automatically: call "
+            "``client.consolidation.record_read_audit(...)`` after a sensitive "
+            "read to record a :MemoryReadAudit node for it. Off by default — "
+            "auditing reads is opt-in."
         ),
     )
 
@@ -500,8 +774,17 @@ class NamsConfig(BaseModel):
     endpoint: str = Field(
         default="https://memory.neo4jlabs.com/v1",
         description="NAMS endpoint base URL. REST shape ends in /v<N> (e.g. /v1); "
-        "anything else is treated as TCK bridge unless overridden by transport_mode.",
+        "anything else is treated as TCK bridge unless overridden by transport_mode. "
+        f"A bare hosted URL (https://{_HOSTED_NAMS_HOST}) is normalized to /v1, "
+        "since the hosted service is REST-only.",
     )
+
+    @field_validator("endpoint")
+    @classmethod
+    def _ensure_hosted_endpoint_is_versioned(cls, endpoint: str) -> str:
+        """Normalize a bare hosted-service URL to include ``/v1`` (issue #129)."""
+        return _normalize_nams_endpoint(endpoint)
+
     api_key: SecretStr | None = Field(
         default=None,
         description="NAMS API key (format 'nams_...'). When constructed via "
@@ -605,6 +888,11 @@ class MemorySettings(BaseSettings):
     # malformed inputs with a clear error message.
     embedding: Any = Field(default_factory=EmbeddingConfig)
     llm: Any = Field(default=None)
+    # A judge answers the closed questions of distillation and context assembly
+    # (does this replace that, does this apply here). A
+    # ``neo4j_agent_memory.judge.Judge`` instance, or "typesafe",
+    # "typesafe/<model>" or "llm". None: the LLM decides, without probabilities.
+    judge: Any = Field(default=None)
     schema_config: SchemaConfig = Field(default_factory=SchemaConfig)
     extraction: ExtractionConfig = Field(default_factory=ExtractionConfig)
     resolution: ResolutionConfig = Field(default_factory=ResolutionConfig)
@@ -767,7 +1055,8 @@ class MemorySettings(BaseSettings):
 
         env_endpoint = os.environ.get("MEMORY_ENDPOINT")
         if env_endpoint and "endpoint" not in self.nams.model_fields_set:
-            self.nams.endpoint = env_endpoint
+            # Assignment bypasses the field validator, so normalize here too.
+            self.nams.endpoint = _normalize_nams_endpoint(env_endpoint)
 
         env_workspace = os.environ.get("MEMORY_WORKSPACE_ID")
         if env_workspace and self.nams.workspace_id is None:
@@ -799,3 +1088,25 @@ class MemorySettings(BaseSettings):
     def from_dict(cls, config: dict[str, Any]) -> MemorySettings:
         """Create settings from a dictionary."""
         return cls(**config)
+
+
+class BoltSettings(MemorySettings):
+    """``MemorySettings`` pinned to the self-hosted (bolt) backend.
+
+    Narrows ``backend`` to the ``"bolt"`` literal so backend-typed
+    construction helpers (e.g. ``neo4j_agent_memory.connect()``) can return
+    a precisely backend-typed ``MemoryClient`` from the argument's static
+    type alone, with no runtime ``isinstance`` check.
+    """
+
+    backend: Literal["bolt"] = "bolt"
+
+
+class NamsSettings(MemorySettings):
+    """``MemorySettings`` pinned to the hosted NAMS backend.
+
+    Narrows ``backend`` to the ``"nams"`` literal — see
+    :class:`BoltSettings` for why this exists.
+    """
+
+    backend: Literal["nams"] = "nams"

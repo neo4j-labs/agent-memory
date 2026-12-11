@@ -33,6 +33,74 @@ def pytest_configure(config):
 
 
 # =============================================================================
+# Cross-example import isolation
+# =============================================================================
+#
+# Several example directories ship a module with the same bare name --
+# ``_common.py`` exists under examples/google_cloud_integration/ and under
+# examples/lennys-memory/scripts/, ``main.py`` under eleven directories. Test
+# modules import them by putting the example directory on ``sys.path``, so
+# whichever test runs first wins and the next one silently gets the wrong
+# module (symptom: ``ImportError: cannot import name 'Colors' from '_common'``
+# only when the full directory is collected). Unload anything imported from
+# under examples/ after each test so collection order cannot matter.
+
+
+def _module_lives_under(module: Any, root: str) -> bool:
+    """True when ``module`` was loaded from under ``root``.
+
+    Namespace packages (``examples/*/backend/src``) have ``__file__ is None``,
+    so fall back to ``__path__`` -- otherwise a stale ``src`` package keeps
+    pointing at whichever backend was imported first.
+
+    Reads ``__dict__`` rather than using ``getattr``: some packages
+    (``transformers``) install a ``_LazyModule`` whose ``__getattr__`` imports a
+    submodule on any unknown attribute, which would turn this inspection into a
+    heavyweight -- and sometimes failing -- import.
+    """
+    namespace = getattr(module, "__dict__", {})
+    origin = namespace.get("__file__")
+    if origin:
+        return str(origin).startswith(root)
+    return any(str(entry).startswith(root) for entry in namespace.get("__path__", ()))
+
+
+@pytest.fixture(autouse=True)
+def _unload_example_modules():
+    """Drop modules and ``sys.path`` entries that belong to ``examples/``.
+
+    Two collisions this prevents, both order-dependent and therefore invisible
+    when a test module is run on its own:
+
+    * ``sys.modules`` -- four example directories ship a ``_common.py`` and
+      eleven ship a ``main.py``; the first import of a bare name wins.
+    * ``sys.path`` -- every full-stack backend has a ``src`` package, so
+      ``import src.agent.tools`` resolves against whichever backend directory
+      some earlier test pushed onto the path.
+    """
+    before_modules = set(sys.modules)
+    before_path = list(sys.path)
+    yield
+    examples_root = str(EXAMPLES_DIR)
+    for name in set(sys.modules) - before_modules:
+        # ``src`` is ambiguous repo-wide: the repository root, each full-stack
+        # backend and the lennys backend all have one, and the repo-root
+        # namespace portion shadows the others once it is cached.
+        if name == "src" or name.startswith("src."):
+            del sys.modules[name]
+            continue
+        module = sys.modules.get(name)
+        if module is not None and _module_lives_under(module, examples_root):
+            del sys.modules[name]
+    if sys.path != before_path:
+        sys.path[:] = [
+            entry
+            for entry in sys.path
+            if entry in before_path or not str(entry).startswith(examples_root)
+        ]
+
+
+# =============================================================================
 # Mock Components
 # =============================================================================
 
@@ -205,6 +273,64 @@ def neo4j_connection():
         container.stop()
 
 
+def _wipe_database(config: dict) -> None:
+    """Delete every node (and therefore every relationship) in ``config``.
+
+    Indexes and constraints are left alone: they are schema, every client
+    re-asserts them on ``connect()``, and dropping them would make each test
+    pay for rebuilding the vector indexes.
+    """
+    from neo4j import GraphDatabase
+
+    auth = (config["username"], config["password"])
+    with GraphDatabase.driver(config["uri"], auth=auth) as driver, driver.session() as session:
+        session.run("MATCH (n) DETACH DELETE n").consume()
+
+
+def _touches_neo4j(request) -> bool:
+    """Whether this test will read or write the shared database."""
+    if request.node.get_closest_marker("requires_neo4j") is not None:
+        return True
+    # The strands end-to-end classes carry only ``integration`` but reach the
+    # database through ``neo4j_env``; ``memory_client`` pulls in
+    # ``neo4j_connection`` transitively, so the closure catches those too.
+    return "neo4j_connection" in request.fixturenames
+
+
+@pytest.fixture(autouse=True)
+def _clean_database(request):
+    """Start every database-bound example test from an empty graph.
+
+    CI runs the whole of ``tests/examples`` against **one** Neo4j service, so
+    without this each test sees everything the earlier ones left behind. Three
+    real failures came out of that, all invisible locally (no ``NEO4J_URI``, so
+    the tests skipped) and all order-dependent:
+
+    * the ontology-extraction example counted ``:Entity {type:'ORGANIZATION'}``
+      nodes globally and tripped over other examples' organizations;
+    * both strands examples asserted on an ``Acme Corp`` entity that an earlier
+      example had already created, so their own seed merged into that node
+      instead of writing one with an embedding, and the vector search missed
+      it.
+
+    Wiping *before* rather than after is deliberate: it protects a test from
+    whatever ran before it, including tests that fail half-way through and
+    never reach their own cleanup. No example test depends on state written by
+    another — every one either seeds what it needs or drives an example's
+    ``main()`` from scratch, and the ``memory_client`` fixture already wiped
+    the graph on teardown.
+    """
+    if _touches_neo4j(request):
+        config = (
+            request.getfixturevalue("neo4j_connection")
+            if "neo4j_connection" in request.fixturenames
+            else _check_neo4j_env_available()
+        )
+        if config is not None:
+            _wipe_database(config)
+    yield
+
+
 @pytest.fixture
 def neo4j_env(neo4j_connection, monkeypatch):
     """
@@ -284,7 +410,7 @@ async def memory_client(neo4j_connection, mock_embedder, mock_extractor, mock_re
 
     # Cleanup
     try:
-        await client._client.execute_write("MATCH (n) DETACH DELETE n")
+        await client.graph.execute_write("MATCH (n) DETACH DELETE n")
     except Exception:
         pass
 

@@ -1,8 +1,12 @@
 """Unit tests for Pydantic models."""
 
+import subprocess
+import sys
 from datetime import datetime
+from types import SimpleNamespace
 from uuid import UUID
 
+from neo4j_agent_memory.core.memory import MemoryEntry
 from neo4j_agent_memory.memory.long_term import Entity, EntityType, Fact, Preference
 from neo4j_agent_memory.memory.reasoning import (
     ReasoningStep,
@@ -11,6 +15,51 @@ from neo4j_agent_memory.memory.reasoning import (
     ToolCallStatus,
 )
 from neo4j_agent_memory.memory.short_term import Conversation, Message, MessageRole
+
+
+class TestMemoryEntryModel:
+    """Tests for the base MemoryEntry model."""
+
+    def test_validate_from_attributes(self):
+        """MemoryEntry retains attribute-based validation."""
+        source = SimpleNamespace(
+            id=UUID("12345678-1234-5678-1234-567812345678"),
+            created_at=datetime(2026, 1, 2, 3, 4, 5),
+            updated_at=datetime(2026, 1, 3, 4, 5, 6),
+            embedding=[0.1, 0.2],
+            metadata={"source": "attribute-test"},
+        )
+
+        entry = MemoryEntry.model_validate(source)
+
+        assert entry.id == source.id
+        assert entry.created_at == source.created_at
+        assert entry.updated_at == source.updated_at
+        assert entry.embedding == source.embedding
+        assert entry.metadata == source.metadata
+
+    def test_import_without_pydantic_deprecated_config_warning(self):
+        """Fresh imports of all memory models avoid the V1 config warning."""
+        code = """import warnings
+from pydantic.warnings import PydanticDeprecatedSince20
+
+warnings.simplefilter("error", PydanticDeprecatedSince20)
+
+import neo4j_agent_memory.core.memory
+import neo4j_agent_memory.memory.long_term
+import neo4j_agent_memory.memory.reasoning
+import neo4j_agent_memory.memory.short_term
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stderr == ""
 
 
 class TestMessageModel:

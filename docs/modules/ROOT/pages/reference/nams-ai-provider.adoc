@@ -1,0 +1,690 @@
+= NAMS AI provider API reference
+:page-pagination:
+:description: The shape of the public surface of @neo4j-labs/nams-ai-provider: every export, grouped by the mode that uses it, plus every option's type, default, and...
+:page-product: agent-memory
+:toclevels: 2
+:source-highlighter: rouge
+
+The shape of the public surface of `@neo4j-labs/nams-ai-provider`: every export,
+grouped by the mode that uses it, plus every option's type, default, and
+constraint.
+
+[NOTE]
+====
+This package has no generated TypeDoc reference — it publishes on its own
+`nams-ai-provider-v*` tags, independently of the `@neo4j-labs/agent-memory`
+SDK, and the TypeDoc workflow only watches `typescript/src/**`. This page is
+hand-maintained; update it directly when the provider's exports or options
+change.
+====
+
+See xref:how-to/typescript/nams-ai-provider.adoc[choosing a mode] for a
+task-oriented comparison, and
+xref:explanation/nams-ai-provider-retrieval.adoc[how retrieval works] for why
+the defaults below are shaped the way they are.
+
+== Exports by mode
+
+=== Provider mode
+
+[cols="2,3", options="header"]
+|===
+| Export | Signature
+
+| `createNamsProvider(options: NamsProviderOptions)`
+| Returns a `ProviderV4` (`specificationVersion: 'v4'`). `languageModel(modelId)` returns `baseProvider(modelId)` wrapped with the same middleware as `createNams().wrap()`; the wrapped model works with `generateText`, `streamText`, and `ToolLoopAgent`. `embeddingModel`/`imageModel` throw `NoSuchModelError` — this provider only wraps language models, so call your `baseProvider` directly for embeddings or images. Works with `createProviderRegistry`.
+|===
+
+`NamsProviderOptions` extends `NamsConfig` with:
+
+[cols="1,2,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `baseProvider`
+| `+(modelId: string) => LanguageModelV4 \| LanguageModelV3 \| LanguageModelV2+`
+| _(required)_
+| Any `@ai-sdk/*` provider function, such as `openai`. It must return a model object; a gateway model-id string is not accepted.
+
+| `scope`
+| `NamsScope`
+| _(required)_
+| Fixed for the life of the provider. Create one provider instance per user session; see <<nams-scope>> for how the conversation is chosen.
+
+| `maxMemories`
+| `number`
+| `6`
+| Capped at `12` regardless of what is configured.
+
+| `persistInteractions`
+| `boolean`
+| `true`
+| Save each turn (user input and assistant response) back to NAMS.
+|===
+
+=== Middleware mode
+
+[cols="2,3", options="header"]
+|===
+| Export | Signature
+
+| `createNams(config: NamsFactoryConfig)`
+| Returns `{ wrap, tools, toolsWithMcp, hooks }`. `.wrap(model, scope)` is middleware mode; see <<tools-mode>> and <<hooks-mode>> for the others. `NamsFactoryConfig` is `NamsConfig` plus `maxMemories`, `persistInteractions`, `extractionModel`, and `extractionOptions`.
+| `createNamsMemory(config: NamsMemoryConfig)`
+| Lower-level factory `createNams().wrap` and `createNamsProvider` both build on. Returns `{ wrap(model, scope, providerId?) }`.
+|===
+
+`NamsMemoryConfig` extends `NamsConfig` with the same `maxMemories` (default
+`6`, capped at `12`) and `persistInteractions` (default `true`) fields as
+`NamsProviderOptions`, without `baseProvider`/`scope`.
+
+[[tools-mode]]
+=== Tools mode
+
+[cols="2,3", options="header"]
+|===
+| Export | Signature
+
+| `createNamsMemoryTools(options: NamsToolsOptions)`
+| Returns `{ query_memory, store_memory }`, an AI SDK `ToolSet`.
+
+| `createNamsTools(options: NamsToolsWithMcpOptions): Promise<NamsToolsResult>`
+| NAMS tools, optionally merged with an MCP server's tools. `NamsToolsWithMcpOptions` is `NamsToolsOptions` plus `mcp?: McpConfig`.
+
+| `enforceQueryMemory(options?: EnforceQueryMemoryOptions)`
+| A `prepareStep` hook (`PrepareStepFunction`) that keeps `toolChoice: 'required'` until `query_memory` has run this loop.
+
+| `ensureMemoryStored(tools: ToolSet, options?: EnsureMemoryStoredOptions)`
+| Returns a function to call from your `onEnd` callback, `+(event: FinishedTurn) => Promise<EnsureMemoryStoredResult>+`, that stores the turn if the model never called `store_memory`. Must be passed the exact tool set object `createNamsMemoryTools`/`.tools()`/`.toolsWithMcp()` returned — a spread copy (`+{ ...tools }+`) throws.
+
+| `NamsMemoryTools` (class)
+| `.forUser(userId, conversationId?)` returns NAMS tools only; `.forUserWithMcp(userId, mcp?, conversationId?)` returns `NamsToolsResult`.
+
+| `NamsMcpConnectionError` (class, extends `Error`)
+| Thrown by `toolsWithMcp()` when the MCP connection fails and `mcp.optional` is not `true`. See <<errors>>.
+
+| `createGraphExtractor(model: LanguageModel, options?: GraphExtractorOptions): GraphExtractor`
+| Tools-mode-only entity/relationship extraction from a stored memory. Passed as `extractionModel`/`extractionOptions` on `createNams`/`createNamsMemoryTools`.
+|===
+
+`NamsToolsOptions` extends `NamsConfig` and `NamsScope` with:
+
+[cols="1,2,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `extractionModel`
+| `LanguageModel`
+| —
+| Tools mode only; one extra model call per `store_memory` write of type `fact`, `user_preference`, or `pattern`, which then stores the named entities in the memory instead of one flat entity. The extractor also proposes relationships between them, but the hosted REST API does not accept relationship writes, so they are skipped with one logged warning. If extraction fails, the memory is stored as a flat entity. `createNamsProvider` and `createNamsMemory` do not accept it (removed in 0.3.0); set on `createNams()`, `.wrap()` and `.hooks()` ignore it with one logged warning.
+
+| `extractionOptions`
+| `GraphExtractorOptions`
+| —
+| `+{ skipEntity?: (entity: { name, type, description }) => boolean }+`. Default skip rule drops self-referential entities: empty names, all-lowercase common nouns, or a name that is just the singular of its own type.
+|===
+
+`McpConfig` (the second argument to `toolsWithMcp`, or `NamsToolsWithMcpOptions.mcp`):
+
+[cols="1,2,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `url`
+| `string`
+| _(required)_
+| MCP server URL.
+
+| `headers`
+| `+Record<string, string> \| (() => Record<string, string> \| Promise<Record<string, string>>)+`
+| —
+| Sent on every request.
+
+| `toolPrefix`
+| `string`
+| —
+| Prefixes every MCP tool name (e.g. `mcp_`). Without a prefix, an MCP tool named `query_memory` or `store_memory` replaces the NAMS tool, with a logged warning.
+
+| `optional`
+| `boolean`
+| `false`
+| When `true`, a failed MCP connection falls back to NAMS-only tools with a warning instead of throwing `NamsMcpConnectionError`; `close()` is then a no-op and `mcp.error` holds the error.
+|===
+
+`NamsToolsResult` is `+{ tools: ToolSet; close: () => Promise<void>; mcp?: McpConnectionStatus }+`. `tools` holds the NAMS and MCP tools together;
+`close()` closes the MCP connection and is a no-op without one.
+`McpConnectionStatus` is `{ connected: boolean; toolNames: string[]; error?:
+NamsMcpConnectionError }` — `toolNames` are the MCP tools' names as the
+model sees them, with `toolPrefix` applied, and `error` is set when
+`optional: true` hid a connection failure. `mcp` is absent when no MCP
+config was passed. `ensureMemoryStored` accepts the merged `tools` object.
+
+`EnforceQueryMemoryOptions.graceSteps`: `number`, default `3` — steps that
+get `toolChoice: 'required'` before `query_memory` is forced; step
+`graceSteps` itself is the forced one (`toolChoice: { type: 'tool', toolName:
+'query_memory' }`), so `{ graceSteps: 0 }` forces it as the literal first
+step. While `toolChoice` is `'required'` the model can call any tool, in any
+order, but cannot finish with a text-only answer. Keep `graceSteps` at least
+two below your `stopWhen` budget so the forced query and the final answer
+both still fit.
+
+`EnsureMemoryStoredOptions.fallback`: `+(turn: UnstoredTurn) => StoreInput | null+`,
+default stores the final assistant text as an `interaction` (never a
+`fact`), or nothing when the text is empty; `UnstoredTurn` is `{ text:
+string; toolNames: string[] }` and `StoreInput` is `{ content: string; type:
+MemoryType; confidence?: number; tags?: string[] }`.
+`EnsureMemoryStoredResult` is `{ stored: true; input } | { stored: false;
+reason: 'already-stored' | 'nothing-to-store' | 'failed' }`. `failed` means
+the write threw; the error is logged.
+
+The `query_memory` tool's input schema (`QueryInput`): `{ query: string;
+limit?: number (1–20, default 5) }`. At most 12 hits are returned, whatever
+`limit` asks for. It returns `QueryOutput`: `{ found: boolean; count?:
+number; message?: string; memories: MemoryHit[] }` — `count` is set when
+something was found, and `message` is `"No relevant memories found."` or
+`"Memory lookup failed."` otherwise.
+
+The `store_memory` tool's input schema (`ToolStoreInput`): `{ content:
+string (1–2000 chars); type: 'fact' | 'interaction' | 'pattern' |
+'user_preference'; confidence?: number (0–1, default 0.7); tags?: string[]
+(max 10 entries, each ≤40 chars, default []) }`. An `interaction` is saved as
+an assistant message in the user's conversation; every other type creates (or
+reuses) a flat entity, unless `extractionModel` is set. It returns
+`StoreOutput`: `{ stored: boolean; type: string; preview: string; message:
+string }` — `preview` is the first 80 characters of `content`, and a failed
+write returns `stored: false` with `message: "Failed to store memory."`.
+
+[[hooks-mode]]
+=== Hooks mode
+
+[cols="2,3", options="header"]
+|===
+| Export | Signature
+
+| `createNams(config).hooks(scope?)` / `createNamsHooks(options: NamsHooksOptions)`
+| Returns `NamsHooks`: `{ loadSession, prepare, withHooks, onEnd, end }`, plus `onFinish`, a deprecated alias of `onEnd`.
+
+| `compileHooks(config, logger, onSystemMessage?)`
+| Compiles a `NamsHookConfig` into a `NamsHookRegistry`. Used internally by `createNamsHooks`; exported for advanced/standalone use.
+|===
+
+`NamsHooksOptions` extends `NamsConfig` with:
+
+[cols="1,2,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `userId`, `conversationId`
+| `string`
+| —
+| Default scope; every method call can override it.
+
+| `sessionLimit`
+| `number`
+| `40`
+| Max prior turns `loadSession`/`prepare` restore.
+
+| `hooks`
+| `NamsHookConfig`
+| —
+| Lifecycle hooks by event — see <<hook-events>>.
+
+| `onSystemMessage`
+| `NamsSystemMessageSink`
+| logs via the configured logger
+| Where a hook's `systemMessage` output goes: `+(message: string, event: NamsHookEvent) => void+`. The default logs `<event> hook: <message>` as a warning.
+|===
+
+`NamsHooks` methods:
+
+[cols="2,3", options="header"]
+|===
+| Method | Behavior
+
+| `loadSession(options?: LoadSessionOptions): Promise<ModelMessage[]>`
+| Restores prior `user`/`assistant` turns only (tool-audit turns are skipped). Returns `[]` for a new user and, instead of throwing, on a backend error. Throws if no `userId` is set on the call or on `createNamsHooks()`.
+
+| `prepare(options: PrepareOptions): Promise<PrepareResult>`
+| Runs `SessionStart` then `UserPromptSubmit`, then loads history. Returns `{ messages, instructions?, prompt, blocked, blockReason?, systemMessages }` — check `blocked` before calling the model, and pass `prompt` (the prompt after any `UserPromptSubmit` rewrite) on to `onEnd`.
+
+| `withHooks(tools: ToolSet, scope?: Partial<NamsScope>): ToolSet`
+| Wraps a tool set so `PreToolUse`/`PostToolUse`/`PostToolUseFailure` run around each call. Returns the tools untouched when no tool hooks are registered.
+
+| `onEnd(scope?: OnEndScope): NamsOnEndCallback`
+| Runs `PreMemoryWrite` then `Stop`, and persists the turn exactly once via a bulk write (falling back to per-message writes on failure). The saved turns are the user prompt, one `[tool-call]` and one `[tool-result]` audit turn per tool call, any assistant text, and the final answer — so a generation with one tool call and no text beside it saves four turns. Each scope field (`userId`, `conversationId`, `prompt`, `persistUserPrompt`) is read from the AI SDK call's `runtimeContext` first, falling back to the `scope` passed to `onEnd()`. Named after the AI SDK 7 `onEnd` callback it is passed to; `onFinish()` is a deprecated alias that returns the same callback.
+
+| `end(scope?): Promise<void>`
+| Runs `SessionEnd`, then forgets the scope's session state and queued context, so the next `prepare()` fires `SessionStart` again. It does not create or close a NAMS conversation.
+|===
+
+`OnEndScope`: `{ userId?, conversationId?, prompt?: string | ModelMessage[], persistUserPrompt?: boolean (default true) }`.
+`LoadSessionOptions` is `{ userId?, conversationId?, limit? }`, and
+`PrepareOptions` adds `prompt: string` (required) to it. `NamsToolBlocked` —
+what a denied tool returns to the model instead of its result — is `{
+blocked: true; toolName: string; reason: string }`.
+
+[[eve-memory-provider]]
+=== eve memory provider
+
+Exported from the `@neo4j-labs/nams-ai-provider/eve` entry point, which needs
+the optional `eve` peer.
+
+[cols="2,3", options="header"]
+|===
+| Export | Signature
+
+| `namsMemory(options?: NamsEveMemoryOptions)`
+| Returns an eve `MemoryProvider` for `defineMemory({ provider })`: `recall` on `turn.started`, `capture` on `turn.completed`, and `tools` returning `search`, `remember` and `forget`.
+|===
+
+`NamsEveMemoryOptions`:
+
+[cols="1,1,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `apiKey`
+| `string`
+| `MEMORY_API_KEY`
+| A missing key fails the first turn's recall, not module load.
+
+| `endpoint`
+| `string`
+| `https://memory.neo4jlabs.com/v1`
+|
+
+| `workspaceId`
+| `string`
+| `MEMORY_WORKSPACE_ID`
+| _(optional)_ NAMS workspace. Without one, the key's own workspace.
+
+| `logger`
+| `NamsLogger`
+| console
+| Receives non-fatal errors.
+
+| `crossSessionLimit`
+| `number`
+| `3`
+| Earlier sessions of the scope whose summaries recall reads; with SDK 0.6.0, also the ones whose messages it searches. `0` leaves earlier sessions out of recall.
+
+| `maxMemories`
+| `number`
+| `8`
+| Max lines in the recalled record. Saved notes come first and get `ceil(maxMemories / 2)` lines, more when the other sources leave room; the other sources take turns for what is left.
+
+| `capture`
+| `boolean`
+| `true`
+| Write each completed turn's user message and final answer to NAMS. On by default; see xref:how-to/typescript/nams-ai-provider-eve.adoc#stored-and-deleted[what it stores, and how to delete it].
+
+| `tools`
+| `boolean`
+| `true`
+| Give the model `search`, `remember` and `forget`. With `false`, `tools()` returns `null`.
+
+| `forget`
+| `boolean`
+| `true`
+| With `false`, `tools()` leaves out `forget`.
+
+| `maxCaptureChars`
+| `number`
+| `16000`
+| Max characters saved per captured message. A longer user message or answer is cut to this length, ending in `…`.
+
+| `workspaceGraph`
+| `boolean`
+| `false`
+| Also recall shared entities, the ones that belong to no user. The scope's own entities are always recalled.
+|===
+
+Behavior:
+
+* *Partitioning.* Each conversation the provider creates has eve's
+  `memory.scope.key` as its NAMS `userId`, and conversation metadata
+  `{ source: "eve", kind: "session" | "notes", slot, session?, title }`.
+  Every read lists conversations with that `userId` and keeps only the ones
+  whose `userId` and `source` match, in case the server returns other users'.
+  `slot` is stored but not compared: the scope key already hashes eve's memory
+  namespace, so a slot renamed under the same `namespace` keeps its memory.
+* *Message search.* When the installed `@neo4j-labs/agent-memory` supports
+  `searchMessages(query, { userId })`, recall and `search` send one request
+  with the scope key (limit 50) and keep only matches whose conversation is
+  this scope's: listed above, or, past a full listing, confirmed with
+  `getConversationMetadata`. On SDK 0.6.0 that call fails before any request,
+  and the provider searches each notes conversation and the newest earlier
+  sessions instead, without logging. Any other failure is logged, and the
+  per-conversation search is used for the next 10 minutes. A scope with no
+  notes and no earlier session makes no message search.
+* *Recall* returns one message with the id `nams-memory`, so each turn's
+  record supersedes the last. Its content is wrapped in `<nams_memory>` tags,
+  marked as data rather than instructions, with `<` and `&` escaped (`>` is
+  kept so relationship arrows read as `->`). It
+  lists saved notes (up to 3 matching the user's message, then the newest 20),
+  then summaries (`getContext` reflections and observations) from up to
+  `crossSessionLimit` earlier sessions and up to 3 query matches from each
+  earlier session, skipping the current one, then the scope's entities
+  matching the user's message (and
+  shared ones with `workspaceGraph`), one line each as
+  `name (type) — description`. The type is the one NAMS stored, which comes
+  from the workspace's active ontology; an entity without one is written
+  without the parentheses. The relationships around the two best of the
+  scope's entities follow (`getEntity` with the scope key as `userId`), one
+  line each as `(subject)-[RELATIONSHIP]->(object)` in their stored direction,
+  named by `predicate` when NAMS stored the type as `RELATED_TO`. A replayed
+  operation id returns the same result.
+  eve 0.84.0 removed compaction recall, so the provider registers only
+  `turn.started`.
+* *Capture* writes one bulk request per turn to the eve session's conversation,
+  creating it on first use, with each message cut to `maxCaptureChars`. It
+  saves the text of the turn's user messages and the last assistant text after
+  them, nothing else. `operationId` is the idempotency key: every message
+  carries it as metadata `eveOperation`, and before writing, capture reads the
+  conversation's newest 50 messages (`getConversation(id, { limit: 50 })`) and
+  skips the write when one of them carries the id. A retry is therefore not
+  written twice, also after a restart and after later turns were saved, while
+  the same exchange repeated in a later turn is saved; text is never compared.
+  A session's captures run one at a time per process, in call order. NAMS has
+  no idempotency key or conditional write for messages, so two processes
+  running the same capture at the same moment can both write it. When the read
+  fails, capture logs a warning and writes; an `AuthenticationError` or an
+  aborted signal fails the capture instead.
+* *Tools.* `search({ query, limit? })` returns
+  `{ results: [{ from, role, content, at }], entities, relationships, workspaceGraph? }`:
+  matches from the scope's notes and earlier sessions (all of them, or the 10
+  newest on SDK 0.6.0), and the scope's entities and their relationships as
+  lines in the recall format.
+  `remember({ memory })` adds the note to the scope's notes conversation and returns
+  `{ remembered: true, memory }`.
+  `forget({ note?, entity? })` returns `{ forgotten, notes, entities }`. A note
+  matches word for word, ignoring case and spacing, or by the shortened line
+  the record showed. Each notes conversation holding a match is rewritten: the
+  other notes go to a new notes conversation (bulk writes of up to 100), then
+  the old one is deleted with `deleteConversation(id, { purge: "extracted" })`;
+  SDK 0.6.0 ignores `purge` and keeps what NAMS extracted. A notes conversation
+  of 200 or more notes is not read whole, so a match there returns
+  `{ forgotten: false, reason }` and nothing, entities included, is deleted.
+  `entity` deletes the scope's own entities with that exact name, never shared
+  or other users' ones. A scope's note writes run one at a time.
+  All three are built with eve's `defineTool` as plain functions over the scope
+  key, slot and eve session id, never the API key. Recall, capture and each
+  tool call go through `client.withSignal(abortSignal)` when the SDK has it, so
+  cancelling the turn or call cancels their requests.
+* *Errors.* An `AuthenticationError` or a missing key fails the turn. Other
+  recall errors are logged and the record says memory is unavailable. Capture
+  write errors and tool errors propagate to eve, which logs a failed capture
+  and keeps the completed turn.
+
+=== Low-level utilities
+
+`makeClient`, `getLogger`, `resolveConversation`, `findExistingConversation`,
+`retrieveMemories`, and `storeMemory` (all from the shared client module) are
+exported for advanced use — building a custom mode on the same retrieval and
+persistence logic the four built-in modes use. Ordinary usage does not need
+them.
+
+== Types
+
+=== `NamsConfig`
+
+[cols="1,1,1,3", options="header"]
+|===
+| Field | Type | Default | Notes
+
+| `apiKey`
+| `string`
+| _(required)_
+| No built-in environment-variable fallback.
+
+| `endpoint`
+| `string`
+| `https://memory.neo4jlabs.com/v1`
+| The NAMS REST endpoint.
+
+| `workspaceId`
+| `string`
+| —
+| NAMS workspace id.
+
+| `logger`
+| `NamsLogger`
+| `console` (`{ warn, error }`)
+| Sink for non-fatal errors: `{ warn(message, error?), error(message, error?) }`. The default prefixes each line with `[nams]`.
+
+| `crossSessionLimit`
+| `number`
+| `5`
+| Other recent conversations each lookup also searches, 2 requests each. `0` disables cross-session search.
+
+| `graphExpansionLimit`
+| `number`
+| `2`
+| Matched entities whose relationships are read back, 1 request each. `0` disables graph expansion. At most 5 relationships are taken from any one entity.
+|===
+
+[[nams-scope]]
+=== `NamsScope`
+
+`{ userId: string; conversationId?: string }`.
+
+The conversation a scope reads and writes is, in order: the `conversationId`
+you pass; otherwise the one this client already resolved for the same user;
+otherwise the user's most recent NAMS conversation; and only if the user has
+none, a new conversation. Leaving out `conversationId` therefore continues
+the user's latest conversation — it does not start a new one. To start a
+separate conversation, create it with the SDK
+(`shortTerm.createConversation({ userId })`) and pass its `id`. Hooks mode's
+`loadSession` follows the same order but never creates a conversation.
+
+=== Memory hit types
+
+`MemoryHit`: `{ content: string; source: MemorySource; type: string; score?:
+number }`. `score` is the entity's stored extraction confidence where one
+exists — it is not used to rank hits (see
+xref:explanation/nams-ai-provider-retrieval.adoc[why]).
+
+`MemorySource`: `'long-term' | 'graph' | 'conversation' | 'cross-session' |
+'reasoning'`.
+
+`MemoryType`: `'fact' | 'interaction' | 'pattern' | 'user_preference'`.
+
+=== Other exported types
+
+Every other exported name is a type that appears in the signatures above:
+
+* Configuration and results: `NamsMode` (`'provider' | 'middleware' |
+  'tools' | 'hooks'`), `NamsFactoryConfig`, `NamsLogger`, `GraphExtractor`,
+  `GraphExtractorOptions`, `FinishedTurn` (the `{ text?, toolCalls?, steps? }`
+  that the `ensureMemoryStored` callback reads), `UnstoredTurn`, `StoreInput`,
+  `ToolStoreInput`, `QueryInput`, `QueryOutput`, `StoreOutput`,
+  `McpConnectionStatus`.
+* Hooks: `NamsHookEvent` (the eight event names), `NamsHookConfig`,
+  `NamsHookGroup` (`{ matcher?, hooks }`), `NamsHookEntry` (`{ handler,
+  timeout?, name? }`), `NamsHookHandler`, `NamsHookBase`, `NamsHookInputs`
+  and `NamsHookOutputs` (maps from event name to input and output type),
+  `NamsHookResult`, `NamsHookRegistry`, `NamsSystemMessageSink`,
+  `NamsOnEndEvent`, `NamsOnEndCallback`, `LoadSessionOptions`,
+  `PrepareOptions`, `PrepareResult`, `OnEndScope`, `SessionTurn`, the
+  deprecated aliases `NamsOnFinishEvent`, `NamsOnFinishCallback` and
+  `OnFinishScope`, and the per-event `<Event>Input`/`<Event>Output` types (for example
+  `PreToolUseInput` and `PreToolUseOutput`).
+
+[[hook-events]]
+== Hook events
+
+Every input extends a common base: `{ event, userId: string, conversationId?:
+string, timestamp: Date }`. Every output can also carry `additionalContext?:
+string` (text returned in the `instructions` field of the `prepare()` result
+for you to hand to the model: in the current call for `SessionStart` and
+`UserPromptSubmit`, on the next call for `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PreMemoryWrite`, and
+`Stop`, capped at 20 queued entries per scope; discarded for `SessionEnd`) and
+`systemMessage?: string` (routed to `onSystemMessage`), in addition to the
+fields below. `additionalContext` never becomes a message, because the AI SDK
+rejects system messages inside `messages`; append `instructions` to your own
+instructions instead.
+
+[cols="2,2,3,3", options="header"]
+|===
+| Event | Fires | Extra input fields | Extra output fields
+
+| `SessionStart`
+| The first `prepare()` call for a scope, and again after `end()`
+| `reason: 'created' \| 'resumed'` (`resumed` when the user already has a conversation)
+| — (context/system-message only)
+
+| `UserPromptSubmit`
+| Inside `prepare()`, before history loads
+| `prompt: string`
+| `decision?: 'block'`, `blockReason?: string`, `updatedPrompt?: string` (replaces the prompt for the model and for the saved turn)
+
+| `PreToolUse`
+| Before a `withHooks()`-wrapped tool runs
+| `toolName: string`, `toolCallId?: string`, `input: unknown`
+| `permissionDecision?: 'allow' \| 'deny'`, `permissionDecisionReason?: string`, `updatedInput?: unknown`
+
+| `PostToolUse`
+| After a wrapped tool returns
+| `toolName: string`, `toolCallId?: string`, `input: unknown`, `output: unknown`
+| `updatedOutput?: unknown`
+
+| `PostToolUseFailure`
+| After a wrapped tool throws
+| `toolName: string`, `toolCallId?: string`, `input: unknown`, `error: unknown`, `attempt: number` (1, or 2 after a hook asked for a retry)
+| `retry?: boolean` (honoured on the first failure only)
+
+| `PreMemoryWrite`
+| Inside `onEnd()`, before saving
+| `turns: SessionTurn[]`
+| `decision?: 'block'` (nothing is saved), `blockReason?: string`, `updatedTurns?: SessionTurn[]`
+
+| `Stop`
+| Inside `onEnd()`, after the turns are saved
+| `text?: string`, `turns: SessionTurn[]`
+| — (context/system-message only; the write has already happened)
+
+| `SessionEnd`
+| `end({ reason })`
+| `reason: string` (default `'other'`)
+| — (system-message only; `additionalContext` is discarded)
+|===
+
+`SessionTurn` is `{ role: 'user' | 'assistant'; content: string; metadata?:
+Record<string, unknown> }`.
+
+Rules:
+
+* A `matcher` scopes a hook group to specific tool names or session reasons.
+  It is omitted or `*` (everything), a plain name, a `|`- or `,`-separated
+  list of plain names, or otherwise a regular expression tested against the
+  subject. An invalid regular expression is logged once at startup and never
+  matches. A bare handler is shorthand for a group that matches everything.
+* `SessionStart` and `SessionEnd` match on `reason`,
+  `PreToolUse`/`PostToolUse`/`PostToolUseFailure` on `toolName`.
+  `UserPromptSubmit`, `PreMemoryWrite`, and `Stop` have nothing to match on,
+  so a matcher set on them is ignored with a startup warning.
+* Rewrites chain — each handler sees the previous handler's replacement, and
+  the final value is what the tool, the model, or the write gets.
+* The first `deny`/`block` wins and skips the handlers after it. A denied
+  tool does not throw: it returns `NamsToolBlocked` to the model, so the
+  loop continues and the model can explain the refusal.
+* A hook that throws is logged as an error and skipped. One that outruns its
+  `timeout` (default `30000` ms, per-entry override via
+  `NamsHookEntry.timeout`) is abandoned and logged as a warning — **a hook
+  can never break a generation**.
+
+[[errors]]
+== Errors
+
+[cols="1,3", options="header"]
+|===
+| Class | When it is thrown
+
+| `NamsMcpConnectionError` (extends `Error`)
+| From `toolsWithMcp()`/`createNamsTools()` when the MCP connection fails and `mcp.optional` is not `true`. Fields: `url: string`, `status?: number`, `wwwAuthenticate?: string`. On an HTTP 401 the message names the required auth scheme parsed from the `WWW-Authenticate` challenge.
+|===
+
+The package does not define its own transport error hierarchy. Failures from
+the underlying `@neo4j-labs/agent-memory` calls (see the SDK's error classes
+on xref:reference/typescript-api.adoc[the TypeScript SDK API reference]) are
+mostly caught and logged through the configured `NamsLogger` rather than
+thrown — a lookup or persistence failure degrades that turn's memory instead
+of failing the model call.
+
+== Environment variables
+
+[cols="1,1,3", options="header"]
+|===
+| Variable | Required | Used for
+
+| `MEMORY_API_KEY`
+| yes
+| NAMS API key. The AI SDK modes take it as `apiKey` and never read the variable themselves; `namsMemory()` reads it when `apiKey` is not passed.
+
+| `MEMORY_WORKSPACE_ID`
+| no
+| NAMS workspace, read by the `@neo4j-labs/agent-memory` client when `workspaceId` is not passed.
+|===
+
+No environment variable selects a mode; provider, middleware, tools, hooks,
+and the eve provider are chosen entirely in code.
+
+== Peers, runtime, and versioning
+
+[cols="1,2", options="header"]
+|===
+| Peer | Range
+
+| `ai`
+| `^7.0.0`
+
+| `@neo4j-labs/agent-memory`
+| `~0.6.0`
+
+| `zod`
+| `^3.25.76 \|\| ^4.1.8`
+
+| `@ai-sdk/mcp` _(optional)_
+| `^2.0.0` — only needed for `toolsWithMcp()`, loaded lazily.
+
+| `eve` _(optional)_
+| `>=0.84.0 <1.0.0 \|\| ^1.0.0-rc.0` — only needed for the `/eve` entry point:
+eve 0.84.0 up to, not including, 2.0. The second range also admits the eve 1.0
+release candidates, which npm would not match against a plain `>=0.84.0`.
+|===
+
+ESM-only (`"type": "module"`) with two entry points, which need different
+Node.js versions:
+
+[cols="2,1,3", options="header"]
+|===
+| Entry point | Node.js | Source of the requirement
+
+| `@neo4j-labs/nams-ai-provider` (AI SDK modes)
+| 22.23.4 or newer
+| The package's `engines.node` (`">=22.23.4"`), the same floor as
+`@neo4j-labs/agent-memory`.
+
+| `@neo4j-labs/nams-ai-provider/eve` (eve memory provider)
+| 24 or newer
+| eve's own `engines.node` (`">=24"`).
+|===
+
+`package.json` declares one `engines` range, the lower one. The main entry
+never loads eve.
+
+Releases are tagged `nams-ai-provider-v<X.Y.Z>` and published via
+`.github/workflows/publish-nams-ai-provider.yml`, independently of the SDK's
+`typescript-v*` tags. The current release is `0.5.1`.
+
+== See also
+
+* xref:how-to/typescript/nams-ai-provider.adoc[Choose a NAMS AI provider mode]
+* xref:how-to/typescript/nams-ai-provider-provider-mode.adoc[Wrap a model in provider mode]
+* xref:how-to/typescript/nams-ai-provider-middleware-mode.adoc[Wrap a model in middleware mode]
+* xref:how-to/typescript/nams-ai-provider-tools-mode.adoc[Expose memory as tools]
+* xref:how-to/typescript/nams-ai-provider-hooks-mode.adoc[Control memory with lifecycle hooks]
+* xref:how-to/typescript/nams-ai-provider-eve.adoc[Add NAMS memory to an eve agent]
+* xref:explanation/nams-ai-provider-retrieval.adoc[How the NAMS AI provider retrieves memory]
+* xref:reference/typescript-api.adoc[TypeScript SDK API reference]
+* link:https://github.com/neo4j-labs/agent-memory/tree/main/typescript/packages/vercel-ai-provider[Package source and README on GitHub]

@@ -81,6 +81,11 @@ interface RestCall {
   /** GET/DELETE → no body. */
   hasBody?: boolean;
   /**
+   * The only fields sent in the body. Hosted NAMS rejects unknown fields, and
+   * some params are for the bridge only (`threshold`, `entity_type`).
+   */
+  bodyParams?: string[];
+  /**
    * Send the verbatim object passed as the `body` param as the request body,
    * bypassing the snake→camel key conversion. Required for the ontology
    * sub-API, which (unlike the rest of the hosted REST surface) speaks
@@ -89,7 +94,22 @@ interface RestCall {
   snakeBody?: boolean;
   /** Optional response shaper for endpoints whose payload doesn't match bridge wire. */
   shape?: (raw: unknown, camelParams: Record<string, unknown>) => unknown;
+  /**
+   * The service's bounds for the `limit` query param: an absent `limit` is
+   * sent as `default`, a larger one is clamped to `max` (the service answers
+   * a `limit` above it with 400 `invalid_limit`).
+   */
+  pageLimit?: { default: number; max: number };
+  /**
+   * Collect up to `limit` (default `defaultTotal`) items by following the
+   * service's `next_cursor`, at most `pageSize` per request. `items` names the
+   * array in each page's envelope; the shaper sees `{ [items]: allItems }`.
+   */
+  paginate?: { items: string; pageSize: number; defaultTotal: number };
 }
+
+/** `GET /conversations` and `GET /conversations/{id}/messages` accept `limit` 1..200. */
+const REST_PAGE_LIMIT = 200;
 
 /**
  * Bridge-method-name → REST-call mapping.
@@ -117,8 +137,12 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
     path: "/conversations/{sessionId}/messages",
     pathParams: ["sessionId"],
     queryParams: ["limit"],
+    // The service returns at most the newest 200 messages (default 50).
+    pageLimit: { default: REST_PAGE_LIMIT, max: REST_PAGE_LIMIT },
     shape: (raw, p) => {
-      const messages = (raw as { messages?: unknown[] })?.messages ?? raw ?? [];
+      const listed = (raw as { messages?: unknown[] })?.messages ?? raw ?? [];
+      // The service lists newest first; conversations are returned oldest first.
+      const messages = Array.isArray(listed) ? [...listed].reverse() : listed;
       return {
         id: p["sessionId"],
         session_id: p["sessionId"],
@@ -130,7 +154,8 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
   list_sessions: {
     method: "GET",
     path: "/conversations",
-    queryParams: ["limit"],
+    queryParams: ["limit", "cursor"],
+    paginate: { items: "conversations", pageSize: REST_PAGE_LIMIT, defaultTotal: 100 },
     shape: (raw) => {
       const conversations = (raw as { conversations?: unknown[] })?.conversations ?? [];
       return conversations.map((c) => {
@@ -149,6 +174,7 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
     path: "/conversations/{sessionId}/search",
     pathParams: ["sessionId"],
     hasBody: true,
+    bodyParams: ["query", "limit"],
     shape: (raw) => (raw as { messages?: unknown[] })?.messages ?? [],
   },
   clear_session: {
@@ -163,19 +189,32 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
     method: "POST",
     path: "/entities",
     hasBody: true,
+    bodyParams: ["name", "type", "description", "properties", "userId"],
   },
   search_entities: {
     method: "POST",
     path: "/entities/search",
     hasBody: true,
+    bodyParams: ["query", "type", "limit", "userId"],
     shape: (raw) => (raw as { entities?: unknown[] })?.entities ?? [],
+  },
+  get_entity_by_name: {
+    method: "GET",
+    path: "/entities/by-name",
+    queryParams: ["name", "type", "userId"],
+    // Matches come best first; an empty list means no match.
+    shape: (raw) => (raw as { entities?: unknown[] })?.entities?.[0] ?? null,
+  },
+  add_relationship: {
+    method: "POST",
+    path: "/relationships",
+    hasBody: true,
+    bodyParams: ["sourceId", "targetId", "relationshipType", "properties", "userId"],
   },
   add_preference: "unsupported",
   add_fact: "unsupported",
   search_preferences: "unsupported",
-  get_entity_by_name: "unsupported",
   get_related_entities: "unsupported",
-  add_relationship: "unsupported",
   merge_duplicate_entities: "unsupported",
 
   // Reasoning — legacy not directly representable in REST
@@ -201,7 +240,9 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
   list_conversations: {
     method: "GET",
     path: "/conversations",
-    queryParams: ["limit", "user_id"],
+    // The service's filter param is `userId`; it ignores `user_id`.
+    queryParams: ["limit", "userId", "cursor"],
+    paginate: { items: "conversations", pageSize: REST_PAGE_LIMIT, defaultTotal: 100 },
     shape: (raw) => (raw as { conversations?: unknown[] })?.conversations ?? raw,
   },
   get_conversation_metadata: {
@@ -249,6 +290,7 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
     method: "GET",
     path: "/entities/{entityId}",
     pathParams: ["entityId"],
+    queryParams: ["userId"],
   },
   update_entity: {
     method: "PUT",
@@ -286,6 +328,10 @@ const ROUTES: Record<string, RestCall | "noop" | "unsupported"> = {
     method: "POST",
     path: "/graph/expand",
     hasBody: true,
+    // `longTerm.expandGraph` hands its payload over as a `body` object, so it
+    // must be sent verbatim. Without this the generic builder nests it under a
+    // literal `body` key and the service answers "nodeId is required".
+    snakeBody: true,
   },
   explain_step: {
     method: "GET",
@@ -455,7 +501,7 @@ export class RestTransport implements Transport {
     if (response.status === 401 || response.status === 403) {
       const err = new AuthenticationError(
         `Authentication failed against ${this.endpoint}: ${response.status} ${response.statusText}`,
-        { requestId },
+        { requestId, statusCode: response.status },
       );
       this.emit({
         kind: "error",
@@ -512,7 +558,66 @@ export class RestTransport implements Transport {
       );
     }
 
-    const original = params ?? {};
+    let callParams: Record<string, unknown> = params ?? {};
+    if (route.pageLimit) {
+      const requested = callParams["limit"];
+      const limit =
+        requested === undefined || requested === null
+          ? route.pageLimit.default
+          : Math.min(Number(requested), route.pageLimit.max);
+      callParams = { ...callParams, limit };
+    }
+    if (route.paginate) return this.collectPages<T>(method, route, route.paginate, callParams);
+    return this.dispatch<T>(method, route, callParams);
+  }
+
+  /**
+   * Follow `next_cursor` until `limit` items are collected or the service has
+   * no more (an empty `next_cursor`, or an empty page).
+   */
+  private async collectPages<T>(
+    method: string,
+    route: RestCall,
+    paginate: NonNullable<RestCall["paginate"]>,
+    params: Record<string, unknown>,
+  ): Promise<T> {
+    const { items: key, pageSize, defaultTotal } = paginate;
+    const requested = params["limit"];
+    const total =
+      requested === undefined || requested === null ? defaultTotal : Number(requested);
+    const collected: unknown[] = [];
+    let cursor: string | undefined;
+    while (collected.length < total) {
+      // Raw pages: the shaper and the key conversion run once, on the merge.
+      const page = await this.dispatch<Record<string, unknown> | unknown[] | undefined>(
+        method,
+        route,
+        { ...params, limit: Math.min(total - collected.length, pageSize), cursor },
+        { raw: true },
+      );
+      if (Array.isArray(page)) {
+        collected.push(...page);
+        break;
+      }
+      const pageItems = (page?.[key] as unknown[] | undefined) ?? [];
+      collected.push(...pageItems);
+      const next = page?.["next_cursor"];
+      cursor = typeof next === "string" && next ? next : undefined;
+      if (!cursor || pageItems.length === 0) break;
+    }
+    const merged: unknown = { [key]: collected.slice(0, total) };
+    const shaped = route.shape ? route.shape(merged, snakeToCamel(params)) : merged;
+    return camelToSnake<T>(shaped);
+  }
+
+  /** One HTTP call. `raw` returns the parsed body without shaping or key conversion. */
+  private async dispatch<T>(
+    method: string,
+    route: RestCall,
+    params: Record<string, unknown>,
+    options: { raw?: boolean } = {},
+  ): Promise<T> {
+    const original = params;
     const camelParams = snakeToCamel<Record<string, unknown>>(original);
 
     // Substitute path params (placeholders match camelCase route literals).
@@ -561,6 +666,7 @@ export class RestTransport implements Transport {
       } else {
         const bodyObj: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(camelParams)) {
+          if (route.bodyParams && !route.bodyParams.includes(k)) continue;
           if (!consumed.has(k) && v !== undefined && v !== null) {
             bodyObj[k] = v;
           }
@@ -599,7 +705,7 @@ export class RestTransport implements Transport {
     if (response.status === 401 || response.status === 403) {
       const err = new AuthenticationError(
         `Authentication failed: ${response.status} ${response.statusText}`,
-        { requestId },
+        { requestId, statusCode: response.status },
       );
       this.emit({
         kind: "error",
@@ -668,6 +774,7 @@ export class RestTransport implements Transport {
 
     if (!text) return undefined as T;
     let parsed: unknown = JSON.parse(text);
+    if (options.raw) return parsed as T;
     if (route.shape) parsed = route.shape(parsed, camelParams);
     return camelToSnake<T>(parsed);
   }

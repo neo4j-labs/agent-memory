@@ -1,4 +1,5 @@
-= TypeScript SDK API Reference
+= TypeScript SDK API reference
+:description: The shape of the public surface of @neo4j-labs/agent-memory, with deep links into the auto-generated TypeDoc reference for each symbol.
 :page-product: agent-memory
 :page-pagination:
 :toclevels: 3
@@ -6,41 +7,53 @@
 :icons: font
 :source-highlighter: highlight.js
 
-The shape of `@neo4j-labs/agent-memory`'s public surface, with deep links into the auto-generated TypeDoc reference for each symbol.
+The shape of the public surface of `@neo4j-labs/agent-memory`, with deep links into the auto-generated TypeDoc reference for each symbol.
 
 [NOTE]
 ====
-**NAMS-only, and at parity with Python.** The TypeScript SDK targets the hosted xref:reference/rest-api.adoc[NAMS] service exclusively — there is no bolt backend. It implements the *same memory model* as the xref:sdks/python.adoc[Python SDK]; cross-language behavioral parity is enforced by the link:https://github.com/neo4j-labs/agent-memory-tck[agent-memory-tck] conformance suite, which is the source of truth for parity claims.
+This map describes the current SDK; see <<_versioning,Versioning>> for what each
+npm release contains. Hosted-service limits, such as page sizes, batch sizes,
+accepted request fields and how names are matched, are documented by the service
+itself: see the link:https://memory.neo4jlabs.com/docs[NAMS documentation] and its
+link:https://memory.neo4jlabs.com/openapi.json[OpenAPI spec]. The
+xref:reference/rest-api.adoc[REST API reference] maps each endpoint to its SDK method.
+The SDK shares a memory model with the Python SDK, but method availability
+differs by backend and language. The normal TypeScript application uses hosted REST; the optional bridge transport
+exists for development and TCK conformance. A bridge method's presence does not
+establish a hosted endpoint. See xref:reference/backend-capabilities.adoc[backend capabilities].
 
-Known surface differences (not behavioral): the TypeScript SDK exposes `client.auth` for API-key + OAuth management, whereas the Python SDK manages keys via the dashboard/REST (see xref:reference/authentication.adoc[Authentication]). Both SDKs share the same `shortTerm` / `longTerm` / `reasoning` / `query` / `ontology` surface; ontology `import` / `diff` / `migrate` are REST-only in both.
+A source manifest or a generated page does not prove that an API has shipped in
+an npm artifact. Verify the installed package's exports/types before adopting
+new APIs. Source-checkout tutorials build the in-tree SDK explicitly.
 ====
 
 [NOTE]
 ====
-**Full method-level reference** lives in the TypeDoc-generated site at
-link:https://neo4j-labs.github.io/agent-memory/typescript/[`neo4j-labs.github.io/agent-memory/typescript/`].
-That site has every parameter, every property, every overload. This page
+**Full method-level reference** is bundled with these docs as the
+TypeDoc-generated site at
+link:{attachmentsdir}/api/typescript/index.html[the TypeDoc API reference].
+It has every parameter, every property, every overload. This page
 is the **map** — what the SDK exposes and which TypeDoc symbol to open.
 
-The TypeDoc site is regenerated on every `typescript-v*` tag (see
-`.github/workflows/docs-typedoc.yml`) and on every push to `main` that
-touches `typescript/src/**`.
+The TypeDoc pages are regenerated into
+`docs/modules/ROOT/attachments/api/typescript/` on every push to `main`
+that touches `typescript/src/**` (see `.github/workflows/docs-typedoc.yml`).
 ====
 
 == Installation
 
 [source,bash]
 ----
-npm install @neo4j-labs/agent-memory
-# pnpm add @neo4j-labs/agent-memory
-# bun add @neo4j-labs/agent-memory
+npm install @neo4j-labs/agent-memory@0.6.0
+# pnpm add @neo4j-labs/agent-memory@0.6.0
+# bun add @neo4j-labs/agent-memory@0.6.0
 ----
 
-Requires Node.js 20+. Works in Bun, Deno, Cloudflare Workers, and Vercel Edge — the transport is `fetch`-only.
+Requires Node.js 22+. The core REST transport uses `fetch`; pass credentials explicitly where environment access differs. Framework adapters retain their own runtime and peer requirements.
 
 == `MemoryClient`
 
-The root class. Holds five subclients (`shortTerm`, `longTerm`, `reasoning`, `query`, `auth`) and the underlying `Transport`.
+The root class. Holds six subclients (`shortTerm`, `longTerm`, `reasoning`, `query`, `auth`, `ontology`) and the underlying `Transport`.
 
 [source,typescript]
 ----
@@ -49,15 +62,20 @@ import { MemoryClient } from "@neo4j-labs/agent-memory";
 // Zero-config: reads MEMORY_API_KEY from environment, targets hosted NAMS.
 const memory = new MemoryClient();
 
-// With options
-const memory = new MemoryClient({
+// Alternatively, construct a client with options.
+const configuredMemory = new MemoryClient({
   endpoint: "https://memory.neo4jlabs.com/v1",
   apiKey: process.env.MEMORY_API_KEY,
   timeout: 30_000,
-  headers: { "X-Trace-Id": traceId },
+  headers: { "X-Trace-Id": "example-trace-id" },
   logger: (event) => console.log(event),
 });
 ----
+
+`new MemoryClient(options)` selects a transport; a supplied `Transport` is also
+accepted for tests/adapters. Construction makes no HTTP request. Ordinary calls
+connect lazily; `await client.connect()` performs an optional explicit probe.
+`await client.close()` closes client resources and does not delete stored data.
 
 === `MemoryClientOptions`
 
@@ -67,8 +85,8 @@ const memory = new MemoryClient({
 
 |`endpoint`
 |`string`
-|The NAMS REST endpoint. Auto-selects REST transport when ending in `/v\d+`.
-|`https://memory.neo4jlabs.com/v1`
+|The NAMS REST endpoint. Auto-selects REST when the endpoint contains a version path matching `/\/v\d+\b/`; otherwise selects the bridge protocol.
+|`+https://memory.neo4jlabs.com/v1+`
 
 |`apiKey`
 |`string`
@@ -78,7 +96,7 @@ const memory = new MemoryClient({
 |`workspaceId`
 |`string`
 |NAMS workspace id, sent as the `X-Workspace-Id` header on every request.
-Required by header-scoped deployments (e.g. staging); harmless on production.
+Use when the deployment requires an explicit workspace header. The selected workspace, not a conversation user id, defines tenancy.
 An explicit `X-Workspace-Id` entry in `headers` overrides it.
 |`process.env.MEMORY_WORKSPACE_ID`
 
@@ -102,17 +120,24 @@ An explicit `X-Workspace-Id` entry in `headers` overrides it.
 |Extra request headers (User-Agent, trace headers, etc.).
 |—
 
+|`namespace`
+|`string`
+|Accepted but currently unused; does not scope requests or isolate entities.
+|—
+
 |`logger`
 |`(event: LogEvent) => void`
 |Receives `request` / `response` / `error` events for observability.
 |—
 |===
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/MemoryClient.html[`MemoryClient`] · link:https://neo4j-labs.github.io/agent-memory/typescript/interfaces/MemoryClientOptions.html[`MemoryClientOptions`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.MemoryClient.html[`MemoryClient`] · link:{attachmentsdir}/api/typescript/interfaces/index.MemoryClientOptions.html[`MemoryClientOptions`]
 
 == `client.shortTerm` — short-term memory
 
-Conversations, messages, three-tier context.
+Conversations, messages, three-tier context. On REST, create a conversation first
+and reuse its returned id. `userId` is metadata and a supported list filter, not
+a substitute for a conversation id or an authorization policy.
 
 [cols="2,3", options="header"]
 |===
@@ -122,25 +147,25 @@ Conversations, messages, three-tier context.
 |Append a message to a conversation. Returns the persisted `Message`.
 
 |`getConversation(sessionId, options?)`
-|Fetch a conversation by id, with its messages.
+|Fetch a conversation by id, with its messages oldest first. On REST a long conversation returns only its newest messages, up to the service's page size.
 
 |`searchMessages(query, options?)`
-|Semantic + filter search across stored messages.
+|Semantic + filter search within the required `sessionId` (alias `conversationId`) on REST; `sessionId` wins if both are supplied.
 
 |`listSessions(options?)`
 |Enumerate session ids (with message counts and timestamps).
 
 |`deleteMessage(messageId)`
-|Remove a single message.
+|Bridge only. REST raises `NotSupportedError`; use conversation deletion when appropriate.
 
-|`clearSession(sessionId)`
+|`clearSession(sessionId, options?)`
 |Delete the whole conversation.
 
 |`createConversation(options)` _(hosted)_
-|Explicitly create a conversation with metadata (title, userId, workspace).
+|Create a conversation with required `userId` and optional `metadata`. Workspace selection comes from credentials/headers, not this options object.
 
 |`listConversations(options?)` _(hosted)_
-|Enumerate full conversation objects.
+|Enumerate full conversation objects, most recently updated first. On REST the client follows the service's pagination cursor until `limit` are collected.
 
 |`getConversationMetadata(conversationId)` _(hosted)_
 |Conversation header without the message list.
@@ -152,7 +177,7 @@ Conversations, messages, three-tier context.
 |Three-tier window: reflections, observations, recent messages — designed to be dropped into an LLM prompt.
 
 |`bulkAddMessages(conversationId, messages)` _(hosted)_
-|Persist many messages in one HTTP round-trip.
+|Persist a batch of messages in one HTTP round-trip. A batch larger than the service accepts raises a plain `Error` before a request is sent.
 
 |`getObservations(conversationId, options?)` _(hosted)_
 |Inline observations extracted from the conversation so far.
@@ -161,55 +186,68 @@ Conversations, messages, three-tier context.
 |Higher-level reflections generated when accumulated context crosses the compression threshold.
 |===
 
+**Options and scope**: `addMessage` accepts `metadata`; `getConversation` accepts
+`limit`, which REST sends as the service's maximum when it is omitted or larger. Both, and `clearSession`, accept an options
+`conversationId` alias when the positional `sessionId` is `undefined`; the
+positional id wins if both exist. Missing both raises `ValidationError`.
+`searchMessages` accepts `sessionId` / `conversationId`, `limit` (10) and
+`threshold`. On REST, missing both ids raises a pre-request `TransportError`
+for the required path parameter. `threshold` has no default: the client drops
+results whose `Message.score` is below it and keeps results that carry no score.
+Keys inside `metadata` are stored and returned as written. `listSessions` defaults its limit to 100.
+`listConversations` accepts `userId` and `limit` (default 100); `getObservations` accepts
+`limit`, with an omitted value left to the server.
+
 **Returned types**: `Message`, `Conversation`, `ConversationContext`, `SessionInfo`, `Observation`, `Reflection`.
 
 **Hosted vs bridge**: methods marked _(hosted)_ require a NAMS REST endpoint (default). The bridge transport (for TCK conformance) raises `NotSupportedError` for these.
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/ShortTermMemory.html[`ShortTermMemory`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.ShortTermMemory.html[`ShortTermMemory`]
 
 == `client.longTerm` — long-term memory
 
-Entities (POLE+O), preferences, facts, relationships.
+Entities and graph views on REST. The compatibility operations marked _bridge only_
+raise `NotSupportedError` on REST. They are not substitutes for hosted entity APIs.
 
 [cols="2,3", options="header"]
 |===
 |Method |Purpose
 
 |`addEntity(name, entityType, options?)`
-|Create an entity. Returns the persisted `Entity`.
+|Create an entity. On the hosted service, a sufficiently similar existing entity can cause the create to auto-merge onto it instead of creating a new record; the returned `Entity` is then the canonical merged-into entity, whose `name` and `type` can differ from the arguments (see below). Options: `description`, and `userId` (hosted) to store the entity in that user's memory.
 
-|`addPreference(category, preference, options?)`
+|`addPreference(category, preference, options?)` _(bridge only)_
 |Record a preference (food, communication, dietary, etc.).
 
-|`addFact(subject, predicate, object)`
+|`addFact(subject, predicate, object)` _(bridge only)_
 |Store a typed subject-predicate-object triple.
 
 |`searchEntities(query, options?)`
-|Semantic search over entities, with optional type filter and `topK`.
+|Semantic search over entities, with optional `type`, `limit` (default 10) and `userId` (hosted; only that user's entities). `Entity.userId` names the owning user and is absent on shared entities.
 
-|`searchPreferences(query, options?)`
+|`searchPreferences(query, options?)` _(bridge only)_
 |Semantic search over preferences, with optional category filter.
 
-|`getEntityByName(name)`
-|Look up an entity by exact name (returns `null` if not found).
+|`getEntityByName(name, options?)`
+|Look up an entity by name, with optional `type` and `userId` (hosted); returns `null` when nothing matches. The bridge matches the exact name. On REST the service decides what counts as a match, and the best match is returned.
 
-|`getRelatedEntities(entityId, options?)`
+|`getRelatedEntities(entityId, options?)` _(bridge only)_
 |Walk relationships outward from a given entity.
 
 |`addRelationship(sourceId, targetId, relationshipType, options?)`
-|Create a typed relationship between two entities.
+|Create a typed relationship between two entities, with optional `properties` and `userId` (hosted). When the service stores a different type than the one sent, `Relationship.predicate` holds the type you sent.
 
-|`mergeDuplicateEntities(sourceId, targetId, options?)`
+|`mergeDuplicateEntities(sourceId, targetId, options?)` _(bridge only)_
 |Merge `source` into `target`; aliases the source name onto target.
 
 |`listEntities(options?)` _(hosted)_
-|Enumerate entities, optionally filtered by type, with pagination.
+|Enumerate entities with optional `type` and `limit`; an omitted limit is left to the server. No cursor/offset option is exposed.
 
-|`getEntity(entityId)` _(hosted)_
-|Fetch an entity by id.
+|`getEntity(entityId, options?)` _(hosted)_
+|Fetch an entity by id, with its relationships as `EntityRelationshipRef` (`type`, `direction`, `targetId`, `targetName`, `targetType`, `confidence`, `predicate`). The `target*` fields always describe the other entity; `direction` is `"in"` when the other entity is the source. With `userId`, an entity outside that user's memory is not found, and only relationships to that user's entities are returned.
 
 |`updateEntity(entityId, options)` _(hosted)_
-|Patch an entity's description, type, or metadata.
+|Patch an entity's `name` and/or `description`. Type and metadata are not update options.
 
 |`deleteEntity(entityId)` _(hosted)_
 |Remove an entity.
@@ -224,14 +262,79 @@ Entities (POLE+O), preferences, facts, relationships.
 |Server-side merge with conflict resolution.
 
 |`getEntityGraph()` _(hosted)_
-|Snapshot of the entity graph (nodes + edges) for visualization.
+|Snapshot of the workspace entity graph (nodes + edges) for visualization.
+
+|`expandGraph(nodeId, loadedIds?)` _(hosted)_
+|Expand around a graph node, excluding already loaded ids (default `[]`). Returns `ExpandedGraph`.
+
+|`waitForExtraction(options)`
+|Poll `searchEntities` for a predicate, exact expected names, or a minimum result count. See readiness constraints below.
 |===
+
+**Hosted entity auto-merge**: NAMS resolves-before-create. When the name passed to
+`addEntity` is a sufficiently close match to an existing entity, the hosted service
+responds `{id, resolution: "merged", merged_into, confidence}` instead of a
+full entity record — with no `name`/`type` at all. The client detects
+`resolution === "merged"` and follows up with `+GET /entities/{id}+` (using
+`merged_into`, falling back to the response's own `id`) to fetch the
+canonical merged-into entity, and that is what `addEntity` returns — so the
+resulting `name` and `type` can differ from what was passed in. If that
+follow-up `GET` 404s, or comes back with no name, the client falls back to a
+locally constructed `Entity` (the request's `name`, a lowercased
+`entityType`, and a client-generated `createdAt`); other transport errors
+propagate, and a malformed canonical response (a missing id/type, or a field
+of the wrong shape) throws `ValidationError`. Either way, `Entity.metadata`
+(`Record<string, unknown>`) gains an added `nams_resolution` object:
+
+[cols="2,3", options="header"]
+|===
+|Field |Meaning
+
+|`resolution`
+|Always `"merged"` when this key is present.
+
+|`merged_into`
+|Id of the canonical entity the create resolved onto.
+
+|`merge_confidence`
+|Present only when the service reported a match confidence. Does not populate `Entity.confidence`, which reflects extraction confidence instead.
+
+|`fallback`
+|`true` when the canonical `GET` 404'd or came back incomplete and the client constructed the entity locally.
+|===
+
+**Null normalization**: optional fields that arrive over the wire as `null` —
+on `Entity`, `EntityRelationshipRef`, `Preference`, `Fact` and
+`EntityMention` — are normalized to `undefined`, so every optional property
+is `T | undefined` at runtime, matching its declared type.
 
 **Returned types**: `Entity`, `Preference`, `Fact`, `Relationship`, `EntityHistory`, `EntityGraph`.
 
+**Readiness options** for `waitForExtraction`:
+
+[cols="2,2,3",options="header"]
+|===
+|Option |Type |Default/constraint
+|`query` |`string` |First expected name when omitted; empty string for a predicate-only check.
+|`expectedNames` |`string[]` |Case-insensitive names that must all appear.
+|`predicate` |`(entities: Entity[]) => boolean` |Takes precedence over expected names/count when supplied.
+|`minResults` |`number` |1; used when neither a predicate nor expected names is supplied.
+|`limit` |`number` |10; effective search limit is at least the minimum count and expected-name count.
+|`timeoutMs` |`number` |30,000; bounded polling returns `false` at the deadline.
+|`intervalMs` |`number` |1,000 between unsuccessful polls.
+|===
+
+`waitForExtraction` requires `query`, `expectedNames` or `predicate`.
+Defaults are 30,000 ms timeout, 1,000 ms interval and `minResults: 1`; the search
+limit defaults to 10 and is raised to at least `minResults` and the number of
+expected names. Prefer a
+predicate or case-insensitive `expectedNames` for this ingestion: unrelated
+nearest-neighbor results can satisfy a mere count. Returns `false` on timeout;
+validation and transport failures propagate.
+
 **Entity types**: hosted service uses lowercase strings — `"person"`, `"organization"`, `"location"`, `"concept"`, `"tool"`, `"custom"`. The bridge protocol uses POLE+O uppercase — `"PERSON"`, `"ORGANIZATION"`, `"LOCATION"`, `"EVENT"`, `"OBJECT"`. The SDK normalizes both directions.
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/LongTermMemory.html[`LongTermMemory`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.LongTermMemory.html[`LongTermMemory`]
 
 == `client.reasoning` — reasoning memory
 
@@ -241,28 +344,28 @@ Reasoning traces, steps, tool calls.
 |===
 |Method |Purpose
 
-|`startTrace(sessionId, task)`
-|Begin a reasoning trace. Returns a `ReasoningTrace` with a `traceId`.
+|`startTrace(sessionId, task)` _(bridge only)_
+|Begin a reasoning trace. Returns a `ReasoningTrace` with an `id`.
 
-|`addStep(traceId, options?)`
+|`addStep(traceId, options?)` _(bridge only)_
 |Add a step (thought / action / observation) to a trace.
 
 |`recordToolCall(stepId, toolName, args, options?)`
 |Persist a tool call: name, arguments, result, status, duration.
 
-|`completeTrace(traceId, options?)`
+|`completeTrace(traceId, options?)` _(bridge only)_
 |Mark the trace finished with an outcome and `success: boolean`.
 
-|`getTraceWithSteps(traceId)`
+|`getTraceWithSteps(traceId)` _(bridge only)_
 |Fetch a trace including its steps and tool calls.
 
-|`listTraces(options?)`
-|Enumerate traces (filter by session, success, time range).
+|`listTraces(options?)` _(bridge only)_
+|Enumerate traces with `sessionId` and `limit` (default 100); no success/time-range filters.
 
-|`getToolStats(toolName?)`
+|`getToolStats(toolName?)` _(bridge only)_
 |Per-tool aggregate stats: success rate, average duration.
 
-|`getSimilarTraces(task, options?)`
+|`getSimilarTraces(task, options?)` _(bridge only)_
 |"What did I do last time I tried something like this?" Semantic search over past traces.
 
 |`recordStep(input)` _(hosted)_
@@ -272,7 +375,7 @@ Reasoning traces, steps, tool calls.
 |All steps recorded against a conversation.
 
 |`explainStep(stepId)` _(hosted)_
-|Server-generated explanation of why an agent did what it did.
+|Read the recorded step together with its tool calls and influenced entities. This is a provenance view, not hidden model reasoning.
 
 |`getTraceByConversation(conversationId)` _(hosted)_
 |Pull the full reasoning trace tied to a conversation.
@@ -285,7 +388,7 @@ Reasoning traces, steps, tool calls.
 
 **Status values for `ToolCall`**: `"pending"`, `"success"`, `"failure"`, `"error"`, `"timeout"`, `"cancelled"`.
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/ReasoningMemory.html[`ReasoningMemory`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.ReasoningMemory.html[`ReasoningMemory`]
 
 == `client.query` — read-only Cypher (hosted only)
 
@@ -297,7 +400,7 @@ TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/Reaso
 |Run a **read-only** Cypher query against the NAMS-managed graph. Returns `{ columns, rows, stats? }`. Write queries are rejected server-side.
 |===
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/QueryConsole.html[`QueryConsole`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.QueryConsole.html[`QueryConsole`]
 
 == `client.auth` — API key + OAuth (hosted only)
 
@@ -315,19 +418,22 @@ TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/Query
 |Permanently revoke a key.
 
 |`revealApiKey(keyId, workspaceId)`
-|Re-reveal a stored key (one-time, if your account has the scope).
+|Request plaintext for a stored key in the workspace, where authorized by the service.
+
+|`rotateApiKey(keyId)`
+|Mint a replacement key and revoke the old one.
 
 |`refreshAccessToken(refreshToken)`
 |Exchange a refresh token for a fresh access token pair.
 |===
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/AuthClient.html[`AuthClient`]
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.AuthClient.html[`AuthClient`]
 
 == `client.ontology` — domain ontologies (hosted only)
 
 Typed, versioned, validated domain schemas. See
 xref:reference/ontology-api.adoc[Ontology API] and
-xref:how-to/use-ontologies.adoc[Use Ontologies].
+xref:how-to/use-ontologies.adoc[Use ontologies].
 
 [cols="2,3", options="header"]
 |===
@@ -340,7 +446,7 @@ xref:how-to/use-ontologies.adoc[Use Ontologies].
 |One ontology with its full revision history.
 
 |`getActive()`
-|Active version's parsed document + composed `validationMode` / `revision` / `versionId`.
+|Active parsed document plus `ontologyId` / `versionId` / `revision` / `validationMode` / `schemaHash`, all read from the version the workspace is bound to.
 
 |`clone(templateName)`
 |Editable workspace copy of a system template (rev 1).
@@ -352,72 +458,75 @@ xref:how-to/use-ontologies.adoc[Use Ontologies].
 |New immutable revision.
 
 |`activate(versionId)`
-|Bind a version; subsequent entity writes validate against it.
+|Bind the version to the workspace. Validation enforcement is a service behavior, separate from successful activation.
 
 |`delete(id)`
 |Delete a workspace-owned ontology.
+
+|`import({ content?, url?, format? })`
+|Convert an external graph/ontology document into a non-persisted draft (`OntologyImportResult`).
+
+|`diff(id, fromRevision, toRevision)`
+|Structural diff between two revisions (`OntologyDiff`).
+
+|`migrate(id, { fromVersionId, toVersionId, typeMappings, dryRun? })`
+|Enqueue an async label-rename migration; returns a `MigrationJob`.
+
+|`getMigration(jobId)`
+|Poll a migration job's status/progress.
 |===
 
 == Errors
 
-Every error extends `MemoryError` and carries an optional `requestId` for correlation with server logs.
+The classes below describe SDK errors. Not all thrown values extend
+`MemoryError`: client guards, token providers, response parsing and fetch aborts
+can throw ordinary errors. A server correlation id is optional and appears only
+when captured from a response header.
 
 [cols="1,3", options="header"]
 |===
-|Class |Raised when
-
-|`MemoryError`
-|Base class. Catch this if you want everything.
-
-|`ConnectionError`
-|Network failure — DNS, refused, TLS handshake. Wraps the underlying `fetch` error.
-
-|`AuthenticationError`
-|HTTP 401 / 403. Missing, expired, or scope-restricted API key.
-
-|`NotFoundError`
-|HTTP 404. Conversation, entity, or trace id does not exist.
-
-|`ValidationError`
-|HTTP 400. Required field missing or value out of range. `details` carries the server's per-field complaint.
-
-|`TransportError`
-|HTTP 5xx after retries exhausted, OR any non-mapped status. Carries `statusCode` and `responseBody`.
-
-|`RateLimitError`
-|HTTP 429 after retries exhausted. Honors `Retry-After` header during retry.
-
-|`NotSupportedError`
-|Method exists on the SDK but the current transport doesn't implement it (e.g., calling hosted-only methods over a TCK bridge).
+|Class |Current REST behavior
+|`MemoryError` |Base class of the SDK's named errors; does not cover every failure.
+|`ConnectionError` |Wraps fetch `TypeError` failures. Explicit `connect()` also wraps timeouts and HTTP 5xx.
+|`AuthenticationError` |HTTP 401 or 403; `statusCode` says which.
+|`TransportError` |Other non-success statuses, including 400, 404, 429 and 5xx on ordinary requests; carries `statusCode`, `responseBody` and optional `requestId`. Also used for missing route parameters before HTTP.
+|`ValidationError` |Selected client-side argument checks. Has no `details` field.
+|`NotFoundError` |Exported compatibility class; ordinary REST 404 responses use `TransportError`.
+|`NotSupportedError` |No implementation on the selected transport; raised before HTTP.
 |===
+
+The client makes one attempt per ordinary request. It does not automatically
+retry, expose `RateLimitError`, or honor `Retry-After` for retries. A normal
+request timeout can propagate a `DOMException` named `TimeoutError`; it is not
+always a `ConnectionError`. See xref:how-to/typescript/handle-errors.adoc[handling errors]
+for a bounded retry of an idempotent read.
 
 [source,typescript]
 ----
-import {
-  MemoryClient,
-  MemoryError,
-  AuthenticationError,
-  RateLimitError,
-} from "@neo4j-labs/agent-memory";
+import { MemoryClient, AuthenticationError, MemoryError, TransportError } from "@neo4j-labs/agent-memory";
 
+const client = new MemoryClient();
 try {
-  await memory.shortTerm.addMessage(sessionId, "user", text);
-} catch (err) {
-  if (err instanceof AuthenticationError) {
-    // rotate the key
-  } else if (err instanceof RateLimitError) {
-    // back off; err.retryAfter is in seconds
-  } else if (err instanceof MemoryError) {
-    console.error("memory failure", { requestId: err.requestId, err });
+  await client.shortTerm.listConversations({ limit: 5 });
+} catch (error) {
+  if (error instanceof AuthenticationError) {
+    console.error("Check credentials and workspace access", error.requestId);
+  } else if (error instanceof TransportError) {
+    console.error("HTTP failure", error.statusCode, error.requestId);
+  } else if (error instanceof MemoryError) {
+    console.error(error.message, error.requestId);
   }
+  throw error; // Preserve non-SDK errors too.
+} finally {
+  await client.close();
 }
 ----
 
-TypeDoc: link:https://neo4j-labs.github.io/agent-memory/typescript/classes/MemoryError.html[`MemoryError`] and subclasses
+TypeDoc: link:{attachmentsdir}/api/typescript/classes/index.MemoryError.html[`MemoryError`] and subclasses
 
 == Subpath exports
 
-The package exposes six subpath exports beyond the root. Each is independently importable to keep tree-shaking honest on edge runtimes.
+The package exposes seven subpath exports beyond the root. Each is independently importable to keep tree-shaking honest on edge runtimes.
 
 [cols="2,3,3", options="header"]
 |===
@@ -429,11 +538,15 @@ The package exposes six subpath exports beyond the root. Each is independently i
 
 |`@neo4j-labs/agent-memory/middleware/vercel-ai`
 |`agentMemoryMiddleware`, `AgentMemoryLanguageModelMiddleware`
-|Wire memory into a Vercel AI SDK `generateText` / `streamText` call. See xref:how-to/typescript/vercel-ai.adoc[Vercel AI SDK middleware].
+|Wire memory into a Vercel AI SDK `generateText` / `streamText` call. Implements specification v4 (`ai` 7.x). Requires the optional `@ai-sdk/provider` peer for its exported types. See xref:how-to/typescript/vercel-ai.adoc[Vercel AI SDK middleware].
 
 |`@neo4j-labs/agent-memory/mcp`
-|`createMemoryTools`, `handleMemoryToolCall`, `McpToolDefinition`
-|Register the 12 standard memory tools with an MCP server. See xref:how-to/typescript/mcp.adoc[MCP tools].
+|`createMemoryTools`, `handleMemoryToolCall`, `McpToolDefinition`, `McpToolAnnotations`, `READ_ONLY_MEMORY_TOOLS`, `memoryToolAnnotations`
+|The 12-tool memory surface as JSON Schema plus a dispatcher, for the low-level MCP `Server` API. See xref:how-to/typescript/mcp.adoc[MCP tools].
+
+|`@neo4j-labs/agent-memory/mcp/register`
+|`registerMemoryTools`, `memoryToolShapes`, `RegisterMemoryToolsOptions`, `MemoryToolCallAudit`
+|Register the same 12 tools on a high-level `McpServer` (Zod input schemas, annotations, optional allow-list and audit hook). Requires the optional `zod` and `@modelcontextprotocol/sdk` peers.
 
 |`@neo4j-labs/agent-memory/integrations/langchain`
 |`Neo4jChatMessageHistory`, `Neo4jEntityRetriever`
@@ -441,22 +554,29 @@ The package exposes six subpath exports beyond the root. Each is independently i
 
 |`@neo4j-labs/agent-memory/integrations/mastra`
 |`Neo4jMastraMemory`
-|Mastra agent framework. See xref:how-to/typescript/mastra.adoc[Mastra].
+|A thin thread-and-message-history adapter in Mastra's vocabulary — not a Mastra `Memory` or storage adapter. See xref:how-to/typescript/mastra.adoc[Mastra].
 
 |`@neo4j-labs/agent-memory/integrations/strands`
-|`Neo4jSessionStorage`, `Neo4jConversationManager`, `registerReasoningHooks`, `connectMemoryToAgent`
-|AWS Strands Agents SDK (JS). See xref:how-to/typescript/strands.adoc[Strands].
+|`Neo4jSessionStorage`, `Neo4jConversationManager`, `registerReasoningHooks`, `connectMemoryToAgent`, `Neo4jMemoryStore`
+|AWS Strands Agents SDK (JS). Requires the optional `@strands-agents/sdk` peer. See xref:how-to/typescript/strands.adoc[Strands].
 
 |`@neo4j-labs/agent-memory/testing`
 |`BridgeTransport`, `BridgeTransportOptions`
 |TCK conformance testing against a local bridge server. Production code should not import from here.
 |===
 
-TypeDoc: each subpath's exports are listed under the matching module in the link:https://neo4j-labs.github.io/agent-memory/typescript/[TypeDoc index].
+TypeDoc: each subpath's exports are listed under the matching module in the link:{attachmentsdir}/api/typescript/modules.html[TypeDoc module index].
+
+**Related package**: xref:how-to/typescript/nams-ai-provider.adoc[`@neo4j-labs/nams-ai-provider`]
+is a separate npm package, not a subpath of this one, that wraps this SDK for
+the Vercel AI SDK with additional retrieval and persistence policies —
+cross-session search, graph expansion, explicit memory tools, and lifecycle
+hooks across four selectable modes. See
+xref:reference/nams-ai-provider.adoc[its API reference].
 
 == Observability
 
-The `logger` constructor option receives typed `LogEvent`s for every transport call:
+The `logger` constructor option receives typed `LogEvent`s for supported HTTP calls. Pre-request validation and some raw failures have no complete event pair:
 
 [source,typescript]
 ----
@@ -485,23 +605,26 @@ const memory = new MemoryClient({
 |`method`, `url`, `status?`, `requestId?`, `durationMs`, `message`
 |===
 
-See xref:how-to/typescript/observability.adoc[How-to: enable observability] for the full pattern including OpenTelemetry forwarding.
+See xref:how-to/typescript/observability.adoc[enable request logging] for the full pattern including OpenTelemetry forwarding.
 
 == Versioning
 
-The TypeScript SDK follows SemVer:
-
-* **Major** — backwards-incompatible API change (rare; expect a migration guide).
-* **Minor** — new methods, new options. Existing code keeps working.
-* **Patch** — bug fixes, no API change.
-
-Release tags are namespaced `typescript-v<X.Y.Z>` so they don't collide with the Python SDK's `python-v<X.Y.Z>` tags. The current published version is in
-link:https://github.com/neo4j-labs/agent-memory/blob/main/typescript/CHANGELOG.md[`typescript/CHANGELOG.md`].
+The SDK has its own package version; NAMS itself is continuously shipped and
+`/v1` is the service API path. The current release is `0.6.0` (2026-10-22).
+Release tags are namespaced per package: `typescript-v<X.Y.Z>` publishes
+`@neo4j-labs/agent-memory` itself, separately from Python's `python-v*` tags;
+`nams-ai-provider-v<X.Y.Z>` publishes the separate
+`@neo4j-labs/nams-ai-provider` package. The source manifest and
+link:https://github.com/neo4j-labs/agent-memory/blob/main/typescript/CHANGELOG.md[changelog]
+record repository development; an `[Unreleased]` entry does not prove an npm
+release — verify the installed package before treating it as shipped. This
+Neo4j Labs project provides no backward-compatibility or
+scheduled-deprecation guarantee.
 
 == See also
 
 * xref:sdks/typescript.adoc[TypeScript SDK landing page] — install + quickstart
 * xref:reference/rest-api.adoc[NAMS REST API] — the wire-level contract the SDK implements
 * xref:explanation/multi-agent-sharing.adoc[Cross-Agent Memory Sharing] — how this SDK interoperates with the Python SDK
-* link:https://neo4j-labs.github.io/agent-memory/typescript/[TypeDoc] — method-level reference
+* link:{attachmentsdir}/api/typescript/index.html[TypeDoc] — method-level reference
 * link:https://github.com/neo4j-labs/agent-memory/tree/main/typescript[Source on GitHub] — `typescript/src/`

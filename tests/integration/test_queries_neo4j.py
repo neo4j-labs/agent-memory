@@ -86,6 +86,8 @@ class TestMessageQueries:
                 "content": "Hello, world!",
                 "embedding": None,
                 "metadata": None,
+                # When the message was said; None stamps it at write time.
+                "timestamp": None,
             },
         )
 
@@ -125,6 +127,7 @@ class TestMessageQueries:
                 "content": "To be deleted",
                 "embedding": None,
                 "metadata": None,
+                "timestamp": None,
             },
         )
 
@@ -228,6 +231,7 @@ class TestEntityQueries:
                 "content": "I met John yesterday",
                 "embedding": None,
                 "metadata": None,
+                "timestamp": None,
             },
         )
 
@@ -312,8 +316,13 @@ class TestEntityRelationQueries:
             {
                 "source_id": entity1_id,
                 "target_id": entity2_id,
+                "id": f"test-{uuid4()}",
                 "relation_type": "knows",
                 "confidence": 0.85,
+                "derived": False,
+                "extractor": "test-extractor",
+                "message_id": None,
+                "evidence": None,
             },
         )
         assert results[0]["r"] is not None
@@ -364,8 +373,13 @@ class TestEntityRelationQueries:
             {
                 "source_name": "Jane Smith",
                 "target_name": "Acme Corp",
+                "id": f"test-{uuid4()}",
                 "relation_type": "works_at",
                 "confidence": 0.9,
+                "derived": False,
+                "extractor": "test-extractor",
+                "message_id": None,
+                "evidence": "Jane Smith works at Acme Corp.",
             },
         )
         assert len(results) > 0
@@ -654,6 +668,7 @@ class TestSessionQueries:
                 "content": "Test message",
                 "embedding": None,
                 "metadata": None,
+                "timestamp": None,
             },
         )
 
@@ -694,6 +709,7 @@ class TestEntityExtractionQueries:
                 "content": "Message 1",
                 "embedding": None,
                 "metadata": None,
+                "timestamp": None,
             },
         )
         await neo4j_client.execute_write(
@@ -705,6 +721,7 @@ class TestEntityExtractionQueries:
                 "content": "Message 2",
                 "embedding": None,
                 "metadata": None,
+                "timestamp": None,
             },
         )
 
@@ -766,6 +783,7 @@ class TestEntityExtractionQueries:
                     "content": f"Message {i}",
                     "embedding": None,
                     "metadata": None,
+                    "timestamp": None,
                 },
             )
 

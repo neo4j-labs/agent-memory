@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
@@ -54,7 +54,7 @@ class TestSessionStrategy:
             user_id="alice",
         )
         sid = integration.resolve_session_id()
-        today = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
+        today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
         assert sid == f"alice-{today}"
 
     def test_per_day_default_user(self, mock_client):
@@ -194,6 +194,21 @@ class TestAddEntity:
         assert result["stored"] is True
         assert result["name"] == "John Smith"
         assert result["entity_type"] == "PERSON"
+
+    @pytest.mark.asyncio
+    async def test_add_entity_nams_result(self, integration, mock_client):
+        mock_entity = MagicMock()
+        mock_entity.id = "e-2"
+        mock_entity.display_name = "Acme"
+        mock_entity.type = MagicMock(value="ORGANIZATION")
+        mock_client.long_term.add_entity = AsyncMock(return_value=mock_entity)
+
+        result = await integration.add_entity("Acme", "ORGANIZATION")
+
+        assert result["stored"] is True
+        assert result["name"] == "Acme"
+        assert result["entity_type"] == "ORGANIZATION"
+        assert "deduplication" not in result
 
     @pytest.mark.asyncio
     async def test_add_entity_error(self, integration, mock_client):

@@ -2,6 +2,23 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Naming glossary
+
+Use these spellings consistently; they are load-bearing because two similarly
+named packages exist.
+
+| Term | Means |
+|---|---|
+| **GLiNER** | The `gliner` v1 package and its community checkpoints (`urchade/*`, `gliner-community/*`, `numind/*`). **Removed in 0.7.** |
+| **GLiREL** | The separate `glirel` relation model. **Removed in 0.7.** |
+| **GLiNER2.5** | The `fastino/gliner2.5-{small,base,multi}-v1` checkpoints on the `gliner2` package (Apache-2.0). The current extractor. |
+| **`GLiNER2Extractor`** | The class in `extraction/gliner2_extractor.py`. |
+| **JointIE** | GLiNER2.5's joint entity + relation decoder, which enforces endpoint types during beam search. |
+| ~~"GLiNER2"~~ | Never use this for the old setup — it collides with the `gliner2` package name. |
+
+The `gliner_*` configuration field names and the `with_gliner*` builder methods
+keep their spelling for compatibility; in those names "gliner" means GLiNER2.5.
+
 ## Polyglot Layout
 
 This repository ships **two SDKs** with the same memory model and the
@@ -22,10 +39,14 @@ is built and released independently.
 
 Releases are tag-namespaced so they cannot collide:
 
-- `python-v*` (e.g. `python-v0.4.1`) → publishes to PyPI via
+- `python-v*` (e.g. `python-v0.6.0`) → publishes to PyPI via
   `.github/workflows/publish-python.yml`
-- `typescript-v*` (e.g. `typescript-v0.3.0`) → publishes to npm via
+- `typescript-v*` (e.g. `typescript-v0.5.0`) → publishes to npm via
   `.github/workflows/publish-typescript.yml`
+- `nams-ai-provider-v*` (e.g. `nams-ai-provider-v0.3.0`) → publishes
+  `@neo4j-labs/nams-ai-provider` (`typescript/packages/vercel-ai-provider/`)
+  to npm via `.github/workflows/publish-nams-ai-provider.yml`, versioned
+  independently of the SDK
 
 Plain `v*` tags do not trigger any publish.
 
@@ -34,9 +55,31 @@ Plain `v*` tags do not trigger any publish.
 - `.github/workflows/ci-python.yml` fires on changes under `src/**`,
   `tests/**`, `benchmarks/**`, `examples/**`, `docs/**`, `scripts/**`,
   and Python config files. **TypeScript-only PRs do not trigger Python
-  CI.**
+  CI.** It also owns the `frontend-build` job, which installs, type-checks,
+  lints, tests and builds the six example frontends plus the AWS CDK app. A
+  `changed-paths` job narrows that matrix with plain `git diff`, so a
+  Python-only PR skips it.
 - `.github/workflows/ci-typescript.yml` fires on changes under
-  `typescript/**`. **Python-only PRs do not trigger TypeScript CI.**
+  `typescript/**` and on the TypeScript docs pages it verifies: the
+  `tutorials/*typescript.adoc` pages and `typescript-tutorial*` partials,
+  `how-to/typescript/**`, `reference/typescript-api.adoc`,
+  `reference/nams-ai-provider.adoc`,
+  `explanation/nams-ai-provider-retrieval.adoc` and `sdks/typescript.adoc`
+  (all under `docs/modules/ROOT/`; those pages also trigger Python CI
+  through `docs/**`). **Python-only PRs do not trigger TypeScript CI.** Its
+  `type-check-examples` matrix covers all ten `typescript/examples/*`
+  directories on Node 24, with extra Node 22 legs for `vercel-ai`, `mcp`,
+  `nams-ai-provider` and `ontology-lifecycle` (`eve-commerce-agent` requires
+  `>=24`; the rest require `>=22`) and runs `tsc --noEmit`, `npm test --if-present` and
+  `npm run build --if-present` for each — including the Next.js flagship,
+  `nextjs-memory-chat`. Its `vercel-ai-provider` job builds
+  `typescript/packages/vercel-ai-provider` on Node 22 and 24, running
+  typecheck, test, build, and `npm pack --dry-run`. Its `eve-memory-eval` job
+  runs `npx eve eval` in `typescript/packages/vercel-ai-provider/examples/eve-memory-eval`
+  (keyless: `mockModel` plus a local fake of hosted NAMS) on Node 24, once on
+  the eve that eval's `package.json` pins and once on npm's `eve@latest`; the
+  `latest` leg is `continue-on-error`, so a new eve release reports there
+  without blocking.
 
 If you touch a cross-cutting file (e.g. `.gitignore`, top-level
 `README.md`), expect neither workflow to fire — surface the change in
@@ -64,10 +107,13 @@ The cross-language behavioral spec lives in
 [`neo4j-labs/agent-memory-tck`](https://github.com/neo4j-labs/agent-memory-tck).
 The TCK certifies clients against Bronze, Silver, Gold, and Platinum
 tiers. After the relocation, the TCK consumes the published
-`@neo4j-labs/agent-memory` npm package as an external dependency. An
-in-tree TCK suite (`typescript/test/tck/`) runs in TS CI on every PR;
-the nightly `tck-conformance.yml` workflow runs the full TCK against
-the published package to catch packaging regressions.
+`@neo4j-labs/agent-memory` npm package as an external dependency. The
+in-tree TCK bridge suite (`typescript/test/tck/`) is opt-in through
+`npm run test:tck`; TS CI does not run it (`npm test` runs the unit and
+integration suites). The `tck-conformance.yml` workflow runs the TCK
+Bronze suite against the published package to catch packaging
+regressions; it has a nightly schedule, but its job runs only on manual
+`workflow_dispatch` until the TCK-side package runner lands.
 
 ## Project Overview
 
@@ -112,17 +158,18 @@ make neo4j-start
 make neo4j-stop
 make neo4j-wait    # Wait for Neo4j to be ready
 
-# Type checking
-make typecheck
+# Type checking (both blocking in CI)
+make typecheck   # mypy --strict
+make ty          # ty (second checker)
 
 # Linting and formatting
 make lint
 make format
 
-# Run all checks (lint, format, typecheck)
+# Run all checks (lint, format, mypy, ty)
 make check
 
-# Pre-commit checks (format, lint, typecheck, unit tests)
+# Pre-commit checks (format, lint, mypy, ty, unit tests)
 make pre-commit
 ```
 
@@ -143,20 +190,31 @@ src/neo4j_agent_memory/
 │   ├── short_term.py          # Conversations, messages
 │   ├── long_term.py          # Entities, preferences, facts (POLE+O)
 │   └── reasoning.py        # Reasoning traces, tool calls
+├── ontology/                # Backend-neutral ontology package (v0.7)
+│   ├── models.py            # OntologyDocument, EntityTypeDef, RelationshipDef, PropertyDef
+│   ├── builtin.py           # POLEO_ONTOLOGY, eight domain templates, get_template/list_templates
+│   ├── compile.py           # -> JointSchema / attribute Schema / label map / LLM prompt fragment
+│   ├── convert.py           # EntitySchemaConfig / DomainSchema / arrows <-> OntologyDocument, load_ontology
+│   ├── diff.py              # diff_documents() -> OntologyDiff
+│   ├── protocol.py          # OntologyAPI Protocol (NamsOntology + BoltOntology)
+│   └── store.py             # BoltOntology: client.ontology on bolt
 ├── extraction/
-│   ├── base.py              # EntityExtractor protocol, ExtractedEntity
-│   ├── llm_extractor.py     # LLM-based extraction (OpenAI)
+│   ├── base.py              # EntityExtractor protocol, ExtractedEntity, validate_relations()
+│   ├── llm_extractor.py     # LLM-based extraction (ontology-aware prompt)
 │   ├── spacy_extractor.py   # spaCy NER extraction
-│   ├── gliner_extractor.py  # GLiNER zero-shot NER, GLiREL relations
+│   ├── gliner2_extractor.py # GLiNER2.5 joint entity + relation decoding (JointIE)
+│   ├── domain_schemas.py    # DomainSchema, DOMAIN_SCHEMAS, get_schema, list_schemas, to_ontology()
+│   ├── label_mapping.py     # DEFAULT_LABEL_MAPPING, map_label_to_poleo()
 │   ├── pipeline.py          # Multi-stage extraction pipeline
 │   ├── streaming.py         # Streaming extraction for long documents
 │   └── factory.py           # Extractor factory and builder
 ├── resolution/
-│   ├── base.py              # EntityResolver protocol
+│   ├── base.py              # EntityResolver protocol, ResolvedEntity, ResolutionMatch
 │   ├── exact.py             # Exact string matching
 │   ├── fuzzy.py             # RapidFuzz-based matching
-│   ├── long_term.py          # Embedding similarity
-│   └── composite.py         # Chained strategy resolver (type-aware)
+│   ├── semantic.py          # Embedding similarity
+│   ├── composite.py         # Chained strategy resolver (type-aware)
+│   └── ontology.py          # OntologyResolver (v0.7): normalize -> block -> score -> band -> cluster
 ├── embeddings/
 │   ├── base.py              # Embedder protocol
 │   ├── openai.py            # OpenAI embeddings
@@ -165,7 +223,7 @@ src/neo4j_agent_memory/
 ├── integration.py             # MemoryIntegration convenience layer
 ├── mcp/
 │   ├── __init__.py          # MCP package exports
-│   ├── server.py            # MCP server (stdio/SSE/HTTP transports)
+│   ├── server.py            # MCP server (FastMCP 4: stdio / Streamable HTTP; sse deprecated)
 │   ├── _tools.py            # 16 MCP tools (core + extended profiles)
 │   ├── _resources.py        # 4 MCP resources (context, entities, preferences, stats)
 │   ├── _prompts.py          # 3 MCP prompts (conversation, reasoning, review)
@@ -224,10 +282,13 @@ benchmarks/                   # Extraction quality benchmarks (separate module)
 - **`UserMemory`** _(v0.2)_: First-class `:User` identity for multi-tenant deployments
 - **`BufferedWriter`** _(v0.2)_: Fire-and-forget Cypher writer with bounded queue and background drain
 - **`ConsolidationMemory`** _(v0.2)_: Dry-runnable hygiene jobs (entity dedupe, trace summarization, preference supersedence, conversation archival)
-- **`EvalMemory`** _(v0.2)_: Labelled-suite evaluation harness for retrieval, audit, and preference quality
+- **`EvalMemory`** _(v0.2)_: Labelled-suite evaluation harness for retrieval, audit and preference quality, plus _(v0.7)_ `extraction` (`ExtractionCase`, relation F1) and `resolution` (`ResolutionCase`, B-cubed F1) — both skipped cleanly into `EvalReport.skipped` when the client has no extractor/resolver. Scoring lives in `core/metrics.py` so it ships with the wheel (`benchmarks/` does not)
 - **`Neo4jClient`**: Async wrapper around neo4j Python driver
-- **`ExtractionPipeline`**: Multi-stage entity extraction (spaCy → GLiNER → LLM)
-- **`CompositeResolver`**: Type-aware entity resolution
+- **`ExtractionPipeline`**: Multi-stage entity extraction (spaCy → GLiNER2.5 → LLM → relation validation)
+- **`OntologyDocument`** _(v0.7)_: The one typed schema the runtime agrees on — drives the JointIE schema, the LLM prompt, relation validation and resolution
+- **`BoltOntology`** _(v0.7)_: `client.ontology` on bolt, backed by `:Ontology` / `:OntologyVersion` nodes
+- **`OntologyResolver`** _(v0.7)_: Ontology-aware, type-constrained entity resolution; what `strategy=COMPOSITE` builds on bolt, and what runs on the ingestion path by default
+- **`CompositeResolver`**: Type-aware entity resolution (the pre-v0.7 chained resolver; still selectable)
 - **`MemoryObserver`**: Observational memory - tracks context per session and generates reflections when token thresholds are exceeded
 - **`PreferenceDetector`**: Pattern-based preference detection from user messages
 
@@ -251,6 +312,144 @@ The v0.2 feature drop adds production-readiness primitives. Each is opt-in and l
 (ReasoningStep)-[:TOUCHED]->(:Entity)                    # audit edges (NEW relationship type)
 ```
 
+### v0.7 surface — ontology and resolution
+
+Two features, one document. Both are bolt-side (NAMS runs the equivalents
+server-side) and both are wired in `_connect_bolt`.
+
+- **`neo4j_agent_memory.ontology`** — backend-neutral package. `OntologyDocument`
+  + `EntityTypeDef` / `RelationshipDef` / `PropertyDef` / `DomainInfo` (promoted
+  out of `nams/ontology.py`, which keeps re-exports). Lookups:
+  `labels()`, `label_map()`, `label_for(pole_type, subtype)` (with base-type
+  fallback), `declares()`, `relationship_types()`, `patterns()`,
+  `permits(source_label, rel_type, target_label)`. `validate_structure()` is the
+  *only* validator (parsing is lenient, `extra="ignore"`); it returns a list of
+  problems and is called — raising `ValueError` — by `BoltOntology.create/update`
+  and `compile_joint_schema`. `content_key()` is the content-addressed cache key.
+  Extension fields (all defaulted): `description` on types/relationships/
+  properties, `aliases`, `threshold`, `resolution_threshold`, `review_threshold`,
+  `inverse`, `unique_source`, `unique_target`, `acyclic`, `allow_self`, and
+  document-level `no_self_loops` (applied *per relation*, never as a global
+  flag). **Never pass `symmetric=True`** to a compiled relation — it is broken in
+  `gliner2` 2.0.0; use `inverse=`.
+- **`client.ontology` on bolt** (`BoltOntology`, `ontology/store.py`) — same
+  `OntologyAPI` surface as `NamsOntology`. Differences that matter: built-in
+  templates are synthesised rows with `template:<name>` ids (read-only,
+  `is_system=True`); `import_` converts `json`/`yaml`/`native`/`arrows`/`auto`
+  locally and raises `NotSupportedError` for `url=` and the extraction-backed
+  formats; `migrate` runs **synchronously** (one transaction per label pair,
+  `batch_size` ignored) and returns a terminal `MigrationJob` persisted as
+  `(:OntologyMigration)`; `get_active()` raises `NotSupportedError` when nothing
+  is bound and never falls back to POLE+O (the runtime resolution does that);
+  exactly one active version per database, swapped in a single write.
+- **Runtime precedence** (`MemoryClient._resolve_ontology`, once per connect,
+  before `_create_extractor`): `MemoryClient(ontology=...)` (document or path) →
+  `schema_config.ontology_path` → `schema_config.custom_schema_path` → active
+  stored `:OntologyVersion` (when `use_active_ontology`) → `SchemaModel.CUSTOM` +
+  `entity_types` (ad-hoc document) → `get_template(schema_config.ontology_template)`
+  → `POLEO_ONTOLOGY`. `extraction.gliner_schema` overrides the whole list when
+  the client builds a `gliner`/`pipeline` extractor itself (the factory gives it
+  precedence, and the two must agree). Read it back with
+  `client.ontology_document` / `client.validation_mode`. Activation therefore
+  affects the *next* connect.
+- **Validation modes.** Relations the ontology forbids are dropped in **both**
+  modes (`ExtractionResult.validate_relations(ontology, mode="warn"|"drop"|"raise")`;
+  the pipeline uses `mode="drop"`). `strict` adds entity enforcement:
+  `ShortTermMemory._apply_ontology` drops undeclared entities on ingest, and
+  `LongTermMemory.add_entity` / `add_relationship` raise `ValidationError`.
+- **`OntologyResolver`** (`resolution/ontology.py`) — `normalize_name()` (module
+  level, reused by `core/metrics.py`) → type-constrained blocking in Cypher
+  (`FIND_ENTITIES_BY_NORMALIZED_KEYS`, `FIND_ENTITIES_BY_TOKEN_PREFIX`,
+  `FIND_SIMILAR_ENTITIES_BY_EMBEDDING`, each with a `_FOR_USER` variant; the
+  first two match the stored, indexed `e.surface_keys` / `e.name_key`, so
+  **every Cypher write that creates an entity or changes its `name`,
+  `canonical_name` or `aliases` must append `queries.entity_keys_set_clause()`**,
+  and the `entity_keys_backfill` marker fills them on older graphs) → score
+  (exact 1.0, alias 1.0, acronym 0.97 (organizations only), whole-token prefix for
+  every type 0.92 when independent context corroborates it / 0.88 otherwise — name
+  embeddings never corroborate a prefix — else `0.45·fuzzy + 0.40·embed + 0.15·context` renormalized, −0.25
+  below 2.5 bits of entropy) → bands (`merged` / `review` / `created`) →
+  two-pass episode (`resolve_episode`, pass 2 clusters the unmatched among
+  themselves, anchored on first-seen). `resolve_one()` is the single-name entry.
+- **Resolution on ingest is ON by default.** `ShortTermMemory._persist_entities`
+  is the single entity-writing path for `add_message`, the batch loader and
+  `extract_entities_from_session`. `merged` → reuse the node and
+  `ADD_ENTITY_ALIAS`; `review` → create + pending `SAME_AS`; `created` → as
+  before. Only an `OntologyResolver` resolves on ingest, and
+  `resolution.resolve_on_ingest=False` is the single opt-out. A resolution
+  failure is logged and the mentions are stored unresolved — it never gates the
+  write. Cost measured at ~+1.7 ms for a two-mention message (~8%).
+- **One dedup mechanism.** `LongTermMemory._check_for_duplicates` delegates to
+  `OntologyResolver.resolve_one` when that is the configured resolver (mapping
+  the decision back onto `DeduplicationResult`), so `add_entity` and ingestion
+  band identically. `DeduplicationConfig.from_resolution_config()` projects
+  `ResolutionConfig` onto the old dataclass; `MemoryClient` passes
+  `DeduplicationConfig.from_resolution_config(settings.resolution)` to
+  `LongTermMemory`, so the non-delegated path bands the same way too.
+- **`_persist_entity` adopts the id the database returns** after the entity
+  `MERGE` (which keys on `(name, type)`). Before v0.7 a freshly generated uuid
+  was used even when `ON MATCH` kept the pre-existing id, so `MENTIONS` links and
+  every later write keyed on that id silently did nothing for pre-existing nodes.
+
+**Schema additions in v0.7:**
+
+```
+(:Ontology {id, name, description, is_system, created_at})
+(:Ontology)-[:HAS_VERSION]->(:OntologyVersion {id, ontology_id, revision,
+    validation_mode, document, schema_hash, is_active, created_at, message})
+(:OntologyMigration {id, ontology_id, status, total, processed, errored,
+    spec, error_message, created_at})                    # bolt migrate() record
+(:SchemaMigration {name, completed_at})                  # one-time backfill marker
+(Entity)-[:RELATED_TO {type, relation_type, confidence, support, derived,
+    extractor, source_message_ids, evidence,
+    created_at, updated_at}]->(Entity)                   # typed + provenance
+(Entity)-[:SAME_AS {status: "pending", confidence, match_type}]->(Entity)
+                                                         # now also written on ingest
+```
+
+Constraints on `Ontology.id` and `OntologyVersion.id`, plus an index on
+`Ontology.name`, are created by `graph/schema.py` (`setup_constraints` /
+`setup_indexes`, and dropped by `drop_all`). `setup_all()` also runs the
+`queries.BACKFILL_RELATION_TYPE` backfill once per database: success is recorded
+on a `(:SchemaMigration {name: "relation_type_backfill"})` marker that later
+connects check first, and `schema_config.backfill_relation_types=False` skips it.
+The same switch gates `queries.BACKFILL_ENTITY_KEYS` (marker
+`entity_keys_backfill`), which fills the resolver's lookup keys.
+
+**Configuration (v0.7):**
+
+```python
+# SchemaConfig — which ontology, and how strictly
+SchemaConfig(
+    ontology_path=None,          # NAM_SCHEMA_CONFIG__ONTOLOGY_PATH
+    custom_schema_path=None,     # EntitySchemaConfig *or* OntologyDocument file
+    use_active_ontology=True,    # adopt the activated stored version
+    ontology_template="poleo",   # final fallback template
+    validation_mode=None,        # "permissive" | "strict" | None (derive)
+)
+
+# ResolutionConfig — ingest-time resolution
+ResolutionConfig(
+    resolve_on_ingest=True,      # the single opt-out
+    auto_merge_threshold=0.90,   # per-type: EntityTypeDef.resolution_threshold
+    review_threshold=0.85,       # per-type: EntityTypeDef.review_threshold
+    candidate_limit=12,
+    use_alias_gazetteer=True,    # EntityTypeDef.aliases
+    use_embedding_blocking=True, # entity vector index (needs an embedder)
+    context_window_chars=90,
+    scope="global",              # or "user" (candidates the tenant mentioned)
+)
+```
+
+`review_threshold <= auto_merge_threshold` is enforced by a model validator.
+There is **no** `deduplication` settings section and `NAM_DEDUPLICATION__*` is
+ignored; the bands live on `ResolutionConfig`.
+
+**Docs:** `docs/.../how-to/ontology-driven-extraction.adoc`,
+`docs/.../how-to/tune-entity-resolution.adoc`,
+`docs/.../explanation/ontologies.adoc`, `docs/.../reference/ontology-api.adoc`.
+**Example:** `examples/ontology-extraction/` (keyless, bolt).
+
 **Smoke-testing the v0.2 surface:** see the four small examples — `examples/{existing-graph,buffered-writes,audit-trail,eval-harness}/` — all run with `llm=None` and a local sentence-transformers embedder, no API keys required. Each pairs with a `tests/examples/test_*_example.py` smoke test wired into `example-tests` CI.
 
 **Phantom-method guard:** `tests/examples/test_no_phantom_methods.py` cross-references every `client.<layer>.<method>(` call in `examples/` against the actual class API. Catches silent breakage when an example calls a renamed/removed method (this guard caught five real cases during the v0.2 examples-review pass — see `CHANGELOG.md`).
@@ -260,8 +459,11 @@ The v0.2 feature drop adds production-readiness primitives. Each is opt-in and l
 The package creates these node types:
 - `Conversation`, `Message` (short-term)
 - `Entity` (with `type`, `subtype` for POLE+O), `Preference`, `Fact` (long-term)
-  - Entity nodes have dynamic PascalCase labels for type/subtype (e.g., `:Entity:Person:Individual`, `:Entity:Object:Vehicle`)
+  - Entity nodes have dynamic PascalCase labels for type/subtype (e.g., `:Entity:Person:Individual`, `:Entity:Object:Vehicle`). On bolt the write paths also add the label the client's ontology declares for the entity's *exact* `(pole_type, subtype)` pair (`OntologyDocument.node_label`, no fallbacks; a pair two labels declare adds nothing), in PascalCase that keeps the label's own capitals (`graph/query_builder.ontology_node_label`: `SupportCase` stays, `tv_show` -> `TvShow`). So `EntityTypeDef(label="Customer", pole_type="PERSON", subtype="CUSTOMER")` becomes `:Entity:Person:Customer`; omit `subtype` on two labels of one `pole_type` and neither reaches the graph. `BoltOntology.migrate` relabels in the same form
 - `ReasoningTrace`, `ReasoningStep`, `ToolCall`, `Tool` (reasoning)
+- `Ontology`, `OntologyVersion`, `OntologyMigration` (v0.7, bolt ontology store)
+- `Schema` (stored `EntitySchemaConfig` documents, `SchemaManager`), `Extractor` (provenance)
+- `SchemaMigration` (markers for one-time data migrations, e.g. the `relation_type_backfill`)
 
 #### Short-Term Memory Relationships
 
@@ -279,9 +481,27 @@ Messages in conversations are linked sequentially for efficient traversal:
 Entities can be linked to each other via extracted relationships:
 
 ```
-(Entity) -[:RELATED_TO {relation_type, confidence}]-> (Entity)  # Extracted relationships
+(Entity) -[:RELATED_TO {type, confidence, support, derived,       # Extracted relationships
+                        extractor, source_message_ids, evidence}]-> (Entity)
 (Entity) -[:SAME_AS]-> (Entity)                                  # Entity deduplication
 ```
+
+**Relation-storage invariants (v0.7):**
+
+- The merge key is `{type: $relation_type}`, so one pair of entities can carry
+  several differently-typed edges. Before 0.7 a second type overwrote the first.
+- `r.type` is the **canonical** relationship-name property and every reader uses
+  it. `r.relation_type` is written as a mirror for one release only.
+- `r.support` counts observations; `r.derived` is folded with `AND` across
+  observations, so one asserted (`derived=False`) sighting clears it permanently.
+- `r.source_message_ids` is capped at 25 entries, `r.evidence` at 3.
+- Writes prefer `ExtractedRelation.source_id`/`target_id` (mention ids from the
+  same extraction call) over a name lookup.
+- `graph/schema.py setup_all()` runs the `BACKFILL_RELATION_TYPE` query, copying
+  `relation_type` into `type`, once per database: completion is recorded on a
+  `(:SchemaMigration {name: "relation_type_backfill"})` marker, and a failed run
+  retries on the next connect. On very large graphs set
+  `schema_config.backfill_relation_types=False` and run the equivalent in batches.
 
 #### Cross-Memory Relationships
 
@@ -346,27 +566,43 @@ Key fixtures in `tests/conftest.py`:
 
 ## Documentation
 
-### Structure (Diataxis Framework)
+### Structure (Antora + Diataxis)
 
-The documentation follows the [Diataxis framework](https://diataxis.fr/) with four content types:
+The documentation is an **Antora** component (`docs/antora.yml`,
+`docs/antora-playbook.yml`). All content lives under a single `ROOT` module and
+is organised by the [Diataxis framework](https://diataxis.fr/) content types:
 
 ```
 docs/
-├── tutorials/           # Learning-oriented: guided walkthroughs
-├── how-to/              # Task-oriented: solving specific problems
-├── reference/           # Information-oriented: API descriptions
-├── explanation/         # Understanding-oriented: conceptual discussions
-└── build.js             # Node.js build script (Asciidoctor)
+├── antora.yml               # Antora component descriptor (name: agent-memory)
+├── antora-playbook.yml      # Site playbook (start page, UI bundle)
+├── package.json             # scripts: build (antora), serve
+└── modules/
+    └── ROOT/
+        ├── nav.adoc         # Left-hand navigation (single source)
+        ├── pages/
+        │   ├── index.adoc, getting-started.adoc, configuration.adoc,
+        │   │   glossary.adoc, faq.adoc
+        │   ├── tutorials/   # Learning-oriented: guided walkthroughs
+        │   ├── how-to/      # Task-oriented: solving specific problems
+        │   ├── reference/   # Information-oriented: API descriptions
+        │   ├── explanation/ # Understanding-oriented: conceptual discussions
+        │   └── sdks/        # Python & TypeScript SDK landing pages
+        ├── partials/        # Reusable AsciiDoc includes (e.g. backend-*.adoc)
+        └── images/          # Diagrams and screenshots (Antora image path)
 ```
+
+The old `docs/build.js` Asciidoctor script and the flat top-level
+`tutorials/how-to/reference/explanation` directories are gone — everything is
+under `modules/ROOT/`.
 
 ### Building Documentation
 
 ```bash
 cd docs
 npm install
-npm run build           # Build to _site/
-npm run serve           # Local preview server
-npm run lint            # Validate links
+npm run build           # Antora build → docs/build/site/
+npm run serve           # Build then serve build/site locally
 ```
 
 ### Documentation Testing
@@ -391,19 +627,23 @@ make test-docs-build
 
 ### Diagram Management
 
-Documentation diagrams use Excalidraw JSON format stored in `docs/assets/images/diagrams/excalidraw/`.
+Documentation diagrams use Excalidraw JSON format. Editable scenes live in
+`docs/assets/diagrams/excalidraw/`; `scripts/export_diagrams.mjs` exports them
+as SVG to `docs/modules/ROOT/images/diagrams/`, and every export is tracked in
+the provenance manifest `docs/diagrams/manifest.json`. Pages embed the SVG with a
+caption line above the `image::` macro (see `docs/MAINTAINING.md`).
 
 ```bash
 # List all diagram placeholders in documentation
 make docs-diagrams-list
 
-# Check status of diagrams (which are implemented, missing, etc.)
+# Check published exports against the manifest (fails on untracked images)
 make docs-diagrams-status
 
 # Show only missing diagrams that need to be created
 make docs-diagrams-missing
 
-# Generate manifest.json for diagram tracking
+# Print the manifest plus the placeholder list as JSON
 make docs-diagrams-manifest
 
 # Add image references to .adoc files for existing diagrams
@@ -440,9 +680,17 @@ neo4j-agent-memory extract "..." --format jsonl   # JSON Lines (streaming)
 neo4j-agent-memory extract "..." --format table   # Rich table (default)
 
 # Use different extractors
-neo4j-agent-memory extract "..." --extractor gliner  # GLiNER (default)
+neo4j-agent-memory extract "..." --extractor gliner  # GLiNER2.5 (default)
 neo4j-agent-memory extract "..." --extractor llm     # LLM-based
-neo4j-agent-memory extract "..." --extractor hybrid  # GLiNER + LLM
+neo4j-agent-memory extract "..." --extractor hybrid  # GLiNER2.5 + LLM
+
+# Extract against a built-in domain schema or your own ontology
+neo4j-agent-memory extract "..." --gliner-schema podcast
+neo4j-agent-memory extract "..." --ontology my-ontology.yaml
+
+# Validate and compile ontology documents
+neo4j-agent-memory ontology validate ontology.yaml
+neo4j-agent-memory ontology compile ontology.yaml
 
 # Pipe from stdin
 echo "John works at Acme" | neo4j-agent-memory extract -
@@ -457,7 +705,7 @@ neo4j-agent-memory stats --password $NEO4J_PASSWORD --format json
 
 # MCP server (requires mcp extra)
 neo4j-agent-memory mcp serve --password $NEO4J_PASSWORD
-neo4j-agent-memory mcp serve --profile core --transport sse --port 8080
+neo4j-agent-memory mcp serve --profile core --transport http --port 8080
 neo4j-agent-memory mcp serve --session-strategy per_day --user-id alice
 ```
 
@@ -526,10 +774,10 @@ from benchmarks import (
     ExpectedEntity,
     create_sample_benchmark_suite,
 )
-from neo4j_agent_memory.extraction import GLiNEREntityExtractor
+from neo4j_agent_memory.extraction import GLiNER2Extractor
 
 # Create extractor
-extractor = GLiNEREntityExtractor.for_schema("poleo")
+extractor = GLiNER2Extractor.for_schema("poleo")
 
 # Load or create a benchmark suite
 suite = BenchmarkSuite.from_json_file("my_benchmark.json")
@@ -589,12 +837,12 @@ suite.to_json_file("my_benchmark.json")
 
 ```python
 from neo4j_agent_memory.extraction import (
-    GLiNEREntityExtractor,
+    GLiNER2Extractor,
     SpacyEntityExtractor,
 )
 
 extractors = [
-    GLiNEREntityExtractor.for_schema("poleo"),
+    GLiNER2Extractor.for_schema("poleo"),
     SpacyEntityExtractor("en_core_web_sm"),
 ]
 
@@ -703,7 +951,22 @@ await client.long_term.add_entity("Meeting Q1", "EVENT:MEETING")
 
 ### Entity Deduplication on Ingest
 
-Long-term memory supports automatic entity deduplication when adding entities. This uses embedding similarity and optional fuzzy string matching to identify potential duplicates:
+Two write paths deduplicate, and as of v0.7 they share one decision:
+
+- `long_term.add_entity()` — explicit, returns `(Entity, DeduplicationResult)`.
+- **Message ingestion** — `add_message` / batch / `extract_entities_from_session`
+  resolve the mentions they extract, **by default**
+  (`resolution.resolve_on_ingest=True`). Set it to `False` for the pre-v0.7
+  behaviour (one node per distinct surface form).
+
+Both go through `OntologyResolver` when `resolution.strategy=COMPOSITE` (the
+default on bolt), so the bands come from `ResolutionConfig`
+(`auto_merge_threshold=0.90`, `review_threshold=0.85`) with per-type overrides
+from the ontology. The `DeduplicationConfig` thresholds below apply to the
+pre-v0.7 embedding-similarity path, which is what runs when the configured
+resolver is something else — derive them with
+`DeduplicationConfig.from_resolution_config(settings.resolution)` to keep the
+two aligned.
 
 ```python
 from neo4j_agent_memory.memory import (
@@ -798,9 +1061,9 @@ Track where entities were extracted from and which extractor produced them:
 ```python
 # Register an extractor (auto-created on first link, but can be explicit)
 await client.long_term.register_extractor(
-    "GLiNEREntityExtractor",
-    version="1.0.0",
-    config={"threshold": 0.5, "schema": "podcast"},
+    "gliner2",
+    version="2.0.0",
+    config={"model": "fastino/gliner2.5-base-v1", "threshold": 0.5, "schema": "podcast"},
 )
 
 # Link entity to source message
@@ -817,7 +1080,7 @@ await client.long_term.link_entity_to_message(
 # Link entity to extractor
 await client.long_term.link_entity_to_extractor(
     entity,
-    "GLiNEREntityExtractor",
+    "gliner2",
     confidence=0.95,
     extraction_time_ms=150.5,
 )
@@ -835,7 +1098,7 @@ for entity, info in entities:
     print(f"{entity.name} at {info['start_pos']}-{info['end_pos']}")
 
 # Get entities by extractor
-entities = await client.long_term.get_entities_by_extractor("GLiNEREntityExtractor")
+entities = await client.long_term.get_entities_by_extractor("gliner2")
 
 # List all extractors with stats
 extractors = await client.long_term.list_extractors()
@@ -857,8 +1120,8 @@ deleted = await client.long_term.delete_entity_provenance(entity)
 // Extractor node
 (:Extractor {
     id: "uuid",
-    name: "GLiNEREntityExtractor",
-    version: "1.0.0",
+    name: "gliner2",
+    version: "2.0.0",
     config: "{...}",
     created_at: datetime()
 })
@@ -1088,15 +1351,17 @@ for item in result.results:
     print(f"Text {item.index}: {item.result.entity_count} entities, {item.duration_ms:.1f}ms")
 ```
 
-**GLiNER Batch Extraction (GPU-optimized):**
+**GLiNER2.5 Batch Extraction (GPU-optimized):**
 
 ```python
-from neo4j_agent_memory.extraction import GLiNEREntityExtractor
+from neo4j_agent_memory.extraction import GLiNER2Extractor
 
-# GLiNER supports native batch inference for better GPU utilization
-extractor = GLiNEREntityExtractor.for_schema("podcast", device="cuda")
+# GLiNER2.5 decodes a slice of texts in one forward pass
+extractor = GLiNER2Extractor.for_schema("podcast", device="cuda")
 
-# Batch extraction uses native GLiNER batch_predict_entities
+# Returns list[ExtractionResult] in input order (no BatchExtractionResult
+# wrapper, no max_concurrency — wrap in ExtractionPipeline for those).
+# Texts longer than max_words are windowed individually via extract_long.
 results = await extractor.extract_batch(
     texts,
     batch_size=32,  # Larger batches for GPU efficiency
@@ -1112,11 +1377,11 @@ For very long documents (>100K tokens), use streaming extraction to process chun
 from neo4j_agent_memory.extraction import (
     StreamingExtractor,
     create_streaming_extractor,
-    GLiNEREntityExtractor,
+    GLiNER2Extractor,
 )
 
 # Create base extractor
-extractor = GLiNEREntityExtractor.for_schema("podcast")
+extractor = GLiNER2Extractor.for_schema("podcast")
 
 # Wrap with streaming extractor
 streamer = StreamingExtractor(
@@ -1175,42 +1440,32 @@ for chunk in chunks:
     print(f"  Approx tokens: {chunk.approx_token_count}")
 ```
 
-### GLiREL Relationship Extraction (without LLM)
+### Joint Relationship Extraction (without LLM)
 
-GLiREL extracts relationships between entities without requiring LLM calls:
+GLiNER2.5 decodes entities *and* relations in one JointIE pass — no separate
+relation model:
 
 ```python
-from neo4j_agent_memory.extraction import (
-    is_glirel_available,
-    GLiRELExtractor,
-    GLiNERWithRelationsExtractor,
-    DEFAULT_RELATION_TYPES,
-)
+from neo4j_agent_memory.extraction import GLiNER2Extractor, is_gliner2_available
 
-# Check if GLiREL is available
-if is_glirel_available():
-    # Option 1: Separate entity and relationship extraction
-    from neo4j_agent_memory.extraction import GLiNEREntityExtractor
-
-    entity_extractor = GLiNEREntityExtractor.for_schema("poleo")
-    entity_result = await entity_extractor.extract(text)
-
-    relation_extractor = GLiRELExtractor()
-    relations = await relation_extractor.extract_relations(
-        text,
-        entities=entity_result.entities,
-    )
-
-    # Option 2: Combined extraction (recommended)
-    extractor = GLiNERWithRelationsExtractor.for_poleo()
+if is_gliner2_available():
+    extractor = GLiNER2Extractor.for_poleo()
     result = await extractor.extract("John works at Acme Corp in NYC.")
-    print(f"Entities: {result.entities}")   # John, Acme Corp, NYC
-    print(f"Relations: {result.relations}")  # John -[WORKS_AT]-> Acme Corp
+    print(result.entities)   # John, Acme Corp, NYC
+    print(result.relations)  # John -[EMPLOYED_BY]-> Acme Corp (with source_id/target_id)
 
-# Default relation types for POLE+O model
-print(DEFAULT_RELATION_TYPES.keys())
-# works_at, lives_in, member_of, knows, located_in, founded_by, owns, etc.
+# Relation types come from the ontology, not a module-level constant:
+from neo4j_agent_memory.ontology import POLEO_ONTOLOGY
+print(POLEO_ONTOLOGY.relationship_types())
+# KNOWS, ALIAS_OF, MEMBER_OF, EMPLOYED_BY, OWNS, USES, LOCATED_AT, RESIDES_AT,
+# HEADQUARTERS_AT, PARTICIPATED_IN, OCCURRED_AT, INVOLVED, SUBSIDIARY_OF,
+# PARTNER_WITH, RELATED_TO, MENTIONS
 ```
+
+Relations are only decoded when the ontology declares relationship types. The
+`poleo`, `podcast` and `news` templates do; the other five domain templates are
+entity-only until relationships are attached via
+`DomainSchema.to_ontology(relationships=[...])`.
 
 ### Automatic Relationship Storage
 
@@ -1229,7 +1484,7 @@ await memory.short_term.add_message(
 # This creates:
 # - Entity nodes: Brian Chesky (PERSON), Airbnb (ORGANIZATION), San Francisco (LOCATION)
 # - MENTIONS relationships: Message -> Entity
-# - RELATED_TO relationships: (Brian Chesky)-[:RELATED_TO {relation_type: "FOUNDED"}]->(Airbnb)
+# - RELATED_TO relationships: (Brian Chesky)-[:RELATED_TO {type: "FOUNDED"}]->(Airbnb)
 
 # Batch operations also support relationship extraction
 await memory.short_term.add_messages_batch(
@@ -1357,13 +1612,14 @@ Schemas are stored as `(:Schema)` nodes:
 })
 ```
 
-### GLiNER2 Domain Schemas
+### GLiNER2.5 Domain Schemas
 
-GLiNER2 supports domain-specific schemas that improve extraction accuracy:
+GLiNER2.5 reads entity-type descriptions as annotation guidelines, so a described
+label extracts noticeably better than a bare one:
 
 ```python
 from neo4j_agent_memory.extraction import (
-    GLiNEREntityExtractor,
+    GLiNER2Extractor,
     get_schema,
     list_schemas,
 )
@@ -1372,8 +1628,9 @@ from neo4j_agent_memory.extraction import (
 print(list_schemas())
 # ['poleo', 'podcast', 'news', 'scientific', 'business', 'entertainment', 'medical', 'legal']
 
-# Create extractor with domain schema
-extractor = GLiNEREntityExtractor.for_schema("podcast")
+# Create extractor with domain schema (resolved through ontology.get_template,
+# so the template's relationships come along)
+extractor = GLiNER2Extractor.for_schema("podcast")
 
 # Or use with ExtractorBuilder
 extractor = (
@@ -1384,10 +1641,13 @@ extractor = (
     .build()
 )
 
+# Or extract against an explicit ontology document
+extractor = ExtractorBuilder().with_ontology(doc).with_gliner().build()
+
 # Or via config
 config = ExtractionConfig(
-    gliner_schema="podcast",  # Use podcast domain schema
-    gliner_model="gliner-community/gliner_medium-v2.5",
+    gliner_schema="podcast",                     # Use podcast domain schema
+    gliner_model="fastino/gliner2.5-base-v1",    # small-v1 / base-v1 / multi-v1
 )
 ```
 
@@ -1401,15 +1661,15 @@ Available schemas:
 - `medical` - Healthcare (disease, drug, symptom, procedure, body_part, gene)
 - `legal` - Legal documents (case, person, organization, law, court, monetary_amount)
 
-**Checking GLiNER Availability:**
+**Checking GLiNER2.5 Availability:**
 
 ```python
-from neo4j_agent_memory.extraction import is_gliner_available
+from neo4j_agent_memory.extraction import GLiNER2Extractor, is_gliner2_available
 
-if not is_gliner_available():
-    print("GLiNER not installed. Install with: uv sync --all-extras")
+if not is_gliner2_available():
+    print('GLiNER2.5 not installed. Install with: pip install "neo4j-agent-memory[gliner2]"')
 else:
-    extractor = GLiNEREntityExtractor.for_schema("podcast")
+    extractor = GLiNER2Extractor.for_schema("podcast")
 ```
 
 **Creating Custom Schemas:**
@@ -1429,10 +1689,17 @@ real_estate_schema = DomainSchema(
     },
 )
 
-extractor = GLiNEREntityExtractor(schema=real_estate_schema, threshold=0.5)
+extractor = GLiNER2Extractor(ontology=real_estate_schema, threshold=0.5)
+
+# Or convert to an OntologyDocument to attach typed relationships
+doc = real_estate_schema.to_ontology()
 ```
 
-See `docs/entity-extraction.md` for detailed documentation and `examples/domain-schemas/` for example applications.
+See `docs/modules/ROOT/pages/how-to/entity-extraction.adoc` and
+`docs/modules/ROOT/pages/how-to/entity-extraction-schemas.adoc` for the full
+documentation. The runnable examples live in `examples/domain-schemas/`, driven by
+one runner: `uv run python examples/domain-schemas/run.py --schema <name>` (use
+`--list` to see the eight schemas and the sample corpora under `samples/`).
 
 ### Framework Integrations
 
@@ -1474,36 +1741,45 @@ from neo4j_agent_memory.embeddings.vertex_ai import VertexAIEmbedder
 
 # Create embedder with Vertex AI
 embedder = VertexAIEmbedder(
-    model="text-embedding-004",     # or gecko@003, gecko-multilingual
+    model="gemini-embedding-001",   # default; or text-embedding-005
     project_id="your-gcp-project",  # or from GOOGLE_CLOUD_PROJECT env
     location="us-central1",
     task_type="RETRIEVAL_DOCUMENT", # or RETRIEVAL_QUERY, SEMANTIC_SIMILARITY
+    output_dimensionality=768,      # default; None for the native 3072
 )
 
 # Single embedding
 embedding = await embedder.embed("Hello world")
 
-# Batch embedding (up to 250 texts per batch)
+# Batch embedding. gemini-embedding-001 accepts one text per request (the
+# embedder issues one call per text); the other models batch up to 250.
 embeddings = await embedder.embed_batch(["Text 1", "Text 2", "Text 3"])
 
-# Use with MemoryClient via config
+# Use with MemoryClient via the provider string (preferred) ...
 from neo4j_agent_memory import MemorySettings
-from neo4j_agent_memory.config.settings import EmbeddingConfig, EmbeddingProvider
 
-settings = MemorySettings(
-    embedding=EmbeddingConfig(
-        provider=EmbeddingProvider.VERTEX_AI,
-        model="text-embedding-004",
-        project_id="your-project",
-        location="us-central1",
-    ),
-)
+settings = MemorySettings(embedding="vertex_ai/gemini-embedding-001")
+
+# ... or pass the embedder explicitly
+async with MemoryClient(settings, embedder=embedder) as client:
+    ...
 ```
 
 **Supported Models:**
-- `text-embedding-004` - Recommended, 768 dimensions
-- `textembedding-gecko@003` - Legacy, 768 dimensions
-- `textembedding-gecko-multilingual@001` - Multilingual, 768 dimensions
+- `gemini-embedding-001` - Default. 3072 native dimensions, truncatable to 1536/768
+- `text-embedding-005` - 768 dimensions, English/code
+- `text-multilingual-embedding-002` - 768 dimensions, multilingual
+
+**Retired (raise `EmbeddingError` naming the replacement):** `text-embedding-004`
+(shut down 2026-01-14) and `textembedding-gecko*` (shut down 2025-04-09).
+
+**Output dimensionality:** `VertexAIEmbedder` defaults to
+`output_dimensionality=768` even though `gemini-embedding-001` emits 3072
+natively. Neo4j vector index dimensions are fixed at creation time and
+`MemoryClient` sizes its indexes from `embedder.dimensions`, so the 768 default
+keeps databases built against the old `text-embedding-004` default working with
+no re-embedding. Pass `output_dimensionality=None` (3072) or `1536` on a fresh
+database for better retrieval quality.
 
 #### Google ADK MemoryService
 
@@ -1586,8 +1862,9 @@ The MCP server exposes tools organized into two profiles:
 # stdio transport (for Claude Desktop)
 neo4j-agent-memory mcp serve --password secret
 
-# SSE transport (for Cloud Run/HTTP deployment)
-neo4j-agent-memory mcp serve --transport sse --port 8080 --password secret
+# Streamable HTTP (for Cloud Run/HTTP deployment; endpoint /mcp)
+# No authentication: with --host 0.0.0.0, keep it on a private network or behind an authenticating proxy
+neo4j-agent-memory mcp serve --transport http --host 0.0.0.0 --port 8080 --password secret
 
 # Core profile (fewer tools, less context overhead)
 neo4j-agent-memory mcp serve --profile core --password secret
@@ -1662,7 +1939,7 @@ Session strategies:
 - `PER_DAY`: `"{user_id}-YYYY-MM-DD"` for daily continuity
 - `PERSISTENT`: Fixed `user_id` for maximum continuity
 
-**Desktop Extension:** The `deploy/mcpb/` directory contains a `.mcpb` manifest for Claude Desktop's extension directory.
+**Desktop Extension:** The `deploy/mcpb/` directory contains the `.mcpb` manifest (MCPB 0.3) for a Claude Desktop extension. Pack it with `npx @anthropic-ai/mcpb pack deploy/mcpb` (which validates the manifest) or `examples/claude-code-team-memory/bundle/build.sh`, then install the bundle through Claude Desktop's **Install from file**. It is not published to the extension directory.
 
 #### Cloud Run Deployment
 
@@ -1725,19 +2002,31 @@ agent = ChatAgent(
 
 6. **Async Context Manager**: `MemoryClient` is designed to be used as an async context manager (`async with`) for proper connection handling.
 
-7. **Optional Dependencies**: Framework integrations and extractors (LangChain, spaCy, GLiNER, etc.) are optional. They're wrapped in try/except ImportError blocks.
+7. **Optional Dependencies**: Framework integrations and extractors (LangChain, spaCy, GLiNER2.5, etc.) are optional. They're wrapped in try/except ImportError blocks. `pyproject.toml`'s `[project.optional-dependencies]` is the source of truth; the current set is:
 
-8. **Type-Aware Resolution**: The `CompositeResolver` now supports type-aware resolution - entities of different types (e.g., PERSON vs LOCATION) are never merged even if they have similar names.
+    | Group | Extras |
+    |---|---|
+    | LLM providers | `openai`, `anthropic`, `litellm`, `instructor`, `vertex-ai`, `bedrock`, `google`, `aws` |
+    | Embeddings | `sentence-transformers`, `vertex-ai`, `bedrock` |
+    | Extraction | `spacy`, `gliner2`, `gliner` (deprecated alias of `gliner2`, removed in 0.8), `extraction` (spacy + gliner2), `fuzzy` |
+    | Hosted backend | `nams` (httpx) |
+    | Frameworks | `langchain` (core only), `langchain-agents` (core + `langchain`), `pydantic-ai`, `llamaindex`, `crewai`, `openai-agents`, `microsoft-agent`, `google-adk`, `strands` |
+    | Tooling | `cli`, `mcp` (fastmcp 4), `opentelemetry`, `opik`, `observability` |
+    | Aggregates | `all`, `full` |
 
-9. **Entity Type Labels**: Entity `type` and `subtype` are added as PascalCase Neo4j node labels (e.g., `:Entity:Person:Individual`) for efficient querying. The `query_builder.py` module sanitizes types to ensure they are valid Neo4j label identifiers and converts them to PascalCase. Both POLE+O types and custom types become labels. For POLE+O types, subtypes are validated against known subtypes; for custom types, any valid identifier works as a subtype.
+    `langchain-agents` is the one to reach for in examples that build a real agent: the bare `langchain` extra installs `langchain-core` only and has no `create_agent`.
 
-10. **Entity Stopword Filtering**: Extracted entities are filtered to exclude common stopwords (pronouns like "they", "them", articles, common verbs), purely numeric values, and single-character names. The `ENTITY_STOPWORDS` frozenset in `extraction/base.py` contains ~200 filtered words. Use `is_valid_entity_name()` to check if a name is valid, or `ExtractionResult.filter_invalid_entities()` to filter a result.
+8. **Type-Aware Resolution**: Resolution never crosses a POLE+O type — entities of different types (e.g. PERSON vs LOCATION) are never merged even with identical names. `CompositeResolver` filters by type; `OntologyResolver` (v0.7, what `strategy=COMPOSITE` builds on bolt) pushes the type constraint into the *blocking query*, so a cross-typed candidate is never even fetched. The consequence to remember: a cross-typed duplicate (the same company extracted once as ORGANIZATION and once as OBJECT) will not be found — fix the typing, usually with a sharper ontology description.
+
+9. **Entity Type Labels**: Entity `type` and `subtype` are added as PascalCase Neo4j node labels (e.g., `:Entity:Person:Individual`) for efficient querying. The `query_builder.py` module sanitizes types to ensure they are valid Neo4j label identifiers and converts them to PascalCase. Both POLE+O types and custom types become labels. For POLE+O types, subtypes are validated against known subtypes; for custom types, any valid identifier works as a subtype. On bolt a third label comes from the client's ontology: the label it declares for the entity's exact type/subtype pair (`OntologyDocument.node_label`), formatted by `ontology_node_label` (PascalCase that keeps existing capitals), so a custom ontology subtype such as `CUSTOMER` still reaches the graph as `:Customer`.
+
+10. **Entity Stopword Filtering**: Extracted entities are filtered to exclude common stopwords (pronouns like "they", "them", articles, common verbs), purely numeric values, and single-character names. The `ENTITY_STOPWORDS` frozenset in `extraction/base.py` contains ~200 filtered words. Use `is_valid_entity_name()` to check if a name is valid, or `ExtractionResult.filter_invalid_entities(ontology=None)` to filter a result. The filter also drops *type-name mentions* (`is_type_name_mention()`): a mention whose whole name, ignoring case, a leading article/possessive and regular plurals, is its own POLE+O type, subtype, extractor label (`attributes["gliner2_label"]`) or ontology label — "tickets" typed Ticket. Ingestion passes the client's ontology.
 
 11. **Geocoding for Locations**: Location entities can have a `location` property containing Neo4j Point coordinates. Use `GeocodingConfig` to configure providers (Nominatim free, Google requires API key). The `geocoder.py` module provides `NominatimGeocoder`, `GoogleGeocoder`, and `CachedGeocoder` classes. A Point index is created on `Entity.location` for efficient spatial queries.
 
-12. **GLiNER Availability Check**: GLiNER is an optional dependency. Use `is_gliner_available()` from `neo4j_agent_memory.extraction` to check if GLiNER is installed before creating extractors. The GLiNER model is lazy-loaded on first `extract()` call, so ImportError may occur during extraction rather than at extractor creation time.
+12. **GLiNER2.5 Availability Check**: GLiNER2.5 is an optional dependency. Use `is_gliner2_available()` from `neo4j_agent_memory.extraction` to check before creating an extractor. The checkpoint is lazy-loaded on first use, so the `ImportError` (naming `pip install "neo4j-agent-memory[gliner2]"`) surfaces during extraction, not at construction. A GLiNER v1 model id raises `ValueError` from the constructor, before any download. `feasible=False` on a decode raises a `RuntimeWarning` (only on the single-pass path) and does not mean "no facts in this text"; input longer than `gliner_max_words` is windowed through `extract_long` silently.
 
-13. **Entity Deduplication**: `add_entity()` now returns a tuple `(Entity, DeduplicationResult)` instead of just `Entity`. Deduplication is enabled by default with `DeduplicationConfig()`. Use `deduplicate=False` parameter to skip deduplication for specific entities. Duplicates above `auto_merge_threshold` (default 0.95) are automatically merged; those between `flag_threshold` (0.85) and auto_merge are flagged with `SAME_AS` relationships for human review.
+13. **Entity Deduplication**: `add_entity()` returns a tuple `(Entity, DeduplicationResult)` instead of just `Entity`; `deduplicate=False` skips the check for one entity. As of v0.7 the bands come from `ResolutionConfig` (`auto_merge_threshold=0.90`, `review_threshold=0.85`) whenever the configured resolver is an `OntologyResolver`, because `_check_for_duplicates` delegates to `resolve_one()`; on the non-delegated path `MemoryClient` passes `DeduplicationConfig.from_resolution_config(settings.resolution)`, and the dataclass's own defaults match it (0.90 / 0.85, fuzzy 0.85, 12 candidates). Above the merge line the entity is merged and the new name kept as an alias; between the two lines a pending `SAME_AS` edge is written for human review (`find_potential_duplicates` / `review_duplicate`). **Message ingestion writes into the same review queue as of v0.7** — it resolves by default.
 
 14. **Schema Persistence**: Custom schemas can be stored in Neo4j using `SchemaManager`. Schemas are stored as `(:Schema)` nodes with JSON-serialized config. Multiple versions of the same schema can exist, with one marked as active. Use `save_schema()` to store, `load_schema()` to retrieve by name, and `load_schema_version()` for specific versions. Indexes are created on `Schema.name` and `Schema.id` for efficient lookups.
 
@@ -1794,25 +2083,17 @@ agent = ChatAgent(
     # entity.entity_type     # Wrong - this attribute doesn't exist
     ```
 
-22. **Entity Metadata Access**: Entity enrichment data (from Wikipedia, Diffbot) is stored in the `metadata` dict, not as direct attributes. Use `getattr()` with fallback to `metadata.get()`:
+22. **Entity Metadata Access**: Entity enrichment data (from Wikipedia, Diffbot) always lands in the `metadata` dict. `Entity` has no `enriched_description` / `wikipedia_url` / `wikidata_id` / `image_url` / `enriched_at` attributes, so read them straight out of `metadata` — the old `getattr()`-with-fallback idiom was a defensive no-op and is not needed:
 
     ```python
-    # Enrichment fields may be in metadata dict
     metadata = entity.metadata or {}
-    enriched_description = getattr(entity, "enriched_description", None) or metadata.get("enriched_description")
-    wikipedia_url = getattr(entity, "wikipedia_url", None) or metadata.get("wikipedia_url")
-    image_url = getattr(entity, "image_url", None) or metadata.get("image_url")
+    enriched_description = metadata.get("enriched_description")
+    wikipedia_url = metadata.get("wikipedia_url")
+    wikidata_id = metadata.get("wikidata_id")
+    image_url = metadata.get("image_url")
     ```
 
-23. **Neo4j Property Key Warnings**: When querying optional properties in Cypher, avoid referencing properties that may not exist in the schema. Use `'property' IN keys(node)` to check existence before accessing:
-
-    ```cypher
-    // Wrong - warns if 'aliases' property doesn't exist on any node
-    WHERE e.name = $name OR $name IN e.aliases
-    
-    // Correct - check property exists first
-    WHERE e.name = $name OR ('aliases' IN keys(e) AND $name IN e.aliases)
-    ```
+23. **Neo4j Property Key Warnings**: Neo4j warns "label / relationship type / property key does not exist" (GQL 01N50/01N52, the UNRECOGNIZED classification) for any *static* reference to a name the database has never stored — including inside a `'aliases' IN keys(e) AND ...` guard and dynamic `e['aliases']` access, which the planner resolves the same way. A guard does not prevent the warning. Instead, `Neo4jClient.execute_read` / `execute_write` open their sessions with the UNRECOGNIZED classification disabled (`report_unrecognized=False`, the default), so library queries stay quiet on a fresh database. The read-only `client.query.cypher` accessor passes `report_unrecognized=True` and `Neo4jClient.session()` applies no filter, so user-written Cypher keeps the hint. Keep the `keys()` guards where they change semantics (absent vs. null), not for the warning.
 
 24. **Graph Visualization with Episode Session IDs**: The `/api/memory/graph` endpoint accepts an `episode_session_ids` parameter (comma-separated) to include full conversations and entities from podcast episodes in addition to the current thread. This is used when tool call results contain references to specific episodes.
 
@@ -1879,7 +2160,13 @@ agent = ChatAgent(
 
 32. **Observational Memory**: The `MemoryObserver` tracks accumulated context per session (character count, message count) and extracts inline observations (decisions, facts) from user messages. When the token count exceeds `threshold_tokens` (default 30000), it generates keyword-based reflections from older messages. The observer is created in the MCP server lifespan and wired to `MemoryIntegration` via the `observer` property. The `memory_get_observations` tool returns the three-tier hierarchy: reflections, observations, and session stats.
 
-33. **MCP Tool Annotations**: All MCP tools include FastMCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`). Read tools are marked `readOnlyHint=True, idempotentHint=True`. Write tools are marked `readOnlyHint=False, idempotentHint=False`. No tools are marked destructive.
+33. **MCP Tool Annotations**: All MCP tools carry FastMCP annotations, declared once as `READ_ANNOTATIONS` / `WRITE_ANNOTATIONS` in `mcp/_tools.py`. MCP Python SDK 2 (which FastMCP 4 builds on) renamed the `ToolAnnotations` fields to **snake_case**, so the dicts use `read_only_hint`, `destructive_hint`, `idempotent_hint` — the SDK serialises them back to the wire's camelCase. Read tools are `read_only_hint=True, idempotent_hint=True`; write tools are `read_only_hint=False, idempotent_hint=False`. No tool is marked destructive. FastMCP still accepts the legacy camelCase spelling through a compatibility shim that can be switched off, so do not reintroduce it.
+
+34. **MCP Transports (FastMCP 4)**: `TRANSPORTS = ("stdio", "http", "streamable-http", "sse")` in `mcp/server.py`. `stdio` is the default (Claude Desktop, Claude Code, Cursor). `http` is Streamable HTTP — the only network transport in the current MCP spec; `streamable-http` is an explicit spelling of the same thing. `sse` is the legacy HTTP+SSE transport: it is still accepted so existing launch configurations keep starting, but `normalize_transport()` logs a warning and serves Streamable HTTP instead. Prefer `--transport http` in new docs and examples.
+
+35. **Google ADK wiring**: `google-adk` is pinned `>=2.0,<3` (plus `google-genai>=1.66`). Memory is a **`Runner`-level** service — `Runner(memory_service=Neo4jMemoryService(...))` together with the `load_memory` tool. `LlmAgent` has no `memory=` parameter; `Agent(memory=...)` does not exist. `search_memory()` returns a `SearchMemoryResponse`, so iterate `response.memories` (each entry is `memory.content.parts[0].text` plus `custom_metadata`), not the response itself.
+
+36. **Shared example environment helper**: single-file examples under `examples/` do `from _env import NEO4J_URI, NEO4J_PASSWORD, OPENAI_API_KEY, MEMORY_API_KEY`. `examples/_env.py` loads `examples/.env` (copy the tracked `examples/.env.example`) and falls back to a small hand-rolled parser when `python-dotenv` is absent. Directory examples that ship their own `.env.example` load that instead. Never re-copy the old inline `load_env_files()` helper into a new example.
 
 ## Environment Variables
 
@@ -1912,16 +2199,39 @@ make neo4j-start       # Start Neo4j Docker container
 make neo4j-stop        # Stop Neo4j Docker container
 make neo4j-wait        # Wait for Neo4j to be ready
 make neo4j-shell       # Open cypher-shell to Neo4j
-make check             # Run lint, format check, typecheck
+make check             # Run lint, format check, mypy, ty
 make pre-commit        # Run all checks + unit tests
 make ci                # Full CI simulation
 
-# Simple Examples
-make example-basic     # Run basic usage example
-make example-resolution # Run entity resolution example
-make example-langchain # Run LangChain integration example
-make example-pydantic  # Run Pydantic AI integration example
-make examples          # Run all examples
+# Examples (key-free — `make examples` runs all of these)
+make example-hello            # Smallest round trip (one PEP 723 file)
+make example-basic            # Guided tour of the whole API surface
+make example-resolution       # Entity resolution strategies (no Neo4j)
+make example-no-llm           # llm=None + local embedder, fully offline
+make example-domain-schemas   # GLiNER2.5 domain-schema runner
+make example-existing-graph   # Adopt a pre-existing Neo4j graph
+make example-buffered-writes  # Non-blocking writes + back-pressure
+make example-audit-trail      # :TOUCHED reasoning audit edges
+make example-eval-harness     # Labelled memory-quality regression cases
+make example-strands-session-manager
+make example-strands-memory-store
+make example-langchain        # LangChain 1.x agent (keyless)
+make example-pydantic         # PydanticAI 2.x agent (keyless)
+make example-team-memory-doctor  # Validate the editor MCP configs offline
+make examples                 # Run every key-free example
+
+# Key-free, but leaves `support-desk` (strict) active in the database, so not in `make examples`
+make example-ontology-lifecycle-bolt  # Bolt ontology lifecycle: import, activate, migrate
+
+# Examples that need credentials
+make example-enrichment          # Wikipedia/Diffbot enrichment
+make example-nams-quickstart     # Hosted NAMS (MEMORY_API_KEY)
+make example-ontology-lifecycle  # Hosted ontology lifecycle (MEMORY_API_KEY)
+make example-team-memory-seed    # Seed the shared workspace (MEMORY_API_KEY)
+make examples-with-keys          # Run all credential-requiring examples
+
+# TypeScript examples
+make ts-test-examples  # Type-check + test every typescript/examples/* directory
 
 # Full-Stack Chat Agent Example
 make chat-agent-install  # Install backend + frontend dependencies
@@ -1932,7 +2242,33 @@ make chat-agent          # Show instructions for running both
 
 ## Running Examples
 
-Examples are located in `examples/` and can be run via Makefile targets or directly:
+`examples/README.md` is the gallery and the source of truth for what each example
+does; `tests/examples/test_examples_registry.py` fails if a directory there has
+no README footer, no index row, or no test module. The shape of the tree:
+
+| Group | Directories |
+|---|---|
+| Hosted backend (NAMS) | `nams-quickstart/`, `nams-fastapi/`, `nams-langchain/`, `ontology-lifecycle/`, `claude-code-team-memory/` |
+| Standalone scripts | `hello-memory/` (PEP 723), `basic_usage.py`, `entity_resolution.py`, `enrichment_example.py`, `langchain_agent.py`, `pydantic_ai_agent.py` |
+| v0.2 features | `existing-graph/`, `buffered-writes/`, `audit-trail/`, `eval-harness/` |
+| Runtime + tooling | `no_llm/`, `domain-schemas/` |
+| Ontologies on bolt | `ontology-extraction/`, `ontology-lifecycle-bolt/` (bolt twin of `ontology-lifecycle/`) |
+| Framework integrations | `strands-session-manager/`, `strands-memory-store/`, `google_adk_demo/`, `google_cloud_integration/`, `microsoft_agent_retail_assistant/` |
+| Full-stack apps | `full-stack-chat-agent/`, `lennys-memory/`, `financial-services-advisor/` (AWS Strands + Google ADK twins), `support-desk-agent/` (STATE-Bench customer support on bolt: ontology-typed records, seeded reasoning traces, actions written back, PydanticAI) |
+| TypeScript | `typescript/examples/` — ten examples, flagship `nextjs-memory-chat/` |
+
+`hello-memory/` is the only example allowed to use a PEP 723 header; every other
+one pins `neo4j-agent-memory[...]>=0.7.0,<0.8` in a `requirements.txt` or
+`pyproject.toml` so the pin is reviewable. The exceptions are the two financial
+advisor backends, which pin the latest *published* release because CI installs
+them from PyPI: the Google Cloud one exports its Docker requirements with
+`--no-sources`, and the AWS one is bundled by `cdk synth` with `pip install .`
+(raise both after each release: `CONTRIBUTING.md`, Publishing step 6).
+
+The example READMEs point readers at a dedicated AuraDB instance
+(`examples/AURA_SETUP.md`); the Docker Neo4j from `docker-compose.test.yml` is
+the key-free local alternative, and it is what the Makefile targets use when
+`NEO4J_URI` is unset. Examples can be run via Makefile targets or directly:
 
 ```bash
 # Via Makefile (auto-starts Docker Neo4j if NEO4J_URI not set)
@@ -1951,18 +2287,24 @@ cp examples/.env.example examples/.env
 ```
 
 Key variables:
-- `NEO4J_URI` - If set, uses this Neo4j instance; if not set, auto-starts Docker
-- `NEO4J_PASSWORD` - Neo4j password (use `test-password` for Docker)
-- `OPENAI_API_KEY` - Required for OpenAI embeddings and LLM extraction
+- `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` - If `NEO4J_URI` is set (for example to an Aura instance), the examples use it; if not, the Makefile targets auto-start Docker
+- `OPENAI_API_KEY` - Optional. Without it the examples fall back to a local sentence-transformers embedder and turn LLM extraction off
+- `MEMORY_API_KEY` - Required by the hosted (NAMS) examples only
+- `OPENAI_MODEL`, `EMBEDDING_MODEL`, `LOCAL_EMBEDDING_MODEL` - model ids, so no example hard-codes one
 
-If `NEO4J_URI` is not set, the Makefile targets will automatically start the Docker Neo4j container with `test-password`.
+The shared loader is `examples/_env.py`: single-file examples do
+`from _env import NEO4J_URI, NEO4J_PASSWORD, ...`, which reads `examples/.env`
+(via `python-dotenv` when installed, otherwise a small built-in parser).
+Directory examples that ship their own `.env.example` load that file instead.
+
+If `NEO4J_URI` is not set, the Makefile targets automatically start the Docker Neo4j container and export `NEO4J_URI=bolt://localhost:7687`, `NEO4J_USERNAME=neo4j` and `NEO4J_PASSWORD=test-password` for the script (`no_llm/` and `eval-harness/` read all three with no fallback). `make examples` is key-free by design; anything needing credentials lives under `make examples-with-keys`.
 
 ## Full-Stack Chat Agent Example
 
 Located in `examples/full-stack-chat-agent/`, this is a complete demonstration of the neo4j-agent-memory package with:
 
 - **Backend**: FastAPI + PydanticAI agent with all three memory types
-- **Frontend**: Next.js 14 + Chakra UI with SSE streaming
+- **Frontend**: Next.js 16 (App Router) + React 19 + Chakra UI v3 with SSE streaming
 - **News Graph Tools**: Search, filter, and analyze news articles
 - **Memory Graph Visualization**: Interactive graph view using Neo4j Visualization Library (NVL)
   - Conversation-scoped filtering: Shows only nodes relevant to the current thread
@@ -2009,11 +2351,11 @@ make chat-agent-frontend
 
 ## Lenny's Memory Example (Flagship Demo)
 
-Located in `examples/lennys-memory/`, this is the flagship demo for the library launch. It loads 299 Lenny's Podcast episodes into a knowledge graph with a full-stack AI chat agent.
+Located in `examples/lennys-memory/`, this is the flagship Python demo. It loads a podcast corpus (299 episodes in the full dataset) into a knowledge graph with a full-stack AI chat agent. **The real transcripts are not shipped with the repository** — `make load-sample` runs against the synthetic fixtures in `data/samples/`.
 
 ### Tech Stack
 - **Backend**: FastAPI + PydanticAI + neo4j-agent-memory
-- **Frontend**: Next.js 14 + Chakra UI v3 + TypeScript
+- **Frontend**: Next.js 16 (App Router) + React 19 + Chakra UI v3 + TypeScript (Node >= 22)
 - **Graph Viz**: Neo4j Visualization Library (NVL)
 - **Map Viz**: Leaflet + react-leaflet + Turf.js
 - **Database**: Neo4j 5.x with APOC
@@ -2021,7 +2363,7 @@ Located in `examples/lennys-memory/`, this is the flagship demo for the library 
 
 ### Key Features
 
-- **19 agent tools**: Podcast search, entity queries, geospatial analysis, preferences, reasoning memory
+- **28 agent tools**: Podcast search, entity queries, geospatial analysis, preferences, reasoning memory, deduplication review, provenance and enrichment status
 - **Three memory types**: Short-term (conversations), long-term (entities, preferences), reasoning (reasoning traces)
 - **Wikipedia enrichment**: Entities auto-enriched with descriptions, images, Wikipedia URLs
 - **SSE streaming**: Real-time token delivery with tool call visualization
@@ -2042,15 +2384,24 @@ The latest version includes significant frontend improvements:
 - **Onboarding**: WelcomeModal for first-time users, suggested query chips
 - **Mobile-First Design**: Responsive layout, drawer navigation, FAB for new conversations
 
-### Agent Tools (19 total)
+### Agent Tools (28 total)
 
-**Podcast Content Search (6):** `search_podcast_content`, `search_by_speaker`, `search_by_episode`, `get_episode_list`, `get_speaker_list`, `get_memory_stats`
+Registered with `@agent.tool` in `backend/src/agent/agent.py`; the function names
+are all `tool_`-prefixed.
 
-**Entity Knowledge Graph (4):** `search_entities`, `get_entity_context`, `find_related_entities`, `get_most_mentioned_entities`
+**Podcast content search (6):** `tool_search_podcast`, `tool_search_by_speaker`, `tool_search_episode`, `tool_list_episodes`, `tool_list_speakers`, `tool_get_stats`
 
-**Geospatial Analysis (6):** `search_locations`, `find_locations_near`, `get_episode_locations`, `find_location_path`, `get_location_clusters`, `calculate_location_distances`
+**Entity knowledge graph (4):** `tool_search_entities`, `tool_get_entity_context`, `tool_find_related_entities`, `tool_get_top_entities`
 
-**Personalization (2):** `get_user_preferences`, `find_similar_past_queries`
+**Geospatial analysis (6):** `tool_search_locations`, `tool_find_locations_near`, `tool_get_episode_locations`, `tool_find_location_path`, `tool_get_location_clusters`, `tool_calculate_distances`
+
+**Personalization (2):** `tool_get_user_preferences`, `tool_find_similar_queries`
+
+**Reasoning memory (3):** `tool_learn_from_similar_task`, `tool_get_tool_patterns`, `tool_get_reasoning_history`
+
+**Memory hygiene and provenance (3):** `tool_find_duplicates`, `tool_get_entity_provenance`, `tool_check_enrichment`
+
+**Conversation and graph (4):** `tool_get_conversation_context`, `tool_list_podcast_sessions`, `tool_get_episode_summary`, `tool_memory_graph_search`
 
 ### Graph Visualization Features
 
@@ -2138,11 +2489,11 @@ See `examples/lennys-memory/README.md` for a full deep dive.
 Located in `examples/financial-services-advisor/google-cloud-financial-advisor/`, this demonstrates the Google Cloud ecosystem integration with a multi-agent compliance investigation app.
 
 ### Tech Stack
-- **Backend**: FastAPI + Google ADK (Agent Development Kit) + neo4j-agent-memory
-- **Frontend**: React + Vite + Chakra UI v3 + Framer Motion + TypeScript
+- **Backend**: Python 3.12, FastAPI + Google ADK 2.x (Agent Development Kit) + `neo4j-agent-memory[google-adk,vertex-ai,litellm]`
+- **Frontend**: React 19 + Vite + Chakra UI v3 + `motion` 13 (the renamed framer-motion) + TypeScript
 - **Database**: Neo4j 5.x
-- **LLM**: Gemini 2.5 Flash (via Google AI Studio)
-- **Embeddings**: Vertex AI text-embedding-004
+- **LLM**: Gemini 2.5 Flash (via Google AI Studio), model id from the environment
+- **Embeddings**: Vertex AI `gemini-embedding-001` (3072 native dimensions, truncated to 768)
 
 ### Multi-Agent Architecture
 
@@ -2189,7 +2540,7 @@ After each streaming chat completes, reasoning traces are saved to Neo4j via the
 - `GET /api/traces/{session_id}` — Lists traces for a session (with steps and tool calls)
 - `GET /api/traces/detail/{trace_id}` — Single trace by ID
 
-Entity extraction is triggered via `memory_service.add_session()` which calls `adk_memory_service.add_session_to_memory(session)` with `extract_on_store=True`. Optional extractors (spaCy, GLiNER, LLM) warn but don't fail if not installed.
+Entity extraction is triggered via `memory_service.add_session()` which calls `adk_memory_service.add_session_to_memory(session)` with `extract_on_store=True`. Optional extractors (spaCy, GLiNER2.5, LLM) warn but don't fail if not installed.
 
 ### Neo4j Domain Data Integration
 
@@ -2260,7 +2611,7 @@ async with MemoryClient(settings) as client:
 ### Running
 
 ```bash
-cd examples/google-cloud-financial-advisor
+cd examples/financial-services-advisor/google-cloud-financial-advisor
 
 # Configure environment
 cp .env.example .env
@@ -2331,30 +2682,25 @@ See `examples/financial-services-advisor/google-cloud-financial-advisor/README.m
 
 ## Documentation
 
-The documentation is located in `docs/` and follows the [Diataxis framework](https://diataxis.fr/) for organizing technical documentation into four distinct types.
+The documentation is an [Antora](https://antora.org/) component located in
+`docs/`, organised by the [Diataxis framework](https://diataxis.fr/) into four
+content types. All pages live under `docs/modules/ROOT/pages/`.
 
 ### Documentation Structure
 
 ```
-docs/
-├── index.adoc                    # Landing page
-├── tutorials/                    # Learning-oriented guides
-│   ├── first-agent-memory.adoc   # Build your first memory-enabled agent
-│   ├── conversation-memory.adoc  # Add memory to a chatbot
-│   └── knowledge-graph.adoc      # Build a knowledge graph from documents
-├── how-to/                       # Task-oriented guides
-│   ├── messages.adoc             # Store and search messages
-│   ├── entities.adoc             # Work with entities
-│   ├── entity-extraction.adoc    # Configure extraction pipeline
-│   └── integrations/             # Framework-specific guides
-├── reference/                    # Information-oriented content
-│   ├── configuration.adoc        # All configuration options
-│   ├── cli.adoc                  # CLI command reference
-│   └── api/                      # API documentation
-└── explanation/                  # Understanding-oriented content
-    ├── memory-types.adoc         # The three memory types explained
-    ├── poleo-model.adoc          # POLE+O data model concepts
-    └── extraction-pipeline.adoc  # How entity extraction works
+docs/modules/ROOT/
+├── nav.adoc                          # Left-hand navigation (single source)
+├── pages/
+│   ├── index.adoc                    # Landing page
+│   ├── getting-started.adoc          # Hosted (NAMS) vs self-hosted (bolt) fork
+│   ├── tutorials/                    # Learning-oriented guides
+│   ├── how-to/                       # Task-oriented guides (+ integrations/, typescript/)
+│   ├── reference/                    # Information-oriented content (+ api/)
+│   ├── explanation/                  # Understanding-oriented content
+│   └── sdks/                         # Python & TypeScript SDK landing pages
+├── partials/                         # Reusable includes (e.g. backend-*.adoc)
+└── images/                           # Diagrams and screenshots
 ```
 
 ### Diataxis Quadrants
@@ -2372,14 +2718,11 @@ docs/
 # Install dependencies
 cd docs && npm install
 
-# Build documentation
+# Build documentation (Antora → docs/build/site/)
 npm run build
 
-# Serve with live reload
+# Build then serve locally
 npm run serve
-
-# Validate links
-npm run lint
 ```
 
 ### Writing Documentation
@@ -2408,8 +2751,17 @@ When adding or modifying documentation:
 
 ### Documentation Build System
 
-- **Format**: AsciiDoc (`.adoc` files)
-- **Builder**: Custom Node.js script using `@asciidoctor/core`
-- **Features**: Auto-navigation generation, search (Pagefind), dark/light theme
-- **Output**: Static HTML in `docs/_site/`
-- **Deployment**: Vercel (auto-deploys on push to main)
+- **Format**: AsciiDoc (`.adoc` files) in an Antora component
+- **Builder**: Antora (`antora antora-playbook.yml`) with the Neo4j Labs UI bundle
+- **Navigation**: `docs/modules/ROOT/nav.adoc` (single source, hand-maintained)
+- **Output**: Static HTML in `docs/build/site/`
+- **Deployment**: Neo4j Labs Pages — pushes to `main` touching `docs/**` dispatch a rebuild of `neo4j-contrib/labs-pages` (`.github/workflows/trigger-labs-build.yml`), which consumes this repo's Antora component and publishes to `neo4j.com/labs/agent-memory`
+- **TypeScript API reference**: TypeDoc output is generated into `docs/modules/ROOT/attachments/api/typescript/` (Antora attachments, published verbatim with the docs site) and kept fresh by `.github/workflows/docs-typedoc.yml`, which commits regenerated output to `main` and dispatches the labs-pages rebuild. `typescript/typedoc.json` sets the output path; run `npm run docs:api` in `typescript/` to regenerate locally.
+
+<!-- OPENWIKI:START -->
+
+## OpenWiki
+
+See [AGENTS.md](AGENTS.md) for OpenWiki agent instructions.
+
+<!-- OPENWIKI:END -->

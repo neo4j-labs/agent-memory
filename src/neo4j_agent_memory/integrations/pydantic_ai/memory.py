@@ -1,11 +1,27 @@
-"""Pydantic AI integration for neo4j-agent-memory."""
+"""Pydantic AI integration for neo4j-agent-memory.
 
+Targets PydanticAI 2.x (``pydantic-ai-slim>=2.0,<3``, installed by the
+``[pydantic-ai]`` extra). The 2.x shapes used here:
+
+* ``AgentRunResult.output`` — ``.data`` was removed.
+* ``AgentRunResult.usage`` / ``.response`` — properties, not methods.
+* Plain ``async def`` tools (no leading ``RunContext``) are still valid
+  ``Agent(tools=...)`` members, so :func:`create_memory_tools` returns
+  plain callables; wrap them in a
+  :class:`pydantic_ai.toolsets.FunctionToolset` when you want to pass
+  them via ``toolsets=``.
+* ``@agent.instructions`` is the preferred dynamic-prompt hook.
+"""
+
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from neo4j_agent_memory.schema.models import TraceOutcome
+
 if TYPE_CHECKING:
-    from pydantic_ai.result import RunResult
+    from pydantic_ai.agent import AgentRunResult
 
     from neo4j_agent_memory import MemoryClient
     from neo4j_agent_memory.memory.reasoning import ReasoningMemory, ReasoningTrace
@@ -22,24 +38,29 @@ class MemoryDependency:
     memory capabilities.
 
     Example:
-        from pydantic_ai import Agent
+        import os
+
+        from pydantic_ai import Agent, RunContext
+        from pydantic_ai.models.openai import OpenAIChatModel
+
         from neo4j_agent_memory import MemoryClient, MemorySettings
         from neo4j_agent_memory.integrations.pydantic_ai import MemoryDependency
 
-        agent = Agent(
-            'openai:gpt-4o',
-            deps_type=MemoryDependency,
-            system_prompt=dynamic_system_prompt,
-        )
+        model = OpenAIChatModel(os.getenv("OPENAI_MODEL", "gpt-5-mini"))
+        agent = Agent(model, deps_type=MemoryDependency)
 
-        async def dynamic_system_prompt(ctx: RunContext[MemoryDependency]) -> str:
-            memory = ctx.deps
-            context = await memory.get_context(ctx.messages[-1].content)
+        # ``instructions`` is the PydanticAI 2.x dynamic-prompt hook;
+        # ``ctx.prompt`` is the user message for this run.
+        @agent.instructions
+        async def memory_context(ctx: RunContext[MemoryDependency]) -> str:
+            context = await ctx.deps.get_context(str(ctx.prompt))
             return f"You are a helpful assistant.\\n\\nContext:\\n{context}"
 
         async with MemoryClient(settings) as client:
             deps = MemoryDependency(client=client, session_id="user-123")
             result = await agent.run("Find me a restaurant", deps=deps)
+            print(result.output)
+            await deps.save_interaction("Find me a restaurant", str(result.output))
     """
 
     client: "MemoryClient"
@@ -128,7 +149,7 @@ class MemoryDependency:
         ]
 
 
-def create_memory_tools(memory: "MemoryClient") -> list[Callable]:
+def create_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
     """
     Create Pydantic AI tools for memory operations.
 
@@ -137,13 +158,27 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable]:
     - save_preference: Save a user preference
     - recall_preferences: Get user preferences for a topic
 
+    The tools are plain ``async def`` functions without a leading
+    ``RunContext`` parameter — PydanticAI 2.x accepts those directly in
+    ``Agent(tools=...)``. Pass them as a toolset instead when you want
+    one named, reusable bundle.
+
     Example:
         from pydantic_ai import Agent
+        from pydantic_ai.models.openai import OpenAIChatModel
+        from pydantic_ai.toolsets import FunctionToolset
+
         from neo4j_agent_memory.integrations.pydantic_ai import create_memory_tools
 
         async with MemoryClient(settings) as client:
             tools = create_memory_tools(client)
-            agent = Agent('openai:gpt-4o', tools=tools)
+
+            # Either register them directly ...
+            agent = Agent(OpenAIChatModel("gpt-5-mini"), tools=tools)
+
+            # ... or bundle them as a 2.x toolset.
+            memory_toolset = FunctionToolset(tools, id="memory")
+            agent = Agent(OpenAIChatModel("gpt-5-mini"), toolsets=[memory_toolset])
     """
 
     async def search_memory(
@@ -155,7 +190,8 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable]:
 
         Args:
             query: Search query
-            memory_types: Types to search (episodic, semantic, reasoning)
+            memory_types: Types to search. Use episodic (short_term), semantic
+                (long_term), or reasoning. Omit to search all types.
 
         Returns:
             Relevant memories as formatted text
@@ -163,12 +199,12 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable]:
         results = []
         types = memory_types or ["short_term", "long_term", "reasoning"]
 
-        if "short_term" in types:
+        if "short_term" in types or "episodic" in types:
             messages = await memory.short_term.search_messages(query, limit=5)
             for msg in messages:
                 results.append(f"[{msg.role.value}] {msg.content}")
 
-        if "long_term" in types:
+        if "long_term" in types or "semantic" in types:
             entities = await memory.long_term.search_entities(query, limit=5)
             for entity in entities:
                 desc = f": {entity.description}" if entity.description else ""
@@ -230,23 +266,25 @@ def create_memory_tools(memory: "MemoryClient") -> list[Callable]:
 async def record_agent_trace(
     reasoning_memory: "ReasoningMemory",
     session_id: str,
-    result: "RunResult[T]",
+    result: "AgentRunResult[T]",
     *,
     task: str | None = None,
     include_tool_calls: bool = True,
     generate_embeddings: bool = False,
 ) -> "ReasoningTrace":
     """
-    Record a reasoning trace from a PydanticAI RunResult.
+    Record a reasoning trace from a PydanticAI ``AgentRunResult``.
 
     This function extracts tool calls and their results from a completed
     PydanticAI agent run and records them as a reasoning trace in reasoning
-    memory.
+    memory. The trace is completed with a :class:`TraceOutcome` whose
+    metrics carry the run's token usage (``AgentRunResult.usage`` is a
+    property in PydanticAI 2.x).
 
     Args:
         reasoning_memory: The reasoning memory instance to record to
         session_id: Session ID for the trace
-        result: The RunResult from a PydanticAI agent run
+        result: The ``AgentRunResult`` from a PydanticAI agent run
         task: Optional task description (defaults to extracting from messages)
         include_tool_calls: Whether to record individual tool calls
         generate_embeddings: Whether to generate embeddings for steps
@@ -256,9 +294,11 @@ async def record_agent_trace(
 
     Example:
         from pydantic_ai import Agent
+        from pydantic_ai.models.openai import OpenAIChatModel
+
         from neo4j_agent_memory.integrations.pydantic_ai import record_agent_trace
 
-        agent = Agent('openai:gpt-4o')
+        agent = Agent(OpenAIChatModel("gpt-5-mini"))
         result = await agent.run("Find restaurants near me")
 
         # Record the trace
@@ -287,16 +327,13 @@ async def record_agent_trace(
 
     # Extract task from first user message if not provided
     if task is None:
+        task = "PydanticAI agent run"
         for msg in result.all_messages():
             if isinstance(msg, ModelRequest):
-                for part in msg.parts:
-                    if isinstance(part, UserPromptPart):
-                        task = str(part.content)[:500]  # Truncate long tasks
-                        break
-            if task:
-                break
-        if task is None:
-            task = "PydanticAI agent run"
+                user_part = next((p for p in msg.parts if isinstance(p, UserPromptPart)), None)
+                if user_part is not None:
+                    task = str(user_part.content)[:500]  # Truncate long tasks
+                    break
 
     # Start the trace
     trace = await reasoning_memory.start_trace(
@@ -304,7 +341,7 @@ async def record_agent_trace(
         task=task,
         metadata={
             "source": "pydantic_ai",
-            "model": getattr(result, "model", None),
+            "model": _run_model_name(result),
         },
     )
 
@@ -319,14 +356,8 @@ async def record_agent_trace(
                 for part in msg.parts:
                     if isinstance(part, ToolCallPart):
                         tool_call_id = part.tool_call_id or f"call_{len(tool_calls)}"
-                        # Extract args safely
-                        args = {}
-                        if hasattr(part.args, "args_dict"):
-                            args = part.args.args_dict
-                        elif hasattr(part.args, "model_dump"):
-                            args = part.args.model_dump()
-                        elif isinstance(part.args, dict):
-                            args = part.args
+                        # args_as_dict() normalizes str/dict args to a dict.
+                        args: dict[str, Any] = part.args_as_dict() if part.args is not None else {}
 
                         tool_calls[tool_call_id] = {
                             "name": part.tool_name,
@@ -334,10 +365,10 @@ async def record_agent_trace(
                         }
 
             elif isinstance(msg, ModelRequest):
-                for part in msg.parts:
-                    if isinstance(part, ToolReturnPart):
-                        tool_call_id = part.tool_call_id or ""
-                        tool_results[tool_call_id] = part.content
+                for req_part in msg.parts:
+                    if isinstance(req_part, ToolReturnPart):
+                        tool_call_id = req_part.tool_call_id or ""
+                        tool_results[tool_call_id] = req_part.content
 
         # Create steps for each tool call
         step_number = 0
@@ -371,16 +402,47 @@ async def record_agent_trace(
                 error=str(tool_result) if is_error else None,
             )
 
-    # Complete the trace with the final output
-    final_output = str(result.data) if hasattr(result, "data") else None
+    # Complete the trace with the final output. PydanticAI 2.x exposes the
+    # run output as ``result.output`` (``.data`` was removed in 1.0) and the
+    # run usage as a property.
+    output = getattr(result, "output", None)
+    final_output = str(output) if output is not None else None
     completed_trace = await reasoning_memory.complete_trace(
         trace.id,
-        outcome=final_output[:1000] if final_output else "Completed",
-        success=True,
+        outcome=TraceOutcome(
+            success=True,
+            summary=final_output[:1000] if final_output else "Completed",
+            metrics=_usage_metrics(result),
+        ),
         generate_step_embeddings=generate_embeddings,
     )
 
     return completed_trace
+
+
+def _run_model_name(result: Any) -> str | None:
+    """Model name for a finished run.
+
+    ``AgentRunResult.response`` (PydanticAI 2.x) is the final
+    ``ModelResponse``; it raises when the history holds no response.
+    """
+    try:
+        return str(result.response.model_name)
+    except Exception:
+        return None
+
+
+def _usage_metrics(result: Any) -> dict[str, float]:
+    """Token/request counters from ``AgentRunResult.usage`` (a 2.x property)."""
+    usage = getattr(result, "usage", None)
+    if usage is None:
+        return {}
+    metrics: dict[str, float] = {}
+    for field in ("input_tokens", "output_tokens", "requests", "tool_calls"):
+        value = getattr(usage, field, None)
+        if isinstance(value, (int, float)):
+            metrics[field] = float(value)
+    return metrics
 
 
 def _format_tool_result(result: Any) -> str:
@@ -415,7 +477,7 @@ def _is_error_result(result: Any) -> bool:
     return False
 
 
-def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
+def nams_memory_tools(memory: "MemoryClient") -> list[Callable[..., Any]]:
     """Pydantic AI tools exposing NAMS Platinum operations.
 
     Returns the standard :func:`create_memory_tools` set plus four
@@ -427,8 +489,8 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
     * ``get_entity_history`` — the conversation-and-mention history
       for an entity, useful for the agent to reason about whether an
       entity has shown up before.
-    * ``get_entity_provenance`` — the source messages and extractors
-      that produced an entity (great for citation-style outputs).
+    * ``get_entity_provenance`` — the recorded steps that influenced an
+      entity, or source messages and extractors when using Bolt.
     * ``cypher_query`` — read-only Cypher escape hatch via NAMS
       ``POST /v1/query``.
 
@@ -440,12 +502,17 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
     Example::
 
         from pydantic_ai import Agent
+        from pydantic_ai.models.openai import OpenAIChatModel
+
         from neo4j_agent_memory.integrations.pydantic_ai import (
             nams_memory_tools,
         )
 
         async with MemoryClient(MemorySettings(backend="nams", ...)) as c:
-            agent = Agent("openai:gpt-4o", tools=nams_memory_tools(c))
+            agent = Agent(
+                OpenAIChatModel("gpt-5-mini"),
+                tools=nams_memory_tools(c),
+            )
 
     Returns the base tools followed by the four Platinum tools.
     """
@@ -453,7 +520,6 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
     async def set_entity_feedback(
         entity_id: str,
         feedback: str,
-        user_identifier: str | None = None,
     ) -> str:
         """
         Record feedback (e.g. "positive"/"negative") on an entity.
@@ -462,17 +528,15 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
             entity_id: Entity UUID.
             feedback: Feedback string — convention is "positive" or
                 "negative", but any string the server accepts works.
-            user_identifier: Optional per-user scoping.
 
         Returns:
             Confirmation message.
         """
-        # Platinum-tier method — present on NamsLongTermMemory at runtime; the
-        # bolt LongTermMemory class doesn't declare it (Protocol-vs-class lie).
-        await memory.long_term.set_entity_feedback(  # type: ignore[attr-defined]
+        # Platinum-tier method: NAMS records the feedback; bolt raises
+        # NotSupportedError (both backends declare the method).
+        await memory.long_term.set_entity_feedback(
             entity_id,
             feedback,
-            user_identifier=user_identifier,
         )
         return f"Recorded {feedback!r} feedback on entity {entity_id}."
 
@@ -482,14 +546,14 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
 
         Args:
             entity_id: Entity UUID.
-            limit: Maximum history entries to return.
+            limit: Maximum history entries to return. Must be at least 1.
 
         Returns:
             Formatted history as plain text.
         """
-        entries = await memory.long_term.get_entity_history(  # type: ignore[attr-defined]
-            entity_id, limit=limit
-        )
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        entries = (await memory.long_term.get_entity_history(entity_id))[:limit]
         if not entries:
             return "No history for this entity."
         lines = []
@@ -501,7 +565,7 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
 
     async def get_entity_provenance(entity_id: str) -> str:
         """
-        Get the provenance (source messages + extractors) for an entity.
+        Get the recorded provenance for an entity.
 
         Args:
             entity_id: Entity UUID.
@@ -509,7 +573,16 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
         Returns:
             Formatted provenance summary.
         """
-        prov = await memory.long_term.get_entity_provenance(entity_id)  # type: ignore[arg-type]
+        prov = await memory.long_term.get_entity_provenance(entity_id)
+        if "steps" in prov or "provenance" in prov:
+            # Hosted REST uses "provenance"; bridge and older responses use "steps".
+            steps = prov.get("steps")
+            if steps is None:
+                steps = prov.get("provenance") or []
+            step_lines = [f"Steps ({len(steps)}):"]
+            step_lines.extend(f"- {json.dumps(step, ensure_ascii=False)}" for step in steps[:10])
+            return "\n".join(step_lines)
+
         sources = prov.get("sources") or []
         extractors = prov.get("extractors") or []
         lines = [f"Sources ({len(sources)}):"]
@@ -531,10 +604,8 @@ def nams_memory_tools(memory: "MemoryClient") -> list[Callable]:
         Returns:
             JSON-encoded result rows.
         """
-        import json as _json
-
         rows = await memory.query.cypher(query, params)
-        return _json.dumps(rows, default=str)
+        return json.dumps(rows, default=str)
 
     return [
         *create_memory_tools(memory),
