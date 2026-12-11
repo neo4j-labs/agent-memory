@@ -117,3 +117,5 @@ The keys' own indexes removed scans too (Relate: `COMMUNITY_SUMMARY_FAILURE`, `C
 **Reaching it.** `setup()` on an empty store records version 2, draft 2; `migrate()` from version 1 creates the index and records draft 2. A store already at draft 1 is rebuilt, as for every draft change.
 
 **Cost to NAMS.** No Go change is required. The added index builds over existing trace tasks during setup or migration; NAMS reads and writes the same labels and properties as before.
+
+Added 2026-12-10 without a version or draft change: pending whole-user forget jobs are `PipelineMeta {id: 'forget:<userId>', workspaceId: ''}` (`'forget:'` for the shared scope), with `nextStatement` recording the next statement of the user-forget list to run. The job is written before bounded deletion starts, hides the user from the public API while it exists, and is deleted after a confirming pass deletes nothing. It uses the existing `(id, workspaceId)` uniqueness constraint; no label, index, constraint or DDL statement is added. Cost to NAMS: nothing; its Go code neither reads nor writes these job nodes.

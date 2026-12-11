@@ -93,6 +93,9 @@ SAMPLES = {
     "drawnUserReflections": ["r-u-none"],
     "drawnSummaries": ["o-none"],
     "conversationFound": True,  # forget's guard on the statements that reset the whole user (review of 2026-11-27)
+    "jobId": "forget:alice",
+    "nextStatement": 0,
+    "batchNodes": 1000,
     "after": None,
     "keys": ["m1"],
     # The write path's stage runner.

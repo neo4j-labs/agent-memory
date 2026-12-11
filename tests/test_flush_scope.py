@@ -157,7 +157,8 @@ async def test_invalid_scopes_and_no_work_calls_touch_no_store(store):
         with pytest.raises(TypeError, match="Scope or None"):
             await memory.flush(invalid)
     assert await memory.flush(Scope("alice", conversation_id="missing")) == FlushResult()
-    assert recording.calls == []
+    assert recording.calls == [["read", Q.FORGET_JOB, {"jobId": "forget:alice"}]]
+    recording.calls.clear()
 
     for config in (MemoryConfig(), DISTILL):
         reader = Memory(recording, config=config, read_only=True, llm=ScriptedLLM(distill_reply))

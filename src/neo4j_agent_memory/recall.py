@@ -34,7 +34,7 @@ from neo4j_agent_memory.context import TRACES, _Budget, _end, clip, trace_lines
 from neo4j_agent_memory.model_calls import estimate_tokens
 from neo4j_agent_memory.models import Context, ContextLine, ContextSection, LegReport
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.search import query_embedding, run_legs
+from neo4j_agent_memory.search import forgetting_reports, query_embedding, run_legs
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -264,16 +264,21 @@ _SEARCH_KINDS = ("skill", "rule", "decision")
 _ITEM_BUILDERS = {"skill": _skill_items, "rule": _rule_items, "decision": _precedent_items}
 
 
-async def recall_procedures(memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
+async def recall_procedures(
+    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None, *, forgotten: bool | None = None
+) -> Context:
     _check_arguments(task, k, char_budget)
+    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
     config = memory.config.procedures
     budget = char_budget if char_budget is not None else config.char_budget
     slots = config.slots
+    wanted = {_SLOT_KINDS[slot] for slot in slots}
+    searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
+    if forgotten:
+        return Context("", (), tuple(forgetting_reports(searches)), 0, None)
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
     reports: list[LegReport] = []
     items: list[Item] = []
-    wanted = {_SLOT_KINDS[slot] for slot in slots}
-    searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
 
     async def one_kind(kind: str) -> tuple[list[LegReport], list[Item]]:
         """One search kind's leg reports and items; the kinds run together, in this order."""
@@ -293,7 +298,9 @@ async def recall_procedures(memory: Memory, task: str, scope: Scope, k: int = 3,
     return Context(section.text, (section,), tuple(reports), estimate_tokens(section.text), None)
 
 
-async def recall_traces(memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
+async def recall_traces(
+    memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None, *, forgotten: bool | None = None
+) -> Context:
     """ADR 0143: the scope user's completed traces most similar to `task`, successful
     first, then those with no recorded outcome, at most `k` (and at most what the leg's
     `context.traces_pool` hits hold); failed ones after them as warnings, not counted in `k`
@@ -302,6 +309,9 @@ async def recall_traces(memory: Memory, task: str, scope: Scope, k: int = 3, cha
     With `outcome.enabled` (ADR 0144) a trace with no recorded outcome is placed by the verdict the
     outcome stage judged (`context.trace_lines`)."""
     _check_arguments(task, k, char_budget)
+    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
+    if forgotten:
+        return Context("", (), tuple(forgetting_reports(("trace",))), 0, None)
     base = memory.config.context
     config = replace(base, traces_max=k, traces_chars=char_budget if char_budget is not None else base.traces_chars)
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)

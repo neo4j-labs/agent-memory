@@ -119,6 +119,7 @@ class ShortTermMemory:
     ) -> list[Message]:
         """Write checked messages in one batch: refused before the embedding and the write when the
         conversation or an id is another's (`_refuse_held`)."""
+        await self._m._refuse_forgetting(scope)
         if not messages:
             return []
         now = self._m._now()
@@ -174,6 +175,8 @@ class ShortTermMemory:
         else:
             check_count(limit, "limit", minimum=0)
             query, messages_params = Q.CONVERSATION_RECENT_MESSAGES, {**params, "limit": limit}
+        if await self._m._forgetting(scope):
+            return None
         rows = await self._m._read(Q.CONVERSATION_GET, params)
         if not rows:
             return None
@@ -185,6 +188,8 @@ class ShortTermMemory:
         """The user's conversations, newest first, with message counts and no messages. The
         scope's conversation is ignored: every conversation of the scope's user is listed."""
         check_count(limit, "limit", minimum=0)
+        if await self._m._forgetting(scope):
+            return []
         rows = await self._m._read(Q.CONVERSATIONS_LIST, {**scope.params(), "limit": limit})
         judged = await self._judgements([row["id"] for row in rows])
         return [Conversation.from_row(row, (), judged.get(row["id"])) for row in rows]
@@ -223,6 +228,7 @@ class ShortTermMemory:
         self._m._writable()
         params: dict[str, Any] = {**scope.params(), "messageId": message_id}
         async with self._m._flush_lock():
+            await self._m._refuse_forgetting(scope)
             found = await self._m._read(Q.DELETE_MESSAGE_FIND, params)
             if not found:
                 return False

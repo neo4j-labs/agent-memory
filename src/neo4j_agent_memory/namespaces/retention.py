@@ -51,6 +51,8 @@ class RetentionMemory:
             if not values or not set(values) <= set(allowed):
                 raise ValueError(f"{name} must be a non-empty list from {list(allowed)}, got {list(values)!r}")
         check_count(limit, "limit")
+        if await self._m._forgetting(scope):
+            return []
         return await _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit)
 
     async def reinstate(self, scope: Scope, ids: Sequence[str]) -> int:
@@ -61,6 +63,7 @@ class RetentionMemory:
         from neo4j_agent_memory import retention as _retention
 
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"))
 
     async def release(self, scope: Scope, ids: Sequence[str]) -> int:
@@ -69,6 +72,7 @@ class RetentionMemory:
         from neo4j_agent_memory import retention as _retention
 
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         return await _retention.release(self._m, scope, _list_arg(ids, "ids"))
 
     async def clear(self, scope: Scope) -> int:
@@ -78,4 +82,5 @@ class RetentionMemory:
         from neo4j_agent_memory import retention as _retention
 
         self._m._writable()
+        await self._m._refuse_forgetting(scope)
         return await _retention.clear_states(self._m, scope)

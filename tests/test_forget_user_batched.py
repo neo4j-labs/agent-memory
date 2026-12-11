@@ -1,0 +1,222 @@
+"""Whole-user forget hides its scope at once and deletes in resumable batches (issue 406)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Mapping, Sequence
+
+import pytest
+
+from neo4j_agent_memory import Memory, MemoryConfig, Scope, ScopeError
+from neo4j_agent_memory import engine
+from neo4j_agent_memory import queries as Q
+from support.recording import RecordingStore
+
+
+class BatchStore:
+    """A store wrapper that counts bounded delete transactions and can fail after one commits."""
+
+    def __init__(self, inner: Any, fail_after: int | None = None) -> None:
+        self.inner = inner
+        self.fail_after = fail_after
+        self.batches = 0
+        self.largest_message_batch = 0
+
+    async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        return await self.inner.read(cypher, params)
+
+    async def write(self, cypher: str, params: Mapping[str, Any]) -> None:
+        await self.inner.write(cypher, params)
+
+    async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        bounded = any("$batchNodes" in cypher and " RETURN count(" not in cypher for cypher, _ in ops)
+        before = 0
+        params = ops[0][1] if ops else {}
+        if bounded:
+            before = await self._messages(params)
+        await self.inner.write_batch(ops)
+        if bounded:
+            self.batches += 1
+            self.largest_message_batch = max(self.largest_message_batch, before - await self._messages(params))
+            if self.fail_after == self.batches:
+                raise RuntimeError("crash after the batch committed")
+
+    async def _messages(self, params: Mapping[str, Any]) -> int:
+        if "userId" not in params:
+            return 0
+        rows = await self.inner.read("MATCH (m:Message {userId: $userId}) RETURN count(m) AS n", params)
+        return int(rows[0]["n"])
+
+    async def close(self) -> None:
+        await self.inner.close()
+
+
+async def seed_messages(store: Any, user: str, count: int) -> None:
+    await Memory(store).setup()
+    await store.write(
+        "CREATE (c:Conversation {id: $conversationId, userId: $userId}) "
+        "WITH c UNWIND range(1, $count) AS i "
+        "CREATE (c)-[:HAS_MESSAGE]->(:Message {id: $userId + '-m-' + toString(i), userId: $userId, "
+        "conversationId: $conversationId, role: 'user', content: 'message', index: i})",
+        {"userId": user, "conversationId": f"{user}-c", "count": count},
+    )
+
+
+async def test_forgets_50000_messages_in_bounded_transactions(store):
+    await seed_messages(store, "u-large", 50_000)
+    wrapped = BatchStore(store)
+    memory = Memory(wrapped, None, MemoryConfig().with_values({"forget.batch_nodes": 1000}))
+
+    await memory.forget(Scope("u-large"))
+
+    assert wrapped.batches >= 50
+    assert wrapped.largest_message_batch <= 1000
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-large' RETURN count(n) AS n", {}) == [{"n": 0}]
+    assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-large"}) == []
+
+
+async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(store):
+    await seed_messages(store, "u-crash", 2500)
+    await seed_messages(store, "u-reclaim", 1500)
+    config = MemoryConfig().with_values({"forget.batch_nodes": 1000})
+    crashed = BatchStore(store, fail_after=1)
+    with pytest.raises(RuntimeError, match="crash after"):
+        await Memory(crashed, None, config).forget(Scope("u-crash"))
+    assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"})
+
+    await Memory(store, None, config).forget(Scope("u-crash"))
+    assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"}) == []
+
+    # Leave the second user's job at its first committed batch too, then finish every job at once.
+    crashed = BatchStore(store, fail_after=1)
+    with pytest.raises(RuntimeError, match="crash after"):
+        await Memory(crashed, None, config).forget(Scope("u-reclaim"))
+    assert await engine.reclaim(Memory(store, None, config)) == 1
+    assert await store.read(Q.FORGET_JOBS, {}) == []
+    assert await store.read("MATCH (n) WHERE n.userId STARTS WITH 'u-' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
+async def test_pending_job_hides_reads_and_refuses_writes(store):
+    await seed_messages(store, "u-pending", 2)
+    memory = Memory(store)
+    scope = Scope("u-pending", conversation_id="u-pending-c")
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u-pending"})
+
+    assert (await memory.search("message", scope)).hits == ()
+    for leg in (await memory.search("message", scope)).legs:
+        assert leg.status == "skipped" and leg.reason == "the user is being forgotten"
+    assert (await memory.context("message", scope)).text == ""
+    assert (await memory.recall_procedures("task", scope)).text == ""
+    assert (await memory.recall_traces("task", scope)).text == ""
+    assert await memory.short_term.get_conversation(scope) is None
+    assert await memory.short_term.list_sessions(scope) == []
+    assert await memory.long_term.get_entity_by_name(scope, "nobody") is None
+    assert await memory.long_term.get_related_entities(scope, "nobody") == []
+    assert await memory.reasoning.get_trace_with_steps(scope, "nobody") is None
+    assert await memory.reasoning.list_traces(scope) == []
+    assert await memory.reasoning.get_tool_stats(scope) == []
+    assert await memory.retention.archived(scope) == []
+
+    writes = [
+        memory.remember(scope, [{"role": "user", "content": "no"}]),
+        memory.short_term.delete_message(scope, "u-pending-m-1"),
+        memory.short_term.clear_session(scope),
+        memory.forget(scope),
+        memory.long_term.add_entity(scope, "Nobody", "person"),
+        memory.long_term.add_fact(scope, "a", "is", "b"),
+        memory.reasoning.start_trace(scope, "no"),
+        memory.reasoning.record_decision(scope, chosen="no"),
+        memory.retention.reinstate(scope, ["u-pending-m-1"]),
+        memory.retention.release(scope, ["u-pending-m-1"]),
+        memory.retention.clear(scope),
+        memory.learn(Scope("u-pending")),
+        memory.flush(Scope("u-pending")),
+    ]
+    for call in writes:
+        with pytest.raises(ScopeError, match="^this user is being forgotten; write again after forget\\(\\) returns$"):
+            await call
+    assert await store.read("MATCH (m:Message {userId: 'u-pending'}) RETURN count(m) AS n", {}) == [{"n": 2}]
+
+
+async def test_forget_does_not_wait_for_a_delayed_flush_and_the_window_writes_nothing(store):
+    from neo4j_agent_memory.write import runner
+    from neo4j_agent_memory.write.windows import WindowSpec
+
+    class DelayedStage:
+        name = "distill"
+        model = None
+        prompt = "test"
+        calls_model = False
+        structured_output = False
+        embeds = False
+        windows = WindowSpec()
+
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def run(self, run, window):
+            self.started.set()
+            await self.release.wait()
+            return None
+
+        async def write(self, run, window, output):
+            return [("CREATE (:Statement {id: 'late-write', userId: $userId})",
+                     {"userId": window.conversation.user_id})]
+
+    memory = Memory(store)
+    await memory.setup()
+    scope = Scope("u-flush", conversation_id="c-flush")
+    await memory.remember(scope, [{"role": "user", "content": "process me"}])
+    stage = DelayedStage()
+    flushing = asyncio.create_task(runner.flush(memory, stages=[stage]))
+    await stage.started.wait()
+
+    await asyncio.wait_for(memory.forget(Scope("u-flush")), timeout=5)
+    assert not flushing.done()
+    stage.release.set()
+    await flushing
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-flush' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            {"context.statements": True, "context.entity_leg": True, "context.community_leg": True},
+            {
+                ("message", "vector"), ("message", "fulltext"), ("message", "entity"),
+                ("message", "community"), ("statement", "vector"), ("statement", "fulltext"),
+                ("statement", "entity"), ("statement", "community"), ("entity", "fulltext"),
+            },
+        ),
+        (
+            {"context.outline": True, "context.outline_leg": True},
+            {("message", "vector"), ("message", "fulltext"), ("message", "outline")},
+        ),
+    ],
+)
+async def test_pending_context_reports_every_enabled_leg_without_user_reads(store, values, expected):
+    await Memory(store).setup()
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u-pending"})
+    recording = RecordingStore(store)
+    memory = Memory(recording, None, MemoryConfig().with_values(values))
+
+    found = await memory.context("message", Scope("u-pending"))
+
+    assert {(leg.kind, leg.leg) for leg in found.legs} == expected
+    assert all(leg.status == "skipped" and leg.reason == "the user is being forgotten" for leg in found.legs)
+    assert found.text == "" and found.sections == () and found.tokens == 0
+    assert [call[1] for call in recording.calls] == [Q.FORGET_JOB]
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, True, "1000"])
+def test_forget_batch_nodes_must_be_a_positive_integer(value):
+    from neo4j_agent_memory import ConfigError
+
+    with pytest.raises(ConfigError):
+        MemoryConfig().with_values({"forget.batch_nodes": value})
+
+
+def test_forget_batch_nodes_defaults_to_10000():
+    assert MemoryConfig().forget.batch_nodes == 10_000

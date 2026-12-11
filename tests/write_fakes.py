@@ -325,11 +325,14 @@ def _evidence_node(node: Any) -> bool:
 
 
 def calls_without_evidence(calls: list[Any]) -> list[Any]:
-    """Recorded store calls (`RecordingStore.calls`) without the EVIDENCE_WRITE batches a flush
-    writes once its stage's model or embedder answered fresh."""
+    """Recorded store calls without the evidence batches and whole-user forget-job lookups added
+    since the older digest recordings those comparisons describe."""
+    from neo4j_agent_memory import queries as Q
+
     if not isinstance(calls, list):
         raise TypeError(f"expected a list of recorded calls, got {type(calls).__name__}")
-    return [call for call in calls if not _evidence_call(call)]
+    return [call for call in calls if not _evidence_call(call)
+            and not (call[0] == "read" and call[1] in (Q.FORGET_JOB, Q.FORGET_JOBS))]
 
 
 def dump_without_evidence(dump: dict[str, Any]) -> dict[str, Any]:

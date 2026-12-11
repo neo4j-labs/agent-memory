@@ -118,8 +118,8 @@ from neo4j_agent_memory.models import Context, ContextLine, ContextSection, Hit,
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import (
-    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, fulltext_leg, interleave, lookup_fetch, query_embedding,
-    reciprocal_rank_fusion, run_legs,
+    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, forgetting_reports, fulltext_leg, interleave, lookup_fetch,
+    query_embedding, reciprocal_rank_fusion, run_legs,
 )
 
 if TYPE_CHECKING:
@@ -1459,7 +1459,44 @@ async def _traces(memory: Memory, query: str, scope: Scope, config: ContextConfi
     return ContextSection(TRACES, await trace_lines(memory, query, scope, config, embedding, reports, budget, share))
 
 
-async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int | None = None) -> Context:
+def _forgetting_context_reports(config: ContextConfig, anchors_on: bool) -> list[LegReport]:
+    """Every leg the call has enabled, skipped without reading user data for a pending forget."""
+    reports = forgetting_reports(("message",))
+
+    def add(kind: str, *legs: str) -> None:
+        reports.extend(forgetting_reports((kind,), legs))
+
+    if anchors_on:
+        add(ENTITY, FULLTEXT)
+        if config.anchor_names:
+            add(ENTITY, "name")
+    kinds = ["message", *(["statement"] if config.statements else [])]
+    for kind in kinds:
+        if kind == STATEMENT:
+            reports.extend(forgetting_reports((STATEMENT,)))
+        if config.entity_leg:
+            add(kind, ENTITY)
+        for on, leg in ((config.community_leg, "community"), (config.spread_leg, "spread"),
+                        (config.pagerank_leg, "pagerank"), (config.structural_leg, "structural"),
+                        (config.path_leg, "path"), (config.salience, "salience"),
+                        (config.structural_feature, "structural_feature"),
+                        (config.betweenness_feature, "betweenness")):
+            if on:
+                add(kind, leg)
+    if config.traces:
+        reports.extend(forgetting_reports(("trace",)))
+    if config.paths:
+        add("path", "connect")
+    if config.communities:
+        add("community", "route")
+    if config.outline_leg:
+        add("message", OUTLINE_LEG)
+    return reports
+
+
+async def assemble(
+    memory: Memory, query: str, scope: Scope, token_budget: int | None = None, *, forgotten: bool | None = None
+) -> Context:
     """The context for `query` in `scope` (see the module docstring)."""
     if not isinstance(query, str):
         raise TypeError(f"query must be a string, got {type(query).__name__}")
@@ -1475,6 +1512,9 @@ async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int |
     anchors_on = (config.entities or config.entity_leg or graph_on or config.paths or config.structural_leg
                   or config.structural_feature or config.path_leg)
     graph_on = graph_on or row10_on or config.betweenness_feature  # the betweenness feature leg
+    forgotten = await memory._forgetting(scope) if forgotten is None else forgotten
+    if forgotten:
+        return Context("", (), tuple(_forgetting_context_reports(config, anchors_on)), 0, tokens)
     if graph_on:
         from neo4j_agent_memory import graph_legs
 

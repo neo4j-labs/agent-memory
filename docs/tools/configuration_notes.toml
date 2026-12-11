@@ -151,6 +151,10 @@ spread_suggested = "The spreading leg also follows the suggested relationships l
 betweenness_feature = "Adds a feature leg that reorders candidates by the betweenness the `betweenness` step writes. Needs `fusion` set to `rrf`."
 betweenness_weight = "The betweenness leg's weight in reciprocal rank fusion."
 
+[forget]
+_about = "How `forget()` deletes a whole user after its job has hidden the user from the public API. Conversation forget and `delete_message()` do not use these values."
+batch_nodes = "The most nodes one execution of one forget statement deletes of one label, in its own transaction. A positive integer; zero, negative and non-integer values are refused."
+
 [flush]
 _about = "How `flush()` runs the write stages that are on. Read only when a stage is on. `concurrency` and `batch_windows` do not change what is written."
 concurrency = "Model calls in flight at once, across every stage of one `flush()`."

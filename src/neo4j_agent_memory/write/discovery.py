@@ -55,6 +55,7 @@ class _PassState:
         self.selection = selection or FlushSelection()
         self.scope = self.selection.scope
         self._discovered = list(discovered) if discovered is not None else None
+        self._filtered = False
         self._cursors: dict[str, dict[str, Mapping[str, Any]]] = {}
 
     async def conversations(self) -> list[Mapping[str, Any]]:
@@ -64,6 +65,11 @@ class _PassState:
             else:
                 rows = await self.memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, self.scope.params())
             self._discovered = conversation_rows(rows)
+        if not self._filtered:
+            jobs = await self.memory._read(Q.FORGET_JOBS, {}) if self.memory._forget_jobs else []
+            forgotten = {row["id"][len("forget:"):] for row in jobs} | self.memory._forgotten_during_flush
+            self._discovered = [row for row in self._discovered if (row["userId"] or "") not in forgotten]
+            self._filtered = True
         return self._discovered
 
     async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:

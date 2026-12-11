@@ -117,6 +117,7 @@ async def run_all(store, config, params_of=sample_params) -> tuple[dict[str, lis
     writes = [n for n in QUERY_NAMES if not is_read(getattr(Q, n)) and not is_last(n)]
     reads = [n for n in QUERY_NAMES if is_read(getattr(Q, n))]
     last = [n for n in QUERY_NAMES if not is_read(getattr(Q, n)) and is_last(n)]
+    last.sort(key=lambda n: n == "FORGET_JOB_DELETE")  # the job write's conformance cleanup runs last
     results: dict[str, list[dict]] = {}
     failures: dict[str, str] = {}
     for name in [*writes, *writes, *reads, *last]:

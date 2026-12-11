@@ -35,8 +35,8 @@
 |By the resolve stage while `resolve.enabled` is on.
 
 |<<schema-label-pipelinemeta,`PipelineMeta`>>
-|Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
-|The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on.
+|Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
+|The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.
 
 |<<schema-label-reasoningtrace,`ReasoningTrace`>>
 |A trace: one run of an agent on one task, in a conversation.
@@ -494,9 +494,9 @@ Written: By the resolve stage while `resolve.enabled` is on.
 [#schema-label-pipelinemeta]
 === `PipelineMeta`
 
-Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
+Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.
 
-Written: The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on.
+Written: The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.
 
 [cols="3,2,3,6",options="header"]
 |===
@@ -505,12 +505,17 @@ Written: The schema record by `setup()`; cursors by `flush()` while a write stag
 |`id`
 |STRING
 |always
-|Which record: `schema`, `stage:...`, `analysis:...` or `evidence:...`.
+|Which record: `schema`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`.
 
 |`workspaceId`
 |STRING
 |always
 |Always the empty string.
+
+|`nextStatement`
+|INTEGER
+|on a pending forget job
+|The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and removed when forget finishes.
 
 |`schemaVersion`
 |INTEGER
