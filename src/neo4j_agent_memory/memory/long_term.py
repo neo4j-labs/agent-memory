@@ -396,6 +396,25 @@ class Relationship(MemoryEntry):
     )
 
 
+@dataclass(frozen=True)
+class EntityLinkResult:
+    """Transient outcome of linking a statement reference to an entity."""
+
+    name: str | None
+    entity_id: UUID | None = None
+    linked: bool = False
+    reason: Literal["not_requested", "linking_failed"] | None = None
+
+    def as_response(self) -> dict[str, Any]:
+        """Return the stable integration/MCP response representation."""
+        return {
+            "name": self.name,
+            "id": str(self.entity_id) if self.entity_id is not None else None,
+            "linked": self.linked,
+            "reason": self.reason,
+        }
+
+
 class Preference(MemoryEntry):
     """A user preference."""
 
@@ -404,6 +423,11 @@ class Preference(MemoryEntry):
     context: str | None = Field(default=None, description="When/where preference applies")
     confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Confidence score")
     linked_entities: list[UUID] = Field(default_factory=list, description="Linked entity IDs")
+    linking_results: dict[str, EntityLinkResult] = Field(
+        default_factory=dict,
+        exclude=True,
+        description="Transient subject/object linking outcomes; never persisted as metadata",
+    )
 
 
 class Fact(MemoryEntry):
@@ -416,6 +440,11 @@ class Fact(MemoryEntry):
     source_id: UUID | None = Field(default=None, description="Source message/document ID")
     valid_from: datetime | None = Field(default=None, description="Start of validity")
     valid_until: datetime | None = Field(default=None, description="End of validity")
+    linking_results: dict[str, EntityLinkResult] = Field(
+        default_factory=dict,
+        exclude=True,
+        description="Transient subject/object linking outcomes; never persisted as metadata",
+    )
 
     @property
     def as_triple(self) -> tuple[str, str, str]:
@@ -976,24 +1005,52 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         subject_type: str,
         object_type: str,
         generate_embedding: bool,
-    ) -> None:
-        """Link a fact's subject and object to schema-maintained entities."""
+    ) -> dict[str, EntityLinkResult]:
+        """Link a fact's subject/object and return observable per-role outcomes."""
+        results: dict[str, EntityLinkResult] = {}
         references = (
             (subject, subject_type, "subject"),
             (object_value, object_type, "object"),
         )
         for name, entity_type, role in references:
             if not name.strip():
+                results[role] = EntityLinkResult(name=name, reason="not_requested")
                 continue
-            entity = await self._create_statement_entity(
-                name,
-                entity_type,
-                generate_embedding=generate_embedding,
-            )
-            await self._client.execute_write(
-                queries.LINK_FACT_TO_ENTITY,
-                {"fact_id": str(fact_id), "entity_id": str(entity.id), "role": role},
-            )
+            entity: Entity | None = None
+            try:
+                entity = await self._create_statement_entity(
+                    name,
+                    entity_type,
+                    generate_embedding=generate_embedding,
+                )
+                rows = await self._client.execute_write(
+                    queries.LINK_FACT_TO_ENTITY,
+                    {"fact_id": str(fact_id), "entity_id": str(entity.id), "role": role},
+                )
+                if not rows:
+                    raise NotFoundError(
+                        f"Could not link fact {fact_id} to entity {entity.id}: no relationship returned"
+                    )
+            except Exception:
+                logger.warning(
+                    "Failed to link fact %s to %s entity %r",
+                    fact_id,
+                    role,
+                    name,
+                    exc_info=True,
+                )
+                results[role] = EntityLinkResult(
+                    name=entity.display_name if entity is not None else name,
+                    entity_id=entity.id if entity is not None else None,
+                    reason="linking_failed",
+                )
+            else:
+                results[role] = EntityLinkResult(
+                    name=entity.display_name,
+                    entity_id=entity.id,
+                    linked=True,
+                )
+        return results
 
     async def _link_preference_entities(
         self,
@@ -1004,24 +1061,53 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         subject_type: str,
         object_type: str,
         generate_embedding: bool,
-    ) -> None:
-        """Link explicitly supplied preference references with ``ABOUT`` edges."""
+    ) -> dict[str, EntityLinkResult]:
+        """Link explicit preference references and return per-role outcomes."""
+        results: dict[str, EntityLinkResult] = {}
         references = (
-            (subject, subject_type),
-            (object_value, object_type),
+            (subject, subject_type, "subject"),
+            (object_value, object_type, "object"),
         )
-        for name, entity_type in references:
+        for name, entity_type, role in references:
             if name is None or not name.strip():
+                results[role] = EntityLinkResult(name=name, reason="not_requested")
                 continue
-            entity = await self._create_statement_entity(
-                name,
-                entity_type,
-                generate_embedding=generate_embedding,
-            )
-            await self._client.execute_write(
-                queries.LINK_PREFERENCE_TO_ENTITY,
-                {"preference_id": str(preference_id), "entity_id": str(entity.id)},
-            )
+            entity: Entity | None = None
+            try:
+                entity = await self._create_statement_entity(
+                    name,
+                    entity_type,
+                    generate_embedding=generate_embedding,
+                )
+                rows = await self._client.execute_write(
+                    queries.LINK_PREFERENCE_TO_ENTITY,
+                    {"preference_id": str(preference_id), "entity_id": str(entity.id)},
+                )
+                if not rows:
+                    raise NotFoundError(
+                        f"Could not link preference {preference_id} to entity {entity.id}: "
+                        "no relationship returned"
+                    )
+            except Exception:
+                logger.warning(
+                    "Failed to link preference %s to %s entity %r",
+                    preference_id,
+                    role,
+                    name,
+                    exc_info=True,
+                )
+                results[role] = EntityLinkResult(
+                    name=entity.display_name if entity is not None else name,
+                    entity_id=entity.id if entity is not None else None,
+                    reason="linking_failed",
+                )
+            else:
+                results[role] = EntityLinkResult(
+                    name=entity.display_name,
+                    entity_id=entity.id,
+                    linked=True,
+                )
+        return results
 
     async def add_preference(
         self,
@@ -1069,7 +1155,8 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
             object_type: Type for ``object_value`` when supplied (default: ``OBJECT``).
 
         Returns:
-            The created or existing preference
+            The created or existing preference. Its transient ``linking_results``
+            mapping reports the subject/object outcomes without modifying metadata.
         """
         self._enforce_multi_tenant(user_identifier)
 
@@ -1105,7 +1192,7 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                     if applies_to:
                         for ref in applies_to:
                             await self._link_preference_to_entity(str(existing.id), ref)
-                    await self._link_preference_entities(
+                    existing.linking_results = await self._link_preference_entities(
                         existing.id,
                         subject=subject,
                         object_value=object_value,
@@ -1156,7 +1243,7 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         if applies_to:
             for ref in applies_to:
                 await self._link_preference_to_entity(str(pref.id), ref)
-        await self._link_preference_entities(
+        pref.linking_results = await self._link_preference_entities(
             pref.id,
             subject=subject,
             object_value=object_value,
@@ -1347,7 +1434,8 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                 Override these defaults for other kinds of triples.
 
         Returns:
-            The created or existing fact
+            The created or existing fact. Its transient ``linking_results``
+            mapping reports the subject/object outcomes without modifying metadata.
         """
         # Generate embedding
         embedding = None
@@ -1380,7 +1468,7 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                     )
                     existing = self._parse_fact(existing_data)
                     existing.metadata["deduplicated"] = True
-                    await self._link_fact_entities(
+                    existing.linking_results = await self._link_fact_entities(
                         existing.id,
                         subject=subject,
                         object_value=obj,
@@ -1421,7 +1509,7 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
             },
         )
 
-        await self._link_fact_entities(
+        fact.linking_results = await self._link_fact_entities(
             fact.id,
             subject=subject,
             object_value=obj,

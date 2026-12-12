@@ -32,6 +32,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _serialize_linking_results(entry: Any) -> dict[str, Any]:
+    """Serialize transient statement-linking outcomes without touching metadata."""
+    results = getattr(entry, "linking_results", None)
+    if not isinstance(results, dict):
+        return {}
+    return {role: result.as_response() for role, result in results.items()}
+
+
 class SessionStrategy(str, Enum):
     """Strategy for resolving session IDs."""
 
@@ -509,7 +517,7 @@ class MemoryIntegration:
             object_type: Type for ``object_value`` (default: ``OBJECT``).
 
         Returns:
-            Dict with stored preference info.
+            Dict with stored preference info and per-reference ``linked_entities``.
         """
         try:
             pref = await self.client.long_term.add_preference(
@@ -524,12 +532,16 @@ class MemoryIntegration:
                 subject_type=subject_type,
                 object_type=object_type,
             )
-            return {
+            result: dict[str, Any] = {
                 "stored": True,
                 "type": "preference",
                 "id": str(pref.id),
                 "category": category,
             }
+            linked_entities = _serialize_linking_results(pref)
+            if linked_entities:
+                result["linked_entities"] = linked_entities
+            return result
         except Exception as e:
             logger.error(f"Error adding preference: {e}")
             return {"error": str(e)}
@@ -561,7 +573,7 @@ class MemoryIntegration:
             object_type: Type for the object entity (default: ``OBJECT``).
 
         Returns:
-            Dict with stored fact info.
+            Dict with stored fact info and per-reference ``linked_entities``.
         """
         try:
             # valid_from / valid_until are ISO strings from callers; add_fact
@@ -586,12 +598,16 @@ class MemoryIntegration:
                 subject_type=subject_type,
                 object_type=object_type,
             )
-            return {
+            result: dict[str, Any] = {
                 "stored": True,
                 "type": "fact",
                 "id": str(fact.id) if hasattr(fact, "id") else None,
                 "triple": f"{subject} -> {predicate} -> {object_value}",
             }
+            linked_entities = _serialize_linking_results(fact)
+            if linked_entities:
+                result["linked_entities"] = linked_entities
+            return result
         except Exception as e:
             logger.error(f"Error adding fact: {e}")
             return {"error": str(e)}

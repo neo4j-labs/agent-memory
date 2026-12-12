@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from neo4j_agent_memory.integration import MemoryIntegration, SessionStrategy
+from neo4j_agent_memory.memory.long_term import EntityLinkResult
 
 
 @pytest.fixture
@@ -282,6 +283,54 @@ class TestEntityStatementReferences:
         kwargs = mock_client.long_term.add_fact.await_args.kwargs
         assert kwargs["subject_type"] == "ORGANIZATION"
         assert kwargs["object_type"] == "PERSON"
+
+    @pytest.mark.asyncio
+    async def test_add_fact_serializes_linking_results(self, integration, mock_client):
+        entity_id = UUID("11111111-1111-1111-1111-111111111111")
+        mock_fact = MagicMock()
+        mock_fact.id = "f-1"
+        mock_fact.linking_results = {
+            "subject": EntityLinkResult(name="Acme", entity_id=entity_id, linked=True),
+            "object": EntityLinkResult(name="Daniel", reason="linking_failed"),
+        }
+        mock_client.long_term.add_fact = AsyncMock(return_value=mock_fact)
+
+        result = await integration.add_fact("Acme", "employs", "Daniel")
+
+        assert result["linked_entities"] == {
+            "subject": {
+                "name": "Acme",
+                "id": str(entity_id),
+                "linked": True,
+                "reason": None,
+            },
+            "object": {
+                "name": "Daniel",
+                "id": None,
+                "linked": False,
+                "reason": "linking_failed",
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_add_preference_reports_references_not_requested(self, integration, mock_client):
+        mock_pref = MagicMock()
+        mock_pref.id = "p-1"
+        mock_pref.linking_results = {
+            "subject": EntityLinkResult(name=None, reason="not_requested"),
+            "object": EntityLinkResult(name=None, reason="not_requested"),
+        }
+        mock_client.long_term.add_preference = AsyncMock(return_value=mock_pref)
+
+        result = await integration.add_preference("food", "Loves pasta")
+
+        assert result["linked_entities"]["subject"] == {
+            "name": None,
+            "id": None,
+            "linked": False,
+            "reason": "not_requested",
+        }
+        assert result["linked_entities"]["object"]["reason"] == "not_requested"
 
 
 class TestClientProperty:

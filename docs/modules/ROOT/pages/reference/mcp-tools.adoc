@@ -205,6 +205,26 @@ Store a subject-predicate-object fact triple. Bolt only.
 | Optional type overrides for the subject/object entities (defaults: `PERSON` / `OBJECT`). The fact is linked to both with `ABOUT`.
 |===
 
+Both `memory_add_preference` and `memory_add_fact` include a `linked_entities`
+object in a successful response. Its `subject` and `object` entries contain
+`name`, `id`, `linked`, and `reason`. The ID is the resolved entity's string UUID.
+A successful link has `linked=true` and `reason=null`. Omitted preference
+references have `linked=false` and `reason="not_requested"`; an operational
+failure has `linked=false` and `reason="linking_failed"`. These transient
+outcomes are not persisted in statement metadata.
+
+Example successful fact response fragment:
+
+[source,json]
+----
+{
+  "linked_entities": {
+    "subject": {"name": "Acme", "id": "abc-123", "linked": true, "reason": null},
+    "object": {"name": "Daniel", "id": "def-456", "linked": true, "reason": null}
+  }
+}
+----
+
 == Extended profile additional tools
 
 === memory_get_conversation
