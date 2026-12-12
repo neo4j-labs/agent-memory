@@ -282,6 +282,45 @@ async def test_with_every_value_off_resolution_decides_as_before(store):
     assert lifted[0].combined == scored.combined and lifted[0].structure is None  # resolve.structure off: no term
 
 
+async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_path, monkeypatch):
+    from conftest import wipe_neo4j
+    from graph_seed import T0
+    from support.recording import dump
+    from test_flush_limits import other_store
+
+    async def seed(memory: Memory) -> None:
+        for kind in ("location", "person"):
+            a, b = await place(memory, "u1", "Lisbon", kind), await place(memory, "u1", "Lisboa", kind)
+            await pending(memory, a, b)
+            await write_neighbourhoods(memory, "u1", {a: SAME, b: SAME})
+
+    cfg = STRUCTURE.with_values({"resolve.judge": True, "flush.max_model_calls": 1})
+    limited = Memory(store, NAMES, cfg, llm=ScriptedLLM(judge_reply("no", 0.5)), clock=lambda: T0)
+    await limited.setup()
+    await seed(limited)
+    monkeypatch.setattr(runner, "_after_pass_steps", lambda m: [ResolveStructureStep(m)])
+
+    first = await limited.flush()
+    report = first.stage("resolve_structure")
+    assert first.deferred and report is not None and report.model_calls == 1
+    assert any("flush.max_model_calls" in note for note in report.notes)
+    second = await limited.flush()
+    assert second.complete and not second.deferred and second.stage("resolve_structure").model_calls == 1
+    assert len(limited.llm.calls) == 2
+    expected = await dump(store)
+
+    async with other_store(store, tmp_path, "resolve-structure-budget") as other:
+        if other is store:
+            await wipe_neo4j(other)
+        unbounded = Memory(other, NAMES, cfg.with_values({"flush.max_model_calls": None}),
+                           llm=ScriptedLLM(judge_reply("no", 0.5)), clock=lambda: T0)
+        await unbounded.setup()
+        await seed(unbounded)
+        assert (await unbounded.flush()).complete
+        assert len(unbounded.llm.calls) == 2
+        assert expected == await dump(other)
+
+
 # --- The GDS steps, Neo4j --------------------------------------------------------------------
 
 

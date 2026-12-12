@@ -275,8 +275,8 @@ class SummarizeStage:
             current[row["id"]] = {"id": row["id"], **row["props"]}
         if "conversation" in config.levels:
             ops += await self._reflection(run, conversation.id, sorted(current.values(), key=lambda r: (r["startIndex"] if isinstance(r.get("startIndex"), int) else -1, r["id"])))
-        if ops:
-            await memory._write(ops)
+        if ops and not await memory._write_for_user(conversation.user_id or "", ops):
+            return False
         closed = [s for s in stretches if not s.open]
         has_open = any(s.open for s in stretches)
         if not has_open:
@@ -350,10 +350,10 @@ class SummarizeStage:
                     "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                     "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                     "embedding": vector}})
-        if written:
-            await memory._write([(Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written,
-                                                        "now": memory._now()})])
-        run.count("observations", len(written))
+        if written and await memory._write_for_user(scope.user_id, [
+            (Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": memory._now()})
+        ]):
+            run.count("observations", len(written))
 
     # --- The finishing step: user-level reflections ---------------------------------------
 
@@ -362,15 +362,13 @@ class SummarizeStage:
         if "period" not in self.config.levels:
             return
         memory = run.memory
-        scope = run.selection.scope
+        selection = run.selection
         stored: dict[str, list[dict[str, Any]]] = {}
-        reflections = Q.USER_REFLECTIONS if scope is None else Q.USER_REFLECTIONS_IN_SCOPE
-        for row in await memory._read(reflections, {} if scope is None else scope.params()):
+        reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
+        for row in await memory._read(reflections, selection.params()):
             stored.setdefault(row["userId"], []).append(row)
-        if scope is None:
-            conversations = await memory._read(Q.FLUSH_CONVERSATIONS, {})
-        else:
-            conversations = await memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, scope.params())
+        conversations = await memory._read(
+            selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), selection.params())
         users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
         plans = [await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}) for user in users]
         for plan in plans:
@@ -472,4 +470,4 @@ class SummarizeStage:
             ops.append((Q.USER_REFLECTIONS_DELETE, {"reflectionIds": list(plan["delete"])}))
             run.count("user_reflections_deleted", len(plan["delete"]))
         if ops:
-            await memory._write(ops)
+            await memory._write_for_user(plan["user"], ops)

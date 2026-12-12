@@ -130,4 +130,4 @@ async def write_betweenness(memory: Memory, user: str, scores: Mapping[str, floa
         ops.append((Q.BETWEENNESS_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.BETWEENNESS_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, BETWEENNESS, user, config, size, digest))
-    await memory._write(ops)
+    await memory._write_for_user(user, ops)

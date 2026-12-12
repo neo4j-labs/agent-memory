@@ -241,6 +241,10 @@ class StageRun:
         # the cursor's user: checked at the end of the flush (`forget_gone`).
         self.unmatched: dict[str, str | None] = {}
 
+    def checkpoint(self) -> bool:
+        """Whether this run's next work unit may start under the shared flush budget."""
+        return self.budget is None or self.budget.checkpoint(self)
+
     def absorb(self, inner: StageRun) -> None:
         """Fold a sub-run into this one: its calls, its evidence, its written counts and the notes
         this run has not got yet (one user's resolution in `write.resolve_structure`)."""
@@ -418,8 +422,8 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     discovered = await discover_scope(memory, scope) if scope is not None and (
         stages or scope.conversation_id is not None) else None
     if stages:
-        unindexed_query = Q.UNINDEXED_MESSAGES if scope is None else Q.UNINDEXED_MESSAGES_IN_SCOPE
-        unindexed = int((await memory._read(unindexed_query, {} if scope is None else scope.params()))[0]["n"])
+        unindexed_query = selection.query(Q.UNINDEXED_MESSAGES, Q.UNINDEXED_MESSAGES_IN_SCOPE)
+        unindexed = int((await memory._read(unindexed_query, selection.params()))[0]["n"])
     else:
         unindexed = 0
     failed: dict[str, set[str]] = {stage.name: set() for stage in stages}  # conversations left alone for this call
@@ -462,8 +466,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
         if scope is not None and scope.conversation_id is not None:
             for step in after:
                 run = StageRun(memory, step, semaphore, selection, budget)
-                if budget is not None and (ceiling := budget.reached()) is not None:
-                    budget.defer(run, ceiling)
+                if not run.checkpoint():
                     reports += (run.report(),)
                     break
                 run.notes.append(
@@ -715,9 +718,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                 break
         if not batch:
             break
-        budget = run.budget
-        if budget is not None and (ceiling := budget.reached()) is not None:
-            budget.defer(run, ceiling)  # the round about to start does not start
+        if not run.checkpoint():  # the round about to start does not start
             return worked
         failed_at: dict[str, int] = {}
         outcomes = await asyncio.gather(*(_attempt(run, window, seq, failed_at) for seq, window in enumerate(batch)),
@@ -740,13 +741,11 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             moved = replace(state, position=(window.last.index, window.last.id), through_count=window.through_count,
                             failures=0, last_error=None)
             cursor = _cursor_op(memory, stage, moved)
-            async with memory._writing_window():
-                scope = StageRun.scope(window.conversation)
-                if scope.user_id in memory._forgotten_during_flush or await memory._forgetting(scope):
-                    run.drop("the user is being forgotten", len(window.target_ids))
-                    continue
-                worked = True
-                await memory._write([*ops, cursor.op])
+            scope = StageRun.scope(window.conversation)
+            if not await memory._write_for_user(scope.user_id, [*ops, cursor.op]):
+                run.drop("the user is being forgotten", len(window.target_ids))
+                continue
+            worked = True
             pass_state.cursor_written(stage.name, cursor)
             states[key] = moved
             run.count("trivial_targets", window.trivial)  # messages the skip rule showed as context
@@ -867,9 +866,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         params = {"conversationId": conversation.id, "throughIndex": end[0], "throughId": end[1]}
         through = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
         unit = Unit(conversation, first[0], WindowMessage(end[1], end[0], "", "", None), through)
-        budget = run.budget
-        if budget is not None and (ceiling := budget.reached()) is not None:
-            budget.defer(run, ceiling)  # this unit, and every later one, waits for the next flush
+        if not run.checkpoint():  # this unit, and every later one, waits for the next flush
             return worked
         try:
             with run.evidence.window() as fresh:
@@ -892,7 +889,8 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         else:
             moved = replace(state, position=end, through_count=through, failures=0, last_error=None)
         cursor = _cursor_op(memory, stage, moved)
-        await memory._write([cursor.op])
+        if not await memory._write_for_user(scope.user_id, [cursor.op]):
+            continue
         pass_state.cursor_written(stage.name, cursor)
         run.evidence.written(fresh, cursor.at)
     return worked
@@ -921,10 +919,8 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
         failed_call.add(window.conversation.id)
     cursor = _cursor_op(memory, stage, moved)
     scope = StageRun.scope(window.conversation)
-    async with memory._writing_window():
-        if scope.user_id not in memory._forgotten_during_flush and not await memory._forgetting(scope):
-            await memory._write([cursor.op])
-    pass_state.cursor_written(stage.name, cursor)
+    if await memory._write_for_user(scope.user_id, [cursor.op]):
+        pass_state.cursor_written(stage.name, cursor)
     return moved
 
 
@@ -991,7 +987,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
             output = await chosen.run(run, window)
             ops = list(await chosen.write(run, window, output))
             if ops:
-                await memory._write(ops)
+                await memory._write_for_user(scope.user_id, ops)
     if fresh.any:  # evidence that the model (or the embedder) works, recorded as flush() records it
         run.evidence.written(fresh, memory._now())
         await write_evidence(memory._write, [run.evidence])

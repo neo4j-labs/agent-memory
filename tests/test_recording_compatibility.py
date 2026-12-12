@@ -122,6 +122,7 @@ def test_each_statement_sent_before_a_recorded_one_lands_before_each_of_them():
     just before it in its batch."""
     assert Counter((b.adr, b.placed) for b in RECORDING_BEFORE) == {
         ("0255", Placed.READ): 3, ("0248", Placed.READ): 2, ("0248", Placed.BATCHED): 2,
+        ("flush-write-barrier", Placed.READ): 5,
         ("batched-forget", Placed.READ): sum(b.adr == "batched-forget" for b in RECORDING_BEFORE),
     }
     for name, file in _FILES.items():

@@ -304,6 +304,18 @@ async def test_scoped_after_pass_discovery_never_reads_store_wide_candidates(sto
     assert_scoped_discovery(recording.calls, unscoped, scoped, "alice")
 
 
+def test_flush_selection_owns_scoped_parameters_and_query_choice():
+    from neo4j_agent_memory.write.discovery import FlushSelection
+
+    unscoped = FlushSelection()
+    scoped = FlushSelection(Scope("alice", conversation_id="c1"))
+    assert unscoped.params() == {} and unscoped.params({"stage": "extract"}) == {"stage": "extract"}
+    assert unscoped.query("all", "selected") == "all"
+    assert scoped.params({"stage": "extract"}) == {
+        "userId": "alice", "workspaceId": None, "conversationId": "c1", "stage": "extract"}
+    assert scoped.query("all", "selected") == "selected"
+
+
 async def test_conversation_scope_reports_after_pass_steps_without_running_them(store):
     memory = await make(store, MemoryConfig().with_values({"salience.enabled": True}))
     await seed(memory)

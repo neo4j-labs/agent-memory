@@ -146,4 +146,4 @@ async def write_suggestions(memory: Memory, user: str, rows: Sequence[Mapping[st
         ops.append((Q.SUGGESTIONS_WRITE, {"userId": user, "rows": [dict(r) for r in rows], "runHash": digest,
                                           "now": memory._now()}))
     ops.append(analyse.record_op(memory, LINK_PREDICTION, user, config, size, digest))
-    await memory._write(ops)
+    await memory._write_for_user(user, ops)

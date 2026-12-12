@@ -6,6 +6,7 @@ model is called; the LLM and embedder are scripted fakes."""
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -221,6 +222,45 @@ async def test_the_ceilings_are_checked_before_the_after_pass_steps(store):
     stopped = result.stage("distill")
     assert result.deferred and report is not None and not report.windows
     assert stopped is not None and any("flush.max_model_calls" in note for note in stopped.notes)
+
+
+async def test_community_summary_batches_defer_and_resume_to_the_unbounded_state(store, tmp_path, monkeypatch):
+    from graph_seed import groups
+    from neo4j_agent_memory import keys
+    from neo4j_agent_memory.write import communities as C
+
+    counter = iter(range(10_000))
+    monkeypatch.setattr(keys, "new_id", lambda: f"fixed-{next(counter):04d}")
+    batches = [["Ana", "Bruno", "Carla"], ["Dmitri", "Eva", "Femi", "Gus"], ["Hal", "Ivo"]]
+
+    def answer(content: str) -> str:
+        first = content.split("\n")[1].removeprefix("- ").split(" (")[0]
+        return json.dumps({"title": f"Group: {first}", "summary": "A summary."})
+
+    async def partitioned(memory: Memory) -> None:
+        ids = await groups(memory, "u1", batches)
+        await C.write_partition(memory, "u1", [[ids[name] for name in batch] for batch in batches])
+
+    limited = await make(store, {"communities.summaries": True, "flush.max_model_calls": 1,
+                                 "flush.batch_windows": 1}, ScriptedLLM(by_format={"CommunitySummary": answer}))
+    await partitioned(limited)
+    first = await limited.flush()
+    report = first.stage("community_summaries")
+    assert first.deferred and report is not None and report.model_calls == 1
+    assert any("flush.max_model_calls" in note for note in report.notes)
+    second = await limited.flush()
+    assert second.complete and not second.deferred and second.stage("community_summaries").model_calls == 1
+    expected = await dump(store)
+
+    async with other_store(store, tmp_path, "community-summaries") as other:
+        if other is store:
+            await wipe_neo4j(other)
+        unbounded = await make(other, {"communities.summaries": True},
+                               ScriptedLLM(by_format={"CommunitySummary": answer}))
+        counter = iter(range(10_000))
+        await partitioned(unbounded)
+        assert (await unbounded.flush()).complete
+        assert expected == await dump(other)
 
 
 # --- flush.call_timeout_seconds: a transient failure, retried, never counted -----------------

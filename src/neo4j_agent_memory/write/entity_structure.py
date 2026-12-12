@@ -101,4 +101,4 @@ async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, 
         ops.append((Q.NEIGHBOURHOOD_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.NEIGHBOURHOOD_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, ENTITY_STRUCTURE, user, config, size, digest))
-    await memory._write(ops)
+    await memory._write_for_user(user, ops)

@@ -75,9 +75,9 @@ class SalienceStep:
                 scores = await degree_scores(memory, user)
             else:
                 scores = await rank_scores(memory, user, self.config)
-            await write_scores(memory, user, scores, config, size)
-            for label, rows in scores.items():
-                run.count(label, len(rows))
+            if await write_scores(memory, user, scores, config, size):
+                for label, rows in scores.items():
+                    run.count(label, len(rows))
 
         await analyse.each_user(run, SALIENCE, config, self.config.rerun_fraction, one)
 
@@ -168,9 +168,9 @@ async def rank_scores(memory: Memory, user: str, config: Any) -> dict[str, dict[
 
 
 async def write_scores(memory: Memory, user: str, scores: Mapping[str, Mapping[str, float]], config: str,
-                       size: int) -> None:
+                       size: int) -> bool:
     """One transaction for the user: the lock, the scores, the clearing of items no longer
-    scored, and the record."""
+    scored, and the record. False when a whole-user forget won the race."""
     ops: list[tuple[str, Mapping[str, Any]]] = [analyse.lock_op(memory, SALIENCE, user)]
     for label, write, clear in (("message", Q.SALIENCE_WRITE_MESSAGE, Q.SALIENCE_CLEAR_MESSAGE),
                                 ("statement", Q.SALIENCE_WRITE_STATEMENT, Q.SALIENCE_CLEAR_STATEMENT),
@@ -182,4 +182,4 @@ async def write_scores(memory: Memory, user: str, scores: Mapping[str, Mapping[s
     digest = hashlib.sha256(json.dumps({k: sorted(v.items()) for k, v in scores.items()}, sort_keys=True,
                                        default=str).encode()).hexdigest()
     ops.append(analyse.record_op(memory, SALIENCE, user, config, size, digest))
-    await memory._write(ops)
+    return await memory._write_for_user(user, ops)

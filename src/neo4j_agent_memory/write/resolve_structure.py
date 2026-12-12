@@ -84,20 +84,25 @@ class ResolveStructureStep:
         known = await analyse.records(memory, RESOLVE_STRUCTURE, run.selection)
         users = run.selection.users([*sizes, *after.pairs])
         for user in users:
+            if not run.checkpoint():
+                break
             if user not in after.pairs and analyse.is_current(known.get(user), config, sizes.get(user, 0), 0.0):
                 run.count("users_current")
                 continue
             # The judge's calls and the names' embeddings are the `resolve` stage's.
             inner = Run(memory, resolver, run.semaphore, run.selection, run.budget)
             try:
-                await decide_user(inner, resolver, user, after.pairs.get(user, []))
+                if not await decide_user(inner, resolver, user, after.pairs.get(user, [])):
+                    continue  # a later pair starts on the next flush; this user's record is not written
                 size = (await analyse.user_sizes(memory, run.selection)).get(user, 0)  # after the decisions
+                links = await memory._read(Q.USER_SAME_AS_LINKS, {"userId": user})
                 ops = [analyse.lock_op(memory, RESOLVE_STRUCTURE, user),
-                       analyse.record_op(memory, RESOLVE_STRUCTURE, user, config, size, _digest(inner.written))]
+                       analyse.record_op(memory, RESOLVE_STRUCTURE, user, config, size, _digest(links))]
                 if user in after.pairs and after.pairs_config:  # node_similarity's pairs are decided now
                     ops += [analyse.lock_op(memory, "node_similarity", user),
                             analyse.record_op(memory, "node_similarity", user, after.pairs_config, size, "decided")]
-                await memory._write(ops)
+                if not await memory._write_for_user(user, ops):
+                    continue
                 run.windows += 1
                 run.count("users_run")
             except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
@@ -106,16 +111,18 @@ class ResolveStructureStep:
                 run.absorb(inner)
 
 
-def _digest(written: Mapping[str, int]) -> str:
-    return hashlib.sha256(json.dumps(dict(written), sort_keys=True).encode()).hexdigest()
+def _digest(links: Sequence[Mapping[str, Any]]) -> str:
+    """The final decisions, not this call's counts: a deferred run records what an unbounded one would."""
+    rows = [dict(row) for row in links]
+    return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
 def _kind(row: Mapping[str, Any]) -> str:
     return str(row.get("type") or "").strip().lower()
 
 
-async def decide_user(run: Any, resolver: Any, user: str, handed: Sequence[tuple[str, str, Mapping[str, Any]]]) -> None:
-    """For one user: gather the candidate pairs, then decide them one by one."""
+async def decide_user(run: Any, resolver: Any, user: str, handed: Sequence[tuple[str, str, Mapping[str, Any]]]) -> bool:
+    """For one user: gather the candidate pairs, then decide them one by one. False when deferred."""
     from neo4j_agent_memory.write.node_similarity import decided, live_map
     from neo4j_agent_memory.write.resolve import _judged
 
@@ -159,12 +166,15 @@ async def decide_user(run: Any, resolver: Any, user: str, handed: Sequence[tuple
     pending = {frozenset((row["a"], row["b"])) for row in links if row["status"] == "pending"}
     judged = {frozenset((row["a"], row["b"])) for row in links if row["status"] == "pending" and _judged(row["evidence"])}
     for key, (_, items, similarity) in ordered:
+        if not run.checkpoint():
+            return False
         a, b = sorted(key)
         # Only an edge between the two themselves is theirs: one left on a tombstone is not, although
         # source 1 of the module docstring maps its ends to their survivors to offer the pair.
         outcome = await decide_pair(run, resolver, scope, a, b, items, similarity, pending=pending, judged=judged)
         if outcome == "unchanged":  # merges, reviews and the judge's verdicts are counted by the resolver
             run.count("unchanged")
+    return True
 
 
 async def decide_pair(run: Any, resolver: Any, scope: Scope, a: str, b: str, items: Sequence[Mapping[str, Any]],

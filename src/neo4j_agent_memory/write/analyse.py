@@ -156,8 +156,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
     reports = []
     for step in steps:
         run = StageRun(memory, step, semaphore, selection, budget)
-        if budget is not None and (ceiling := budget.reached()) is not None:
-            budget.defer(run, ceiling)
+        if not run.checkpoint():
             reports.append(run.report())
             break
         # The community steps run through communities.py's own functions.
@@ -199,34 +198,35 @@ async def user_sizes(memory: Memory, selection: FlushSelection | None = None) ->
     relations, RESTATES and SAME_AS, read once for all of them."""
     from neo4j_agent_memory.write.communities import relation_types
 
-    scope = selection.scope if selection is not None else None
-    params = {} if scope is None else scope.params()
+    selection = selection or FlushSelection()
+    params = selection.params()
     sizes: dict[str, int] = {}
 
     def add(user: Any, n: Any) -> None:
         if isinstance(user, str):
             sizes[user] = sizes.get(user, 0) + int(n or 0)
 
-    community = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
-    for row in await memory._read(community, {**params, "relationTypes": relation_types(memory)}):
+    community = selection.query(Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_USER_SIZES_IN_SCOPE)
+    for row in await memory._read(community, selection.params({"relationTypes": relation_types(memory)})):
         add(row["userId"], int(row["live"] or 0) + int(row["mentions"] or 0) + int(row["about"] or 0)
             + int(row["relations"] or 0))
-    messages = Q.ANALYSIS_MESSAGE_COUNTS if scope is None else Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE
+    messages = selection.query(Q.ANALYSIS_MESSAGE_COUNTS, Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE)
     for row in await memory._read(messages, params):
         add(row["userId"], row["messages"])
-    statements = Q.ANALYSIS_STATEMENT_COUNTS if scope is None else Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE
+    statements = selection.query(Q.ANALYSIS_STATEMENT_COUNTS, Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE)
     for row in await memory._read(statements, params):
         add(row["userId"], int(row["statements"] or 0) + int(row["restates"] or 0))
-    same_as = Q.ANALYSIS_SAME_AS_COUNTS if scope is None else Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE
+    same_as = selection.query(Q.ANALYSIS_SAME_AS_COUNTS, Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE)
     for row in await memory._read(same_as, params):
         add(row["userId"], row["sameAs"])
     return sizes
 
 
 async def records(memory: Memory, step: str, selection: FlushSelection | None = None) -> dict[str, dict[str, Any]]:
-    scope = selection.scope if selection is not None else None
-    if scope is not None:
-        rows = await memory._read(Q.ANALYSIS_RECORD, {"step": step, "recordId": record_id(step, scope.user_id)})
+    selection = selection or FlushSelection()
+    if selection.scope is not None:
+        rows = await memory._read(
+            Q.ANALYSIS_RECORD, {"step": step, "recordId": record_id(step, selection.scope.user_id)})
     else:
         rows = await memory._read(Q.ANALYSIS_RECORDS, {"step": step})
     return {row["userId"]: row for row in rows if isinstance(row["userId"], str)}
@@ -247,6 +247,8 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
     sizes = await user_sizes(memory, run.selection)
     known = await records(memory, step, run.selection)
     for user in run.selection.users(sizes):
+        if not run.checkpoint():
+            break
         try:
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
