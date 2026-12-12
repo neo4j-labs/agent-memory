@@ -2523,13 +2523,13 @@ OUTCOME_CONVERSATION_COUNTS_IN_SCOPE = scoped(
 OUTCOME_CONVERSATIONS = (
     "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
     "OR c.judgedVerdict IS NOT NULL "
-    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
 OUTCOME_CONVERSATIONS_IN_SCOPE = scoped(
     f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
     "AND (c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL OR c.judgedVerdict IS NOT NULL) "
-    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
 

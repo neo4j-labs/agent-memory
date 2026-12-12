@@ -275,8 +275,8 @@ class SummarizeStage:
             current[row["id"]] = {"id": row["id"], **row["props"]}
         if "conversation" in config.levels:
             ops += await self._reflection(run, conversation.id, sorted(current.values(), key=lambda r: (r["startIndex"] if isinstance(r.get("startIndex"), int) else -1, r["id"])))
-        if ops:
-            await memory._write(ops)
+        if ops and not await memory._write_for_user(conversation.user_id or "", ops):
+            return False
         closed = [s for s in stretches if not s.open]
         has_open = any(s.open for s in stretches)
         if not has_open:
@@ -350,10 +350,10 @@ class SummarizeStage:
                     "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                     "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                     "embedding": vector}})
-        if written:
-            await memory._write([(Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written,
-                                                        "now": memory._now()})])
-        run.count("observations", len(written))
+        if written and await memory._write_for_user(scope.user_id, [
+            (Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": memory._now()})
+        ]):
+            run.count("observations", len(written))
 
     # --- The finishing step: user-level reflections ---------------------------------------
 
@@ -470,4 +470,4 @@ class SummarizeStage:
             ops.append((Q.USER_REFLECTIONS_DELETE, {"reflectionIds": list(plan["delete"])}))
             run.count("user_reflections_deleted", len(plan["delete"]))
         if ops:
-            await memory._write(ops)
+            await memory._write_for_user(plan["user"], ops)

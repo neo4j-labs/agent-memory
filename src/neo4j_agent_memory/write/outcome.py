@@ -349,7 +349,7 @@ class OutcomeStage:
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
                 for row in sorted(rows, key=_order)]
 
-    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[str]]:
+    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[_Unit]]:
         """The conversations due a judgement, and those whose judgement goes; counted over the
         messages of `outcome.roles` only, so a message of another role never triggers a call."""
         memory = run.memory
@@ -363,7 +363,7 @@ class OutcomeStage:
         markers = {row["id"]: row for row in await memory._read(marker_query, params)}
         through = {row["id"]: int(row["through"]) for row in await memory._read(through_query, {**params, **roles})}
         due: list[_Unit] = []
-        clear: list[str] = []
+        clear: list[_Unit] = []
         for cid in sorted(set(counts) | set(markers), key=lambda c: _order(counts.get(c) or {"id": c})):
             marker = markers.get(cid)
             # A conversation with no counts row holds no message of `outcome.roles`: its count is 0, below
@@ -375,7 +375,8 @@ class OutcomeStage:
                 assert row is not None, cid
                 due.append(_Unit("conversation", cid, None, int((marker or {}).get("judgedFailures") or 0), row))
             elif decided == "clear":
-                clear.append(cid)
+                assert marker is not None
+                clear.append(_Unit("conversation", cid, None, int(marker.get("judgedFailures") or 0), marker))
         return due, clear
 
     async def _render(self, run: Any, batch: Sequence[_Unit]) -> None:
@@ -412,7 +413,7 @@ class OutcomeStage:
         did any work."""
         memory = run.memory
         units = await self._traces(run)
-        clear: list[str] = []
+        clear: list[_Unit] = []
         if self.config.conversations:
             conversations, clear = await self._conversations(run)
             units += conversations
@@ -425,8 +426,14 @@ class OutcomeStage:
         self.attempted += len(units)
         if clear:
             empty = dict.fromkeys(OUTCOME_CONVERSATION_PROPERTIES)
-            await memory._write([(Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in clear])
-            run.count("conversations_cleared", len(clear))
+            by_user: dict[str, list[str]] = {}
+            for unit in clear:
+                by_user.setdefault(unit.row.get("userId") or "", []).append(unit.id)
+            for user, ids in by_user.items():
+                if await memory._write_for_user(user, [
+                    (Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in ids
+                ]):
+                    run.count("conversations_cleared", len(ids))
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
             batch = units[start:start + size]
@@ -485,7 +492,8 @@ class OutcomeStage:
             "judgedBy": JUDGED_BY, "judgedModel": run.model, "judgedPrompt": self._prompt(unit), "judgedAt": run.memory._now(),
             **self._marker(unit),
         }
-        await run.memory._write([self._write_op(unit, props)])
+        if not await run.memory._write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)]):
+            return
         run.windows += 1
         run.count(f"{unit.kind}s")
         run.count(judged.verdict)
@@ -509,4 +517,4 @@ class OutcomeStage:
         else:
             props = {"judgedFailures": failures, "judgedError": message[:ERROR_CHARS]}
         failed_call.add(unit.key)
-        await run.memory._write([self._write_op(unit, props)])
+        await run.memory._write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)])

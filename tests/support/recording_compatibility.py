@@ -194,6 +194,14 @@ _MESSAGE_VECTOR_SEARCH = (
 )
 _RECORDED_OVERFETCH = 10
 
+# The outcome marker read gained the conversation's owner for the delayed-write guard.
+_RECORDED_OUTCOME_CONVERSATIONS = (
+    "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
+    "OR c.judgedVerdict IS NOT NULL "
+    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
+)
+
 
 def _over_fetched(params: Mapping[str, Any]) -> dict[str, Any]:
     """A message vector leg's recorded parameters, with the $fetch it is sent now."""
@@ -281,6 +289,8 @@ RECORDING_STATEMENTS: tuple[Replacement, ...] = (
     Replacement("overfetch", _TRACE_VECTOR_SEARCH_USER, (Q.TRACE_VECTOR_SEARCH_USER,), frozenset({"reasoning"})),
     # `learn` still sends the one-row-per-hit form (default and key_scope translate it to the paged one above).
     Replacement("overfetch", _ENTITY_FULLTEXT_SEARCH, (Q.ENTITY_FULLTEXT_SEARCH,), frozenset({"learn_judged"})),
+    Replacement("flush-write-barrier", _RECORDED_OUTCOME_CONVERSATIONS, (Q.OUTCOME_CONVERSATIONS,),
+                frozenset({"outcome_v1"})),
 )
 
 
@@ -333,6 +343,20 @@ def _scope_of(params: Mapping[str, Any]) -> dict[str, Any]:
 
 def _forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
     return {"jobId": f"forget:{params.get('userId') or ''}"}
+
+
+def _outcome_forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
+    """The owner in outcome-v1's fixed script; its judged-write parameters do not carry userId."""
+    if "conversationId" in params:
+        user = "u1"
+    else:
+        user = "" if params["traceId"] == "fixed-0019" else "u1"
+    return {"jobId": f"forget:{user}"}
+
+
+def _summarize_forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
+    """The owner in outcome-off's fixed script (c9 is its shared conversation)."""
+    return {"jobId": "forget:" if params["conversationId"] == "c9" else "forget:u1"}
 
 
 # One separate indexed job read at the entry to every public read or write.
@@ -462,6 +486,12 @@ RECORDING_BEFORE: tuple[Before, ...] = (
            frozenset({"key_scope", "write_stages"}), _forget_job),
     Before("flush-write-barrier", Q.SAME_AS_UPDATE, _FORGET_JOB_READ, Placed.READ,
            frozenset({"key_scope", "write_stages"}), _forget_job),
+    Before("flush-write-barrier", Q.OUTCOME_TRACE_WRITE, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_v1"}), _outcome_forget_job),
+    Before("flush-write-barrier", Q.OUTCOME_CONVERSATION_WRITE, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_v1"}), _outcome_forget_job),
+    Before("flush-write-barrier", Q.OBSERVATION_WRITE, _FORGET_JOB_READ, Placed.READ,
+           frozenset({"outcome_off"}), _summarize_forget_job),
     *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
       for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
                        Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),

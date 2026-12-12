@@ -357,3 +357,60 @@ async def test_forget_wins_a_delayed_resolve_structure_write(store, monkeypatch)
     release.set()
     await flushing
     await assert_no_delayed_user_write(store, "u-structure", "resolve_structure")
+
+
+async def test_forget_wins_a_delayed_outcome_write(store, monkeypatch):
+    from neo4j_agent_memory.write.outcome import OutcomeStage
+    from write_fakes import ScriptedLLM
+
+    llm = ScriptedLLM(by_format={"Judged": lambda content:
+                      '{"verdict":"succeeded","score":1,"reason":"Scripted verdict."}'})
+    memory = Memory(store, config=MemoryConfig().with_values({"outcome.enabled": True, "outcome.conversations": True}), llm=llm)
+    await memory.setup()
+    scope = Scope("u-outcome", conversation_id="c")
+    await memory.remember(scope, [{"role": "user", "content": "Finish this"}, {"role": "assistant", "content": "Done"}])
+    started, release = asyncio.Event(), asyncio.Event()
+    original = OutcomeStage._attempt
+
+    async def delayed(self, run, unit):
+        judged = await original(self, run, unit)
+        started.set()
+        await release.wait()
+        return judged
+
+    monkeypatch.setattr(OutcomeStage, "_attempt", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-outcome")), timeout=5)
+    assert not flushing.done()
+    release.set()
+    await flushing
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-outcome' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
+async def test_forget_wins_a_delayed_summarize_write(store, monkeypatch):
+    from neo4j_agent_memory.write.summarize import SummarizeStage
+    from write_fakes import ScriptedLLM
+
+    llm = ScriptedLLM(by_format={"Summary": lambda content: '{"summary":"A late summary."}'})
+    memory = Memory(store, config=MemoryConfig().with_values({"summarize.enabled": True}), llm=llm)
+    await memory.setup()
+    scope = Scope("u-summarize", conversation_id="c")
+    await memory.remember(scope, [{"role": "user", "content": "Summarize this"}])
+    started, release = asyncio.Event(), asyncio.Event()
+    original = SummarizeStage._ask
+
+    async def delayed(self, run, prompt, user):
+        summary = await original(self, run, prompt, user)
+        started.set()
+        await release.wait()
+        return summary
+
+    monkeypatch.setattr(SummarizeStage, "_ask", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-summarize")), timeout=5)
+    assert not flushing.done()
+    release.set()
+    await flushing
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-summarize' RETURN count(n) AS n", {}) == [{"n": 0}]
