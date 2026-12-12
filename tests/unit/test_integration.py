@@ -245,6 +245,45 @@ class TestAddFact:
         assert result["triple"] == "Earth -> has_radius_km -> 6371"
 
 
+class TestEntityStatementReferences:
+    """The integration layer forwards entity references and type overrides."""
+
+    @pytest.mark.asyncio
+    async def test_add_preference_forwards_references(self, integration, mock_client):
+        mock_pref = MagicMock()
+        mock_pref.id = "p-1"
+        mock_client.long_term.add_preference = AsyncMock(return_value=mock_pref)
+
+        result = await integration.add_preference(
+            "beverage",
+            "Daniel likes tea",
+            subject="Daniel",
+            object_value="tea",
+        )
+
+        assert result["stored"] is True
+        assert mock_client.long_term.add_preference.await_args.kwargs["subject"] == "Daniel"
+        assert mock_client.long_term.add_preference.await_args.kwargs["object_value"] == "tea"
+
+    @pytest.mark.asyncio
+    async def test_add_fact_forwards_type_overrides(self, integration, mock_client):
+        mock_fact = MagicMock()
+        mock_fact.id = "f-1"
+        mock_client.long_term.add_fact = AsyncMock(return_value=mock_fact)
+
+        await integration.add_fact(
+            "Acme",
+            "employs",
+            "Daniel",
+            subject_type="ORGANIZATION",
+            object_type="PERSON",
+        )
+
+        kwargs = mock_client.long_term.add_fact.await_args.kwargs
+        assert kwargs["subject_type"] == "ORGANIZATION"
+        assert kwargs["object_type"] == "PERSON"
+
+
 class TestClientProperty:
     """Tests for client property access."""
 

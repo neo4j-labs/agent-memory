@@ -141,6 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Facts and preferences can be linked to entities at write time (#77).**
+  `add_fact()` links its subject/object through the normal entity-resolution path;
+  `add_preference()` accepts optional `subject` / `object_value` references.
+  Exact-name lookup now covers entities without embeddings, and `get_context()`
+  and MCP entity lookup include statements linked with `ABOUT`.
 - **Orphaned stdio MCP servers now shut down on POSIX when their direct parent
   exits and the process is reparented to PID 0/1.** The watchdog is enabled by
   default, with `--no-parent-death-check` and

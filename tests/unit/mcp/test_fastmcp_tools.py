@@ -397,11 +397,44 @@ class TestExtendedToolExecution:
     @pytest.mark.asyncio
     async def test_memory_get_entity_not_found(self, server, mock_client):
         mock_client.long_term.search_entities = AsyncMock(return_value=[])
+        mock_client.long_term.get_entity_by_name = AsyncMock(return_value=None)
 
         async with Client(server) as client:
             result = await client.call_tool("memory_get_entity", {"name": "Unknown"})
             data = json.loads(result.content[0].text)
             assert data["found"] is False
+
+    @pytest.mark.asyncio
+    async def test_memory_get_entity_uses_exact_name_fallback(self, server, mock_client):
+        """An entity without an embedding remains discoverable by name."""
+        mock_entity = MagicMock()
+        mock_entity.id = "e-1"
+        mock_entity.display_name = "Daniel"
+        mock_entity.type = MagicMock(value="PERSON")
+        mock_entity.subtype = None
+        mock_entity.description = None
+        mock_entity.aliases = []
+        mock_client.long_term.search_entities = AsyncMock(return_value=[])
+        mock_client.long_term.get_entity_by_name = AsyncMock(return_value=mock_entity)
+        mock_client.query.cypher = AsyncMock(
+            return_value=[
+                {
+                    "facts": [],
+                    "preferences": [{"id": "p-1", "preference": "Daniel likes tea"}],
+                }
+            ]
+        )
+
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "memory_get_entity",
+                {"name": "Daniel", "include_neighbors": False},
+            )
+            data = json.loads(result.content[0].text)
+
+        assert data["found"] is True
+        assert data["entity"]["name"] == "Daniel"
+        assert data["preferences"][0]["id"] == "p-1"
 
     @pytest.mark.asyncio
     async def test_memory_start_trace(self, server, mock_client):
