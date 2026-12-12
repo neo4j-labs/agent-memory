@@ -188,6 +188,50 @@ async def test_forget_does_not_wait_for_a_delayed_flush_and_the_window_writes_no
     assert await store.read("MATCH (n) WHERE n.userId = 'u-flush' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
+async def test_forget_wins_a_delayed_direct_run_stage(store):
+    from neo4j_agent_memory.write import runner
+    from neo4j_agent_memory.write.windows import WindowSpec
+
+    class DelayedStage:
+        name = "distill"
+        model = None
+        prompt = "test"
+        calls_model = False
+        structured_output = False
+        embeds = False
+        windows = WindowSpec()
+
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def run(self, run, window):
+            self.started.set()
+            await self.release.wait()
+            return None
+
+        async def write(self, run, window, output):
+            return [("CREATE (:Statement {id: 'late-direct-stage', userId: $userId})",
+                     {"userId": window.conversation.user_id})]
+
+    memory = Memory(store)
+    await memory.setup()
+    scope = Scope("u-direct-stage", conversation_id="c")
+    await memory.remember(scope, [{"id": "m-direct", "role": "user", "content": "process me"}])
+    stage = DelayedStage()
+    running = asyncio.create_task(runner.run_stage(memory, stage, scope, ["m-direct"]))
+    await stage.started.wait()
+
+    await asyncio.wait_for(memory.forget(Scope("u-direct-stage")), timeout=5)
+    assert not running.done()
+    stage.release.set()
+    report = await running
+
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-direct-stage' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
 async def test_forget_waits_for_every_overlapping_delayed_write(store):
     """One writer finishing must not open the barrier while another writer is still blocked."""
     from neo4j_agent_memory.write import analyse
@@ -359,6 +403,33 @@ async def test_forget_wins_a_delayed_salience_after_pass(store, monkeypatch):
     await assert_no_delayed_user_write(store, "u-salience", "salience")
 
 
+async def test_forget_wins_a_delayed_direct_run_analysis(store, monkeypatch):
+    from neo4j_agent_memory.write import salience
+
+    memory = Memory(store, config=MemoryConfig().with_values({"salience.enabled": True}))
+    await memory.setup()
+    await memory.remember(Scope("u-direct-analysis", conversation_id="c"), [{"role": "user", "content": "process me"}])
+    started, release = asyncio.Event(), asyncio.Event()
+    original = salience.degree_scores
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return await original(*args)
+
+    monkeypatch.setattr(salience, "degree_scores", delayed)
+    running = asyncio.create_task(engine.run_analysis(memory, "salience", Scope("u-direct-analysis")))
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-direct-analysis")), timeout=5)
+    assert not running.done()
+    release.set()
+    report = await running
+
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": 1}
+    await assert_no_delayed_user_write(store, "u-direct-analysis", "salience")
+
+
 async def test_forget_wins_a_delayed_community_write(store, monkeypatch):
     from neo4j_agent_memory.write import analyse, communities, runner
 
@@ -423,6 +494,39 @@ async def test_forget_wins_a_delayed_resolve_structure_write(store, monkeypatch)
     assert report.windows == 0 and "users_run" not in report.written
     assert report.dropped == {"the user is being forgotten": 1}
     await assert_no_delayed_user_write(store, "u-structure", "resolve_structure")
+
+
+@pytest.mark.parametrize(("completed", "drops"), [(True, 2), (False, 1)])
+async def test_forget_wins_a_nested_resolve_structure_write(store, monkeypatch, completed, drops):
+    from neo4j_agent_memory.write import resolve_structure
+
+    memory = Memory(store, config=MemoryConfig().with_values({"resolve.enabled": True, "resolve.structure": True}))
+    await memory.setup()
+    await store.write(
+        "CREATE (:Entity {id: 'e1', userId: 'u-nested', name: 'One', normName: 'one', type: 'person'}), "
+        "(:Entity {id: 'e2', userId: 'u-nested', name: 'Two', normName: 'two', type: 'person'})", {})
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(run, resolver, user, handed):
+        started.set()
+        await release.wait()
+        assert not await run.write_for_user(user, [
+            ("CREATE (:Statement {id: 'late-inner', userId: $userId})", {"userId": user}),
+        ])
+        return completed
+
+    monkeypatch.setattr(resolve_structure, "decide_user", delayed)
+    running = asyncio.create_task(engine.run_analysis(memory, "resolve_structure", Scope("u-nested")))
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-nested")), timeout=5)
+    assert not running.done()
+    release.set()
+    report = await running
+
+    # A deferred decision writes no outer analysis record, so only the inner drop is reported.
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": drops}
+    await assert_no_delayed_user_write(store, "u-nested", "resolve_structure")
 
 
 async def test_forget_wins_a_delayed_outcome_write(store, monkeypatch):

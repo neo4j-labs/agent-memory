@@ -90,17 +90,18 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
             "run flush() with communities.enabled instead of running community_summaries alone"
         )
     memory._writable()
-    await memory._refuse_forgetting(scope)
-    runner.check_stages(memory, [chosen])
-    try:
-        await analyse.preflight(memory, [chosen])
-        reports = await analyse.run_after_pass(
-            memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
-        )
-        report = reports[0]
-        result = FlushResult(stages=(report,))
-        if not result.complete:
-            raise ProcessingError(result)
-        return report
-    except (ModelCallError, OutputError, WindowAbandoned) as error:
-        raise _stage_processing_error(step, error) from error
+    async with memory._flush_scope():
+        await memory._refuse_forgetting(scope)
+        runner.check_stages(memory, [chosen])
+        try:
+            await analyse.preflight(memory, [chosen])
+            reports = await analyse.run_after_pass(
+                memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
+            )
+            report = reports[0]
+            result = FlushResult(stages=(report,))
+            if not result.complete:
+                raise ProcessingError(result)
+            return report
+        except (ModelCallError, OutputError, WindowAbandoned) as error:
+            raise _stage_processing_error(step, error) from error
