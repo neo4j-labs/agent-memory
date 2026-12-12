@@ -1,0 +1,3358 @@
+{
+ "outcome_off": {
+  "context/no-dedupe/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "context/no-dedupe/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/no-dedupe/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      3,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/omit/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "context/omit/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/omit/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      3,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/on/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "context/on/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/on/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      3,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/timeline/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "context/timeline/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/timeline/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      3,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/warnings-2/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "context/warnings-2/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "context/warnings-2/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      3,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall-config/no-dedupe": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall-config/omit": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall-config/on": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall-config/timeline": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall-config/warnings-2": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k1/shared": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k1/u1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k1/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k3/shared": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k3/u1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/k3/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/short/shared": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/short/u1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  },
+  "recall/short/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "trace",
+      "vector",
+      "ran",
+      5,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      5,
+      null
+     ]
+    ]
+   }
+  }
+ },
+ "outcome_v1": {
+  "context": {
+   "fields": {
+    "trace_step_ids": [
+     "fixed-0000",
+     "fixed-0005",
+     "fixed-0013",
+     "fixed-0010"
+    ]
+   }
+  },
+  "recall": {
+   "fields": {
+    "trace_step_ids": [
+     "fixed-0000",
+     "fixed-0005",
+     "fixed-0013",
+     "fixed-0010"
+    ]
+   }
+  }
+ },
+ "reasoning": {
+  "search": {
+   "value": [
+    [
+     "message",
+     "m1",
+     [
+      "fulltext",
+      "vector"
+     ]
+    ],
+    [
+     "trace",
+     "fixed-005",
+     [
+      "fulltext",
+      "vector"
+     ]
+    ],
+    [
+     "trace",
+     "fixed-000",
+     [
+      "fulltext",
+      "vector"
+     ]
+    ]
+   ]
+  },
+  "similar": {
+   "value": [
+    [
+     "trace",
+     "fixed-000",
+     [
+      "fulltext",
+      "vector"
+     ]
+    ],
+    [
+     "trace",
+     "fixed-005",
+     [
+      "fulltext",
+      "vector"
+     ]
+    ]
+   ]
+  }
+ },
+ "traces": {
+  "budget/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "budget/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "budget/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "budget/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "composed/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "composed/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "guidance",
+      [
+       [
+        "The first lines below, each with a kind such as \"instruction\" or \"preference\" and most with a date, are the user's standing instructions and preferences, included whatever is asked. A line beginning \"Past run\" describes an earlier run of a similar task: the steps taken, the tools called and, where it was recorded, how the run ended; a line beginning \"Warning\" describes a similar run that failed. A line with a date and then a speaker, such as \"user\" or \"assistant\", is a past message or an excerpt of one (\u2026 marks a cut); those that do not name a session are in the order they were said. A later statement by the user replaces an earlier one it changes. If memories disagree and neither replaces the other, point out the disagreement rather than silently picking one.",
+        [],
+        "guidance",
+        true
+       ]
+      ]
+     ],
+     [
+      "instructions",
+      [
+       [
+        "[2026-11-26] preference (travel): Always confirm before moving a booking",
+        [
+         "fixed-0000"
+        ],
+        "statement",
+        true
+       ]
+      ]
+     ],
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "The first lines below, each with a kind such as \"instruction\" or \"preference\" and most with a date, are the user's standing instructions and preferences, included whatever is asked. A line beginning \"Past run\" describes an earlier run of a similar task: the steps taken, the tools called and, where it was recorded, how the run ended; a line beginning \"Warning\" describes a similar run that failed. A line with a date and then a speaker, such as \"user\" or \"assistant\", is a past message or an excerpt of one (\u2026 marks a cut); those that do not name a session are in the order they were said. A later statement by the user replaces an earlier one it changes. If memories disagree and neither replaces the other, point out the disagreement rather than silently picking one.\n\n[2026-11-26] preference (travel): Always confirm before moving a booking\n\nPast run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "composed/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "guidance",
+      [
+       [
+        "The first lines below, each with a kind such as \"instruction\" or \"preference\" and most with a date, are the user's standing instructions and preferences, included whatever is asked. A line beginning \"Past run\" describes an earlier run of a similar task: the steps taken, the tools called and, where it was recorded, how the run ended; a line beginning \"Warning\" describes a similar run that failed. A line with a date and then a speaker, such as \"user\" or \"assistant\", is a past message or an excerpt of one (\u2026 marks a cut); those that do not name a session are in the order they were said. A later statement by the user replaces an earlier one it changes. If memories disagree and neither replaces the other, point out the disagreement rather than silently picking one.",
+        [],
+        "guidance",
+        true
+       ]
+      ]
+     ],
+     [
+      "instructions",
+      [
+       [
+        "[2026-11-26] preference (travel): Always confirm before moving a booking",
+        [
+         "fixed-0000"
+        ],
+        "statement",
+        true
+       ]
+      ]
+     ],
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "The first lines below, each with a kind such as \"instruction\" or \"preference\" and most with a date, are the user's standing instructions and preferences, included whatever is asked. A line beginning \"Past run\" describes an earlier run of a similar task: the steps taken, the tools called and, where it was recorded, how the run ended; a line beginning \"Warning\" describes a similar run that failed. A line with a date and then a speaker, such as \"user\" or \"assistant\", is a past message or an excerpt of one (\u2026 marks a cut); those that do not name a session are in the order they were said. A later statement by the user replaces an earlier one it changes. If memories disagree and neither replaces the other, point out the disagreement rather than silently picking one.\n\n[2026-11-26] preference (travel): Always confirm before moving a booking\n\nPast run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "composed/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "max-1/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "max-1/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "max-1/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "max-1/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "no-dedupe/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "no-dedupe/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): booking!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0015",
+         "fixed-0016",
+         "fixed-0018"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): booking!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "no-dedupe/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): booking!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0015",
+         "fixed-0016",
+         "fixed-0018"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): booking!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "no-dedupe/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "no-embedder/u1": {
+   "fields": {
+    "calls": [
+     [
+      "read",
+      "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement",
+      {
+       "jobId": "forget:u1"
+      }
+     ],
+     [
+      "read",
+      "CYPHER 25 MATCH (m:Message) SEARCH m IN (FULLTEXT INDEX idx_message_fulltext FOR $text LIMIT $fetch) SCORE AS score WITH collect({m: m, score: score}) AS page CALL (page) { UNWIND page AS hit WITH hit.m AS m, hit.score AS score WHERE (m.userId = $userId OR ($userId IS NULL AND m.userId IS NULL)) AND ($conversationId IS NULL OR m.conversationId = $conversationId) WITH m, score ORDER BY score DESC, m.createdAt, m.index, m.id LIMIT $k RETURN collect({id: m.id, conversationId: m.conversationId, userId: m.userId, role: m.role, content: m.content, metadata: m.metadata, `index`: m.index, createdAt: m.createdAt, score: score}) AS rows } RETURN size(page) AS pageSize, rows",
+      {
+       "conversationId": null,
+       "fetch": 200,
+       "k": 20,
+       "text": "move my booking",
+       "userId": "u1"
+      }
+     ],
+     [
+      "read",
+      "CYPHER 25 MATCH (rt:ReasoningTrace) SEARCH rt IN (FULLTEXT INDEX idx_reasoningtrace_task_fulltext FOR $text LIMIT $fetch) SCORE AS score WITH collect({rt: rt, score: score}) AS page CALL (page) { UNWIND page AS hit WITH hit.rt AS rt, hit.score AS score WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) AND rt.completedAt IS NOT NULL WITH rt, score ORDER BY score DESC, rt.startedAt, rt.id LIMIT $k RETURN collect({id: rt.id, task: rt.task, outcome: rt.outcome, success: rt.success, completedAt: rt.completedAt, score: score}) AS rows } RETURN size(page) AS pageSize, rows",
+      {
+       "fetch": 200,
+       "k": 20,
+       "text": "move my booking",
+       "userId": "u1"
+      }
+     ],
+     [
+      "read",
+      "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE rt.id IN $ids AND (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) WITH rt, s, tc ORDER BY tc.createdAt, tc.id WITH rt, s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls RETURN rt.id AS traceKey, s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, s.actionTaken AS actionTaken, s.result AS result, s.createdAt AS createdAt, [x IN calls WHERE x IS NOT NULL] AS toolCalls ORDER BY traceKey, stepNumber, createdAt",
+      {
+       "ids": [
+        "fixed-0001",
+        "fixed-0004",
+        "fixed-0009",
+        "fixed-0012",
+        "fixed-0015",
+        "fixed-0023"
+       ],
+       "userId": "u1"
+      }
+     ]
+    ],
+    "legs": [
+     [
+      "message",
+      "vector",
+      "skipped",
+      0,
+      "no embedder is configured"
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "skipped",
+      0,
+      "no embedder is configured"
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (outcome not recorded): booking. Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: find_booking. Outcome: Not sure it moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday."
+   }
+  },
+  "omit/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "omit/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "omit/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "omit/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "on/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "on/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 378,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "on/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 378,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "on/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "pool-2/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "pool-2/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ]
+    ]
+   }
+  },
+  "pool-2/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      2,
+      null
+     ]
+    ]
+   }
+  },
+  "pool-2/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "short/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "short/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0007"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail\u2026 Steps: 1. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success:\u2026",
+        [
+         "fixed-0023",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        false
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail\u2026 Steps: 1. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success:\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 213,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "short/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0007"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail\u2026 Steps: 1. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success:\u2026",
+        [
+         "fixed-0023",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        false
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail\u2026 Steps: 1. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success:\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It\u2026\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 213,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "short/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "warnings/shared": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  },
+  "warnings/u1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking!! Tools used: xrefund.",
+        [
+         "fixed-0012"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\nWarning, a similar past run failed: booking!! Tools used: xrefund.\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 395,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "warnings/u1-c1": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      2,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      7,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      6,
+      null
+     ]
+    ],
+    "sections": [
+     [
+      "traces",
+      [
+       [
+        "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.",
+        [
+         "fixed-0004",
+         "fixed-0005",
+         "fixed-0007"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Past run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026",
+        [
+         "fixed-0023",
+         "fixed-0034",
+         "fixed-0036",
+         "fixed-0038"
+        ],
+        "trace",
+        false
+       ],
+       [
+        "Past run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.",
+        [
+         "fixed-0040",
+         "fixed-0041"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026",
+        [
+         "fixed-0009"
+        ],
+        "trace",
+        true
+       ],
+       [
+        "Warning, a similar past run failed: booking!! Tools used: xrefund.",
+        [
+         "fixed-0012"
+        ],
+        "trace",
+        true
+       ]
+      ]
+     ],
+     [
+      "excerpts",
+      [
+       [
+        "[2026-11-26] user: Please move my booking to Friday.",
+        [
+         "m1"
+        ],
+        "message",
+        true
+       ],
+       [
+        "[2026-11-26] assistant: Done, it is on Friday now.",
+        [
+         "m2"
+        ],
+        "message",
+        true
+       ]
+      ]
+     ]
+    ],
+    "text": "Past run (succeeded): booking!!!! Steps: 1. Called find_booking for step 0 [find_booking({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]; 2. Called move_booking for step 1 [move_booking({\"day\":\"fri\",\"n\":1}) -> success: {\"ok\":true}]. Tools used: find_booking, move_booking. Outcome: Moved.\n\nPast run (succeeded): Rebook the booking!!!!!! with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with detail with\u2026 Steps: 1. Called e for step 5 [e({\"day\":\"fri\",\"n\":5}) -> success: {\"ok\":true}]; 2. Called b for step 6 [b({\"day\":\"fri\",\"n\":6}) -> success: {\"ok\":true}]; 3. Called f for step 7 [f({\"day\":\"fri\",\"n\":7}) -> success: {\"ok\":true}]. Tools used: a, b, c, xd, e, f. Outcome: Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked. Rebooked.\u2026\n\nPast run (succeeded): unrelated chore. Steps: 1. Called sweep for step 0 [sweep({\"day\":\"fri\",\"n\":0}) -> success: {\"ok\":true}]. Tools used: sweep. Outcome: Moved.\n\nWarning, a similar past run failed: booking! Tools used: xcharge. Outcome: It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed. It failed.\u2026\n\nWarning, a similar past run failed: booking!! Tools used: xrefund.\n\n[2026-11-26] user: Please move my booking to Friday.\n\n[2026-11-26] assistant: Done, it is on Friday now.",
+    "tokens": 395,
+    "trace_step_ids": [
+     "fixed-0001",
+     "fixed-0009",
+     "fixed-0004",
+     "fixed-0012",
+     "fixed-0015",
+     "fixed-0023",
+     "fixed-0040"
+    ]
+   }
+  },
+  "warnings/u2": {
+   "fields": {
+    "legs": [
+     [
+      "message",
+      "vector",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "message",
+      "fulltext",
+      "ran",
+      0,
+      null
+     ],
+     [
+      "trace",
+      "vector",
+      "ran",
+      1,
+      null
+     ],
+     [
+      "trace",
+      "fulltext",
+      "ran",
+      1,
+      null
+     ]
+    ]
+   }
+  }
+ }
+}

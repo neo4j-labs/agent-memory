@@ -51,9 +51,10 @@ class RetentionMemory:
             if not values or not set(values) <= set(allowed):
                 raise ValueError(f"{name} must be a non-empty list from {list(allowed)}, got {list(values)!r}")
         check_count(limit, "limit")
-        if await self._m._forgetting(scope):
-            return []
-        return await _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit)
+        return await self._m._read_scope(
+            scope, lambda: _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit),
+            hidden=[],
+        )
 
     async def reinstate(self, scope: Scope, ids: Sequence[str]) -> int:
         """Mark the given items of the scope user `kept`: no policy changes them until

@@ -563,11 +563,12 @@ async def test_forget_removes_cursors_whatever_the_switches(store):
     # a new Memory then reads the schema record once before its first write.
     recording = RecordingStore(store)
     await Memory(recording, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
-    assert [call[0] for call in recording.calls] == ["read", "read", "read", "write_batch"]
+    assert [call[0] for call in recording.calls] == ["read", "read", "read", "read", "write_batch"]
     assert recording.calls[0][1] == Q.FORGET_JOB
     assert recording.calls[1][1] == Q.FORGET_CONVERSATION_FOUND
     assert recording.calls[2][1] == Q.META_READ
-    assert [cypher for cypher, _ in recording.calls[3][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c1")))
+    assert recording.calls[3][1] == Q.FORGET_JOB
+    assert [cypher for cypher, _ in recording.calls[4][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c1")))
     assert set(await cursors(memory)) == {"c2"}
 
     on = CONFIG.with_values({"distill.enabled": True})
@@ -576,8 +577,9 @@ async def test_forget_removes_cursors_whatever_the_switches(store):
     recording = RecordingStore(store)
     await Memory(recording, config=on).forget(Scope("u1", conversation_id="c3"))
     # The same list with a stage on, in one batch, after the job lookup and the same reads.
-    assert [call[0] for call in recording.calls] == ["read", "read", "read", "write_batch"]
-    assert [cypher for cypher, _ in recording.calls[3][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c3")))
+    assert [call[0] for call in recording.calls] == ["read", "read", "read", "read", "write_batch"]
+    assert recording.calls[3][1] == Q.FORGET_JOB
+    assert [cypher for cypher, _ in recording.calls[4][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c3")))
     assert set(await cursors(memory)) == {"c2"}
     recording = RecordingStore(store)
     await Memory(recording, config=on).forget(Scope("u1"))
@@ -722,7 +724,6 @@ async def test_run_stage_after_whole_user_forget_writes_and_reports_success(stor
 
     await memory.forget(Scope("u1"))
 
-    assert memory._forgotten_during_flush == set()
     await memory.remember(scope, turns(1, roles=("user",)))
     report = await runner.run_stage(memory, probe(), scope, ["turn-000"])
 

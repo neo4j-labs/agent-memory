@@ -320,7 +320,7 @@ async def _change(memory: Memory, scope: Scope, ids: Sequence[str], statements: 
                 ops.append((statements[label], {"userId": scope.user_id, "rows": chosen, **extra}))
                 n += len(chosen)
         if ops:
-            await memory._write([*ops, _invalidate(scope)])
+            await memory._write_scoped(scope, [*ops, _invalidate(scope)])
         return n
 
 

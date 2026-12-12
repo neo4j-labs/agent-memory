@@ -49,17 +49,17 @@ from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.write.llm import parse, with_retries
 from neo4j_agent_memory.write.resolve_candidates import (
+    MERGE_IDENTIFYING,
+    CandidateScorer,
     Scored,
     _norm_name,
     _norms,
     _round,
     candidate_order,
     fuzzy,
-    gather_candidates,
     holds,
     same_words,
     score_candidate,
-    score_pair as score_candidate_pair,
     with_structure,
     with_structural_scores,
 )
@@ -181,7 +181,6 @@ PROPERTIES_PROMPT = {"judge-v1": "judge-properties-v1", "judge-v2": "judge-prope
 DETAIL_LINES = 10  # known details shown per entry at most (`resolve.properties`)
 
 EXCERPT_CHARS = 300
-NAME_EMBEDDING_BATCH = 100
 # Relationship properties the core keeps itself; not copied by a merge.
 _RESERVED = frozenset({"id", "predicate", "firstSeenAt", "lastSeenAt", "method", "sourceMessages"})
 
@@ -230,11 +229,6 @@ class Judgement(BaseModel):
         if not 0 <= self.confidence <= 1:
             raise ValueError(f"confidence must be from 0 to 1, got {self.confidence}")
         return self
-
-
-# With `resolve.properties`: identifying agreements that let a pair at `auto_merge` merge without
-# the same-words name rule. One shared employer or home town is weak evidence; two are not.
-MERGE_IDENTIFYING = 2
 
 
 def keyed_apart(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
@@ -296,7 +290,7 @@ class ResolveStage:
         self.allowed = memory.config.long_term.allowed_relations
         # With `resolve.properties`, candidate pairs are scored on the facts about each entity as well.
         self.properties = config.properties
-        self.classes: Classes | None = None  # set only with `resolve.properties`
+        property_classes: Classes | None = None
         # The names (keys of PROMPTS) of the judge's prompt and, for a held same-name pair (ADR 0154),
         # of the same-name prompt (`resolve.prompt` when none is set); while
         # `resolve.properties` is on, each one's properties variant.
@@ -306,8 +300,9 @@ class ResolveStage:
         if self.properties:
             from neo4j_agent_memory.write.properties import classes
 
-            self.classes = classes(memory.config)
+            property_classes = classes(memory.config)
             names = (PROPERTIES_PROMPT[names[0]], PROPERTIES_PROMPT[names[1]])
+        self.candidates = CandidateScorer(config, property_classes)
         self.prompt, self.same_name = names
 
     async def begin(self, run: Any) -> None:
@@ -349,26 +344,9 @@ class ResolveStage:
         await self.examine_all(run, scope, [by_id[i] for i in ids if i in by_id and not is_user(by_id[i])])
 
     async def examine_all(self, run: Any, scope: Scope, work: Sequence[Mapping[str, Any]]) -> None:
-        await self._name_embeddings(run, scope, [row for row in work if not row.get("hasNameEmbedding")])
+        await self.candidates.name_embeddings(run, scope, [row for row in work if not row.get("hasNameEmbedding")])
         for row in work:
             await self.examine(run, scope, row["id"])
-
-    async def _name_embeddings(self, run: Any, scope: Scope, rows: Sequence[Mapping[str, Any]]) -> dict[str, list[float]]:
-        """`nameEmbedding` for entities that lack one, in batches; returns them by id."""
-        out: dict[str, list[float]] = {}
-        if run.memory.embedder is None:
-            return out
-        rows = list({row["id"]: row for row in rows if row.get("name")}.values())
-        for start in range(0, len(rows), NAME_EMBEDDING_BATCH):
-            batch = rows[start:start + NAME_EMBEDDING_BATCH]
-            vectors = await run.embed([row["name"] for row in batch])
-            written = [{"id": row["id"], "nameEmbedding": v} for row, v in zip(batch, vectors) if v is not None]
-            if written and await run.write_for_user(
-                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})],
-                    n=len(written)):
-                run.count("name_embeddings", len(written))
-                out.update({row["id"]: row["nameEmbedding"] for row in written})
-        return out
 
     # --- One entity ------------------------------------------------------------------
 
@@ -383,8 +361,9 @@ class ResolveStage:
         norm = _norm_name(e)
         if not norm or not kind:
             return
-        found = await gather_candidates(self, run, scope, e, kind, norm)
+        found = await self.candidates.gather(run, scope, e, kind, norm)
         candidates, semantic, own_facts = found.rows, found.semantic, found.own_facts
+        semantic_ran = semantic is not None
         if not candidates:
             return
         decided = await memory._read(Q.SAME_AS_BETWEEN, {**params, "entityId": e["id"], "candidateIds": sorted(candidates)})
@@ -411,7 +390,7 @@ class ResolveStage:
         scored = [score_candidate(config, e, norm, row, row["id"] in found.exact, semantic)
                   for i, row in candidates.items() if i not in skip]
         if self.properties:
-            scored = await self._with_properties(run, scope, kind, e["id"], own_facts, scored, judged, semantic)
+            scored = await self.candidates.with_properties(run, scope, kind, e["id"], own_facts, scored, judged, semantic_ran)
         if config.structure:  # embeddings an earlier flush's after-pass wrote: both need one
             scored = await self._structured(memory, scope, e["id"], scored)
         if not scored:
@@ -422,7 +401,7 @@ class ResolveStage:
             # ADR 0154: every held candidate in order, up to `resolve.candidates`,
             # until one merges; then, without a merge, the best candidate that is not held.
             for s in held[:config.candidates]:
-                acted = await self._act_on(run, scope, e, norm, kind, s, semantic, pending,
+                acted = await self._act_on(run, scope, e, norm, kind, s, semantic_ran, pending,
                                            earlier=earlier.get(s.id))
                 if acted.merged:
                     return
@@ -430,7 +409,7 @@ class ResolveStage:
             if not scored:
                 return
         best = min(scored, key=candidate_order)
-        await self._act(run, scope, e, norm, kind, best, semantic, pending)
+        await self._act(run, scope, e, norm, kind, best, semantic_ran, pending)
 
     @staticmethod
     def _held(e: Mapping[str, Any], norm: str, row: Mapping[str, Any], exact: bool) -> bool:
@@ -463,16 +442,16 @@ class ResolveStage:
                 out.add(other)
         return out
 
-    def _can_merge(self, e: Mapping[str, Any], norm: str, best: Scored, semantic: Mapping[str, float] | None) -> bool:
+    def _can_merge(self, e: Mapping[str, Any], norm: str, best: Scored, semantic_ran: bool) -> bool:
         """Whether a pair scored at `auto_merge` may merge without the judge."""
         if best.unique_differs:
             return False  # ADR 0124: two values of a unique property never merge on the score
         if best.held:
             return False  # ADR 0154: a held same-name pair merges only on the judge's confident "yes"
         other = _norm_name(best.row)
-        can_merge = best.method == "exact" or (semantic is not None and same_words(norm, other))
+        can_merge = best.method == "exact" or (semantic_ran and same_words(norm, other))
         if self.properties:  # agreeing property facts may stand in for the same-words rule
-            can_merge = can_merge or best.unique or (semantic is not None and best.identifying >= MERGE_IDENTIFYING)
+            can_merge = can_merge or best.unique or (semantic_ran and best.identifying >= MERGE_IDENTIFYING)
             if keyed_apart(e, best.row) and not (best.unique or best.identifying):
                 # Extraction keyed these two apart on a conflicting identifying value (ADR 0089). With
                 # the facts that showed it gone (forgotten, or pruned from a window), their names alone
@@ -485,19 +464,19 @@ class ResolveStage:
         return can_merge
 
     async def _act(self, run: Any, scope: Scope, e: Mapping[str, Any], norm: str, kind: str, best: Scored,
-                   semantic: Mapping[str, float] | None, pending: set[str] | frozenset[str], *, judge: bool = True) -> Action:
+                   semantic_ran: bool, pending: set[str] | frozenset[str], *, judge: bool = True) -> Action:
         """The decision table for the best candidate: what was done. With `judge` False a pair the
         judge already saw is not put to it again."""
-        return (await self._act_on(run, scope, e, norm, kind, best, semantic, pending, judge=judge)).action
+        return (await self._act_on(run, scope, e, norm, kind, best, semantic_ran, pending, judge=judge)).action
 
     async def _act_on(self, run: Any, scope: Scope, e: Mapping[str, Any], norm: str, kind: str, best: Scored,
-                      semantic: Mapping[str, float] | None, pending: set[str] | frozenset[str], *, judge: bool = True,
+                      semantic_ran: bool, pending: set[str] | frozenset[str], *, judge: bool = True,
                       earlier: Any = None) -> Acted:
         """`_act`, with the judge's outcome when it was asked.
         `earlier` is a held pair's stored evidence, whose verdicts the new one is written after."""
         config = self.config
         held = best.combined >= config.auto_merge  # scored for a merge; merged only if can_merge
-        if held and self._can_merge(e, norm, best, semantic):
+        if held and self._can_merge(e, norm, best, semantic_ran):
             if await self._merge(run, scope, e, best, reviewed_by="resolver"):
                 return Acted(Action.MERGE)
             return Acted(Action.OPEN)
@@ -531,76 +510,13 @@ class ResolveStage:
     async def score_pair(self, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any]
                          ) -> tuple[Scored | None, bool]:
         """Score one candidate pair, preserving the after-pass's internal interface."""
-        return await score_candidate_pair(self, run, scope, e, x)
-
-    # --- `resolve.properties`: the facts about each entity --------------------------------
-
-    async def _facts(self, memory: Any, scope: Scope, ids: Sequence[str]) -> list[dict[str, Any]]:
-        query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
-        return await memory._read(query, {**scope.params(), "entityIds": list(ids)})
-
-    async def _property_candidates(self, memory: Any, scope: Scope, base: Mapping[str, Any], kind: str,
-                                   facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        from neo4j_agent_memory.write.properties import DESCRIPTIVE
-
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
-        pairs = sorted({(row["predicate"], " ".join(row["object"].split()).lower()) for row in facts
-                        if isinstance(row.get("predicate"), str) and isinstance(row.get("object"), str)
-                        and self.classes.of(kind, row["predicate"]) != DESCRIPTIVE})
-        if not pairs:
-            return []
-        query = Q.RESOLVE_PROPERTY_CANDIDATES_SHARED if scope.shared else Q.RESOLVE_PROPERTY_CANDIDATES_USER
-        return [row for row in await memory._read(query, {**base, "pairs": [{"predicate": p, "value": v} for p, v in pairs]})
-                if not is_user(row)]
-
-    async def _with_properties(self, run: Any, scope: Scope, kind: str, entity_id: str, own: Sequence[Mapping[str, Any]],
-                               scored: list[Scored], judged: set[str], semantic: Mapping[str, float] | None) -> list[Scored]:
-        """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
-        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
-
-        if not scored:
-            return scored
-        assert self.classes is not None  # read only with `resolve.properties`, which sets it
-        config = self.config
-        rows = [*own, *await self._facts(run.memory, scope, sorted(s.id for s in scored))]
-        facts = facts_by_entity(rows)
-        exact = facts_by_entity(rows, identifier)  # a unique property's values, punctuation kept
-        mine = facts.get(entity_id, {})
-        out: list[Scored] = []
-        for s in scored:
-            theirs = facts.get(s.id, {})
-            if mine and theirs:
-                c = compare(kind, mine, theirs, self.classes, identifying_weight=config.identifying_weight,
-                            descriptive_weight=config.descriptive_weight,
-                            exact=(exact.get(entity_id, {}), exact.get(s.id, {})))
-                if c.blocked:
-                    # Once per unordered pair per flush, however often it is examined.
-                    seen = run.__dict__.setdefault("blocked_pairs", set())
-                    pair = frozenset((entity_id, s.id))
-                    if pair not in seen:
-                        seen.add(pair)
-                        run.count("blocked_by_conflict")
-                    continue
-                differ = tuple(c.unique_differs)
-                if c.unique:
-                    s = Scored(s.row, 1.0, "property", [*s.evidence, *c.evidence], unique=True, unique_differs=differ,
-                               held=s.held)
-                elif c.evidence:
-                    combined = min(1.0, max(0.0, s.combined + c.bonus(config.identifying_weight, config.descriptive_weight)))
-                    s = Scored(s.row, combined, s.method, [*s.evidence, *c.evidence], identifying=len(c.identifying),
-                               unique_differs=differ, held=s.held)
-            if s.id in judged and (s.unique_differs or not (s.unique or (semantic is not None
-                                                                         and s.identifying >= MERGE_IDENTIFYING
-                                                                         and s.combined >= config.auto_merge))):
-                continue  # a judged pending pair is reconsidered only when its facts now merge it
-            out.append(s)
-        return out
+        return await self.candidates.score_pair(run, scope, e, x)
 
     async def _details(self, run: Any, scope: Scope, entity_id: str, first: Sequence[str] = ()) -> list[str]:
         """The judge's "Known details" lines for one entry, latest first; the facts of the properties
         in `first` (a unique property whose values differ, ADR 0124) before the rest, so that both
         values are shown however many details the entries have."""
-        rows = await self._facts(run.memory, scope, [entity_id])
+        rows = await self.candidates.facts(run.memory, scope, [entity_id])
         if first:
             rows = [r for r in rows if r.get("predicate") in first] + [r for r in rows if r.get("predicate") not in first]
         lines = []
@@ -827,4 +743,4 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str) -> None:
     ops += [(Q.SAME_AS_UPDATE, same_as), (Q.SAME_AS_CREATE, same_as)]
     counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
     ops.append((counts, {**params, "entityIds": sorted([source_id, target["id"]])}))
-    await memory._write(ops)
+    await memory._write_scoped(scope, ops)

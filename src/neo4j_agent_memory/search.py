@@ -211,15 +211,12 @@ async def search(
     category: str | None = None,
     success_only: bool = False,
     calls: Any = None,
-    forgotten: bool = False,
 ) -> SearchResult:
     """Run the legs for each kind; `k` and `threshold` apply per kind.
 
     `category` filters preferences and `success_only` filters traces.
     """
     validate_search(kinds, k)
-    if forgotten:
-        return SearchResult((), tuple(forgetting_reports(kinds)))
     embedding = await query_embedding(embedder, config, query, calls)
     hits: list[Hit] = []
     reports: list[LegReport] = []

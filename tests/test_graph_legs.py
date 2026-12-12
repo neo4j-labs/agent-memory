@@ -310,7 +310,7 @@ async def test_pagerank_needs_gds(tmp_path):
     finally:
         await memory.close()
     with pytest.raises(ConfigError, match="context.pagerank_leg"):
-        await Memory(NoGdsStore(), config=PAGERANK).context("hiking", U)
+        await Memory(NoGdsStore(), config=PAGERANK.with_values({"forget.batch_nodes": None})).context("hiking", U)
 
 
 async def test_pagerank_ranks_near_the_seeds_and_drops_its_projection(neo4j_store):

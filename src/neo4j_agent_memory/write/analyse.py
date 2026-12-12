@@ -29,7 +29,7 @@ import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
@@ -239,7 +239,7 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
     return abs(size - record["runSize"]) < max(1, fraction * record["runSize"])
 
 
-async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Any) -> None:
+async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Callable[[str, int], Awaitable[bool]]) -> None:
     """Run `body(user, size)` for every user that is not current, in `userId` order. The body
     returns whether its work was written; False records a forget-winning drop, not a user run.
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others

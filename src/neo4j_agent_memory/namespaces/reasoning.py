@@ -88,20 +88,21 @@ class ReasoningMemory:
         await self._m._refuse_forgetting(scope)
 
         async def send(statement: str, new_id: str) -> None:
-            # Another user's conversation is refused before the task is embedded; the write's own
-            # guard still refuses one another user created meanwhile (nothing written; ScopeError below).
-            await refuse_foreign_conversation(self._m._read, scope)
-            now = self._m._now()
-            trace = {
-                "task": task,
-                "taskEmbedding": (await self._m._embed([task]))[0],
-                "workspaceId": scope.workspace_id,
-                "startedAt": started_at or now,
-                "updatedAt": now,
-            }
-            params = {**scope.params(), "sessionId": session_id, "now": now, "traceId": new_id, "trace": trace}
-            async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
-                await self._m._write([(statement, params)])
+            with self._m._forget.intent(scope.user_id) as intent:
+                # Another user's conversation is refused before the task is embedded; the write's own
+                # guard still refuses one another user created meanwhile (nothing written; ScopeError below).
+                await refuse_foreign_conversation(self._m._read, scope)
+                now = self._m._now()
+                trace = {
+                    "task": task,
+                    "taskEmbedding": (await self._m._embed([task]))[0],
+                    "workspaceId": scope.workspace_id,
+                    "startedAt": started_at or now,
+                    "updatedAt": now,
+                }
+                params = {**scope.params(), "sessionId": session_id, "now": now, "traceId": new_id, "trace": trace}
+                async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
+                    await self._m._write_scoped(scope, [(statement, params)], intent=intent)
 
         _, row = await write_once(self._io, scope, TRACE, trace_id, values, send,
                                   lambda new_id: self._row(Q.TRACE_GET, {**scope.params(), "traceId": new_id}))
@@ -139,7 +140,7 @@ class ReasoningMemory:
             params = {**scope.params(), "traceId": trace_id, "stepId": new_id, "now": now,
                       "step": {**step, "createdAt": created_at or now}}
             async with self._m._serial(f"trace:{trace_id}"):  # the write reads the highest step number, then writes
-                await self._m._write([(statement, params)])
+                await self._m._write_scoped(scope, [(statement, params)])
 
         _, row = await write_once(self._io, scope, STEP, step_id, values, send,
                                   lambda new_id: self._row(Q.STEP_GET, {**scope.params(), "stepId": new_id}))
@@ -190,7 +191,7 @@ class ReasoningMemory:
             params = {**scope.params(), "stepId": step_id, "toolCallId": new_id, "now": now,
                       "toolCall": {**call, "createdAt": created_at or now}}
             async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
-                await self._m._write([(statement, params)])
+                await self._m._write_scoped(scope, [(statement, params)])
 
         _, row = await write_once(self._io, scope, TOOL_CALL, tool_call_id, values, send,
                                   lambda new_id: self._row(Q.TOOL_CALL_GET, {**scope.params(), "toolCallId": new_id}))
@@ -241,7 +242,7 @@ class ReasoningMemory:
             statements = [(Q.TRACE_COMPLETE, completion)]
             if completed_at is not None:
                 statements = [(Q.TRACE_COMPLETE_LOCK, params), (Q.TRACE_COMPLETE_REPLAY, completion)]
-            await self._m._write(statements)
+            await self._m._write_scoped(scope, statements)
         row = await self._row(Q.TRACE_GET, params)
         if row is None:
             raise missing
@@ -250,8 +251,9 @@ class ReasoningMemory:
         return Trace.from_row(row)
 
     async def get_trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
-        if await self._m._forgetting(scope):
-            return None
+        return await self._m._read_scope(scope, lambda: self._trace_with_steps(scope, trace_id), hidden=None)
+
+    async def _trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
         found = await self._get(scope, trace_id)
         if found is None:
             return None
@@ -261,17 +263,13 @@ class ReasoningMemory:
     async def list_traces(self, scope: Scope, *, limit: int = 100) -> list[Trace]:
         """The user's traces, newest first; only the conversation's when the scope has one."""
         check_count(limit, "limit", minimum=0)
-        if await self._m._forgetting(scope):
-            return []
-        rows = await self._m._read(Q.TRACES_LIST, {**scope.params(), "limit": limit})
+        rows = await self._m._read_scoped(scope, Q.TRACES_LIST, {**scope.params(), "limit": limit})
         return [Trace.from_row(row) for row in rows]
 
     async def get_tool_stats(self, scope: Scope, tool_name: str | None = None) -> list[ToolStats]:
         """Usage per tool, counted from the scope's tool calls: the user's, and only the
         conversation's when the scope has one."""
-        if await self._m._forgetting(scope):
-            return []
-        rows = await self._m._read(Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
+        rows = await self._m._read_scoped(scope, Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
         return [ToolStats.from_row(row) for row in rows]
 
     async def get_similar_traces(
@@ -343,32 +341,33 @@ class ReasoningMemory:
                 raise ScopeError(f"trace {trace_id} is not in this scope's conversation")
             conversation_id = trace.conversation_id
 
-        now = self._m._now()
-        conversation = await ensure_conversation(self._m._read, scope, now) if trace_id is None else []
-        embedding = (await self._m._embed([text]))[0]
-        props = {
-            "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
-            "status": "decided", "conversationId": conversation_id, "traceId": trace_id, "embedding": embedding,
-            "precedentCheckedAt": now if precedent is not None else None,
-        }
-        user = scope.params()
-        one = {**user, "id": decision_id}
-        ops: list[tuple[str, Mapping[str, Any]]] = [
-            *conversation,
-            (Q.DECISION_RECORD, {**one, "now": now, "props": props}),
-            (Q.DECISION_UNLINK_OWN, one),
-            (Q.DECISION_UNLINK_FOLLOWERS, one),
-        ]
-        for label, ids in grounding.items():
-            links = [{"sourceId": decision_id, "targetId": i, "props": {"sourceType": label, "role": "based_on"}} for i in ids]
-            ops.append((Q.RECORDED_DECISION_GROUNDING_WRITE[label], {"links": links}))
-        if entities:
-            ops.append((Q.ABOUT_WRITE, {"links": [{"statementId": decision_id, "entityId": e} for e in entities]}))
-        if rules:
-            ops.append((Q.DECISION_RULES_WRITE, {"links": [{"decisionId": decision_id, "ruleId": r} for r in rules]}))
-        if precedent is not None:
-            ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
-        await self._m._write(ops)
+        with self._m._forget.intent(scope.user_id) as intent:
+            now = self._m._now()
+            conversation = await ensure_conversation(self._m._read, scope, now) if trace_id is None else []
+            embedding = (await self._m._embed([text]))[0]
+            props = {
+                "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
+                "status": "decided", "conversationId": conversation_id, "traceId": trace_id, "embedding": embedding,
+                "precedentCheckedAt": now if precedent is not None else None,
+            }
+            user = scope.params()
+            one = {**user, "id": decision_id}
+            ops: list[tuple[str, Mapping[str, Any]]] = [
+                *conversation,
+                (Q.DECISION_RECORD, {**one, "now": now, "props": props}),
+                (Q.DECISION_UNLINK_OWN, one),
+                (Q.DECISION_UNLINK_FOLLOWERS, one),
+            ]
+            for label, ids in grounding.items():
+                links = [{"sourceId": decision_id, "targetId": i, "props": {"sourceType": label, "role": "based_on"}} for i in ids]
+                ops.append((Q.RECORDED_DECISION_GROUNDING_WRITE[label], {"links": links}))
+            if entities:
+                ops.append((Q.ABOUT_WRITE, {"links": [{"statementId": decision_id, "entityId": e} for e in entities]}))
+            if rules:
+                ops.append((Q.DECISION_RULES_WRITE, {"links": [{"decisionId": decision_id, "ruleId": r} for r in rules]}))
+            if precedent is not None:
+                ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
+            await self._m._write_scoped(scope, ops, intent=intent)
         found = await self._decisions(scope, [decision_id])
         if not found:
             raise ScopeError(f"decision {decision_id} was not written")
@@ -390,7 +389,7 @@ class ReasoningMemory:
         if found is None:
             raise missing
         params = {**scope.params(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
-        await self._m._write([(Q.DECISION_OUTCOME_SET, params)])
+        await self._m._write_scoped(scope, [(Q.DECISION_OUTCOME_SET, params)])
         return (await self._decisions(scope, [decision_id]))[0]
 
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:

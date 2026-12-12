@@ -119,40 +119,41 @@ class ShortTermMemory:
     ) -> list[Message]:
         """Write checked messages in one batch: refused before the embedding and the write when the
         conversation or an id is another's (`_refuse_held`)."""
-        await self._m._refuse_forgetting(scope)
-        if not messages:
-            return []
-        now = self._m._now()
-        rows = []
-        for offset, message in enumerate(messages):
-            props = {"role": message.role, "content": message.content,
-                     "metadata": encode_json(dict(message.metadata or {}))}
-            # Set only on first write, so a redelivered message keeps its place and status.
-            create = {"ingestedAt": now, "extractionStatus": "pending"}
-            if message.created_at is not None:
-                props["createdAt"] = message.created_at
-            else:
-                create["createdAt"] = now
-            rows.append({"id": message.id or keys.new_id(), "offset": offset, "props": props, "createProps": create})
-        ids = [row["id"] for row in rows]
-        params = {**scope.params(), "sessionId": session_id, "now": now, "messages": rows, "ids": ids}
-        lock = f"conversation:{conversation_id}"  # one writer of its indexes at a time
-        async with self._m._serial(lock):  # the refusal, before the embedding and the write
-            await self._refuse_held(scope, conversation_id, ids)
-        # Embedded outside the lock, so writers to one conversation do not wait on each other's embedder.
-        for row, vector in zip(rows, await self._m._embed([row["props"]["content"] for row in rows])):
-            if vector is not None:
-                row["props"]["embedding"] = vector
-        async with self._m._serial(lock):
-            # The check again, in the write's own statement: MESSAGES_WRITE writes nothing when, while
-            # the batch was embedded, another writer took one of its ids or the conversation, and the
-            # read back then raises. That refusal comes after the embedding, which is then spent.
-            await self._m._write([(Q.MESSAGES_WRITE, params)])
-            stored = {row["id"]: row for row in await self._m._read(Q.MESSAGES_BY_ID, {**scope.params(), "ids": ids})}
-        missing = [i for i in ids if i not in stored or stored[i]["conversationId"] != conversation_id]
-        if missing:  # another writer took the conversation or an id since the read; MESSAGES_WRITE wrote nothing
-            raise _not_written(missing, conversation_id)
-        return [Message.from_row(stored[i]) for i in ids]
+        with self._m._forget.intent(scope.user_id) as intent:
+            await self._m._refuse_forgetting(scope)
+            if not messages:
+                return []
+            now = self._m._now()
+            rows = []
+            for offset, message in enumerate(messages):
+                props = {"role": message.role, "content": message.content,
+                         "metadata": encode_json(dict(message.metadata or {}))}
+                # Set only on first write, so a redelivered message keeps its place and status.
+                create = {"ingestedAt": now, "extractionStatus": "pending"}
+                if message.created_at is not None:
+                    props["createdAt"] = message.created_at
+                else:
+                    create["createdAt"] = now
+                rows.append({"id": message.id or keys.new_id(), "offset": offset, "props": props, "createProps": create})
+            ids = [row["id"] for row in rows]
+            params = {**scope.params(), "sessionId": session_id, "now": now, "messages": rows, "ids": ids}
+            lock = f"conversation:{conversation_id}"  # one writer of its indexes at a time
+            async with self._m._serial(lock):  # the refusal, before the embedding and the write
+                await self._refuse_held(scope, conversation_id, ids)
+            # Embedded outside the lock, so writers to one conversation do not wait on each other's embedder.
+            for row, vector in zip(rows, await self._m._embed([row["props"]["content"] for row in rows])):
+                if vector is not None:
+                    row["props"]["embedding"] = vector
+            async with self._m._serial(lock):
+                # The check again, in the write's own statement: MESSAGES_WRITE writes nothing when, while
+                # the batch was embedded, another writer took one of its ids or the conversation, and the
+                # read back then raises. That refusal comes after the embedding, which is then spent.
+                await self._m._write_scoped(scope, [(Q.MESSAGES_WRITE, params)], intent=intent)
+                stored = {row["id"]: row for row in await self._m._read(Q.MESSAGES_BY_ID, {**scope.params(), "ids": ids})}
+            missing = [i for i in ids if i not in stored or stored[i]["conversationId"] != conversation_id]
+            if missing:  # another writer took the conversation or an id since the read; MESSAGES_WRITE wrote nothing
+                raise _not_written(missing, conversation_id)
+            return [Message.from_row(stored[i]) for i in ids]
 
     async def _refuse_held(self, scope: Scope, conversation_id: str, ids: Sequence[str]) -> None:
         """Before the write: ScopeError when the conversation is another scope's, or when another
@@ -175,9 +176,7 @@ class ShortTermMemory:
         else:
             check_count(limit, "limit", minimum=0)
             query, messages_params = Q.CONVERSATION_RECENT_MESSAGES, {**params, "limit": limit}
-        if await self._m._forgetting(scope):
-            return None
-        rows = await self._m._read(Q.CONVERSATION_GET, params)
+        rows = await self._m._read_scoped(scope, Q.CONVERSATION_GET, params)
         if not rows:
             return None
         messages = await self._m._read(query, messages_params)
@@ -188,9 +187,7 @@ class ShortTermMemory:
         """The user's conversations, newest first, with message counts and no messages. The
         scope's conversation is ignored: every conversation of the scope's user is listed."""
         check_count(limit, "limit", minimum=0)
-        if await self._m._forgetting(scope):
-            return []
-        rows = await self._m._read(Q.CONVERSATIONS_LIST, {**scope.params(), "limit": limit})
+        rows = await self._m._read_scoped(scope, Q.CONVERSATIONS_LIST, {**scope.params(), "limit": limit})
         judged = await self._judgements([row["id"] for row in rows])
         return [Conversation.from_row(row, (), judged.get(row["id"])) for row in rows]
 
@@ -235,7 +232,7 @@ class ShortTermMemory:
             row = found[0]
             params = {**params, "conversationId": row["conversationId"], "messageIndex": row["index"],
                       "conversationFound": True, **await self._drawn_summaries(scope, row)}
-            await self._m._write([(statement, params) for statement in Q.delete_message_statements(scope)])
+            await self._m._write_scoped(scope, [(statement, params) for statement in Q.delete_message_statements(scope)])
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)

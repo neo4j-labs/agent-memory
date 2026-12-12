@@ -262,3 +262,17 @@ async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(stor
             else:
                 assert len(after["rows"]) == min(k, len(kept)) and all(r in kept for r in after["rows"])
                 assert [r["score"] for r in after["rows"]] == sorted((r["score"] for r in kept), reverse=True)[:k]
+
+
+async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
+    """After score and `saidAt`, tied statements order by kind
+    (the first of `Decision`, `Fact`, `Preference` and `Rule`), then text, then id, on both engines."""
+    subject = memory(store)
+    await subject.setup()
+    rows = (("z-decision", "Decision"), ("a-fact", "Fact"), ("z-fact", "Fact"), ("z-preference", "Preference"),
+            ("z-rule", "Rule"))
+    for id, label in rows:
+        await store.write(f"CREATE (s:Statement:{label} {{id: $id}}) SET s += $props",
+                          {"id": id, "props": {"userId": "u1", "text": "the same words", "saidAt": T0}})
+    legs, _ = await run_legs(subject.store, subject.config, "the same words", Scope("u1"), "statement", 10, None)
+    assert [row["id"] for row in dict(legs)[FULLTEXT]] == [id for id, _ in rows]

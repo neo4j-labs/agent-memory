@@ -153,7 +153,7 @@ betweenness_weight = "The betweenness leg's weight in reciprocal rank fusion."
 
 [forget]
 _about = "How `forget()` deletes a whole user after its job has hidden the user from the public API. Conversation forget and `delete_message()` do not use these values."
-batch_nodes = "The most nodes one execution of one forget statement deletes of one label, in its own transaction. A positive integer; zero, negative and non-integer values are refused."
+batch_nodes = "The most nodes one execution of one forget statement deletes of one label, in its own transaction. Use `None` to run whole-user deletion in one transaction for a custom store."
 
 [flush]
 _about = "How `flush()` runs the write stages that are on. Read only when a stage is on. `concurrency` and `batch_windows` do not change what is written."
@@ -477,6 +477,11 @@ batch_rows = "Rows written in one batch."
 # `inside` change must build and each `outside` change must raise ConfigError, which
 # tests/test_docs_site.py checks against the library; it also fails when the code refuses a
 # value its first check accepts and no entry here states the rule.
+
+[accepts."forget.batch_nodes"]
+text = "a positive integer or `None`"
+inside = [{ "forget.batch_nodes" = 1 }, { "forget.batch_nodes" = 10000 }]
+outside = [{ "forget.batch_nodes" = 0 }, { "forget.batch_nodes" = -1 }]
 
 [accepts."communities.summary_max_chars"]
 text = "an integer of at least 4, room for the mark ` […]` that ends a cut summary"

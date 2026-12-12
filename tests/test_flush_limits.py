@@ -8,13 +8,12 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
 import pytest
 
-from conftest import DIM, axis, wipe_neo4j
+from conftest import DIM, axis
 from neo4j_agent_memory import (
     ConfigError,
     EmbeddingConfig,
@@ -28,6 +27,7 @@ from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.probe import ProbeStage
 from neo4j_agent_memory.write.windows import WindowSpec
+from support.comparison import comparison_store
 from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM
 
@@ -88,29 +88,7 @@ def test_invalid_values_are_config_errors_naming_the_key(key: str, bad: Any):
 # --- The ceilings stop between work units and the next flush resumes -------------------------
 
 
-@asynccontextmanager
-async def other_store(store: Any, tmp_path: Any, name: str):
-    """A second store on the same engine, for a whole-store comparison."""
-    if isinstance(store, RelateStore):
-        other = await RelateStore.open(tmp_path / f"{name}.rl")
-        try:
-            yield other
-        finally:
-            await other.close()
-        return
-    from neo4j_agent_memory.stores import Neo4jStore
-
-    # Community Neo4j has one database: compare against a snapshot, then wipe it
-    # for the unbounded run. Relate gets a genuinely separate file above.
-    yield store
-
-
-async def assert_same_as_unbounded(limited: Memory, other: Any) -> None:
-    from neo4j_agent_memory.stores import Neo4jStore
-
-    expected = await dump(limited.store)
-    if isinstance(other, Neo4jStore) and other is limited.store:
-        await wipe_neo4j(other)
+async def assert_same_as_unbounded(expected: dict[str, Any], other: Any) -> None:
     unbounded = await make(other, {})
     await with_messages(unbounded)
     result = await runner.flush(unbounded, [probe()])
@@ -154,8 +132,8 @@ async def test_max_input_tokens_counts_the_ledger_with_a_caller(store, tmp_path)
     second = await runner.flush(memory, [probe()])
     assert second.complete
     assert calls.ledger.total().input_tokens == 200  # two calls of 100 input tokens, one per window
-    async with other_store(store, tmp_path, "tokens-ledger") as other:
-        await assert_same_as_unbounded(memory, other)
+    async with comparison_store(store, tmp_path, "tokens-ledger") as (expected, other):
+        await assert_same_as_unbounded(expected, other)
 
 
 async def test_max_input_tokens_estimates_the_request_without_a_caller(store, tmp_path):
@@ -167,8 +145,8 @@ async def test_max_input_tokens_estimates_the_request_without_a_caller(store, tm
     assert any("flush.max_input_tokens" in note for note in report.notes)
     second = await runner.flush(memory, [probe()])
     assert second.complete
-    async with other_store(store, tmp_path, "tokens-estimate") as other:
-        await assert_same_as_unbounded(memory, other)
+    async with comparison_store(store, tmp_path, "tokens-estimate") as (expected, other):
+        await assert_same_as_unbounded(expected, other)
 
 
 async def test_deadline_seconds_stops_between_windows(store, tmp_path):
@@ -181,8 +159,8 @@ async def test_deadline_seconds_stops_between_windows(store, tmp_path):
     assert any("flush.deadline_seconds" in note for note in report.notes)
     second = await runner.flush(memory, [probe()])
     assert second.complete and second.stage("probe").windows == 1
-    async with other_store(store, tmp_path, "deadline") as other:
-        await assert_same_as_unbounded(memory, other)
+    async with comparison_store(store, tmp_path, "deadline") as (expected, other):
+        await assert_same_as_unbounded(expected, other)
 
 
 async def test_a_deferred_flush_equals_one_unbounded_flush(store, tmp_path):
@@ -191,8 +169,8 @@ async def test_a_deferred_flush_equals_one_unbounded_flush(store, tmp_path):
     while (result := await runner.flush(limited, [probe()])).deferred:
         pass
     assert result.complete
-    async with other_store(store, tmp_path, "unbounded") as other:
-        await assert_same_as_unbounded(limited, other)
+    async with comparison_store(store, tmp_path, "unbounded") as (expected, other):
+        await assert_same_as_unbounded(expected, other)
 
 
 async def test_a_failed_window_plus_a_ceiling_is_a_deferred_processing_error(store):
@@ -250,11 +228,7 @@ async def test_community_summary_batches_defer_and_resume_to_the_unbounded_state
     assert any("flush.max_model_calls" in note for note in report.notes)
     second = await limited.flush()
     assert second.complete and not second.deferred and second.stage("community_summaries").model_calls == 1
-    expected = await dump(store)
-
-    async with other_store(store, tmp_path, "community-summaries") as other:
-        if other is store:
-            await wipe_neo4j(other)
+    async with comparison_store(store, tmp_path, "community-summaries") as (expected, other):
         unbounded = await make(other, {"communities.summaries": True},
                                ScriptedLLM(by_format={"CommunitySummary": answer}))
         counter = iter(range(10_000))

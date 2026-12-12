@@ -35,7 +35,7 @@ from neo4j_agent_memory.write.resolve import (
     survivor,
     unmerge,
 )
-from support.recording import RecordingStore
+from support.recording import BrokenLimits, RecordingStore
 from write_fakes import ScriptedLLM, ent, extract_reply, item, items_reply, judge_reply, rel
 
 T0 = datetime(2023, 5, 10, 9, 0, tzinfo=timezone.utc)
@@ -149,28 +149,27 @@ async def test_empty_semantic_mapping_keeps_resolution_decisions(store, monkeypa
     run = SimpleNamespace(memory=memory)
     e = {"id": "a", "name": "Maria Lopez"}
     same = Scored({"id": "b", "name": "Maria López"}, 1.0, "fuzzy")
-    assert stage._can_merge(e, "maria lopez", same, None) is False
-    assert stage._can_merge(e, "maria lopez", same, {}) is True
-    assert stage._can_merge(e, "maria lopez", same, {"b": 1.0}) is True
+    assert stage._can_merge(e, "maria lopez", same, False) is False
+    assert stage._can_merge(e, "maria lopez", same, True) is True
 
     identifying = Scored({"id": "b", "name": "Different"}, 1.0, "fuzzy", identifying=MERGE_IDENTIFYING)
-    assert stage._can_merge(e, "maria lopez", identifying, {}) is True
-    reconsidered = await stage._with_properties(run, Scope("u1"), "person", "a", [], [identifying], {"b"}, {})
+    assert stage._can_merge(e, "maria lopez", identifying, True) is True
+    reconsidered = await stage.candidates.with_properties(run, Scope("u1"), "person", "a", [], [identifying], {"b"}, True)
     assert reconsidered == [identifying]
 
-    seen: list[dict[str, float] | None] = []
+    seen: list[bool] = []
 
     async def capture(run: Any, scope: Scope, kind: str, entity_id: str, own: list[Any],
-                      scored: list[Scored], judged: set[str], semantic: dict[str, float] | None) -> list[Scored]:
-        seen.append(semantic)
+                      scored: list[Scored], judged: set[str], semantic_ran: bool) -> list[Scored]:
+        seen.append(semantic_ran)
         return scored
 
-    monkeypatch.setattr(stage, "_with_properties", capture)
+    monkeypatch.setattr(stage.candidates, "with_properties", capture)
     # A zero vector has no cosine: the semantic step runs, but produces no score for the pair.
     e = {"id": "a", "type": "person", "name": "Maria Lopez", "aliases": [], "nameEmbedding": axis(0)}
     x = {"id": "b", "type": "person", "name": "Maria López", "aliases": [], "nameEmbedding": [0.0] * DIM}
     scored, ran = await stage.score_pair(run, Scope("u1"), e, x)
-    assert ran is True and seen == [{}]
+    assert ran is True and seen == [True]
     assert scored is not None and scored.combined == pytest.approx(0.4)
 
 
@@ -392,7 +391,7 @@ async def test_pending_forget_drops_name_embeddings_without_counting_them(store)
     run = runner.StageRun(memory, stage, asyncio.Semaphore(1))
     await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u-embeddings"})
 
-    made = await stage._name_embeddings(run, Scope("u-embeddings"), [{"id": "e", "name": "Name"}])
+    made = await stage.candidates.name_embeddings(run, Scope("u-embeddings"), [{"id": "e", "name": "Name"}])
 
     assert made == {} and run.report().written == {}
     assert run.report().dropped == {"the user is being forgotten": 1}
@@ -507,13 +506,6 @@ async def test_the_candidate_lookup_is_cut_as_a_search_is(store, tmp_path):
             report = (await memory.flush()).stage("resolve")
             assert sorted(limited.sent(Q.RESOLVE_FULLTEXT_CANDIDATES)) == expected
             assert not report.failed and report.notes == ("semantic step skipped: no embedder is configured",)
-
-
-class BrokenLimits(RecordingStore):
-    """A store whose `fulltext_limits()` raises, as a store of one's own may."""
-
-    def fulltext_limits(self, properties: int) -> tuple[int, int]:
-        raise RuntimeError("no limits here")
 
 
 async def test_a_broken_fulltext_limits_still_raises_from_flush(store):

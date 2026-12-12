@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from neo4j_agent_memory import queries as Q
 from support.recording_statements import (
     RECALL_SKILL_VECTOR_PAGE,
     RECORDING_ADDED,
@@ -53,6 +54,12 @@ __all__ = [
     "old_statement",
     "translate",
 ]
+
+
+
+def before_forget_guards(calls: list[Any]) -> list[Any]:
+    """Exclude guard reads for the older reconciliation call digest."""
+    return [call for call in calls if not (call[0] == "read" and call[1] in (Q.FORGET_JOB, Q.FORGET_JOBS))]
 
 
 def expected_recording(name: str, fixture: Path, recording: dict, env: str, backend: str | None = None) -> dict:

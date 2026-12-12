@@ -8,12 +8,11 @@ from typing import TYPE_CHECKING, Any, Mapping, NamedTuple
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
-from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up, has_stored_evidence
+from neo4j_agent_memory.write.failures import ERROR_CHARS
 from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowMessage
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.discovery import _PassState
     from neo4j_agent_memory.write.runner import StageRun, Unit, WindowStage
 
 SKIPPED_ERROR_CHARS = 200
@@ -133,29 +132,10 @@ async def _unit_start(run: StageRun, row: Mapping[str, Any], cursor: Mapping[str
     return replace(state, position=position, through_count=through)
 
 
-async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, error: BaseException,
-                          failed_call: set[str], blocked: set[str], pass_state: _PassState) -> _Cursor:
-    memory, stage = run.memory, run.stage
-    message = str(error)
-    # A window comes closer to being given up on only when the failure is its own (`write.failures`):
-    # with a previous failure, the store's evidence since then is asked for too.
-    cursor_key = cursor_id(stage.name, window.conversation.id)
-    stored = (lambda source: has_stored_evidence(memory._read, source, cursor_key)) if state.last_error is not None else None
-    verdict = await run.evidence.assess(error, stored)
-    line = verdict.line(f"conversation {window.conversation.id}, messages {window.describe()}: {message}")
-    run.failed.append(line)
-    failures, skip = give_up(verdict, state.failures, memory.config.flush.max_failures)
-    if skip:
-        skipped = f"{window.describe()}: {message[:SKIPPED_ERROR_CHARS]}"
-        moved = replace(state, position=(window.last.index, window.last.id), through_count=window.through_count,
-                        failures=0, last_error=message[:ERROR_CHARS], skipped=(*state.skipped, skipped))
-        run.skipped.append(line)
-        blocked.add(window.conversation.id)
-    else:
-        moved = replace(state, failures=failures, last_error=message[:ERROR_CHARS])
-        failed_call.add(window.conversation.id)
-    cursor = _cursor_op(memory, stage, moved)
-    scope = run.scope(window.conversation)
-    if await run.write_for_user(scope.user_id, [cursor.op]):
-        pass_state.cursor_written(stage.name, cursor)
-    return moved
+def failed_cursor(state: _Cursor, window: Window | Unit, message: str, failures: int, skip: bool) -> _Cursor:
+    """Return the cursor after a failed attempt, advancing it only when the work is skipped."""
+    if not skip:
+        return replace(state, failures=failures, last_error=message[:ERROR_CHARS])
+    skipped = f"{window.describe()}: {message[:SKIPPED_ERROR_CHARS]}"
+    return replace(state, position=(window.last.index, window.last.id), through_count=window.through_count,
+                   failures=0, last_error=message[:ERROR_CHARS], skipped=(*state.skipped, skipped))

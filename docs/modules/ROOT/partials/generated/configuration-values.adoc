@@ -711,8 +711,8 @@ How `forget()` deletes a whole user after its job has hidden the user from the p
 
 |`forget.batch_nodes`
 |`10000`
-|a positive integer
-|The most nodes one execution of one forget statement deletes of one label, in its own transaction. A positive integer; zero, negative and non-integer values are refused.
+|a positive integer or `None`
+|The most nodes one execution of one forget statement deletes of one label, in its own transaction. Use `None` to run whole-user deletion in one transaction for a custom store.
 
 |===
 

@@ -119,7 +119,7 @@ async def test_forget_sends_one_list_whatever_the_switches():
     """ADR 0100: the statements depend only on the shape of the scope."""
     async def sent(cfg: Any, scope: Scope) -> list[list[str]]:
         recorder = Recorder()
-        await Memory(recorder, None, cfg).forget(scope)
+        await Memory(recorder, None, cfg.with_values({"forget.batch_nodes": None})).forget(scope)
         return [[cypher for cypher, _ in batch] for batch in recorder.batches]
 
     if True:
@@ -267,7 +267,7 @@ async def test_forget_twice_changes_nothing(store):
 
 async def test_forget_takes_the_flush_lock(store):
     recorder = Recorder()
-    memory = Memory(recorder, None, BASE)
+    memory = Memory(recorder, None, BASE.with_values({"forget.batch_nodes": None}))
     async with memory._flush_lock():
         task = asyncio.ensure_future(memory.forget(Scope("u1", conversation_id="c1")))
         await asyncio.sleep(0.05)

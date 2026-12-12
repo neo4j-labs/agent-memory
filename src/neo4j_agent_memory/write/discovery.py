@@ -71,8 +71,7 @@ class _PassState:
                 self.selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), self.selection.params())
             self._discovered = conversation_rows(rows)
         if not self._filtered:
-            jobs = await self.memory._read(Q.FORGET_JOBS, {}) if self.memory._forget_jobs else []
-            forgotten = {row["id"][len("forget:"):] for row in jobs} | self.memory._forgotten_during_flush
+            forgotten = await self.memory._forget.excluded_users()
             self._discovered = [row for row in self._discovered if (row["userId"] or "") not in forgotten]
             self._filtered = True
         return self._discovered

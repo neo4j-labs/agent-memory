@@ -65,7 +65,7 @@ from neo4j_agent_memory.write.cursors import (
     CursorWrite,
     _Cursor,
     _cursor_op,
-    _record_failure,
+    failed_cursor,
     _same_time,
     _start,
     _unit_start,
@@ -79,6 +79,8 @@ from neo4j_agent_memory.write.failures import (
     GuardedEmbedder,
     scoped,
     write_evidence,
+    give_up,
+    has_stored_evidence,
 )
 from neo4j_agent_memory.write.flush_budget import FlushBudget, _Sent
 from neo4j_agent_memory.write.llm import (
@@ -257,13 +259,20 @@ class StageRun:
             self.drop(reason, n)
         self.notes.extend(note for note in inner.notes if note not in self.notes)
 
-    async def call(self, messages: Sequence[Mapping[str, str]], output: type[Any]) -> ModelReply:
+    async def call(self, messages: Sequence[Mapping[str, str]], output: type[Any], *,
+                   user_id: str | None = None) -> ModelReply:
         """One structured-output chat call, cached and ledgered under the stage's name."""
         if self.model is None:
             raise ConfigError(f"stage {self.stage.name} does not call a model")
+        queued = _ABANDONED.get()
+
+        def abandoned() -> bool:
+            return ((user_id is not None and self.memory._forget.interrupted(user_id))
+                    or (queued is not None and queued()))
+
         sent = _Sent(self.budget)
         return await self._counted(call_structured(self.memory, self.stage.name, self.model, messages, output,
-                                                   self.semaphore, _ABANDONED.get(), llm=self.llm, on_sent=sent,
+                                                   self.semaphore, abandoned, llm=self.llm, on_sent=sent,
                                                    on_usage=self._usage if self.budget is not None and self.budget.count_tokens else None),
                                    sent)
 
@@ -340,6 +349,10 @@ class StageRun:
         if n:
             self.dropped[reason] = self.dropped.get(reason, 0) + n
 
+    async def admits(self, user: str) -> bool:
+        """Check user eligibility before processing any kind of flush work."""
+        return not await self.memory._forget.blocked(user)
+
     async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
                              n: int = 1) -> bool:
         """Write delayed work, recording in this report when a whole-user forget won instead."""
@@ -407,7 +420,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     pending in `scope` (the whole store when it is None). Raises ProcessingError, after
     finishing what it can, when a window failed or the scope holds messages without an
     index. `Memory.flush()` holds the flush lock."""
-    async with memory._flush_scope():
+    async with memory._forget.flush():
         return await _flush(memory, stages, scope)
 
 
@@ -476,7 +489,7 @@ async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
             except (ModelCallError, OutputError) as error:
                 run.failed.append(f"{run.stage.name} finish: {error}"[:ERROR_CHARS])
     await forget_gone(memory, runs)
-    await write_evidence(memory._write, [run.evidence for run in runs])
+    await write_evidence(memory._write_metadata, [run.evidence for run in runs])
     reports = tuple(run.report() for run in runs)
     if after:
         if scope is not None and scope.conversation_id is not None:
@@ -521,11 +534,11 @@ async def forget_gone(memory: Memory, runs: Sequence[StageRun]) -> None:
         if int((await memory._read(Q.CONVERSATION_EXISTS, {"conversationId": conversation_id}))[0]["n"]):
             continue  # it exists and holds no indexed message
         scope = Scope(gone[conversation_id] or "", conversation_id=conversation_id)
-        if await memory._forgetting(scope):
+        if await memory._forget.hidden(scope.user_id):
             continue
-        await memory._write(await memory._forget_ops(scope))
-        runs[0].notes.append(f"conversation {conversation_id}: deleted while a flush wrote it; "
-                             "what was written for it was forgotten again")
+        if await memory._write_for_user(scope.user_id, await memory._forget_transaction_ops(scope)):
+            runs[0].notes.append(f"conversation {conversation_id}: deleted while a flush wrote it; "
+                                 "what was written for it was forgotten again")
 
 
 async def _windows(run: StageRun, state: _Cursor) -> AsyncIterator[Window]:
@@ -578,7 +591,8 @@ class _Failed:
 
 
 _EMPTY = object()  # a range with no target: no model call, the cursor moves past it
-_ABANDON = object()  # an earlier window of its conversation failed in this round: not called, not written
+_ABANDON = object()  # an earlier window of this conversation failed in the round
+_FORGOTTEN = object()
 
 
 async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str, int]) -> Any:
@@ -587,21 +601,22 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
     after such a one would be thrown away in the write phase, so it sends no more calls."""
     if not window.target_ids:
         return _EMPTY
+    user = window.conversation.user_id or ""
     key = window.conversation.id
 
     def abandoned() -> bool:
-        return failed_at.get(key, seq) < seq
+        return failed_at.get(key, seq) < seq or run.memory._forget.interrupted(user)
 
     attempts = run.memory.config.flush.attempts
     error: BaseException | None = None
     with scoped(_ABANDONED, abandoned), run.evidence.window() as fresh:
         for attempt in range(1, attempts + 1):
             if abandoned():
-                return _ABANDON
+                return _FORGOTTEN if run.memory._forget.interrupted(user) else _ABANDON
             try:
                 return _Done(await run.stage.run(run, window), fresh)
             except WindowAbandoned:
-                return _ABANDON
+                return _FORGOTTEN if run.memory._forget.interrupted(user) else _ABANDON
             except (ModelCallError, OutputError) as failure:
                 error = failure
                 if attempt < attempts:
@@ -609,6 +624,31 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
     assert error is not None
     failed_at[key] = min(failed_at.get(key, seq), seq)
     return _Failed(error)
+
+
+async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, error: BaseException,
+                          failed_call: set[str], blocked: set[str], pass_state: _PassState) -> _Cursor:
+    """Record the failure and change the pass state when its cursor commits."""
+    stage, memory = run.stage, run.memory
+    conversation = window.conversation
+    cursor_key = cursor_id(stage.name, conversation.id)
+    stored = (lambda source: has_stored_evidence(memory._read, source, cursor_key)) if state.last_error is not None else None
+    verdict = await run.evidence.assess(error, stored)
+    message = str(error)
+    failures, skip = give_up(verdict, state.failures, memory.config.flush.max_failures)
+    moved = failed_cursor(state, window, message, failures, skip)
+    cursor = _cursor_op(memory, stage, moved)
+    if not await run.write_for_user(run.scope(conversation).user_id, [cursor.op]):
+        return state
+    pass_state.cursor_written(stage.name, cursor)
+    line = verdict.line(f"conversation {conversation.id}, messages {window.describe()}: {message}")
+    run.failed.append(line)
+    if skip:
+        run.skipped.append(line)
+        blocked.add(conversation.id)
+    else:
+        failed_call.add(conversation.id)
+    return moved
 
 
 async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
@@ -669,6 +709,9 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             key = window.conversation.id
             if key in failed_call or key in blocked:
                 continue  # an earlier window of its conversation failed in this round
+            if outcome is _FORGOTTEN:
+                run.drop("the user is being forgotten", len(window.target_ids))
+                continue
             if outcome is _ABANDON:
                 raise RuntimeError("an abandoned window follows a failed one of its conversation")
             state = states[key]
@@ -760,7 +803,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         if state is None:
             continue
         scope = StageRun.scope(conversation)
-        if scope.user_id in memory._forgotten_during_flush or await memory._forgetting(scope):
+        if not await run.admits(scope.user_id):
             continue
         after = state.position
         first = [WindowMessage.from_row(r) for r in await memory._read(Q.PENDING_MESSAGES, {
@@ -822,7 +865,7 @@ async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
     params = {**scope.params(), "stage": stage}
     found = int((await memory._read(Q.CURSORS_IN_SCOPE, params))[0]["n"])
     if found:
-        await memory._write([(Q.CURSORS_RESET, params)])
+        await memory._write_scoped(scope, [(Q.CURSORS_RESET, params)])
     return found
 
 
@@ -833,7 +876,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     context and unlisted messages between them in-range context, in the conversation's
     own order. Writes what flush() would, with the same ids; reads and writes no cursor
     and never changes `extractionStatus`. A failure raises; the caller retries."""
-    async with memory._flush_scope():
+    async with memory._forget.flush():
         chosen = _stage(memory, stage)
         if is_item_stage(chosen):
             raise ConfigError(f"the {chosen.name} stage judges traces and conversations, not given messages: flush() runs it")
@@ -870,6 +913,6 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
                     written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
         if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
             run.evidence.written(fresh, memory._now())
-            await write_evidence(memory._write, [run.evidence])
+            await write_evidence(memory._write_metadata, [run.evidence])
         run.windows = int(written)
         return run.report()

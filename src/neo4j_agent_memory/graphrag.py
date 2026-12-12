@@ -303,21 +303,23 @@ class MemoryKGWriter(KGWriter):
 
         candidates = checked.candidates
         keys = [entity_key(scope, c.type, c.name) for c in candidates]
-        vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
-        rows = [
-            {"key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
-             "type": c.type, "description": c.description, "embedding": vector}
-            for key, c, vector in zip(keys, candidates, vectors)
-        ]
-        live: dict[str, str] = {}
-        if rows:
-            params = {**scope.params(), "now": memory._now(), "entities": rows}
-            ops = [(Q.ENTITIES_WRITE, params)]
-            if any_stage_enabled(memory.config):
-                ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
-            await memory._write(ops)
-            for row in await memory._read(Q.ENTITIES_BY_KEYS, {**scope.params(), "keys": keys}):
-                live[row["key"]] = row["mergedInto"] or row["id"]
+        with memory._forget.intent(scope.user_id) as intent:
+            await memory._refuse_forgetting(scope)
+            vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
+            rows = [
+                {"key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
+                 "type": c.type, "description": c.description, "embedding": vector}
+                for key, c, vector in zip(keys, candidates, vectors)
+            ]
+            live: dict[str, str] = {}
+            if rows:
+                params = {**scope.params(), "now": memory._now(), "entities": rows}
+                ops = [(Q.ENTITIES_WRITE, params)]
+                if any_stage_enabled(memory.config):
+                    ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
+                await memory._write_scoped(scope, ops, intent=intent)
+                for row in await memory._read(Q.ENTITIES_BY_KEYS, {**scope.params(), "keys": keys}):
+                    live[row["key"]] = row["mergedInto"] or row["id"]
         key_of = {id(c): key for c, key in zip(candidates, keys)}
 
         allowed = memory.config.long_term.allowed_relations

@@ -17,10 +17,6 @@ class RecordingStore:
         self.inner = inner
         self.calls: list[list[Any]] = []
 
-    @property
-    def supports_forget_jobs(self) -> bool:
-        return getattr(self.inner, "supports_forget_jobs", False)
-
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         self.calls.append(["read", cypher, dict(params)])
         return await self.inner.read(cypher, params)
@@ -35,6 +31,14 @@ class RecordingStore:
 
     async def close(self) -> None:
         await self.inner.close()
+
+
+
+class BrokenLimits(RecordingStore):
+    """A store whose optional fulltext limit declaration raises."""
+
+    def fulltext_limits(self, properties: int) -> tuple[int, int]:
+        raise RuntimeError("no limits here")
 
 
 def assert_scoped_discovery(

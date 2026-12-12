@@ -314,7 +314,7 @@ async def run_user_communities(memory: Memory, user_id: str, *, force: bool = Fa
     from neo4j_agent_memory.write.runner import StageRun
 
     memory._writable()
-    async with memory._flush_scope():
+    async with memory._forget.flush():
         await memory._refuse_forgetting(Scope(user_id))
         await require_gds(memory)
         run = StageRun(memory, CommunitiesStep(), asyncio.Semaphore(1))
@@ -340,7 +340,7 @@ async def write_partition(memory: Memory, user_id: str, groups: Sequence[Sequenc
     memory._writable()
     communities = [{"id": community_id(user_id, members), "size": len(members), "members": sorted(members)}
                    for members in groups]
-    await memory._write([
+    await memory._write_scoped(Scope(user_id), [
         (Q.COMMUNITIES_PRUNE, {"userId": user_id, "keep": [c["id"] for c in communities]}),
         (Q.COMMUNITIES_WRITE, {"userId": user_id, "communities": communities, "now": memory._now(),
                                "algorithm": "given", "runSize": 0, "runConfig": "given", "runHash": "given"}),

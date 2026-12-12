@@ -239,7 +239,6 @@ SchemaError = "The store has no schema record, because `setup()` has not run on 
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["Memory.forget".ignore]
-ValueError = "the bounded-statement builder raises only for a statement with no terminal bounded write, which the fixed user-forget list never contains"
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
 ["Memory.close"]

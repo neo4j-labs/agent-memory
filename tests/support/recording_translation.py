@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from neo4j_agent_memory import queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
-from support.recording_forget import batched_user_forget
+from support.recording_forget import batched_user_forget, legacy_forget, outcome_admission, write_guard
 from support.recording_statements import (
     _OVERFETCH_STATEMENTS,
     _UNRECORDED,
@@ -145,19 +145,21 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
                 out.append(item)
                 continue
             tag, ops = call
-            if tag == _BATCH and (batched := batched_user_forget(ops, recording)) is not None:
-                out.extend(batched)
-                continue
-            cursor = next((params["cursor"] for cypher, params in ops if cypher == Q.CURSOR_WRITE), None)
-            if cursor is not None:
-                out.append(["read", Q.FORGET_JOB, {"jobId": f"forget:{cursor['userId'] or ''}"}])
+            if tag == _BATCH:
+                forget = legacy_forget(ops, recording) or batched_user_forget(ops, recording)
+                if forget is not None:
+                    out.extend(forget)
+                    continue
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
+            if tag == _BATCH:
+                out.extend(write_guard(new))
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
             if tag != _BATCH:
                 out.extend(["read", c, p] for cypher, params in ops for c, p in sent_after(cypher, params))
             seen_statements.update(cypher for cypher, _ in ops)
-        return _share_flush_discovery(out)
+        translated = _share_flush_discovery(out)
+        return outcome_admission(translated) if recording == "outcome_v1" else translated
 
     translated = _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)
     return trace_fulltext_outputs(recording, translated)

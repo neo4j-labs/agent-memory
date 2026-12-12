@@ -138,7 +138,7 @@ def test_each_statement_sent_before_a_recorded_one_lands_before_each_of_them():
             for part in parts:
                 recorded = sum(cypher == entry.recorded for _, cyphers in _calls(part) for cypher in cyphers)
                 if not recorded and entry.adr == "batched-forget":
-                    continue  # with_complete_forget adds the conversation-found read after this translation
+                    continue  # the legacy forget replacement adds the conversation-found read
                 assert recorded, (name, entry.statement)
                 calls = _calls(translate(name, part))
                 at = [i for i, (_, cyphers) in enumerate(calls) if new in cyphers]

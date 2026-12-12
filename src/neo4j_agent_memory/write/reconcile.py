@@ -61,7 +61,6 @@ from neo4j_agent_memory.write.reconcile_candidates import (
     _distinct,
     _slot_order,
     _Standing,
-    other_conversations,
 )
 
 if TYPE_CHECKING:
@@ -309,7 +308,7 @@ class ReconcileStage:
             return
         self._repaired.add(scope.user_id)
         cypher = Q.for_user(scope, user=Q.RECONCILE_UNTIL_REPAIR_USER, shared=Q.RECONCILE_UNTIL_REPAIR_SHARED)
-        await run.memory._write([(cypher, {"userId": scope.params()["userId"]})])
+        await run.write_for_user(scope.user_id, [(cypher, {"userId": scope.params()["userId"]})])
 
     async def reconcile(self, run: Any, scope: Scope, news: Sequence[Item],
                         cursors: Mapping[str, Mapping[str, Any]] | None) -> None:
@@ -332,9 +331,6 @@ class ReconcileStage:
     async def _standing_for(self, run: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
         return await self._candidates.standing_for(run, scope, kinds)
 
-    async def _other_conversations(self, memory: Any, cypher: str, user: str | None, vector: Any,
-                                   item: Item) -> list[Mapping[str, Any]]:
-        return await other_conversations(self.config, memory, cypher, user, vector, item)
 
     # --- Decisions -------------------------------------------------------------------------
 
@@ -607,7 +603,7 @@ async def undo(memory: Memory, scope: Scope, earlier_id: str, later_id: str) -> 
     pairs = [{"a": earlier_id, "b": later_id}]
     found = await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {**user, "statementPairs": pairs})
     if found:
-        await memory._write([
+        await memory._write_scoped(scope, [
             (Q.RECONCILE_PAIR_CLEAR, {**user, "decisions": [{"earlierId": earlier_id, "laterId": later_id}]}),
             (Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": [earlier_id]}),
         ])

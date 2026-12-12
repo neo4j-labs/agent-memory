@@ -68,7 +68,7 @@ from neo4j_agent_memory.config import OUTCOME_PROMPTS
 from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
 from neo4j_agent_memory.write.discovery import conversation_rows
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
-from neo4j_agent_memory.write.llm import CallFailure, gather_calls, parse, with_retries
+from neo4j_agent_memory.write.llm import WindowAbandoned, CallFailure, gather_calls, parse, with_retries
 from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_block, quote_block, quote_line
 
 if TYPE_CHECKING:
@@ -417,7 +417,9 @@ class OutcomeStage:
         if self.config.conversations:
             conversations, clear = await self._conversations(run)
             units += conversations
-        units = [u for u in units if u.key not in failed_call]
+        excluded = await memory._forget.excluded_users() if units or clear else set()
+        units = [u for u in units if u.key not in failed_call and (u.row.get("userId") or "") not in excluded]
+        clear = [u for u in clear if (u.row.get("userId") or "") not in excluded]
         room = max(0, self.config.max_items - self.attempted)
         if len(units) > room:  # `outcome.max_items`: the rest wait for the next flush, and the report says so
             left = len(units) - room
@@ -436,19 +438,28 @@ class OutcomeStage:
                     run.count("conversations_cleared", len(ids))
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
-            batch = units[start:start + size]
+            batch = self._admitted(run, units[start:start + size])
+            if not batch:
+                continue
             if not run.checkpoint():  # this batch, and every later one, waits for the next flush
                 break
             await self._render(run, batch)
+            batch = self._admitted(run, batch)
             outcomes = await gather_calls(self._attempt(run, unit) for unit in batch)
             for unit, outcome in zip(batch, outcomes):
-                if isinstance(outcome, CallFailure):
+                if outcome is None:
+                    run.drop("the user is being forgotten")
+                elif isinstance(outcome, CallFailure):
                     await self._failed(run, unit, outcome, failed_call)
                 else:
                     await self._judged(run, unit, outcome)
         if self.deferred and not units and not clear:
             return False
         return bool(units or clear)
+
+    @staticmethod
+    def _admitted(run: Any, units: Sequence[_Unit]) -> list[_Unit]:
+        return [unit for unit in units if not run.memory._forget.interrupted(unit.row.get("userId") or "")]
 
     async def finish(self, run: Any) -> None:
         """The note a flush that left items for the next one carries (`outcome.max_items`)."""
@@ -457,15 +468,18 @@ class OutcomeStage:
             run.notes.append(f"outcome: {self.deferred} item(s) left for the next flush; outcome.max_items is "
                              f"{self.config.max_items}")
 
-    async def _attempt(self, run: Any, unit: _Unit) -> Judged:
+    async def _attempt(self, run: Any, unit: _Unit) -> Judged | None:
         """One item's call, tried `flush.attempts` times; the last failure is raised."""
         from neo4j_agent_memory.write import runner  # the backoff is read at call time
 
         messages = [{"role": "system", "content": PROMPTS[self._prompt(unit)]}, {"role": "user", "content": unit.text}]
         async def ask() -> Judged:
-            return parse(Judged, await run.call(messages, Judged), self.name)
+            return parse(Judged, await run.call(messages, Judged, user_id=unit.row.get("userId") or ""), self.name)
 
-        return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+        try:
+            return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+        except WindowAbandoned:
+            return None
 
     def _prompt(self, unit: _Unit) -> str:
         """The name of the prompt the unit is judged under, and recorded with."""

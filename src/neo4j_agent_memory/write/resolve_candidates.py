@@ -20,6 +20,12 @@ from neo4j_agent_memory.search import keyword_query, lookup_fetch
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import ResolveConfig
+    from neo4j_agent_memory.write.properties import Classes
+
+
+NAME_EMBEDDING_BATCH = 100
+# The number of agreeing identifying facts that can take a candidate beyond the name rule.
+MERGE_IDENTIFYING = 2
 
 
 def _norms(names: Iterable[object], *, exclude: str = "") -> list[str]:
@@ -162,50 +168,6 @@ def with_structure(config: ResolveConfig, s: Scored, cos: float | None, similari
                   unique_differs=s.unique_differs, held=s.held)
 
 
-async def gather_candidates(stage: Any, run: Any, scope: Scope, e: Mapping[str, Any], kind: str,
-                            norm: str) -> Candidates:
-    """The candidate rows of one examination, in the order the lanes found them: exact and
-    alias, then the name fulltext index, then (`resolve.properties`) the property lane, then
-    the name-embedding index. The fulltext lookup is built by `search.keyword_query`: nothing
-    is read when `search.fulltext` is off or the name sanitises to nothing."""
-    memory = run.memory
-    params = scope.params()
-    base = {**params, "entityType": kind, "entityId": e["id"]}
-    candidates: dict[str, dict[str, Any]] = {}
-    exact: set[str] = set()
-    norms = list(dict.fromkeys([norm, *_norms(e["aliases"] or ())]))
-    for row in [*await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
-                *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})]:
-        candidates[row["id"]] = row
-        exact.add(row["id"])
-    k = stage.config.candidates
-    text = keyword_query(memory.store, memory.config, Q.RESOLVE_FULLTEXT_CANDIDATES, e["name"] or "")
-    if text:
-        for row in await memory._read(Q.RESOLVE_FULLTEXT_CANDIDATES,
-                                      {**base, "text": text, "k": k, "fetch": lookup_fetch(k, memory.config)}):
-            candidates.setdefault(row["id"], row)
-    own_facts: list[dict[str, Any]] = []
-    if stage.properties:  # entities sharing a unique or identifying value
-        own_facts = await stage._facts(memory, scope, [e["id"]])
-        for row in await stage._property_candidates(memory, scope, base, kind, own_facts):
-            candidates.setdefault(row["id"], row)
-    candidates = {i: row for i, row in candidates.items() if not is_user(row)}
-    semantic: dict[str, float] | None = None
-    if memory.embedder is not None:
-        lacking = [row for row in (e, *candidates.values()) if not row.get("hasNameEmbedding")]
-        made = await stage._name_embeddings(run, scope, lacking)
-        vector = e.get("nameEmbedding") or made.get(e["id"])
-        if vector is not None:
-            semantic = {}
-            search = Q.for_user(scope, user=Q.ENTITY_NAME_VECTOR_SEARCH_USER, shared=Q.ENTITY_NAME_VECTOR_SEARCH_SHARED)
-            # Its own fetch: the vector read is a different lookup from the keyword one above.
-            for row in await memory._read(search, {**base, "embedding": vector, "k": k,
-                                                   "fetch": lookup_fetch(k, memory.config)}):
-                candidates.setdefault(row["id"], row)
-                semantic[row["id"]] = float(row["score"])
-    return Candidates({i: row for i, row in candidates.items() if not is_user(row)}, exact, semantic, own_facts)
-
-
 async def with_structural_scores(config: ResolveConfig, memory: Any, scope: Scope, entity_id: str,
                                  scored: list[Scored], similarity: Mapping[str, float] | None = None) -> list[Scored]:
     """Add neighbourhood cosine and, when given, node similarity to each candidate's score."""
@@ -224,31 +186,163 @@ async def with_structural_scores(config: ResolveConfig, memory: Any, scope: Scop
     return out
 
 
-async def score_pair(stage: Any, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any]
-                     ) -> tuple[Scored | None, bool]:
-    """The cascade's own score for one candidate `x` of the examined entity `e`
-    (rows of `Q.RESOLVE_ENTITY`), as `examine` scores it: exact or alias, else the fuzzy and
-    semantic scores (the semantic one from the two name embeddings, on the vector index's
-    `(1 + cos) / 2` scale), and with `resolve.properties` the property facts' adjustments. None
-    when those facts block the pair. The second value says whether the semantic step ran."""
-    memory = run.memory
-    params = scope.params()
-    kind = (e["type"] or "").strip().lower()
-    norm = _norm_name(e)
-    base = {**params, "entityType": kind, "entityId": e["id"]}
-    norms = [n for n in dict.fromkeys([norm, *(normalise_name(a) for a in e["aliases"] or () if isinstance(a, str))]) if n]
-    exact = any(row["id"] == x["id"] for row in [
-        *await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
-        *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})])
-    semantic: dict[str, float] | None = None
-    if memory.embedder is not None:
-        made = await stage._name_embeddings(run, scope, [row for row in (e, x) if not row.get("nameEmbedding")])
-        a, b = e.get("nameEmbedding") or made.get(e["id"]), x.get("nameEmbedding") or made.get(x["id"])
-        if a is not None:
-            cos = _cosine(a, b) if b is not None else None
-            semantic = {} if cos is None else {x["id"]: (1 + cos) / 2}
-    scored = [score_candidate(stage.config, e, norm, x, exact, semantic)]
-    if stage.properties:
-        own = await stage._facts(memory, scope, [e["id"]])
-        scored = await stage._with_properties(run, scope, kind, e["id"], own, scored, set(), semantic)
-    return (scored[0] if scored else None), semantic is not None
+class CandidateScorer:
+    """Collect and score resolver candidates before applying any merge or review policy."""
+
+    def __init__(self, config: ResolveConfig, classes: Classes | None) -> None:
+        self.config = config
+        self.classes = classes
+
+    async def name_embeddings(self, run: Any, scope: Scope, rows: Sequence[Mapping[str, Any]]) -> dict[str, list[float]]:
+        """`nameEmbedding` for entities that lack one, in batches; returns them by id."""
+        out: dict[str, list[float]] = {}
+        if run.memory.embedder is None:
+            return out
+        rows = list({row["id"]: row for row in rows if row.get("name")}.values())
+        for start in range(0, len(rows), NAME_EMBEDDING_BATCH):
+            batch = rows[start:start + NAME_EMBEDDING_BATCH]
+            vectors = await run.embed([row["name"] for row in batch])
+            written = [{"id": row["id"], "nameEmbedding": v} for row, v in zip(batch, vectors) if v is not None]
+            if written and await run.write_for_user(
+                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})],
+                    n=len(written)):
+                run.count("name_embeddings", len(written))
+                out.update({row["id"]: row["nameEmbedding"] for row in written})
+        return out
+
+    async def gather(self, run: Any, scope: Scope, e: Mapping[str, Any], kind: str,
+                                norm: str) -> Candidates:
+        """The candidate rows of one examination, in the order the lanes found them: exact and
+        alias, then the name fulltext index, then (`resolve.properties`) the property lane, then
+        the name-embedding index. The fulltext lookup is built by `search.keyword_query`: nothing
+        is read when `search.fulltext` is off or the name sanitises to nothing."""
+        memory = run.memory
+        params = scope.params()
+        base = {**params, "entityType": kind, "entityId": e["id"]}
+        candidates: dict[str, dict[str, Any]] = {}
+        exact: set[str] = set()
+        norms = list(dict.fromkeys([norm, *_norms(e["aliases"] or ())]))
+        for row in [*await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
+                    *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})]:
+            candidates[row["id"]] = row
+            exact.add(row["id"])
+        k = self.config.candidates
+        text = keyword_query(memory.store, memory.config, Q.RESOLVE_FULLTEXT_CANDIDATES, e["name"] or "")
+        if text:
+            for row in await memory._read(Q.RESOLVE_FULLTEXT_CANDIDATES,
+                                          {**base, "text": text, "k": k, "fetch": lookup_fetch(k, memory.config)}):
+                candidates.setdefault(row["id"], row)
+        own_facts: list[dict[str, Any]] = []
+        if self.classes is not None:  # entities sharing a unique or identifying value
+            own_facts = await self.facts(memory, scope, [e["id"]])
+            for row in await self._property_candidates(memory, scope, base, kind, own_facts):
+                candidates.setdefault(row["id"], row)
+        candidates = {i: row for i, row in candidates.items() if not is_user(row)}
+        semantic: dict[str, float] | None = None
+        if memory.embedder is not None:
+            lacking = [row for row in (e, *candidates.values()) if not row.get("hasNameEmbedding")]
+            made = await self.name_embeddings(run, scope, lacking)
+            vector = e.get("nameEmbedding") or made.get(e["id"])
+            if vector is not None:
+                semantic = {}
+                search = Q.for_user(scope, user=Q.ENTITY_NAME_VECTOR_SEARCH_USER, shared=Q.ENTITY_NAME_VECTOR_SEARCH_SHARED)
+                # Its own fetch: the vector read is a different lookup from the keyword one above.
+                for row in await memory._read(search, {**base, "embedding": vector, "k": k,
+                                                       "fetch": lookup_fetch(k, memory.config)}):
+                    candidates.setdefault(row["id"], row)
+                    semantic[row["id"]] = float(row["score"])
+        return Candidates({i: row for i, row in candidates.items() if not is_user(row)}, exact, semantic, own_facts)
+
+
+    async def score_pair(self, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any]
+                         ) -> tuple[Scored | None, bool]:
+        """The cascade's own score for one candidate `x` of the examined entity `e`
+        (rows of `Q.RESOLVE_ENTITY`), as `examine` scores it: exact or alias, else the fuzzy and
+        semantic scores (the semantic one from the two name embeddings, on the vector index's
+        `(1 + cos) / 2` scale), and with `resolve.properties` the property facts' adjustments. None
+        when those facts block the pair. The second value says whether the semantic step ran."""
+        memory = run.memory
+        params = scope.params()
+        kind = (e["type"] or "").strip().lower()
+        norm = _norm_name(e)
+        base = {**params, "entityType": kind, "entityId": e["id"]}
+        norms = [n for n in dict.fromkeys([norm, *(normalise_name(a) for a in e["aliases"] or () if isinstance(a, str))]) if n]
+        exact = any(row["id"] == x["id"] for row in [
+            *await memory._read(Q.RESOLVE_ALIAS_CANDIDATES, {**base, "norm": norm}),
+            *await memory._read(Q.RESOLVE_NORM_CANDIDATES, {**base, "norms": norms})])
+        semantic: dict[str, float] | None = None
+        if memory.embedder is not None:
+            made = await self.name_embeddings(run, scope, [row for row in (e, x) if not row.get("nameEmbedding")])
+            a, b = e.get("nameEmbedding") or made.get(e["id"]), x.get("nameEmbedding") or made.get(x["id"])
+            if a is not None:
+                cos = _cosine(a, b) if b is not None else None
+                semantic = {} if cos is None else {x["id"]: (1 + cos) / 2}
+        scored = [score_candidate(self.config, e, norm, x, exact, semantic)]
+        if self.classes is not None:
+            own = await self.facts(memory, scope, [e["id"]])
+            scored = await self.with_properties(run, scope, kind, e["id"], own, scored, set(), semantic is not None)
+        return (scored[0] if scored else None), semantic is not None
+
+    # --- `resolve.properties`: the facts about each entity --------------------------------
+
+    @staticmethod
+    async def facts(memory: Any, scope: Scope, ids: Sequence[str]) -> list[dict[str, Any]]:
+        query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
+        return await memory._read(query, {**scope.params(), "entityIds": list(ids)})
+
+    async def _property_candidates(self, memory: Any, scope: Scope, base: Mapping[str, Any], kind: str,
+                                   facts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        from neo4j_agent_memory.write.properties import DESCRIPTIVE
+
+        assert self.classes is not None  # read only with `resolve.properties`, which sets it
+        pairs = sorted({(row["predicate"], " ".join(row["object"].split()).lower()) for row in facts
+                        if isinstance(row.get("predicate"), str) and isinstance(row.get("object"), str)
+                        and self.classes.of(kind, row["predicate"]) != DESCRIPTIVE})
+        if not pairs:
+            return []
+        query = Q.RESOLVE_PROPERTY_CANDIDATES_SHARED if scope.shared else Q.RESOLVE_PROPERTY_CANDIDATES_USER
+        return [row for row in await memory._read(query, {**base, "pairs": [{"predicate": p, "value": v} for p, v in pairs]})
+                if not is_user(row)]
+
+    async def with_properties(self, run: Any, scope: Scope, kind: str, entity_id: str, own: Sequence[Mapping[str, Any]],
+                               scored: list[Scored], judged: set[str], semantic_ran: bool) -> list[Scored]:
+        """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
+        from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
+
+        if not scored:
+            return scored
+        assert self.classes is not None  # read only with `resolve.properties`, which sets it
+        config = self.config
+        rows = [*own, *await self.facts(run.memory, scope, sorted(s.id for s in scored))]
+        facts = facts_by_entity(rows)
+        exact = facts_by_entity(rows, identifier)  # a unique property's values, punctuation kept
+        mine = facts.get(entity_id, {})
+        out: list[Scored] = []
+        for s in scored:
+            theirs = facts.get(s.id, {})
+            if mine and theirs:
+                c = compare(kind, mine, theirs, self.classes, identifying_weight=config.identifying_weight,
+                            descriptive_weight=config.descriptive_weight,
+                            exact=(exact.get(entity_id, {}), exact.get(s.id, {})))
+                if c.blocked:
+                    # Once per unordered pair per flush, however often it is examined.
+                    seen = run.__dict__.setdefault("blocked_pairs", set())
+                    pair = frozenset((entity_id, s.id))
+                    if pair not in seen:
+                        seen.add(pair)
+                        run.count("blocked_by_conflict")
+                    continue
+                differ = tuple(c.unique_differs)
+                if c.unique:
+                    s = Scored(s.row, 1.0, "property", [*s.evidence, *c.evidence], unique=True, unique_differs=differ,
+                               held=s.held)
+                elif c.evidence:
+                    combined = min(1.0, max(0.0, s.combined + c.bonus(config.identifying_weight, config.descriptive_weight)))
+                    s = Scored(s.row, combined, s.method, [*s.evidence, *c.evidence], identifying=len(c.identifying),
+                               unique_differs=differ, held=s.held)
+            if s.id in judged and (s.unique_differs or not (s.unique or (semantic_ran
+                                                                         and s.identifying >= MERGE_IDENTIFYING
+                                                                         and s.combined >= config.auto_merge))):
+                continue  # a judged pending pair is reconsidered only when its facts now merge it
+            out.append(s)
+        return out

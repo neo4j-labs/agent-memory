@@ -107,7 +107,7 @@ def code_legs() -> list[str]:
 
 def section_order() -> list[str]:
     """The names, in `context.assemble`, of the sections in the order they are rendered."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(context_module.assemble)))
+    tree = ast.parse(textwrap.dedent(inspect.getsource(context_module._assemble)))
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id == "memories"):
@@ -117,7 +117,7 @@ def section_order() -> list[str]:
                 break
     else:
         raise SystemExit("context.assemble no longer builds `memories` from a tuple of sections; update section_order()")
-    source = inspect.getsource(context_module.assemble)
+    source = inspect.getsource(context_module._assemble)
     if "sections = ((guidance,)" not in source:
         raise SystemExit("context.assemble no longer puts the guidance section first; update section_order()")
     return ["guidance", *names]

@@ -41,7 +41,7 @@ def _stage_processing_error(stage: str, error: ModelCallError | OutputError | Wi
 async def reclaim(memory: Memory) -> int:
     """Finish every pending whole-user forget job and return how many were finished."""
     memory._writable()
-    return await memory._reclaim_forgets()
+    return await memory._forget.reclaim(memory._erase_user)
 
 
 async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
@@ -90,7 +90,7 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
             "run flush() with communities.enabled instead of running community_summaries alone"
         )
     memory._writable()
-    async with memory._flush_scope():
+    async with memory._forget.flush():
         await memory._refuse_forgetting(scope)
         runner.check_stages(memory, [chosen])
         try:

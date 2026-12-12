@@ -595,10 +595,6 @@ class CountingStore:
     def __init__(self, inner) -> None:
         self.inner, self.calls = inner, 0
 
-    @property
-    def supports_forget_jobs(self) -> bool:
-        return getattr(self.inner, "supports_forget_jobs", False)
-
     async def read(self, cypher, params):
         self.calls += 1
         return await self.inner.read(cypher, params)

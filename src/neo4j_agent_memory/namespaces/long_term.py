@@ -48,26 +48,27 @@ class LongTermMemory:
         name are separate until resolution's judge finds evidence that they are
         this one (ADR 0154)."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        key = entity_key(scope, entity_type, name)
-        text = f"{name}: {description}" if description else name
-        async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
-            await self._check_merge_target(scope, key)  # before the embedding, too
-            row = {
-                "key": key,
-                "id": derived_id("entity", key),
-                "name": name,
-                "normName": normalise_name(name),
-                "type": entity_type,
-                "description": description,
-                "embedding": (await self._m._embed([text]))[0],
-            }
-            params = {**scope.params(), "now": self._m._now(), "entities": [row]}
-            ops = [(Q.ENTITIES_WRITE, params)]
-            if any_stage_enabled(self._m.config):
-                ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
-            await self._m._write(ops)
-            stored = await self._m._read(Q.ENTITY_BY_KEY, {**scope.params(), "key": key})
+        with self._m._forget.intent(scope.user_id) as intent:
+            await self._m._refuse_forgetting(scope)
+            key = entity_key(scope, entity_type, name)
+            text = f"{name}: {description}" if description else name
+            async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
+                await self._check_merge_target(scope, key)  # before the embedding, too
+                row = {
+                    "key": key,
+                    "id": derived_id("entity", key),
+                    "name": name,
+                    "normName": normalise_name(name),
+                    "type": entity_type,
+                    "description": description,
+                    "embedding": (await self._m._embed([text]))[0],
+                }
+                params = {**scope.params(), "now": self._m._now(), "entities": [row]}
+                ops = [(Q.ENTITIES_WRITE, params)]
+                if any_stage_enabled(self._m.config):
+                    ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
+                await self._m._write_scoped(scope, ops, intent=intent)
+                stored = await self._m._read(Q.ENTITY_BY_KEY, {**scope.params(), "key": key})
         if not stored:
             raise ScopeError(f"entity {key!r} was not written")
         entity = Entity.from_row(stored[0])
@@ -92,21 +93,22 @@ class LongTermMemory:
             )
 
     async def get_entity(self, scope: Scope, entity_id: str) -> Entity:
-        if await self._m._forgetting(scope):
-            raise NotFoundError(f"no entity {entity_id} in this scope")
-        return await self._get_entity(scope, entity_id)
+        rows = await self._m._read_scoped(scope, Q.ENTITY_BY_ID, {**scope.params(), "entityId": entity_id})
+        return self._entity_row(rows, entity_id)
 
     async def _get_entity(self, scope: Scope, entity_id: str) -> Entity:
         rows = await self._m._read(Q.ENTITY_BY_ID, {**scope.params(), "entityId": entity_id})
+        return self._entity_row(rows, entity_id)
+
+    @staticmethod
+    def _entity_row(rows: Sequence[Mapping[str, Any]], entity_id: str) -> Entity:
         if not rows:
             raise NotFoundError(f"no entity {entity_id} in this scope")
         return Entity.from_row(rows[0])
 
     async def get_entity_by_name(self, scope: Scope, name: str) -> Entity | None:
         """The live entity with this exact name (or alias), or None."""
-        if await self._m._forgetting(scope):
-            return None
-        rows = await self._m._read(Q.ENTITIES_BY_NAME, {**scope.params(), "name": name})
+        rows = await self._m._read_scoped(scope, Q.ENTITIES_BY_NAME, {**scope.params(), "name": name})
         return Entity.from_row(rows[0]) if rows else None
 
     async def search_entities(self, scope: Scope, query: str, *, limit: int = 10) -> SearchResult:
@@ -152,8 +154,6 @@ class LongTermMemory:
         """Live entities within `depth` hops over entity relationships, in either
         direction. With `relationship_type`, only over edges of that relation."""
         check_count(depth, "depth", maximum=Q.MAX_RELATION_DEPTH)
-        if await self._m._forgetting(scope):
-            return []
         params = {
             **scope.params(),
             "entityId": entity_id,
@@ -161,7 +161,7 @@ class LongTermMemory:
             "relationTypes": [*self._allowed, NAMS_FALLBACK_RELATION],
             **self._relation_filter(relationship_type),
         }
-        return [Entity.from_row(row) for row in await self._m._read(Q.RELATED_ENTITIES, params)]
+        return [Entity.from_row(row) for row in await self._m._read_scoped(scope, Q.RELATED_ENTITIES, params)]
 
     def _relation_filter(self, relationship_type: str | None) -> dict[str, str | None]:
         """RELATED_ENTITIES's filter, one of three: every relation (both None), one relationship
@@ -239,7 +239,7 @@ class LongTermMemory:
             for statement, rows in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
             if rows
         ]
-        await self._m._write([*ops, *extra])
+        await self._m._write_scoped(scope, [*ops, *extra])
 
     async def add_fact(
         self, scope: Scope, subject: str, predicate: str, obj: str, *, statement_id: str | None = None
@@ -288,11 +288,14 @@ class LongTermMemory:
         given = {**props, "conversationId": scope.conversation_id}
 
         async def send(statement: str, new_id: str) -> None:
-            now = self._m._now()
-            conversation = await ensure_conversation(self._m._read, scope, now)
-            stored = {**given, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
-            statements = [{"id": new_id, "props": stored}]
-            await self._m._write([*conversation, (statement, {**scope.params(), "statements": statements})])
+            with self._m._forget.intent(scope.user_id) as intent:
+                now = self._m._now()
+                conversation = await ensure_conversation(self._m._read, scope, now)
+                stored = {**given, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
+                statements = [{"id": new_id, "props": stored}]
+                await self._m._write_scoped(
+                    scope, [*conversation, (statement, {**scope.params(), "statements": statements})], intent=intent,
+                )
 
         async def read_back(new_id: str) -> dict[str, Any] | None:
             rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})

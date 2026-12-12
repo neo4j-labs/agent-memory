@@ -636,10 +636,12 @@ class ForgetConfig:
     """How a whole user's memory is deleted after its forget job hides it."""
 
     # The most nodes one execution of one forget statement deletes, per label.
-    batch_nodes: int = 10_000
+    # None uses a single transaction, for stores without resumable jobs.
+    batch_nodes: int | None = 10_000
 
     def __post_init__(self) -> None:
-        _check_positive("forget", self, "batch_nodes")
+        if self.batch_nodes is not None:
+            _check_positive("forget", self, "batch_nodes")
 
 
 @dataclass(frozen=True, slots=True)

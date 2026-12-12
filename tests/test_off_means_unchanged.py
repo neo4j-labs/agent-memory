@@ -75,38 +75,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     })
 
 
-def with_complete_forget(calls: list[Any], recording: str = "default") -> list[Any]:
-    """The recorded calls with each `forget` batch replaced by the fixed list `forget` sends
-    since ADR 0100, with the same parameters and `conversationFound`, after the read that
-    answers it for a conversation. A forget batch is recognised by its first
-    statement, DELETE_SCOPE_TOOL_CALLS. The fixture is not re-recorded: every other
-    call, and the stores after each forget, must still be what it recorded (a store with no
-    feature data loses nothing more)."""
-    from neo4j_agent_memory import queries as Q
-    from support.recording_forget import batched_user_forget
-
-    out = []
-    for call in calls:
-        if call[0] == "write_batch" and call[1] and call[1][0][0] == Q.DELETE_SCOPE_TOOL_CALLS:
-            params = call[1][0][1]
-            scope = Scope(params["userId"] or "", conversation_id=params["conversationId"])
-            if scope.conversation_id is not None:
-                # Since the review of 2026-11-27: one read of whether the store holds anything of
-                # the conversation, and its answer sent with every statement (both scripts forget
-                # a conversation that holds messages).
-                out.append(["read", Q.FORGET_JOB, {"jobId": f"forget:{params['userId'] or ''}"}])
-                out.append(["read", Q.FORGET_CONVERSATION_FOUND, params])
-            sent = {**params, "conversationFound": True}
-            call = ["write_batch", [[cypher, sent] for cypher in Q.forget_statements(scope)]]
-            if scope.conversation_id is None:
-                out.extend(batched_user_forget(call[1], recording))
-                continue
-        out.append(call)
-    return out
-
-
 async def test_off_means_unchanged(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = expected_recording("default", FIXTURE, recording, "NAM_RECORD_OFF_FIXTURE")
-    expected["calls"] = with_complete_forget(expected["calls"])
     assert_as_recorded(recording, expected)

@@ -190,7 +190,7 @@ async def decide_pair(run: Any, resolver: Any, scope: Scope, a: str, b: str, ite
             return "unchanged"  # merged earlier in this step
         rows[entity_id] = found[0]
     e, x = rows[a], rows[b]
-    scored, semantic = await resolver.score_pair(run, scope, e, x)
+    scored, semantic_ran = await resolver.score_pair(run, scope, e, x)
     if scored is None:
         return "unchanged"  # the entities' property facts block the pair
     scored = (await resolver._structured(memory, scope, a, [scored], {b: similarity} if similarity is not None else None))[0]
@@ -202,7 +202,7 @@ async def decide_pair(run: Any, resolver: Any, scope: Scope, a: str, b: str, ite
         return "unchanged"
     from neo4j_agent_memory.write.resolve import Action
 
-    done = await resolver._act(run, scope, e, norm, kind, scored, semantic,
+    done = await resolver._act(run, scope, e, norm, kind, scored, semantic_ran,
                                {b} if key in pending else set(), judge=key not in judged)
     return done.value if done in (Action.MERGE, Action.JUDGE, Action.REVIEW) else "unchanged"
 

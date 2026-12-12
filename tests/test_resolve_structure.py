@@ -283,10 +283,9 @@ async def test_with_every_value_off_resolution_decides_as_before(store):
 
 
 async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_path, monkeypatch):
-    from conftest import wipe_neo4j
     from graph_seed import T0
     from support.recording import dump
-    from test_flush_limits import other_store
+    from support.comparison import comparison_store
 
     async def seed(memory: Memory) -> None:
         for kind in ("location", "person"):
@@ -307,11 +306,7 @@ async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_pa
     second = await limited.flush()
     assert second.complete and not second.deferred and second.stage("resolve_structure").model_calls == 1
     assert len(limited.llm.calls) == 2
-    expected = await dump(store)
-
-    async with other_store(store, tmp_path, "resolve-structure-budget") as other:
-        if other is store:
-            await wipe_neo4j(other)
+    async with comparison_store(store, tmp_path, "resolve-structure-budget") as (expected, other):
         unbounded = Memory(other, NAMES, cfg.with_values({"flush.max_model_calls": None}),
                            llm=ScriptedLLM(judge_reply("no", 0.5)), clock=lambda: T0)
         await unbounded.setup()

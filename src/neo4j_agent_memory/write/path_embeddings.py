@@ -15,6 +15,7 @@ words enter a path's text. Imported only while `path_embeddings.enabled` is on.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -28,6 +29,7 @@ from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory.write.communities import build_graph, relation_types
 
 if TYPE_CHECKING:
+    from neo4j_agent_memory.config import PathEmbeddingsConfig
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.write.runner import StageRun
 
@@ -147,15 +149,14 @@ def _recent(row: Mapping[str, Any]) -> tuple:
     return (stamp is None, -(stamp or 0.0), row["type"])
 
 
-async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, size: int) -> tuple[int, int] | None:
+async def user_paths(run: StageRun, user: str, config: PathEmbeddingsConfig, fingerprint: str, size: int) -> tuple[int, int] | None:
     """Sample, choose, write out, embed and write one user's paths. Returns (paths, embedded),
     or None when a whole-user forget won the write race."""
     memory = run.memory
     params = {"userId": user, "relationTypes": relation_types(memory)}
-    entities = await memory._read(Q.COMMUNITY_GRAPH_ENTITIES, params)
-    mentions = await memory._read(Q.COMMUNITY_MENTION_LINKS, params)
-    about = await memory._read(Q.COMMUNITY_ABOUT_LINKS, params)
-    relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
+    entities, mentions, about, relations = await asyncio.gather(*(memory._read(query, params) for query in (
+        Q.COMMUNITY_GRAPH_ENTITIES, Q.COMMUNITY_MENTION_LINKS, Q.COMMUNITY_ABOUT_LINKS, Q.COMMUNITY_RELATIONS,
+    )))
     nodes, edges = build_graph(entities, mentions, about, relations, memory.config.communities)
     assert set(nodes) <= {row["id"] for row in entities}, "an edge reached an entity of another user"
     weights = {(nodes[int(i)], nodes[int(j)]): float(w) for i, j, w in edges}
@@ -202,7 +203,7 @@ async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, si
     return len(rows), len(fresh)
 
 
-async def _walks(memory: Memory, nodes: Sequence[str], edges: Sequence[Sequence[float]], config: Any) -> list[list[str]]:
+async def _walks(memory: Memory, nodes: Sequence[str], edges: Sequence[Sequence[float]], config: PathEmbeddingsConfig) -> list[list[str]]:
     from neo4j_agent_memory.analytics import projected_edges
 
     bounds = memory.config.analytics
@@ -216,7 +217,7 @@ async def _walks(memory: Memory, nodes: Sequence[str], edges: Sequence[Sequence[
     return walks
 
 
-async def _shortest(memory: Memory, user: str, weights: Mapping[tuple[str, str], float], config: Any) -> list[list[str]]:
+async def _shortest(memory: Memory, user: str, weights: Mapping[tuple[str, str], float], config: PathEmbeddingsConfig) -> list[list[str]]:
     pairs = [list(pair) for pair in sorted(weights, key=lambda p: (-weights[p], p))[:config.max_paths]]
     found: list[list[str]] = []
     cypher = Q.connecting_paths(config.max_hops)

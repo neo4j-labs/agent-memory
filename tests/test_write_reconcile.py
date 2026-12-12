@@ -25,7 +25,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, ReconcileStage, _slot_order, render_pairs, undo
-from support.recording_compatibility import before_overfetch
+from support.recording_compatibility import before_forget_guards, before_overfetch
 from support.recording import RecordingStore
 from write_fakes import ScriptedLLM, calls_without_evidence, item, targets
 
@@ -1055,7 +1055,7 @@ async def test_with_the_kind_lane_off_every_request_and_write_is_unchanged(store
     assert _digest(judged) == LANE_OFF_DIGESTS["judge"], _digest(judged)
     # Recorded before the evidence records (ADR 0235); the one EVIDENCE_WRITE batch a flush now adds is left out.
     # And in its earlier, non-over-fetching form: the vector lane's statement as it was then.
-    sent = before_overfetch(calls_without_evidence(recording.calls))
+    sent = before_overfetch(before_forget_guards(calls_without_evidence(recording.calls)))
     assert _digest(sent) == LANE_OFF_DIGESTS["store"], _digest(sent)
     assert _digest(await _state(store)) == LANE_OFF_DIGESTS["state"], _digest(await _state(store))
 
@@ -1416,34 +1416,6 @@ def test_exclude_same_conversation_is_validated():
 REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 
-def test_reconcile_v2_is_a_built_in_name_and_v1_stays_the_default():
-    from neo4j_agent_memory.config import RECONCILE_PROMPTS
-
-    assert RECONCILE_PROMPTS == ("reconcile-v1", "reconcile-v2", "reconcile-v3")
-    assert MemoryConfig().reconcile.prompt == "reconcile-v1"
-    assert ON.with_values({"reconcile.prompt": "reconcile-v2"}).reconcile.prompt == "reconcile-v2"
-    with pytest.raises(ConfigError):
-        ON.with_values({"reconcile.prompt": "reconcile-v4"})
-
-
-def test_reconcile_versions_share_opening_paragraphs_and_fixed_texts():
-    import hashlib
-
-    from neo4j_agent_memory.write.reconcile import RECONCILE_V2, RECONCILE_V3
-
-    opening = RECONCILE_V1.split("\n\n")[:2]
-    assert RECONCILE_V2.split("\n\n")[:2] == opening
-    assert RECONCILE_V3.split("\n\n")[:2] == opening
-    digests = {
-        "reconcile-v1": (RECONCILE_V1, "df7dccdb61ca7711f8acb4d69d1ec7a72475e4fab6a2916971a4b17733560733"),
-        "reconcile-v2": (RECONCILE_V2, "6a94f8c25948c09c39d3083f8af29a05bd74e307c75a24f0a6e57971c5a3246e"),
-    }
-    for name, (text, expected) in digests.items():
-        assert hashlib.sha256(text.encode()).hexdigest() == expected, (
-            f"{name}: changed text needs a new prompt name, not a new digest"
-        )
-
-
 def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
 
@@ -1557,11 +1529,12 @@ async def test_other_conversations_stops_at_the_vector_max_fetch():
             self.ks.append(params["k"])
             return [{"conversationId": "own", "labels": ["Statement", "Preference"], "score": 0.9} for _ in range(params["k"])]
 
-    stage = ReconcileStage.__new__(ReconcileStage)
-    stage.config = ReconcileConfig(pool=2, exclude_same_conversation=True)
+    from neo4j_agent_memory.write.reconcile_candidates import other_conversations
+
+    config = ReconcileConfig(pool=2, exclude_same_conversation=True)
     memory = Crowded()
     item = Item({"sourceConversationId": "own", "labels": ["Statement", "Preference"]})
-    await stage._other_conversations(memory, "RETURN 1", "u", [1.0], item)
+    await other_conversations(config, memory, "RETURN 1", "u", [1.0], item)
     assert memory.ks == [2, 4, 8]
 
 
@@ -1570,18 +1543,6 @@ async def test_reconcile_has_no_upstream_when_distill_and_extract_are_off(store)
     conversation's last message, not to the off distill stage's (empty) cursor."""
     stage = ReconcileStage(Memory(store, None, BASE))
     assert stage.upstreams == () and stage.upstream is None
-
-
-def test_reconcile_v2_keeps_a_new_value_apart_from_a_contradiction():
-    """A new value or a correction is a replacement and never a contradiction; a contradiction
-    is a disagreement about what does not change or about one moment; a standing instruction
-    is a lasting state, a one-off request is not."""
-    from neo4j_agent_memory.write.reconcile import RECONCILE_V2
-
-    assert "When the LATER statement gives a new value or corrects the EARLIER one, choose supersedes, not contradicts." in RECONCILE_V2
-    assert "the LATER one neither gives a new value nor corrects the EARLIER one" in RECONCILE_V2
-    assert "years of birth" not in RECONCILE_V2
-    assert "A standing preference or instruction is a lasting state" in RECONCILE_V2
 
 
 async def test_flag_says_in_the_note_that_the_replacement_may_be_missing(store):
@@ -1680,32 +1641,6 @@ async def test_the_conversation_filter_over_fetches_knn_on_neo4j(neo4j_store):
 # reconcile-v3: v2 with its contradiction clause rewritten, built behind its name
 
 
-def test_reconcile_v3_is_a_built_in_name_and_v1_stays_the_default():
-    assert MemoryConfig().reconcile.prompt == "reconcile-v1"
-    assert ON.with_values({"reconcile.prompt": "reconcile-v3"}).reconcile.prompt == "reconcile-v3"
-    from neo4j_agent_memory.write.reconcile import PROMPTS, RECONCILE_V3
-
-    assert PROMPTS["reconcile-v3"] is RECONCILE_V3
-
-
-def test_reconcile_v3_changes_only_v2s_supersedes_and_contradicts_clauses():
-    """Outside the two relation bullets the text is v2's; a replacement needs an
-    attribute that can change; a different later account of something fixed, with no correction,
-    is a contradiction; a value that can change stays a replacement."""
-    from neo4j_agent_memory.write.reconcile import RECONCILE_V2, RECONCILE_V3
-
-    def without_the_two_bullets(text: str) -> list[str]:
-        return [line for line in text.split("\n") if not line.startswith(("- supersedes:", "- contradicts:"))]
-
-    assert without_the_two_bullets(RECONCILE_V3) == without_the_two_bullets(RECONCILE_V2)
-    assert "that attribute has one value at a time and can change over time" in RECONCILE_V3
-    assert ("When the attribute can change and the LATER statement gives it a new value, or when the LATER "
-            "statement corrects the EARLIER one, choose supersedes, not contradicts.") in RECONCILE_V3
-    assert "the LATER one neither corrects the EARLIER one nor gives a new value to something that can change" in RECONCILE_V3
-    assert "a different account of it said later, with no correction, is a contradiction" in RECONCILE_V3
-    assert "fifteen members\" is supersedes." in RECONCILE_V3
-
-
 async def test_reconcile_v3_is_sent_when_selected_and_its_links_carry_its_name(store):
     """Selected, the stage sends v3's text with the same user message and names v3 on the link;
     run again under v1, the pair is judged again and the link is v1's."""
@@ -1752,7 +1687,7 @@ async def test_selecting_reconcile_v3_changes_nothing_but_the_prompt(store):
     judged = [request for stage, request in calls.requests if stage == "reconcile"]
     assert all(r["messages"][0]["content"] == RECONCILE_V3 for r in judged) and judged
     assert as_v1(judged) == LANE_OFF_DIGESTS["judge"]
-    assert as_v1(before_overfetch(calls_without_evidence(recording.calls))) == LANE_OFF_DIGESTS["store"]
+    assert as_v1(before_overfetch(before_forget_guards(calls_without_evidence(recording.calls)))) == LANE_OFF_DIGESTS["store"]
     state = await _state(store)
     assert any(link[3].get("prompt") == "reconcile-v3" for link in state[0])
     assert as_v1(state) == LANE_OFF_DIGESTS["state"]

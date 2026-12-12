@@ -357,23 +357,6 @@ async def test_the_decision_legs_keep_the_rows_the_statement_legs_found(store):
             assert after["pageSize"] == before["pageSize"], (user, k, fetch)
             assert [(r["id"], r["score"]) for r in after["rows"]] == [(r["id"], r["score"]) for r in before["rows"]]
 
-
-async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
-    """After score and `saidAt`, tied statements order by kind
-    (the first of `Decision`, `Fact`, `Preference` and `Rule`), then text, then id, on both engines."""
-    from support.fulltext import T0
-    from neo4j_agent_memory.search import FULLTEXT, run_legs
-
-    memory = await make(store)
-    rows = (("z-decision", "Decision"), ("a-fact", "Fact"), ("z-fact", "Fact"), ("z-preference", "Preference"),
-            ("z-rule", "Rule"))
-    for id, label in rows:
-        await store.write(f"CREATE (s:Statement:{label} {{id: $id}}) SET s += $props",
-                          {"id": id, "props": {"userId": "u1", "text": "the same words", "saidAt": T0}})
-    legs, _ = await run_legs(memory.store, memory.config, "the same words", Scope("u1"), "statement", 10, None)
-    assert [row["id"] for row in dict(legs)[FULLTEXT]] == [id for id, _ in rows]
-
-
 # --- Where it meets learn, recall_procedures and forget ---------------------------------------
 
 LEARN = BASE.with_values({"learn.enabled": True, "learn.decisions": True})

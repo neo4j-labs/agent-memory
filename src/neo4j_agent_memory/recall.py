@@ -268,14 +268,21 @@ async def recall_procedures(
     memory: Memory, task: str, scope: Scope, k: int = 3, char_budget: int | None = None
 ) -> Context:
     _check_arguments(task, k, char_budget)
-    forgotten = await memory._forgetting(scope)
     config = memory.config.procedures
     budget = char_budget if char_budget is not None else config.char_budget
     slots = config.slots
     wanted = {_SLOT_KINDS[slot] for slot in slots}
     searches = [kind for kind in _SEARCH_KINDS if kind in wanted]
-    if forgotten:
-        return Context("", (), tuple(forgetting_reports(searches)), 0, None)
+    return await memory._read_scope(
+        scope, lambda: _recall_procedures(memory, task, scope, k, budget, searches),
+        hidden=Context("", (), tuple(forgetting_reports(searches)), 0, None),
+    )
+
+
+async def _recall_procedures(memory: Memory, task: str, scope: Scope, k: int, budget: int,
+                             searches: list[str]) -> Context:
+    config = memory.config.procedures
+    slots = config.slots
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)
     reports: list[LegReport] = []
     items: list[Item] = []
@@ -309,9 +316,13 @@ async def recall_traces(
     With `outcome.enabled` (ADR 0144) a trace with no recorded outcome is placed by the verdict the
     outcome stage judged (`context.trace_lines`)."""
     _check_arguments(task, k, char_budget)
-    forgotten = await memory._forgetting(scope)
-    if forgotten:
-        return Context("", (), tuple(forgetting_reports(("trace",))), 0, None)
+    return await memory._read_scope(
+        scope, lambda: _recall_traces(memory, task, scope, k, char_budget),
+        hidden=Context("", (), tuple(forgetting_reports(("trace",))), 0, None),
+    )
+
+
+async def _recall_traces(memory: Memory, task: str, scope: Scope, k: int, char_budget: int | None) -> Context:
     base = memory.config.context
     config = replace(base, traces_max=k, traces_chars=char_budget if char_budget is not None else base.traces_chars)
     embedding = await query_embedding(memory.embedder, memory.config, task, memory.calls)

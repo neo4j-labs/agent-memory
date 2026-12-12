@@ -22,7 +22,7 @@ import pytest
 from conftest import DIM
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from support.recording import RecordingStore, dump, plain
-from test_off_means_unchanged import T0, Embedder, with_complete_forget
+from test_off_means_unchanged import T0, Embedder
 from support.recording_compatibility import assert_as_recorded, expected_recording
 
 pytestmark = pytest.mark.w0_exit
@@ -86,5 +86,4 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 async def test_off_means_unchanged_for_reasoning(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = expected_recording("reasoning", FIXTURE, recording, "NAM_RECORD_OFF_FIXTURE")
-    expected["calls"] = with_complete_forget(expected["calls"], "reasoning")  # ADR 0100
     assert_as_recorded(recording, expected)

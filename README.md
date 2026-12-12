@@ -154,7 +154,7 @@ flowchart TB
     analytics --> store
 ```
 
-Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); both shipped stores also declare `read_only`, `supports_forget_jobs` and `fulltext_limits()`. A store that does not declare `read_only` is writable. One that does not declare `supports_forget_jobs` keeps whole-user `forget()` in one transaction instead of using bounded, resumable jobs. One without `fulltext_limits()` gets the default limit of 1,024 terms and 1,024 distinct terms on every index.
+Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); both shipped stores also declare `read_only` and `fulltext_limits()`. A store that does not declare `read_only` is writable. Whole-user `forget()` uses bounded, resumable jobs by default. For a custom store that only supports transactional deletion, set `forget.batch_nodes` to `None`. One without `fulltext_limits()` gets the default limit of 1,024 terms and 1,024 distinct terms on every index.
 
 ## Data model
 

@@ -32,10 +32,6 @@ class LimitedStore:
         self.inner, self.limits = inner, limits
         self.texts: list[tuple[str, str]] = []
 
-    @property
-    def supports_forget_jobs(self) -> bool:
-        return getattr(self.inner, "supports_forget_jobs", False)
-
     def fulltext_limits(self, properties: int) -> tuple[int, int]:
         return self.limits
 

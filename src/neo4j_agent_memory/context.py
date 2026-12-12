@@ -106,6 +106,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import _leg_gates
+from neo4j_agent_memory._trace_search import TRACE, ranked_traces
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._render import (
@@ -1353,7 +1354,6 @@ def tool_chain_of(steps: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 TRACES = "traces"
-TRACE = "trace"
 
 
 async def trace_lines(memory: Memory, query: str, scope: Scope, config: ContextConfig, embedding: list[float] | None,
@@ -1371,31 +1371,8 @@ async def trace_lines(memory: Memory, query: str, scope: Scope, config: ContextC
     judged, as warnings. A recorded `success` is never replaced by a verdict. With it off the
     statements do not read verdicts and the order uses the recorded `success` alone."""
     judged = memory.config.outcome.enabled
-    reports_ = []
-    if not memory.config.search.vector:
-        reports_.append(LegReport(TRACE, VECTOR, "off", reason="search.vector is off"))
-    elif embedding is None:
-        reports_.append(LegReport(TRACE, VECTOR, "skipped", reason="no embedder is configured"))
-    vector_rows: list[dict[str, Any]] = []
-    if not reports_:
-        if judged:
-            cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_JUDGED_USER, shared=Q.CONTEXT_TRACES_JUDGED_SHARED)
-        else:
-            cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_USER, shared=Q.CONTEXT_TRACES_SHARED)
-        vector_rows = await _read(memory, cypher, {**scope.params(), "embedding": embedding, "k": config.traces_pool,
-                                                   "fetch": lookup_fetch(config.traces_pool, memory.config)})
-        reports_.append(LegReport(TRACE, VECTOR, "ran", len(vector_rows)))
-    fulltext_cypher = Q.CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED if judged else Q.CONTEXT_TRACES_FULLTEXT_PAGED
-    fulltext_rows, fulltext_report = await fulltext_leg(
-        memory.store, memory.config, TRACE, fulltext_cypher, scope.params(), query, config.traces_pool,
-    )
-    reports_.append(fulltext_report)
-    reports.extend(reports_)
-    legs = [(VECTOR, vector_rows)] if reports_[0].status == "ran" else []
-    if fulltext_report.status == "ran":
-        legs.append((FULLTEXT, fulltext_rows))
-    by_id = {row["id"]: row for _, rows in legs for row in rows}
-    rows = [by_id[id_] for id_ in _interleaved_ids(legs)][:config.traces_pool]
+    rows, trace_reports = await ranked_traces(memory, query, scope, config, embedding, judged)
+    reports.extend(trace_reports)
     if not rows:
         return ()
     steps: dict[str, list[dict[str, Any]]] = {}
@@ -1512,8 +1489,14 @@ async def assemble(
     config = memory.config.context
     tokens = token_budget if token_budget is not None else config.token_budget
     plan = _leg_plan(config)
-    if await memory._forgetting(scope):
-        return Context("", (), plan.forgotten, 0, tokens)
+    return await memory._read_scope(
+        scope, lambda: _assemble(memory, query, scope, config, tokens, plan),
+        hidden=Context("", (), plan.forgotten, 0, tokens),
+    )
+
+
+async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextConfig, tokens: int,
+                    plan: _LegPlan) -> Context:
     # Nothing of the graph readers is imported while every graph value is off.
     if plan.graph_on:
         from neo4j_agent_memory import graph_legs

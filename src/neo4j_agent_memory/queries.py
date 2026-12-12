@@ -24,7 +24,8 @@ over-fetches.
 
 from __future__ import annotations
 
-from neo4j_agent_memory._scope_filter import ScopedStatement, in_conversation, in_user, scoped
+from neo4j_agent_memory._forget_queries import ForgetStep
+from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.scope import Scope
 
@@ -267,32 +268,58 @@ MESSAGE_DELETE = scoped(_SCOPE_MESSAGE + "DETACH DELETE m")
 
 _SCOPE_CONVERSATIONS = f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
 
-DELETE_SCOPE_TOOL_CALLS = scoped(
+_DELETE_SCOPE_TOOL_CALLS = ForgetStep(
     _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
-    "WITH DISTINCT tc DETACH DELETE tc"
+    "WITH DISTINCT tc",
+    "tc", "DETACH DELETE tc", scoped_match=True,
 )
-DELETE_SCOPE_STEPS = scoped(
-    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s"
+DELETE_SCOPE_TOOL_CALLS = _DELETE_SCOPE_TOOL_CALLS.statement
+_DELETE_SCOPE_STEPS = ForgetStep(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s",
+    "s", "DETACH DELETE s", scoped_match=True,
 )
-DELETE_SCOPE_TRACES = scoped(
-    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} DETACH DELETE rt"
+DELETE_SCOPE_STEPS = _DELETE_SCOPE_STEPS.statement
+_DELETE_SCOPE_TRACES = ForgetStep(
+    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')}",
+    "rt", "DETACH DELETE rt", scoped_match=True,
 )
-DELETE_SCOPE_MESSAGES = scoped(f"MATCH (m:Message) WHERE {_in_user('m')} AND {_in_conversation('m')} DETACH DELETE m")
-DELETE_SCOPE_STATEMENTS = scoped(
-    f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')} DETACH DELETE s"
+DELETE_SCOPE_TRACES = _DELETE_SCOPE_TRACES.statement
+_DELETE_SCOPE_MESSAGES = ForgetStep(
+    f"MATCH (m:Message) WHERE {_in_user('m')} AND {_in_conversation('m')}",
+    "m", "DETACH DELETE m", scoped_match=True,
 )
+DELETE_SCOPE_MESSAGES = _DELETE_SCOPE_MESSAGES.statement
+_DELETE_SCOPE_STATEMENTS = ForgetStep(
+    f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')}",
+    "s", "DETACH DELETE s", scoped_match=True,
+)
+DELETE_SCOPE_STATEMENTS = _DELETE_SCOPE_STATEMENTS.statement
 # Forgetting a user removes every alias of one of the user's entities, whatever the alias's own
 # userId (the hosted service writes aliases without one), and every alias holding the user's userId
 # (ADR 0250), whether or not its entity is still there. The second is a plain equality, not the
 # scope's user fragment: in the shared scope that fragment would be `userId IS NULL`, which would
 # reach every alias written without a userId, other users' included; so it reaches nothing there.
-DELETE_SCOPE_ALIASES = scoped(
+_DELETE_SCOPE_ALIASES = ForgetStep(
     f"MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} "
-    "WITH DISTINCT a DETACH DELETE a"
+    "WITH DISTINCT a",
+    "a", "DETACH DELETE a", scoped_match=True,
 )
-DELETE_USER_ALIASES = "MATCH (a:Alias) WHERE $conversationId IS NULL AND a.userId = $userId DETACH DELETE a"
-DELETE_SCOPE_ENTITIES = scoped(f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} DETACH DELETE e")
-DELETE_SCOPE_CONVERSATIONS = scoped(_SCOPE_CONVERSATIONS + "DETACH DELETE c")
+DELETE_SCOPE_ALIASES = _DELETE_SCOPE_ALIASES.statement
+_DELETE_USER_ALIASES = ForgetStep(
+    "MATCH (a:Alias) WHERE $conversationId IS NULL AND a.userId = $userId",
+    "a", "DETACH DELETE a",
+)
+DELETE_USER_ALIASES = _DELETE_USER_ALIASES.statement
+_DELETE_SCOPE_ENTITIES = ForgetStep(
+    f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')}",
+    "e", "DETACH DELETE e", scoped_match=True,
+)
+DELETE_SCOPE_ENTITIES = _DELETE_SCOPE_ENTITIES.statement
+_DELETE_SCOPE_CONVERSATIONS = ForgetStep(
+    _SCOPE_CONVERSATIONS.rstrip(),
+    "c", "DETACH DELETE c", scoped_match=True,
+)
+DELETE_SCOPE_CONVERSATIONS = _DELETE_SCOPE_CONVERSATIONS.statement
 
 # forget(Scope(u, c)) reads this first: whether the store holds anything of the conversation for
 # the scope's user (the conversation, or a message, statement or trace that names it). The
@@ -1033,10 +1060,11 @@ CURSORS_RESET = scoped(
 )
 
 # Sent by every forget(), after DELETE_SCOPE_CONVERSATIONS (ADR 0100).
-DELETE_SCOPE_CURSORS = scoped(
-    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND {_in_user('p')} AND {_in_conversation('p')} "
-    "DETACH DELETE p"
+_DELETE_SCOPE_CURSORS = ForgetStep(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND {_in_user('p')} AND {_in_conversation('p')}",
+    "p", "DETACH DELETE p", scoped_match=True,
 )
+DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
 # A graph snapshot carries the cursors, so a restored store is not processed again.
 SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE {_CURSOR} RETURN p.id AS id, properties(p) AS props ORDER BY id"
@@ -1894,13 +1922,16 @@ USER_REFLECTIONS_DELETE = (
 # forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
 # the scope's conversations' observations and reflections, every version; for a whole user
 # also the user-level reflections.
-DELETE_SCOPE_SUMMARIES = scoped(
-    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x DETACH DELETE x"
+_DELETE_SCOPE_SUMMARIES = ForgetStep(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x",
+    "x", "DETACH DELETE x", scoped_match=True,
 )
-DELETE_SCOPE_USER_REFLECTIONS = (
-    "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId "
-    "DETACH DELETE r"
+DELETE_SCOPE_SUMMARIES = _DELETE_SCOPE_SUMMARIES.statement
+_DELETE_SCOPE_USER_REFLECTIONS = ForgetStep(
+    "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId",
+    "r", "DETACH DELETE r",
 )
+DELETE_SCOPE_USER_REFLECTIONS = _DELETE_SCOPE_USER_REFLECTIONS.statement
 
 # --- Entity communities, their summaries, and graph retrieval ---------------------------
 #
@@ -1972,9 +2003,11 @@ COMMUNITIES_WRITE = (
 COMMUNITY_RUN_TOUCH = "MATCH (c:Community) WHERE c.userId = $userId SET c.runSize = $runSize, c.updatedAt = $now"
 DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId DETACH DELETE c"
 # forget(): a whole user's communities; a conversation's forgetting drops the user's summaries.
-DELETE_SCOPE_COMMUNITIES = scoped(
-    f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')} DETACH DELETE c"
+_DELETE_SCOPE_COMMUNITIES = ForgetStep(
+    f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')}",
+    "c", "DETACH DELETE c", scoped_match=True,
 )
+DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
     f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
     "REMOVE c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
@@ -2333,9 +2366,11 @@ ANALYSIS_SAME_AS_COUNTS_IN_SCOPE = scoped(
 # forget(): the scope user's analysis records, for a user and for one of its conversations (whose
 # forgetting makes the next flush compute every step of the user again). Sent whatever the
 # switches say (ADR 0100); the tuple joins forget's fixed lists (`forget_statements`).
-DELETE_SCOPE_ANALYSIS_RECORDS = (
-    f"MATCH (p:PipelineMeta) WHERE {_FORGET_FOUND} AND {_ANALYSIS} AND p.userId = $userId DELETE p")
-ANALYSIS_FORGET: tuple[str, ...] = (DELETE_SCOPE_ANALYSIS_RECORDS,)  # extended below by each analysis's deletes
+_DELETE_SCOPE_ANALYSIS_RECORDS = ForgetStep(
+    f"MATCH (p:PipelineMeta) WHERE {_FORGET_FOUND} AND {_ANALYSIS} AND p.userId = $userId",
+    "p", "DELETE p",
+)
+DELETE_SCOPE_ANALYSIS_RECORDS = _DELETE_SCOPE_ANALYSIS_RECORDS.statement
 
 # Salience: the degree method's per-node counts and the writes.
 SALIENCE_STATEMENT_LINKS = (
@@ -2366,11 +2401,12 @@ SALIENCE_CLEAR_STATEMENT = _salience_clear("Statement")
 SALIENCE_CLEAR_ENTITY = _salience_clear("Entity")
 # forget(): the scope user's salience scores, which forgetting a conversation would otherwise leave on
 # the statements and entities that stay, computed with it, until the next flush.
-FORGET_USER_SALIENCE = (
+_FORGET_USER_SALIENCE = ForgetStep(
     f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
-    "AND n.salience IS NOT NULL "
-    "REMOVE n.salience")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SALIENCE)
+    "AND n.salience IS NOT NULL",
+    "n", "REMOVE n.salience",
+)
+FORGET_USER_SALIENCE = _FORGET_USER_SALIENCE.statement
 # The feature leg's read, for the candidates the other legs found.
 SALIENCE_OF_MESSAGES = scoped(
     f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} AND m.salience IS NOT NULL "
@@ -2806,19 +2842,29 @@ _FORGET_SKILL = (
 def _delete_skill_parts(relationship: str, label: str) -> str:
     return (
         f"MATCH (sk:Skill)-[:HAS_VERSION]->(:SkillVersion)-[:{relationship}]->(p:{label}) WHERE {_FORGET_SKILL} "
-        "WITH DISTINCT p DETACH DELETE p"
+        "WITH DISTINCT p"
     )
 
 
-DELETE_SCOPE_SKILL_STEPS = scoped(_delete_skill_parts("HAS_STEP", "SkillStep"))
-DELETE_SCOPE_SKILL_COMPONENTS = scoped(_delete_skill_parts("HAS_COMPONENT", "SkillComponent"))
+_DELETE_SCOPE_SKILL_STEPS = ForgetStep(
+    _delete_skill_parts("HAS_STEP", "SkillStep"),
+    "p", "DETACH DELETE p", scoped_match=True,
+)
+DELETE_SCOPE_SKILL_STEPS = _DELETE_SCOPE_SKILL_STEPS.statement
+_DELETE_SCOPE_SKILL_COMPONENTS = ForgetStep(
+    _delete_skill_parts("HAS_COMPONENT", "SkillComponent"),
+    "p", "DETACH DELETE p", scoped_match=True,
+)
+DELETE_SCOPE_SKILL_COMPONENTS = _DELETE_SCOPE_SKILL_COMPONENTS.statement
 # The skill and its versions in one statement: a later statement could no longer find the
 # skill through versions that are gone.
-DELETE_SCOPE_SKILLS = scoped(
+_DELETE_SCOPE_SKILLS = ForgetStep(
     f"MATCH (sk:Skill) WHERE {_FORGET_SKILL} "
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
-    "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n DETACH DELETE n"
+    "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
+    "n", "DETACH DELETE n", scoped_match=True,
 )
+DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
 
 # Before the conversation's messages go: their ids leave every relation's sourceMessages
 # (the relation stays, with an empty list when every source was forgotten).
@@ -2890,26 +2936,33 @@ FORGET_JOBS = (
 )
 
 
-def bounded_forget_statement(statement: str, *, remaining: bool = False) -> str:
-    """One execution of a user-forget statement, limited to $batchNodes targets.
+FORGET_JOBS_PAGE = (
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' "
+    "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id ORDER BY id LIMIT $limit"
+)
 
-    The user list's writes all end in one DELETE, DETACH DELETE or REMOVE of one variable. With
-    `remaining`, the same bounded match only counts whether another execution is needed.
-    """
-    for marker in (" DETACH DELETE ", " DELETE ", " REMOVE ", " SET "):
-        head, found, tail = statement.rpartition(marker)
-        if found:
-            variable = tail.split(None, 1)[0].split(".", 1)[0]
-            action = f"RETURN count({variable}) AS n" if remaining else marker.strip() + " " + tail
-            bounded = f"{head} WITH {variable} LIMIT $batchNodes {action}"
-            return scoped(bounded) if isinstance(statement, ScopedStatement) else bounded
-    raise ValueError(f"forget statement has no bounded write: {statement}")
+
+def user_forget_steps() -> tuple[ForgetStep, ...]:
+    """Durable order: pending jobs store an index into this sequence."""
+    return (
+        _DELETE_SCOPE_SKILL_STEPS, _DELETE_SCOPE_SKILL_COMPONENTS, _DELETE_SCOPE_SKILLS,
+        _DELETE_SCOPE_TOOL_CALLS, _DELETE_SCOPE_STEPS, _DELETE_SCOPE_TRACES, _DELETE_SCOPE_MESSAGES,
+        _DELETE_SCOPE_STATEMENTS, _DELETE_SCOPE_ALIASES, _DELETE_USER_ALIASES, _DELETE_SCOPE_ENTITIES,
+        _DELETE_SCOPE_SUMMARIES, _DELETE_SCOPE_USER_REFLECTIONS, _DELETE_SCOPE_CONVERSATIONS,
+        _DELETE_SCOPE_CURSORS, _DELETE_SCOPE_COMMUNITIES, *_ANALYSIS_FORGET_STEPS,
+    )
+
+
+def bounded_forget_statement(statement: str, *, remaining: bool = False) -> str:
+    """Find the bounded form of a declared whole-user erase operation."""
+    step = _USER_FORGET_BY_STATEMENT[statement]
+    return step.remaining if remaining else step.bounded
 
 
 def forget_statements(scope: Scope) -> tuple[str, ...]:
     """What `Memory.forget(scope)` sends, in order: one fixed list per shape of scope, whatever
     the configuration (ADR 0100). A conversation's list runs in one transaction; a whole user's
-    runs through `bounded_forget_statement`. A feature that writes something
+    uses the bounded forms of the same operations. A feature that writes something
     these lists would leave adds its statement here in the same change. Every
     statement is sent with the scope's parameters and `conversationFound`
     (FORGET_CONVERSATION_FOUND); a statement that resets something of the whole user when a
@@ -2920,10 +2973,7 @@ def forget_statements(scope: Scope) -> tuple[str, ...]:
     # whole set goes, so the next flush computes it without the conversation. ANALYSIS_FORGET is
     # read at call time because each analysis's section further down this module extends it.
     if scope.conversation_id is None:
-        return (*skills, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES, DELETE_SCOPE_MESSAGES,
-                DELETE_SCOPE_STATEMENTS, DELETE_SCOPE_ALIASES, DELETE_USER_ALIASES, DELETE_SCOPE_ENTITIES, DELETE_SCOPE_SUMMARIES,
-                DELETE_SCOPE_USER_REFLECTIONS, DELETE_SCOPE_CONVERSATIONS, DELETE_SCOPE_CURSORS,
-                DELETE_SCOPE_COMMUNITIES, *ANALYSIS_FORGET)
+        return tuple(step.statement for step in user_forget_steps())
     return (*skills, FORGET_RELATION_SOURCES,
             for_user(scope, user=FORGET_MENTION_COUNTS_USER, shared=FORGET_MENTION_COUNTS_SHARED),
             FORGET_CONVERSATION_RULES, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES,
@@ -3163,14 +3213,18 @@ for _label in _STRUCT_LABELS:
 del _label, _upper, _other
 # forget(Scope(u, c)): the user's text-derived structural results go with the analysis records, so the
 # next flush computes them without the forgotten conversation.
-FORGET_USER_STRUCT_EDGES = (
+_FORGET_USER_STRUCT_EDGES = ForgetStep(
     f"MATCH (a)-[r:STRUCT_SIMILAR]->() WHERE {_FORGET_FOUND} AND (a:Message OR a:Statement OR a:Entity) "
-    "AND a.userId = $userId DELETE r")
-FORGET_USER_STRUCT_VECTORS = (
+    "AND a.userId = $userId",
+    "r", "DELETE r",
+)
+FORGET_USER_STRUCT_EDGES = _FORGET_USER_STRUCT_EDGES.statement
+_FORGET_USER_STRUCT_VECTORS = ForgetStep(
     f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
-    "AND n.structEmbedding IS NOT NULL "
-    "REMOVE n.structEmbedding")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_STRUCT_EDGES, FORGET_USER_STRUCT_VECTORS)
+    "AND n.structEmbedding IS NOT NULL",
+    "n", "REMOVE n.structEmbedding",
+)
+FORGET_USER_STRUCT_VECTORS = _FORGET_USER_STRUCT_VECTORS.statement
 
 # Path embeddings.
 PATH_ENTITY_NAMES = (
@@ -3211,8 +3265,11 @@ PATH_STEP_STATEMENTS = scoped(
     "RETURN DISTINCT step[0] AS a, step[1] AS b, s.id AS id, s.saidAt AS createdAt ORDER BY a, b, id"
 )
 # forget(): the scope user's paths, for the user and for one of its conversations.
-DELETE_SCOPE_PATHS = f"MATCH (p:EntityPath) WHERE {_FORGET_FOUND} AND p.userId = $userId DETACH DELETE p"
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, DELETE_SCOPE_PATHS)
+_DELETE_SCOPE_PATHS = ForgetStep(
+    f"MATCH (p:EntityPath) WHERE {_FORGET_FOUND} AND p.userId = $userId",
+    "p", "DETACH DELETE p",
+)
+DELETE_SCOPE_PATHS = _DELETE_SCOPE_PATHS.statement
 
 # --- Retention ----------------------------------------------------------------------------------
 #
@@ -3414,15 +3471,30 @@ BRIDGE_OF_STATEMENTS = scoped(
 # forget() (ADR 0100): the user's suggestions, neighbourhood embeddings and betweenness, for a user
 # and for one of its conversations (whose forgetting makes the next flush compute them again).
 # Each checks `_FORGET_FOUND`: a conversation the store holds nothing of resets none.
-FORGET_USER_SUGGESTIONS = (
-    f"MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE {_FORGET_FOUND} AND a.userId = $userId DELETE r")
-FORGET_USER_NEIGHBOURHOOD = (
-    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL "
-    "REMOVE e.neighbourhoodEmbedding"
+_FORGET_USER_SUGGESTIONS = ForgetStep(
+    f"MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE {_FORGET_FOUND} AND a.userId = $userId",
+    "r", "DELETE r",
 )
-FORGET_USER_BETWEENNESS = (
-    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.betweenness IS NOT NULL REMOVE e.betweenness")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SUGGESTIONS, FORGET_USER_NEIGHBOURHOOD, FORGET_USER_BETWEENNESS)
+FORGET_USER_SUGGESTIONS = _FORGET_USER_SUGGESTIONS.statement
+_FORGET_USER_NEIGHBOURHOOD = ForgetStep(
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL",
+    "e", "REMOVE e.neighbourhoodEmbedding",
+)
+FORGET_USER_NEIGHBOURHOOD = _FORGET_USER_NEIGHBOURHOOD.statement
+_FORGET_USER_BETWEENNESS = ForgetStep(
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.betweenness IS NOT NULL",
+    "e", "REMOVE e.betweenness",
+)
+FORGET_USER_BETWEENNESS = _FORGET_USER_BETWEENNESS.statement
+
+_ANALYSIS_FORGET_STEPS = (
+    _DELETE_SCOPE_ANALYSIS_RECORDS, _FORGET_USER_SALIENCE,
+    _FORGET_USER_STRUCT_EDGES, _FORGET_USER_STRUCT_VECTORS, _DELETE_SCOPE_PATHS,
+    _FORGET_USER_SUGGESTIONS, _FORGET_USER_NEIGHBOURHOOD, _FORGET_USER_BETWEENNESS,
+)
+ANALYSIS_FORGET = tuple(step.statement for step in _ANALYSIS_FORGET_STEPS)
+_USER_FORGET_BY_STATEMENT = {step.statement: step for step in user_forget_steps()}
+
 
 # --- Integration: the neo4j-graphrag entity resolver ------------------------------------
 

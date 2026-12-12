@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -58,18 +59,30 @@ APPROVED_ADDITIONS = [
 REQUIRED = RECORDINGS + RECORDING_TABLE + FULLTEXT_CROWDING + REPLAYS_AND_PLAN + APPROVED_ADDITIONS
 
 
-def test_the_w0_exit_marker_selects_every_required_part():
+def test_the_w0_exit_marker_selects_every_required_part(tmp_path):
     root = Path(__file__).resolve().parents[1]
+    manifest = tmp_path / "collected.json"
+    collection_script = """
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+
+class CollectNodeIds:
+    def pytest_collection_finish(self, session):
+        Path(sys.argv[1]).write_text(json.dumps([item.nodeid for item in session.items]))
+
+
+raise SystemExit(pytest.main(["--collect-only", "-q", "-m", "w0_exit"], plugins=[CollectNodeIds()]))
+"""
     collected = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "w0_exit"],
+        [sys.executable, "-c", collection_script, str(manifest)],
         cwd=root,
         capture_output=True,
         text=True,
     )
     assert collected.returncode == 0, collected.stdout + collected.stderr
-    selected = {
-        line.strip().partition("[")[0]
-        for line in collected.stdout.splitlines()
-        if line.startswith("tests/") and "::" in line
-    }
+    selected = {nodeid.partition("[")[0] for nodeid in json.loads(manifest.read_text())}
     assert set(REQUIRED) <= selected, f"missing from the W0 exit set: {sorted(set(REQUIRED) - selected)}"

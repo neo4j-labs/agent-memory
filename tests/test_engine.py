@@ -17,6 +17,10 @@ class NoStore:
     """A store that fails if a configuration-only check tries to use it."""
 
     async def read(self, cypher, params):
+        from neo4j_agent_memory import queries as Q
+
+        if cypher == Q.FORGET_JOB:
+            return []
         raise AssertionError("no read expected")
 
     async def write(self, cypher, params):

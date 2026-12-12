@@ -21,7 +21,7 @@ from neo4j_agent_memory.write.learn import (
     Learned, SKILLS_V1, RULES_BLOCK, DECISIONS_BLOCK, family_policies, render_family, system_prompt, validate,
     with_policies,
 )
-from support.recording import RecordingStore, dump
+from support.recording import BrokenLimits, RecordingStore, dump
 from write_fakes import LearnLLM, learn_reply, learned, rendered_calls, skill_, step_
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
@@ -731,13 +731,6 @@ async def test_the_decision_entity_lookup_is_cut_to_the_stores_declared_limits(s
     # "Chose to call find_booking. find_booking not calling it": ten terms, eight distinct.
     assert limited.sent(Q.ENTITY_FULLTEXT_SEARCH) == ["chose to call"]
     assert report.written["decisions"] == 1 and not report.failed
-
-
-class BrokenLimits(RecordingStore):
-    """A store whose `fulltext_limits()` raises, as a store of one's own may."""
-
-    def fulltext_limits(self, properties: int) -> tuple[int, int]:
-        raise RuntimeError("no limits here")
 
 
 async def test_learn_with_keyword_search_off_reads_no_limits(store):

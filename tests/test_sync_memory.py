@@ -278,10 +278,6 @@ class SlowStore:
     def __init__(self, inner: Any) -> None:
         self.inner, self.delay = inner, 1.0
 
-    @property
-    def supports_forget_jobs(self) -> bool:
-        return getattr(self.inner, "supports_forget_jobs", False)
-
     async def read(self, cypher, params):
         await asyncio.sleep(self.delay)
         return await self.inner.read(cypher, params)

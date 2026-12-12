@@ -14,11 +14,12 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import MappingProxyType
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Callable, Mapping, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TypeVar
 
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import search as _search
+from neo4j_agent_memory._forget import ForgetJobs, _WriteIntent
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
@@ -28,7 +29,7 @@ from neo4j_agent_memory.models import Context, FlushResult, Message, SearchResul
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.stores.base import GraphStore, is_read_only, supports_forget_jobs
+from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 # The namespace classes live in `neo4j_agent_memory.namespaces`, one module per namespace; they,
 # and the public constants of two of them, are importable from here too.
@@ -41,6 +42,9 @@ __all__ = [
     "LongTermMemory", "MESSAGE_ROLES", "Memory", "ReasoningMemory", "RetentionMemory", "ShortTermMemory",
     "TOOL_CALL_STATUSES",
 ]
+
+
+_T = TypeVar("_T")
 
 
 class Memory:
@@ -77,27 +81,18 @@ class Memory:
         if llm is not None:
             llm = _check_llm(llm)
         self.store = store
-        self._forget_jobs = supports_forget_jobs(store)
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
+        self._forget = ForgetJobs(lambda: self.store, self.config.forget.batch_nodes)
         # A store opened read-only makes the Memory read-only too.
         self.read_only = bool(read_only) or is_read_only(store)
         self.calls = calls
         self.llm = llm
         self._clock = clock or (lambda: datetime.now(timezone.utc))
-        # Held by flush(), learn() and forget(), so they never overlap. One per event loop
+        # Serializes flush(), learn() and transactional forget(). One lock per event loop
         # (`_flush_lock`): an asyncio.Lock is bound to the loop that first waits on it, and a
         # Memory may be used from more than one asyncio.run.
         self._lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
-        # Set while no delayed flush write is in flight. Whole-user forget waits for every current
-        # write, never for the flush lock or a model call, before its confirming pass. The count is
-        # per event loop: one writer finishing must not release the barrier while another is blocked.
-        self._window_write: tuple[asyncio.AbstractEventLoop, asyncio.Event, int] | None = None
-        # Users a whole-user forget hid during this Memory's current flush. The job may already
-        # be gone by the time a delayed model call returns; its window is still dropped. The
-        # depth gives the set its flush lifetime, so a later run_stage() is not suppressed.
-        self._forgotten_during_flush: set[str] = set()
-        self._flush_depth = 0
         # Writes whose MERGE has no uniqueness constraint behind it (a conversation and its
         # message indexes, a trace's step numbers, the shared Tool registry) are serialised
         # per key within this Memory (`_serial`), so concurrent calls on one Memory never
@@ -157,10 +152,11 @@ class Memory:
     ) -> SearchResult:
         """Hits per kind and leg; `result.legs` names any leg that did not run."""
         _search.validate_search(kinds, k)
-        forgotten = await self._forgetting(scope)
-        return await _search.search(
-            self.store, self.embedder, self.config, query, scope, kinds, k, threshold,
-            calls=self.calls, forgotten=forgotten,
+        return await self._read_scope(
+            scope, lambda: _search.search(
+                self.store, self.embedder, self.config, query, scope, kinds, k, threshold, calls=self.calls,
+            ),
+            hidden=SearchResult((), tuple(_search.forgetting_reports(kinds))),
         )
 
     async def context(self, query: str, scope: Scope, token_budget: int | None = None) -> Context:
@@ -190,7 +186,7 @@ class Memory:
             await _learn.require_gds(self)
         await self._refuse_forgetting(scope)
         async with self._flush_lock():
-            async with self._flush_scope():
+            async with self._forget.flush():
                 return await _learn.learn(self, scope)
 
     async def recall_procedures(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
@@ -246,126 +242,24 @@ class Memory:
         (community summaries, the graph analytics' results) do nothing. The verb's name is
         ADR 0080's."""
         self._writable()
-        if not self._forget_jobs:
-            # A minimal third-party GraphStore has no engine capability marker. Keep its original
-            # one-transaction contract; both shipped engines and their wrappers support jobs.
+        if scope.conversation_id is None and self._forget.batch_nodes is not None:
+            await self._erase_user(scope)
+        else:
             async with self._flush_lock():
-                await self._write(await self._forget_ops(scope))
-                if self._retrievals is not None:
-                    self._retrievals.pop(scope.user_id, None)
-            return
-        if scope.conversation_id is not None:
-            async with self._flush_lock():
-                await self._refuse_forgetting(scope)
-                await self._write(await self._forget_ops(scope))
-                if self._retrievals is not None:  # a forgotten id is never written by a later flush
-                    self._retrievals.pop(scope.user_id, None)
-            return
-        await self._forget_user(scope)
+                if scope.conversation_id is not None:
+                    await self._refuse_forgetting(scope)
+                await self._write_scoped(scope, await self._forget_transaction_ops(scope))
+                self._clear_retrievals(scope.user_id)
 
-    async def close(self) -> None:
-        await self.store.close()
+    def _clear_retrievals(self, user: str) -> None:
+        if self._retrievals is not None:
+            self._retrievals.pop(user, None)
 
-    # --- internals -----------------------------------------------------------------
+    async def _erase_user(self, scope: Scope) -> None:
+        async with self._serial(f"forget:{scope.user_id}"):
+            await self._forget.erase(scope, lambda: self._clear_retrievals(scope.user_id))
 
-    @staticmethod
-    def _forget_job_id(scope: Scope) -> str:
-        return f"forget:{scope.user_id}"
-
-    async def _forgetting(self, scope: Scope) -> bool:
-        """Whether the scope's whole-user forget job exists, through its unique key."""
-        if not self._forget_jobs:
-            return False
-        rows = await self.store.read(Q.FORGET_JOB, {"jobId": self._forget_job_id(scope)})
-        return bool(rows)
-
-    async def _refuse_forgetting(self, scope: Scope) -> None:
-        if await self._forgetting(scope):
-            raise ScopeError("this user is being forgotten; write again after forget() returns")
-
-    async def _forget_user(self, scope: Scope) -> None:
-        """Hide a whole user, then finish its bounded, resumable delete job."""
-        job = {"jobId": self._forget_job_id(scope)}
-        await _schema.require_schema_record(self.store)
-        await self.store.write_batch([(Q.FORGET_JOB_START, job)])
-        self._forgotten_during_flush.add(scope.user_id)
-        try:
-            if self._retrievals is not None:
-                self._retrievals.pop(scope.user_id, None)
-            statements = Q.forget_statements(scope)
-            params: dict[str, Any] = {
-                **scope.params(), "conversationFound": True, "batchNodes": self.config.forget.batch_nodes,
-            }
-            passes = 0
-            while True:
-                start = 0
-                if passes == 0:
-                    rows = await self.store.read(Q.FORGET_JOB, job)
-                    start = int(rows[0]["nextStatement"]) if rows else 0
-                changed = False
-                for index in range(start, len(statements)):
-                    statement = statements[index]
-                    remaining = Q.bounded_forget_statement(statement, remaining=True)
-                    bounded = Q.bounded_forget_statement(statement)
-                    while True:
-                        found = bool((await self.store.read(remaining, params))[0]["n"])
-                        changed = changed or found
-                        await self.store.write_batch([(bounded, params)])
-                        if not found:
-                            break
-                    await self.store.write_batch([(Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1})])
-                passes += 1
-                if passes >= 2 and not changed:
-                    break
-                # Let every delayed write that is in flight finish, then confirm that its user's
-                # rows go too. A delayed model call holds no barrier and does not make forget wait.
-                await self._wait_for_window_write()
-            await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
-        finally:
-            # Without an active flush there is no later owner of this marker. The pending job
-            # remains the source of truth after a failure, and reclaim() retries it.
-            if not self._flush_depth:
-                self._forgotten_during_flush.discard(scope.user_id)
-
-    async def _reclaim_forgets(self) -> int:
-        if not self._forget_jobs:
-            return 0
-        rows = await self.store.read(Q.FORGET_JOBS, {})
-        for row in rows:
-            await self._forget_user(Scope(row["id"][len("forget:"):]))
-        return len(rows)
-
-    def _window_write_event(self) -> asyncio.Event:
-        loop = asyncio.get_running_loop()
-        if self._window_write is None or self._window_write[0] is not loop:
-            event = asyncio.Event()
-            event.set()
-            self._window_write = (loop, event, 0)
-        return self._window_write[1]
-
-    @asynccontextmanager
-    async def _writing_window(self) -> AsyncIterator[None]:
-        loop = asyncio.get_running_loop()
-        event = self._window_write_event()
-        assert self._window_write is not None
-        _, _, count = self._window_write
-        self._window_write = (loop, event, count + 1)
-        event.clear()
-        try:
-            yield
-        finally:
-            assert self._window_write is not None and self._window_write[0] is loop
-            _, _, count = self._window_write
-            self._window_write = (loop, event, count - 1)
-            if count == 1:
-                event.set()
-
-    async def _wait_for_window_write(self) -> None:
-        await self._window_write_event().wait()
-
-    async def _forget_ops(self, scope: Scope) -> list[tuple[str, Mapping[str, Any]]]:
-        """forget()'s statements with their parameters: the fixed list for the scope's shape,
-        each with `conversationFound` (FORGET_CONVERSATION_FOUND, true without a conversation)."""
+    async def _forget_transaction_ops(self, scope: Scope) -> list[tuple[str, Mapping[str, Any]]]:
         params: dict[str, Any] = dict(scope.params())
         found = True
         if scope.conversation_id is not None:
@@ -373,23 +267,31 @@ class Memory:
         params["conversationFound"] = found
         return [(statement, params) for statement in Q.forget_statements(scope)]
 
+    async def close(self) -> None:
+        await self.store.close()
+
+    # --- internals -----------------------------------------------------------------
+
+    async def _refuse_forgetting(self, scope: Scope) -> None:
+        self._check_write_admitted(not await self._forget.hidden(scope.user_id))
+
+    @staticmethod
+    def _check_write_admitted(admitted: bool) -> None:
+        if not admitted:
+            raise ScopeError("this user is being forgotten; write again after forget() returns")
+
+    async def _read_scope(self, scope: Scope, read: Callable[[], Awaitable[_T]], *, hidden: _T) -> _T:
+        return await self._forget.read(scope.user_id, read, hidden)
+
+    async def _read_scoped(self, scope: Scope, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        return await self._read_scope(scope, lambda: self._read(cypher, params), hidden=[])
+
     def _flush_lock(self) -> asyncio.Lock:
         """The flush lock of the running event loop."""
         loop = asyncio.get_running_loop()
         if self._lock is None or self._lock[0] is not loop:
             self._lock = (loop, asyncio.Lock())
         return self._lock[1]
-
-    @asynccontextmanager
-    async def _flush_scope(self) -> AsyncIterator[None]:
-        """Own the forget markers for one flush, including a direct runner.flush() call."""
-        self._flush_depth += 1
-        try:
-            yield
-        finally:
-            self._flush_depth -= 1
-            if not self._flush_depth:
-                self._forgotten_during_flush.clear()
 
     @asynccontextmanager
     async def _serial(self, key: str) -> AsyncIterator[None]:
@@ -420,23 +322,26 @@ class Memory:
         if self.read_only:
             raise ReadOnlyError("this Memory is read-only")
 
-    async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]], *, user_id: str | None = None) -> bool:
+    async def _prepare_write(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         self._writable()
         for _, params in ops:
             check_embeddings(params, self.config.embedding.dimensions)
         await _schema.require_schema_record(self.store)
-        if user_id is None:
-            await self.store.write_batch(ops)
-            return True
-        async with self._writing_window():
-            if user_id in self._forgotten_during_flush or await self._forgetting(Scope(user_id)):
-                return False
-            await self.store.write_batch(ops)
-            return True
+
+    async def _write_metadata(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Write internal metadata with no user ownership, such as stage model evidence."""
+        await self._prepare_write(ops)
+        await self.store.write_batch(ops)
+
+    async def _write_scoped(self, scope: Scope, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
+                            intent: _WriteIntent | None = None) -> None:
+        await self._prepare_write(ops)
+        self._check_write_admitted(await self._forget.write(scope.user_id, ops, delayed=False, intent=intent))
 
     async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
-        """Write one user's delayed work unless its whole-user forget has started; hold the write barrier."""
-        return await self._write(ops, user_id=user_id)
+        """Commit delayed user work while holding the erase job's write barrier."""
+        await self._prepare_write(ops)
+        return await self._forget.write(user_id, ops, delayed=True)
 
     async def _read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         return await self.store.read(cypher, params)
@@ -470,14 +375,18 @@ class Memory:
         """One kind's search, the namespaces' and `get_precedents`' seam: the kind's own options
         (`threshold`, `category`, `success_only`) are passed by the caller that has them."""
         check_count(limit, "limit")
-        if await self._forgetting(scope):
-            return SearchResult((), tuple(_search.forgetting_reports((kind,))))
-        embedding = await _search.query_embedding(self.embedder, self.config, query, self.calls)
-        hits, reports = await _search.search_kind(
-            self.store, self.config, query, scope, kind, limit, embedding,
-            threshold=threshold, category=category, success_only=success_only,
+
+        async def search() -> SearchResult:
+            embedding = await _search.query_embedding(self.embedder, self.config, query, self.calls)
+            hits, reports = await _search.search_kind(
+                self.store, self.config, query, scope, kind, limit, embedding,
+                threshold=threshold, category=category, success_only=success_only,
+            )
+            return SearchResult(tuple(hits), tuple(reports))
+
+        return await self._read_scope(
+            scope, search, hidden=SearchResult((), tuple(_search.forgetting_reports((kind,)))),
         )
-        return SearchResult(tuple(hits), tuple(reports))
 
 
 def _check_llm(llm: Any) -> Any:
