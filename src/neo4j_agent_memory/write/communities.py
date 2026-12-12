@@ -224,7 +224,9 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
-                if existing and await memory._write_for_user(user, [(Q.DELETE_USER_COMMUNITIES, {"userId": user})]):
+                if existing:
+                    if not await run.write_for_user(user, [(Q.DELETE_USER_COMMUNITIES, {"userId": user})]):
+                        continue
                     run.count("users_removed")
                 continue
             size = _size(size_row)
@@ -259,7 +261,7 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
 
     lock = lock_op(memory, COMMUNITIES, user)
     if existing and all(row["runHash"] == digest for row in existing):
-        if await memory._write_for_user(user, [lock, (Q.COMMUNITY_RUN_TOUCH, {"userId": user, "runSize": size, "now": now})]):
+        if await run.write_for_user(user, [lock, (Q.COMMUNITY_RUN_TOUCH, {"userId": user, "runSize": size, "now": now})]):
             run.count("users_unchanged_graph")
             after.users_run.add(user)
         return
@@ -273,7 +275,7 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
         ops.append((Q.COMMUNITIES_WRITE, {"userId": user, "communities": communities, "now": now,
                                           "algorithm": config.algorithm, "runSize": size, "runConfig": fingerprint,
                                           "runHash": digest}))
-    if ops and not await memory._write_for_user(user, [lock, *ops]):
+    if ops and not await run.write_for_user(user, [lock, *ops]):
         return
     run.windows += 1
     run.count("users_run")
@@ -601,7 +603,7 @@ def _params(target: _Target) -> dict[str, Any]:
 async def _write_summary(run: StageRun, target: _Target, outcome: CommunitySummary) -> None:
     memory = run.memory
     title, summary = _validated(run, outcome)
-    written = await memory._write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_WRITE, {
+    written = await run.write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_WRITE, {
         **_params(target), "title": title, "summary": summary, "inputHash": target.input_hash,
         "prompt": memory.config.communities.prompt, "model": run.model, "now": memory._now()})])
     if written:
@@ -620,9 +622,9 @@ async def _write_failure(run: StageRun, target: _Target, outcome: CallFailure) -
         return  # recorded nowhere: the summary is asked for again at the next flush
     _, skip = give_up(verdict, target.candidate.failures, memory.config.flush.max_failures)
     if skip:
-        if await memory._write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_GIVE_UP, {
+        if await run.write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_GIVE_UP, {
                 **params, "inputHash": target.input_hash, "error": message[:SUMMARY_ERROR_CHARS]})]):
             run.skipped.append(line)
     else:
-        await memory._write_for_user(
+        await run.write_for_user(
             target.candidate.user, [(Q.COMMUNITY_SUMMARY_FAILURE, {**params, "error": message[:SUMMARY_ERROR_CHARS]})])

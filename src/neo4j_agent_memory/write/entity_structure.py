@@ -58,10 +58,12 @@ class EntityStructureStep:
         if memory.embedder is None:
             run.notes.append(NO_EMBEDDER)
 
-        async def one(user: str, size: int) -> None:
+        async def one(user: str, size: int) -> bool:
             vectors = await compute(memory, user, self.config)
-            await write_neighbourhoods(memory, user, vectors, config=config, size=size)
+            if not await write_neighbourhoods(memory, user, vectors, config=config, size=size):
+                return False
             run.count("vectors", len(vectors))
+            return True
 
         await analyse.each_user(run, ENTITY_STRUCTURE, config, self.config.structure_rerun_fraction, one)
 
@@ -89,9 +91,10 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, list[floa
 
 
 async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]], *,
-                               config: str = "given", size: int = 0) -> None:
+                               config: str = "given", size: int = 0) -> bool:
     """One transaction for the user: the lock, the vectors set, the stale ones cleared, and the
-    record. Also the internal writer the decisions' tests use on both backends."""
+    record. Also the internal writer the decisions' tests use on both backends. False when a
+    whole-user forget won the race."""
     memory._writable()
     rows = [{"id": i, "v": [float(x) for x in v]} for i, v in sorted(vectors.items())]
     digest = hashlib.sha256(json.dumps({"config": config, "rows": [[r["id"], [round(x, 6) for x in r["v"]]] for r in rows]},
@@ -101,4 +104,4 @@ async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, 
         ops.append((Q.NEIGHBOURHOOD_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.NEIGHBOURHOOD_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, ENTITY_STRUCTURE, user, config, size, digest))
-    await memory._write_for_user(user, ops)
+    return await memory._write_for_user(user, ops)
