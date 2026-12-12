@@ -15,9 +15,7 @@ A `Scope` has two parts that the library acts on:
 The empty string is not "no user" but the *shared scope*, a partition of its own for memory that belongs to nobody in particular.
 * `conversation_id`, optional: one of the user's conversations.
 
-Two more fields exist.
 `workspace_id` is written onto some nodes for other tools that read the same graph, and no query filters on it.
-`namespace` is reserved, and a scope that sets it is refused, because nothing would enforce it yet.
 
 include::partial$known-limits/workspace-isolates-nothing.adoc[]
 

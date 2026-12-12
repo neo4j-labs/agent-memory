@@ -13,10 +13,9 @@ A `Scope` has two fields that select memory:
 * `user_id`, required: the user whose memory it is. The empty string, `Scope("")`, is the shared scope: memory that belongs to no user.
 * `conversation_id`, optional: one of that user's conversations.
 
-It has two more:
+One optional field records metadata.
 
 * `workspace_id`, optional: written on some nodes as a label for your own use. No query filters on it, so it separates nothing; see the known limits below.
-* `namespace`: reserved. A `Scope` with one is refused with `ValueError`.
 
 There is no agent field.
 Memory is partitioned by user, not by agent: several agents serving the same user read and write the same memory.

@@ -202,7 +202,7 @@ class Memory:
 
     async def recall_procedures(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
         """The learned skills and verbatim rules that fit `task` (DESIGN.md 8.3): matched on
-        the task signature with the namespace filter inside the index query, slots reserved
+        the task signature with user and status filters after the index query, slots reserved
         by kind (`procedures.slots`), each item within `char_budget` characters (default
         `procedures.char_budget`). One section, `procedures`, or none when nothing is found.
         No model is called beyond the query embedding."""

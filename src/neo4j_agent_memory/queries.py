@@ -3014,20 +3014,18 @@ def forget_statements(scope: Scope) -> tuple[str, ...]:
 
 # --- Procedural memory: recall_procedures --------------------------------------------------
 #
-# The skill legs: the namespace filter inside the vector index query (`sk.namespace IS
-# NULL`: Scope.namespace is still refused), the user filter and `status = 'published'`
-# after it, so the vector leg over-fetches ($fetch).
+# Both skill legs filter by user and publication status after the index and over-fetch ($fetch).
 
 _SKILL_FIELDS = (*_props("sk", "id", "name", "description"), ("versionId", "sk.publishedVersionId"),
                  *_props("sk", "userId"))
 # The vector leg in the paged shape too (ADR 0258): with the index's page size it is crowded by the
 # one rule the fulltext legs follow (`search.page_crowded`), and reads deeper by itself.
 RECALL_SKILL_VECTOR_PAGED = scoped(_paged(
-    "sk", "Skill", "VECTOR INDEX idx_skill_embedding FOR $embedding WHERE sk.namespace IS NULL",
+    "sk", "Skill", "VECTOR INDEX idx_skill_embedding FOR $embedding",
     f"{_in_user('sk')} AND sk.status = 'published'", _SKILL_FIELDS, order="score DESC, sk.id",
 ))
 RECALL_SKILL_FULLTEXT_PAGED = scoped(_fulltext_paged(
-    "sk", "Skill", "idx_skill_fulltext", f"{_in_user('sk')} AND sk.status = 'published' AND sk.namespace IS NULL",
+    "sk", "Skill", "idx_skill_fulltext", f"{_in_user('sk')} AND sk.status = 'published'",
     _SKILL_FIELDS, order="score DESC, sk.id",
 ))
 

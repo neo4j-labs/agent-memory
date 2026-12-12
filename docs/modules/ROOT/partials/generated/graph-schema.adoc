@@ -2,7 +2,7 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 5
+:schema-draft: 7
 :schema-label-count: 24
 :schema-written-label-count: 23
 :schema-relationship-type-count: 45
@@ -129,6 +129,16 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
+
 |`id`
 |STRING
 |always
@@ -231,6 +241,16 @@ Written: By `remember()` and `short_term.add_messages()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
 
 |`id`
 |STRING
@@ -349,6 +369,16 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`createdByAgent`
+|STRING
+|when the writer names an agent
+|The agent that first created the item.
 
 |`conflictId`
 |STRING
@@ -497,6 +527,11 @@ Written: By the resolve stage while `resolve.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
 
 |`norm`
 |STRING
@@ -689,6 +724,16 @@ Written: By `reasoning.start_trace()`, and updated by `add_step()` and `complete
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
+
 |`id`
 |STRING
 |always
@@ -812,6 +857,16 @@ Written: By `reasoning.add_step()`.
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
+
 |`id`
 |STRING
 |always
@@ -864,6 +919,16 @@ Written: By `reasoning.record_tool_call()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
 
 |`id`
 |STRING
@@ -965,6 +1030,11 @@ Written: By the summarize stage while `summarize.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
 
 |`conflictId`
 |STRING
@@ -1094,6 +1164,11 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
 |`conflictId`
 |STRING
 |while several revisions are current
@@ -1201,6 +1276,11 @@ Written: By `learn()` while `learn.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
 
 |`conflictId`
 |STRING
@@ -1317,11 +1397,6 @@ Written: By `learn()` while `learn.enabled` is on.
 |always
 |When it was last written.
 
-|`namespace`
-|STRING
-|never: reserved
-|Not written today; the skill vector index can filter on it.
-
 |===
 
 [#schema-label-skillversion]
@@ -1334,6 +1409,11 @@ Written: By `learn()` while `learn.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
 
 |`rev`
 |STRING
@@ -1438,6 +1518,11 @@ Written: By `learn()` while `learn.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
 |`id`
 |STRING
 |always
@@ -1501,6 +1586,11 @@ Written: By `learn()` while `learn.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
 |`id`
 |STRING
 |always
@@ -1543,6 +1633,26 @@ Written: With one of its other labels; see each.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`agentId`
+|STRING
+|when agents are enabled
+|Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned.
+
+|`teamId`
+|STRING
+|for a team statement
+|Team named by the space key.
+
+|`boundUserId`
+|STRING
+|for an agent statement bound to a user
+|User whose evidence supports this statement.
 
 |`conflictId`
 |STRING
@@ -1847,6 +1957,11 @@ Written: While `communities.enabled` or `communities.summaries` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
 |`conflictId`
 |STRING
 |while several revisions are current
@@ -1969,6 +2084,11 @@ Written: While `path_embeddings.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
 
 |`id`
 |STRING
@@ -2521,6 +2641,16 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 |===
 |Property |Type |Present |What it holds
 
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`createdByAgent`
+|STRING
+|when the writer names an agent
+|The agent that first created the item.
+
 |`predicate`
 |STRING
 |always
@@ -2561,6 +2691,16 @@ A relationship between two entities, with one of the types on `long_term.allowed
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|always
+|The stored space key for this item.
+
+|`createdByAgent`
+|STRING
+|when the writer names an agent
+|The agent that first created the item.
 
 |`id`
 |STRING
@@ -3057,63 +3197,63 @@ Two live entities of one user that link prediction suggests are related, from th
 |`idx_message_embedding`
 |`Message`
 |`embedding`
-|`userId`, `conversationId`
+|`space`, `userId`, `conversationId`
 |1536
 |cosine
 
 |`idx_entity_embedding`
 |`Entity`
 |`embedding`
-|`userId`
+|`space`, `userId`
 |1536
 |cosine
 
 |`idx_entity_name_embedding`
 |`Entity`
 |`nameEmbedding`
-|`userId`
+|`space`, `userId`
 |1536
 |cosine
 
 |`idx_observation_embedding`
 |`Observation`
 |`embedding`
-|`conversationId`
+|`space`, `conversationId`
 |1536
 |cosine
 
 |`idx_reflection_embedding`
 |`Reflection`
 |`embedding`
-|`conversationId`
+|`space`, `conversationId`
 |1536
 |cosine
 
 |`idx_reasoningtrace_task_embedding`
 |`ReasoningTrace`
 |`taskEmbedding`
-|`userId`, `conversationId`
+|`space`, `userId`, `conversationId`
 |1536
 |cosine
 
 |`idx_agentstep_embedding`
 |`AgentStep`
 |`embedding`
-|`conversationId`, `traceId`
+|`space`, `conversationId`, `traceId`
 |1536
 |cosine
 
 |`idx_statement_embedding`
 |`Statement`
 |`embedding`
-|`userId`, `conversationId`
+|`space`, `userId`, `conversationId`
 |1536
 |cosine
 
 |`idx_skill_embedding`
 |`Skill`
 |`embedding`
-|`namespace`
+|`space`
 |1536
 |cosine
 

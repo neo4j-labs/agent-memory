@@ -18,11 +18,14 @@ Draft 1 holds:
   changelog.
 
 Draft 2 adds a fulltext index on `ReasoningTrace.task`, so trace keyword search can run.
+Draft 3 retires Skill.namespace and rebuilds the skill vector index without it.
 """
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import keys
@@ -37,7 +40,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 5
+SCHEMA_DRAFT = 7
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -60,6 +63,27 @@ ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
         "name", "type", "description", "canonicalName", "aliases", "content", "summary", "skillMd",
     ),
 }
+
+
+# Children with no userId inherit their parent's partition. Order matters for migration.
+SPACE_PARENTS = {
+    "Message": "(n)<-[:HAS_MESSAGE]-(p:Conversation)",
+    "Observation": "(n)<-[:HAS_OBSERVATION]-(p:Conversation)",
+    "Reflection": "(n)<-[:HAS_REFLECTION]-(p:Conversation)",
+    "Alias": "(n)-[:ALIAS_OF]->(p:Entity)",
+    "AgentStep": "(n)<-[:HAS_STEP]-(p:ReasoningTrace)",
+    "ToolCall": "(n)<-[:USED_TOOL]-(p:AgentStep)",
+    "SkillVersion": "(n)<-[:HAS_VERSION]-(p:Skill)",
+    "SkillStep": "(n)<-[:HAS_STEP]-(p:SkillVersion)",
+    "SkillComponent": "(n)<-[:HAS_COMPONENT]-(p:SkillVersion)",
+}
+SPACE_LABELS = ("Conversation", "Statement", "Entity", "ReasoningTrace", "Skill", "Community", "EntityPath", *SPACE_PARENTS)
+for _label in SPACE_LABELS:
+    ADDED_PROPERTIES[_label] = (*ADDED_PROPERTIES.get(_label, ()), "space")
+for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentStep", "ToolCall"):
+    ADDED_PROPERTIES[_label] += ("agentId",)
+ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
+ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
 
 
 def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
@@ -112,9 +136,17 @@ ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     SchemaObject("idx_reasoningtrace_task_fulltext", SchemaKind.FULLTEXT, "ReasoningTrace", ("task",), "rt"),
 )
 
+REMOVED_PROPERTIES = {"Skill": ("namespace",)}
+SPACE_VECTORS = {
+    o.name: replace(o, filters=("space",) if o.name == "idx_skill_embedding" else ("space", *o.filters))
+    for o in v1.SCHEMA_OBJECTS if o.kind == SchemaKind.VECTOR
+}
+SKILL_VECTOR = SPACE_VECTORS["idx_skill_embedding"]
+
 # Schema version 2 for an empty store, in the order setup() creates it.
 SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
-    *(o for o in v1.SCHEMA_OBJECTS if not any(o in replaced for replaced in REPLACED_INDEXES.values())),
+    *(SPACE_VECTORS.get(o.name, o) for o in v1.SCHEMA_OBJECTS
+      if not any(o in replaced for replaced in REPLACED_INDEXES.values())),
     *KEY_CONSTRAINT_OBJECTS,
     *ADDED_INDEX_OBJECTS,
 )
@@ -131,13 +163,15 @@ def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
     return statements_of(SCHEMA_OBJECTS, dimensions)
 
 
-def upgrade_from_v1_statements() -> tuple[str, ...]:
+def upgrade_from_v1_statements(dimensions: int) -> tuple[str, ...]:
     """The DDL of the step from version 1, each statement idempotent: for each key, drop the range
     index it replaces and create its constraint; then the added indexes."""
     statements: list[str] = []
     for constraint in KEY_CONSTRAINT_OBJECTS:
         statements += [index.drop_statement() for index in REPLACED_INDEXES[constraint.name]]
         statements.append(constraint.statement())
+    for vector in SPACE_VECTORS.values():
+        statements.extend((vector.drop_statement(), vector.statement(dimensions)))
     return (*statements, *(o.statement() for o in ADDED_INDEX_OBJECTS))
 
 
@@ -168,7 +202,7 @@ def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
 STEP_DESCRIPTION = (
     f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
     "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
-    "constraint, assign public identifiers and revisions, record the store origin and add indexes."
+    "constraint, retire Skill.namespace, assign spaces, rebuild vector indexes, assign public identifiers and revisions, record the store origin and add indexes."
 )
 
 
@@ -220,9 +254,28 @@ async def upgrade_from_v1(store: GraphStore, dimensions: int) -> None:
         )
     await _backfill_alias_ids(store)
     await _backfill_memories(store)
-    for statement in upgrade_from_v1_statements():
+    await _backfill_spaces(store)
+    await _retire_skill_namespaces(store)
+    for statement in upgrade_from_v1_statements(dimensions):
         await store.write(statement, {})
     await create_origin(store)
+
+
+async def _retire_skill_namespaces(store: GraphStore) -> None:
+    """Remove the legacy partition in bounded batches, including skills with no id."""
+    logger = logging.getLogger(__name__)
+    # As for alias backfill, migration runs without concurrent application writers.
+    # The same ordering selects the batch in both statements. Ties have identical warnings.
+    batch = ("MATCH (s:Skill) WHERE s.namespace IS NOT NULL "
+             "WITH s ORDER BY s.id, s.userId, s.namespace LIMIT $limit ")
+    params = {"limit": BACKFILL_BATCH}
+    while rows := await store.read(
+        batch + "RETURN s.id AS id, s.userId AS userId, s.namespace AS former", params,
+    ):
+        await store.write(batch + "REMOVE s.namespace", params)
+        for row in rows:
+            logger.warning("Retired Skill.namespace for id=%r userId=%r namespace=%r",
+                           row["id"], row["userId"], row["former"])
 
 
 def _held(label: str, prop: str, values: int, nodes: int) -> str:
@@ -328,3 +381,16 @@ async def _backfill_memories(store: GraphStore) -> None:
         "MATCH (sk:Skill)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sk.latestVersionId = sv.id "
         "SET sk.rev = sv.rev, sk.parentRevs = sv.parentRevs", {}
     )
+
+
+async def _backfill_spaces(store: GraphStore) -> None:
+    """Migrate the store's existing partitions without widening personal entities."""
+    for label in SPACE_LABELS:
+        batch = f"MATCH (n:{label}) WHERE n.space IS NULL WITH n LIMIT $limit "
+        owner = "'user:' + n.userId"
+        if parent := SPACE_PARENTS.get(label):
+            batch += f"OPTIONAL MATCH {parent} "
+            owner += ", p.space"
+        params = {"limit": BACKFILL_BATCH}
+        while await store.read(batch + "RETURN 1 AS found LIMIT 1", params):
+            await store.write(batch + f"SET n.space = coalesce({owner}, 'org:')", params)

@@ -81,12 +81,13 @@ Both run the same Cypher (a portable subset with no APOC) against the same schem
 
 ### Scope
 
-Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=None, namespace=None)`, and every query filters on it.
+Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, team_id=None)` to each operation, or bind the caller and conversation with `memory.session(SessionContext(...))`.
 
 - `user_id` is the partition. An empty string means the shared scope, stored with no user.
 - `conversation_id` names one conversation. Writing messages or starting a trace needs one. Facts, preferences, entities and traces are user-level, and a search for them reads across the user's conversations; a message search with a conversation in the scope stays within it.
 - `workspace_id` is written as a property; isolation between workspaces comes from which database the store points at.
-- `namespace` is reserved and must be `None`: no query filters on it yet, so it is refused rather than ignored.
+
+Agents are off by default. Enabling `agents.enabled` lets a user scope name an agent and a team. Use `level="agent"` for a fact or decision bound to the user, and `level="team"` to write a statement for a team. Statements default to personal. New entities are shared across the workspace. Existing personal entities remain personal. `Scope.agent("a")` and `Scope.workspace()` are wide read scopes. A session checks the store origin and enforces the grants supplied by the application.
 
 ### Three tiers
 
@@ -158,7 +159,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 5). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 7). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -189,7 +190,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 5) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 7) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
@@ -232,14 +233,14 @@ The namespaces use the compliance kit's method names. The signatures below give 
 
 - `add_entity(scope, name, entity_type, *, description)`, `get_entity(scope, entity_id)`, `get_entity_by_name(scope, name)`, `search_entities(scope, query, *, limit=10)`
 - `add_relationship(scope, source_id, target_id, relationship_type, *, properties)`, `get_related_entities(scope, entity_id, *, relationship_type, depth=1)`, `merge_duplicate_entities(scope, source_id, target_id, *, canonical_name)`
-- `add_fact(scope, subject, predicate, obj, *, statement_id)`, `search_facts(scope, query, *, limit=10)`
-- `add_preference(scope, category, preference, *, context, statement_id)`, `search_preferences(scope, query, *, category, limit=10)`
+- `add_fact(scope, subject, predicate, obj, *, statement_id, level=None)`, `search_facts(scope, query, *, limit=10)`
+- `add_preference(scope, category, preference, *, context, statement_id, level=None)`, `search_preferences(scope, query, *, category, limit=10)`
 
 `memory.reasoning`: traces and decisions.
 
 - `start_trace(scope, task, *, session_id, trace_id, started_at)`, `add_step(scope, trace_id, *, thought, action, observation, step_id, created_at)`, `record_tool_call(scope, step_id, tool_name, arguments, *, result, status="success", duration_ms, error, tool_call_id, created_at)`, `complete_trace(scope, trace_id, *, outcome, success, completed_at)`
 - `get_trace_with_steps(scope, trace_id)`, `list_traces(scope, *, limit=100)`, `get_tool_stats(scope, tool_name=None)`, `get_similar_traces(scope, task, *, limit=5, success_only=True)`
-- `record_decision(scope, *, chosen, alternatives, reason, text, outcome, based_on, entities, rules, precedent, trace_id, decision_id)`, `set_decision_outcome(scope, decision_id, outcome)`, `get_precedents(scope, situation, *, k=5)`
+- `record_decision(scope, *, chosen, alternatives, reason, text, outcome, based_on, entities, rules, precedent, trace_id, decision_id, level=None)`, `set_decision_outcome(scope, decision_id, outcome)`, `get_precedents(scope, situation, *, k=5)`
 
 The ids and times a caller may supply (`trace_id`, `step_id`, `tool_call_id`, `statement_id`, `started_at`, `created_at`, `completed_at`) default to `None`, meaning the library makes them. An id the scope already holds with the same values returns the stored record and writes nothing; with other values it raises `IdConflictError`; one another user holds raises `ScopeError`. An id is text of at most 1,024 characters. `status` takes a `ToolCallStatus` or its string value. `get_tool_stats` and `list_traces` narrow to the scope's conversation when it names one.
 
@@ -266,7 +267,7 @@ All results are frozen dataclasses.
 
 ### Errors
 
-Store, schema, configuration and processing errors are `AgentMemoryError`s. A call with an invalid argument (an unknown role, a missing `conversation_id`, a `Scope` with a namespace, a bad `limit`) raises a plain `ValueError` or `TypeError`. Errors from the Neo4j driver or relate-db reach the caller unchanged. Every error class is exported.
+Store, schema, configuration and processing errors are `AgentMemoryError`s. A call with an invalid argument (an unknown role, a missing `conversation_id`, a bad `limit`) raises a plain `ValueError` or `TypeError`. Errors from the Neo4j driver or relate-db reach the caller unchanged. Every error class is exported.
 
 | Error | Raised when |
 |---|---|

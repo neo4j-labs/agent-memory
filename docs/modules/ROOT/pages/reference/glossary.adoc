@@ -139,7 +139,6 @@ Stored with `remember()` or `short_term.add_messages()`.
 
 [[glossary-namespace]]namespace::
 One of the groups of methods on `Memory`: `short_term` (conversations and messages), `long_term` (entities, relationships, facts and preferences), `reasoning` (traces, steps, tool calls and decisions) and `retention` (what retention archived or demoted, and its undo); xref:reference/namespaces.adoc[] lists their methods.
-`Scope.namespace` is a different thing: a reserved field of a scope that must be `None`, because no query filters on it yet.
 
 [[glossary-observation]]observation (`Observation`)::
 A summary of a stretch of a conversation's messages, written by the summarize stage.

@@ -2,7 +2,7 @@
 returns is ADR 0097's.
 
 Candidates come from the legs of the kinds `procedures.slots` needs: skills (a vector
-leg over `idx_skill_embedding` with `sk.namespace IS NULL` inside the index query, the
+leg over `idx_skill_embedding` with the
 user and `status = 'published'` filters after it, and a fulltext leg over the skill's
 name and description), verbatim rules and decisions (the statement legs with the label
 `Rule` or `Decision`). Each kind's legs are fused by reciprocal rank fusion. A skill

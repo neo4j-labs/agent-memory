@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 5,
+  "schemaDraft": 7,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -11,6 +11,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -147,6 +161,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -304,6 +332,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
         {
           "name": "conflictId",
           "type": "STRING",
@@ -503,6 +545,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
         {
           "name": "norm",
           "type": "STRING",
@@ -755,6 +804,20 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -919,6 +982,20 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -984,6 +1061,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -1109,6 +1200,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
         {
           "name": "conflictId",
           "type": "STRING",
@@ -1281,6 +1379,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
           "name": "conflictId",
           "type": "STRING",
           "present": "while several revisions are current",
@@ -1423,6 +1528,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
         {
           "name": "conflictId",
           "type": "STRING",
@@ -1583,13 +1695,6 @@
           "present": "always",
           "always": true,
           "about": "When it was last written."
-        },
-        {
-          "name": "namespace",
-          "type": "STRING",
-          "present": "never: reserved",
-          "always": false,
-          "about": "Not written today; the skill vector index can filter on it."
         }
       ]
     },
@@ -1601,6 +1706,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
         {
           "name": "rev",
           "type": "STRING",
@@ -1738,6 +1850,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -1818,6 +1937,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -1878,6 +2004,34 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when agents are enabled",
+          "always": false,
+          "about": "Agent of the run or the agent that owns this statement. An empty run agent identifies Unassigned."
+        },
+        {
+          "name": "teamId",
+          "type": "STRING",
+          "present": "for a team statement",
+          "always": false,
+          "about": "Team named by the space key."
+        },
+        {
+          "name": "boundUserId",
+          "type": "STRING",
+          "present": "for an agent statement bound to a user",
+          "always": false,
+          "about": "User whose evidence supports this statement."
+        },
         {
           "name": "conflictId",
           "type": "STRING",
@@ -2251,6 +2405,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
           "name": "conflictId",
           "type": "STRING",
           "present": "while several revisions are current",
@@ -2414,6 +2575,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -3326,6 +3494,20 @@
       ],
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
+        {
           "name": "predicate",
           "type": "STRING",
           "present": "always",
@@ -3388,6 +3570,20 @@
       ],
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -3442,6 +3638,20 @@
         }
       ],
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -3498,6 +3708,20 @@
       ],
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -3552,6 +3776,20 @@
         }
       ],
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -3608,6 +3846,20 @@
       ],
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -3662,6 +3914,20 @@
         }
       ],
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -3718,6 +3984,20 @@
       ],
       "properties": [
         {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -3772,6 +4052,20 @@
         }
       ],
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The stored space key for this item."
+        },
+        {
+          "name": "createdByAgent",
+          "type": "STRING",
+          "present": "when the writer names an agent",
+          "always": false,
+          "about": "The agent that first created the item."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -4881,6 +5175,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "userId",
         "conversationId"
       ],
@@ -4899,6 +5194,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "userId"
       ],
       "options": {
@@ -4916,6 +5212,7 @@
         "nameEmbedding"
       ],
       "filters": [
+        "space",
         "userId"
       ],
       "options": {
@@ -4933,6 +5230,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "conversationId"
       ],
       "options": {
@@ -4950,6 +5248,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "conversationId"
       ],
       "options": {
@@ -4967,6 +5266,7 @@
         "taskEmbedding"
       ],
       "filters": [
+        "space",
         "userId",
         "conversationId"
       ],
@@ -4985,6 +5285,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "conversationId",
         "traceId"
       ],
@@ -5003,6 +5304,7 @@
         "embedding"
       ],
       "filters": [
+        "space",
         "userId",
         "conversationId"
       ],
@@ -5021,7 +5323,7 @@
         "embedding"
       ],
       "filters": [
-        "namespace"
+        "space"
       ],
       "options": {
         "vector.dimensions": 1536,
