@@ -2,7 +2,7 @@
 // statements under the step are recorded by docs/tools/record_steps.py from the script it
 // names: edit the caption, not the statements, and record again.
 // step agent.py: agent.py: the request and the reply as messages; a trace with three steps, each with its tool call (one timed out) and the tool it used; the hotel as an entity; and the decision, linked to its trace, to the search call it rested on and to the hotel.
-CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 2, schemaVersion: 2, workspaceId: ""}),
+CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 3, schemaVersion: 2, workspaceId: ""}),
        (n1:Conversation {createdAt: datetime('2026-12-10T22:12:53.316223Z'), id: "hotel-booking", updatedAt: datetime('2026-12-10T22:12:53.329960Z'), userId: "alice"}),
        (n2:Message {content: "Find us a hotel in Lisbon near the river, under $200 a night, for five nights.", conversationId: "hotel-booking", createdAt: datetime('2026-12-10T22:12:53.316223Z'), extractionStatus: "pending", id: "hotel-1", index: 0, ingestedAt: datetime('2026-12-10T22:12:53.316223Z'), metadata: "{}", role: "user", userId: "alice"}),
        (n3:ReasoningTrace {completedAt: datetime('2026-12-10T22:12:53.325363Z'), conversationId: "hotel-booking", id: "c4eab34d-875e-57fe-83d3-30f25b15a3b2", outcome: "Booked Casa do Rio, confirmation CR-2817", startedAt: datetime('2026-12-10T22:12:53.318473Z'), success: true, task: "Find us a hotel in Lisbon near the river, under $200 a night, for five nights.", updatedAt: datetime('2026-12-10T22:12:53.325363Z'), userId: "alice"}),

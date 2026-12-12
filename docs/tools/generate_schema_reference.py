@@ -88,6 +88,8 @@ def declared_properties() -> dict[str, set[str]]:
     found: dict[str, set[str]] = defaultdict(set)
     for label, names in (*v1.CORE_ADDED_PROPERTIES.items(), *current.ADDED_PROPERTIES.items()):
         found[label] |= set(names)
+    for label, names in current.REMOVED_PROPERTIES.items():
+        found[label].difference_update(names)
     found[v1.META_LABEL] |= {*current.META_PROPERTIES, *v1.STAGE_CURSOR_PROPERTIES, *v1.ANALYSIS_RECORD_PROPERTIES,
                              *v1.RETENTION_RECORD_PROPERTIES}
     found["Entity"].add(v1.ENTITY_ORIGIN_PROPERTY)

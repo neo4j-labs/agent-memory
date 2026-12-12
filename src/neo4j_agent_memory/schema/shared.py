@@ -15,7 +15,7 @@ from typing import assert_never
 VECTOR_SIMILARITY = "cosine"
 
 SCOPED_VECTOR_INDEX_TEMPLATE = (
-    "CREATE VECTOR INDEX %s IF NOT EXISTS FOR (%s) ON (%s) WITH [%s] "
+    "CREATE VECTOR INDEX %s IF NOT EXISTS FOR (%s) ON (%s)%s "
     "OPTIONS {indexConfig: {`vector.dimensions`: %d, `vector.similarity_function`: '" + VECTOR_SIMILARITY + "'}}"
 )
 
@@ -76,7 +76,8 @@ class SchemaObject:
             case SchemaKind.VECTOR:
                 size = self.options(dimensions)["vector.dimensions"]
                 filters = ", ".join(f"{v}.{f}" for f in self.filters)
-                return SCOPED_VECTOR_INDEX_TEMPLATE % (self.name, f"{v}:{self.label}", props[0], filters, size)
+                clause = f" WITH [{filters}]" if filters else ""
+                return SCOPED_VECTOR_INDEX_TEMPLATE % (self.name, f"{v}:{self.label}", props[0], clause, size)
             case unhandled:
                 assert_never(unhandled)
 

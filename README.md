@@ -81,12 +81,11 @@ Both run the same Cypher (a portable subset with no APOC) against the same schem
 
 ### Scope
 
-Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=None, namespace=None)`, and every query filters on it.
+Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=None)`, and every query filters on it.
 
 - `user_id` is the partition. An empty string means the shared scope, stored with no user.
 - `conversation_id` names one conversation. Writing messages or starting a trace needs one. Facts, preferences, entities and traces are user-level, and a search for them reads across the user's conversations; a message search with a conversation in the scope stays within it.
 - `workspace_id` is written as a property; isolation between workspaces comes from which database the store points at.
-- `namespace` is reserved and must be `None`: no query filters on it yet, so it is refused rather than ignored.
 
 ### Sessions
 
@@ -168,7 +167,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 2). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 3). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -199,7 +198,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 2) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 3) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `session(context)` | `MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
@@ -275,7 +274,7 @@ All results are frozen dataclasses.
 
 ### Errors
 
-Store, schema, configuration and processing errors are `AgentMemoryError`s. A call with an invalid argument (an unknown role, a missing `conversation_id`, a `Scope` with a namespace, a bad `limit`) raises a plain `ValueError` or `TypeError`. Errors from the Neo4j driver or relate-db reach the caller unchanged. Every error class is exported.
+Store, schema, configuration and processing errors are `AgentMemoryError`s. A call with an invalid argument (an unknown role, a missing `conversation_id`, a bad `limit`) raises a plain `ValueError` or `TypeError`. Errors from the Neo4j driver or relate-db reach the caller unchanged. Every error class is exported.
 
 | Error | Raised when |
 |---|---|

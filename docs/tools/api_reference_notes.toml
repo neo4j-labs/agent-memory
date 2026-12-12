@@ -854,10 +854,9 @@ text = "Whose memory a call is about: a user, and optionally one of the user's c
 user_id = "The user. The empty string `''` is the shared scope: items stored in it have no user, and only a shared scope reads them."
 conversation_id = "One of the user's conversations. Required by the calls that write into a conversation; narrows message search, `delete_message()`, `list_traces()`, `get_tool_stats()`, `retention.archived()` and `forget()` to it."
 workspace_id = "Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store."
-namespace = "Reserved. Any value but `None` is refused."
 [Scope.raises]
 TypeError = "`user_id` is not a string."
-ValueError = "`conversation_id` or `workspace_id` is given and is not a non-empty string, or `namespace` is not `None`."
+ValueError = "`conversation_id` or `workspace_id` is given and is not a non-empty string."
 
 ["Scope.shared"]
 text = "`True` for the shared scope, whose `user_id` is `''`."

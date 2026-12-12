@@ -48,7 +48,7 @@ Added 2026-11-27 without a version change (ADR 0094; ADR 0059), for entity commu
 Added 2026-11-27 without a version change (ADR 0099; ADR 0059), for procedural memory, decision traces and skill grounding, written only while `learn.enabled` is on:
 
 - A `Rule` label on `Statement` nodes (`v1.RULE_LABEL`): a verbatim policy rule, user-level (no `conversationId`), with `text`, `category`, `saidAt`, `createdAt`, `updatedAt`, `embedding`. Found by the existing statement indexes. Kept out of `v1.CORE_LABELS`, so the snapshot's queries do not change; `snapshot_graph` refuses a store that holds rules.
-- On `Skill` (NAMS's label; the core writes NAMS's own properties too): `userId`, `origin: 'learn'`, `leaderTraceId`, `intent`, `topics`, `toolChain`, `retiredAt`, `retiredReason` (`v1.LEARN_SKILL_PROPERTIES`). `namespace` is left unset while `Scope.namespace` is refused.
+- On `Skill` (NAMS's label; the core writes NAMS's own properties too): `userId`, `origin: 'learn'`, `leaderTraceId`, `intent`, `topics`, `toolChain`, `retiredAt`, `retiredReason` (`v1.LEARN_SKILL_PROPERTIES`). In version 1 the library left `namespace` unset and refused `Scope.namespace`.
 - On `SkillVersion`: `settingsDigest`, `prompt`, `model`, `memberCount`, `laterSuccesses`, `laterFailures`, `checkedAt` (`v1.LEARN_SKILL_VERSION_PROPERTIES`); and NAMS's `groundingScore` and `provenanceJson` (node ids, not NAMS's claim map) with `learn.grounding`.
 - On `Statement:Decision`: `outcome`, `traceId`, `origin: 'learn'`, `precedentCheckedAt` (`v1.LEARN_DECISION_PROPERTIES`).
 - Relationship types `GOVERNED_BY` (`SkillVersion` or `Statement:Decision` to `Statement:Rule`) and `HAS_PRECEDENT {score, method}` (decision to an earlier decision; `method` `'similar'`, since the explicit recorder of ADR 0098 is not built), added to `v1.CORE_RELATIONSHIP_TYPES`.
@@ -119,3 +119,13 @@ The keys' own indexes removed scans too (Relate: `COMMUNITY_SUMMARY_FAILURE`, `C
 **Cost to NAMS.** No Go change is required. The added index builds over existing trace tasks during setup or migration; NAMS reads and writes the same labels and properties as before.
 
 Added 2026-12-10 without a version or draft change: pending whole-user forget jobs are `PipelineMeta {id: 'forget:<userId>', workspaceId: ''}` (`'forget:'` for the shared scope), with `nextStatement` recording the next statement of the user-forget list to run. The job is written before bounded deletion starts, hides the user from the public API while it exists, and is deleted after a confirming pass deletes nothing. It uses the existing `(id, workspaceId)` uniqueness constraint; no label, index, constraint or DDL statement is added. Cost to NAMS: nothing; its Go code neither reads nor writes these job nodes.
+
+### Draft 3 — Retire skill namespaces
+
+The library no longer accepts a namespace on a scope (ADR 0213). Migration removes
+`Skill.namespace` in batches and logs each affected skill's id, user and former
+namespace. It rebuilds `idx_skill_embedding` without a filterable property.
+
+**Cost to NAMS.** Allow time to rebuild the vector index. Stop writing the property
+and review the warnings. Published skills are eligible for recall in every
+conversation of their owner. The user and publication filters still apply.
