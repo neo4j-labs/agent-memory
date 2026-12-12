@@ -98,7 +98,7 @@ Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=
 
 ### The write path and the read path
 
-`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush()`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. A user scope processes that user's conversations and after-pass analyses; a conversation scope processes only that existing conversation and merely reports its per-user analyses; a shared scope (`Scope("")`) processes shared memory; and an omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
@@ -154,7 +154,7 @@ flowchart TB
     analytics --> store
 ```
 
-Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); a store may also declare `read_only` and `fulltext_limits()`, which both shipped stores do.
+Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); both shipped stores also declare `read_only`, `supports_forget_jobs` and `fulltext_limits()`. A store that does not declare `read_only` is writable. One that does not declare `supports_forget_jobs` keeps whole-user `forget()` in one transaction instead of using bounded, resumable jobs. One without `fulltext_limits()` gets the default limit of 1,024 terms and 1,024 distinct terms on every index.
 
 ## Data model
 
@@ -191,7 +191,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 |---|---|---|
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 2) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
-| `flush()` | `FlushResult` | Runs every enabled write stage until nothing is pending. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `flush(scope=None)` | `FlushResult` | Runs every enabled write stage until nothing is pending in the selected user, conversation or shared scope; `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
 | `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
@@ -201,6 +201,19 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | `close()` | `None` | Closes the store. |
 
 The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
+
+### Individual stages, analyses and forget jobs
+
+Import `neo4j_agent_memory.engine` explicitly for these coroutine functions. Each takes a writable `Memory`.
+
+| Call | Returns | What it does |
+|---|---|---|
+| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs one named message-processing stage over explicit messages in one conversation, as one window, without reading or writing a cursor. The outcome stage cannot run this way. |
+| `reset_stage(memory, stage, scope)` | `int` | Deletes the named stage's cursors in a conversation, user or shared scope, and returns how many were deleted. |
+| `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled after-pass analysis for a user or the shared scope, with the same currentness checks as `flush()`. |
+| `reclaim(memory)` | `int` | Finishes every pending whole-user forget job and returns how many it finished. |
+
+The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) shows the stage functions; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains pending jobs and reclamation.
 
 ### Namespaces
 
@@ -269,7 +282,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python
@@ -282,7 +295,7 @@ assert config.distill.enabled
 assert config.to_dict()["context.statements"] is True  # every value under its dotted name
 ```
 
-The comments in `src/neo4j_agent_memory/config.py` describe each value.
+The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; reaching a configured ceiling finishes and writes the work in flight, then returns a deferred result. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
 
 ## Usage
 
