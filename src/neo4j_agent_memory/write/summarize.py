@@ -35,7 +35,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.llm import parse, with_retries
+from neo4j_agent_memory.write.llm import UserForgotten, parse, with_retries
 from neo4j_agent_memory._quote import cut, cut_at_sentence, indent_block
 from neo4j_agent_memory.write.windows import Window, WindowBuilder, WindowMessage, WindowSpec
 
@@ -269,14 +269,18 @@ class SummarizeStage:
             ops.append((Q.OBSERVATIONS_DELETE, {"conversationId": conversation.id, "observationIds": sorted(deleted)}))
         if written:
             ops.append((Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": now}))
-        run.count("observations", len(written))
         current = {i: row for i, row in existing.items() if i not in deleted}
         for row in written:
             current[row["id"]] = {"id": row["id"], **row["props"]}
+        reflection_ops = []
         if "conversation" in config.levels:
-            ops += await self._reflection(run, conversation.id, sorted(current.values(), key=lambda r: (r["startIndex"] if isinstance(r.get("startIndex"), int) else -1, r["id"])))
-        if ops:
-            await memory._write(ops)
+            reflection_ops = await self._reflection(run, conversation.id, sorted(current.values(), key=lambda r: (r["startIndex"] if isinstance(r.get("startIndex"), int) else -1, r["id"])))
+            ops += reflection_ops
+        if ops and not await run.write_for_user(conversation.user_id or "", ops):
+            return False
+        run.count("observations", len(written))
+        if reflection_ops:
+            run.count("reflections")
         closed = [s for s in stretches if not s.open]
         has_open = any(s.open for s in stretches)
         if not has_open:
@@ -320,7 +324,6 @@ class SummarizeStage:
                  "startTime": min((o["startTime"] for o in observations if o.get("startTime")), default=None),
                  "endTime": max((o["endTime"] for o in observations if o.get("endTime")), default=None)}
         params = {"conversationId": conversation_id, "reflectionId": rid, "props": props, "now": run.memory._now()}
-        run.count("reflections")
         return [(Q.REFLECTION_WRITE, params), (Q.REFLECTIONS_SUPERSEDE, params)]
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
@@ -350,10 +353,10 @@ class SummarizeStage:
                     "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                     "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                     "embedding": vector}})
-        if written:
-            await memory._write([(Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written,
-                                                        "now": memory._now()})])
-        run.count("observations", len(written))
+        if written and await run.write_for_user(scope.user_id, [
+            (Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": memory._now()})
+        ]):
+            run.count("observations", len(written))
 
     # --- The finishing step: user-level reflections ---------------------------------------
 
@@ -362,17 +365,21 @@ class SummarizeStage:
         if "period" not in self.config.levels:
             return
         memory = run.memory
-        scope = run.selection.scope
+        selection = run.selection
         stored: dict[str, list[dict[str, Any]]] = {}
-        reflections = Q.USER_REFLECTIONS if scope is None else Q.USER_REFLECTIONS_IN_SCOPE
-        for row in await memory._read(reflections, {} if scope is None else scope.params()):
+        reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
+        for row in await memory._read(reflections, selection.params()):
             stored.setdefault(row["userId"], []).append(row)
-        if scope is None:
-            conversations = await memory._read(Q.FLUSH_CONVERSATIONS, {})
-        else:
-            conversations = await memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, scope.params())
+        conversations = await memory._read(
+            selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), selection.params())
         users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
-        plans = [await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}) for user in users]
+        plans = []
+        for user in users:
+            try:
+                with run.user_work(user):
+                    plans.append(await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}))
+            except UserForgotten:
+                run.drop("the user is being forgotten")
         for plan in plans:
             await self._apply(run, plan)
 
@@ -467,9 +474,11 @@ class SummarizeStage:
                     (Q.USER_REFLECTION_GROUNDING_CLEAR, base),
                     (Q.USER_REFLECTION_GROUNDED_IN_REFLECTIONS, grounded),
                     (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, grounded)]
-            run.count(f"{reflection['kind']}_reflections")
         if plan["delete"]:
             ops.append((Q.USER_REFLECTIONS_DELETE, {"reflectionIds": list(plan["delete"])}))
+        if ops and not await run.write_for_user(plan["user"], ops):
+            return
+        for reflection in plan["write"]:
+            run.count(f"{reflection['kind']}_reflections")
+        if plan["delete"]:
             run.count("user_reflections_deleted", len(plan["delete"]))
-        if ops:
-            await memory._write(ops)

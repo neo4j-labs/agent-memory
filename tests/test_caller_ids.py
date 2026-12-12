@@ -1,10 +1,10 @@
-"""Caller ids and times on the writes that mint them (ADR 0239; docs/candidates/28-w0-foundations.md
-section 9): `start_trace`, `add_step`, `record_tool_call`, `complete_trace`, `add_fact` and
-`add_preference`. A replay with the same id and values returns the stored record and leaves the
-store as it was; other values raise IdConflictError, an id another scope holds raises ScopeError,
-and neither writes anything. Times are stored as given; an id is used exactly as given, and one the
-stores cannot keep as given is refused. A writer that did not see the id (another process) writes
-nothing over it and is told, on both engines; two writers at once store one."""
+"""Caller ids and times on the writes that mint them (ADR 0239): `start_trace`, `add_step`,
+`record_tool_call`, `complete_trace`, `add_fact` and `add_preference`. A replay with the same id
+and values returns the stored record and leaves the store as it was; other values raise
+IdConflictError, an id another scope holds raises ScopeError, and neither writes anything. Times
+are stored as given; an id is used exactly as given, and one the stores cannot keep as given is
+refused. A writer that did not see the id (another process) writes nothing over it and is told,
+on both engines; two writers at once store one."""
 
 from __future__ import annotations
 
@@ -102,6 +102,7 @@ CALLS = [
 ]
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("call", CALLS, ids=str)
 async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, call):
     memory = await make(store)
@@ -109,11 +110,13 @@ async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, cal
     before, embedded = await dump(store), list(memory.embedder.texts)
     memory.store.calls.clear()
     assert await call.same(memory) == first[call.name]
-    assert writes(memory) == [] and len(memory.store.calls) == 1  # one read by id, nothing written
+    assert writes(memory) == []
+    assert len([call for call in memory.store.calls if call[1] != Q.FORGET_JOB]) == 1
     assert memory.embedder.texts == embedded  # nothing embedded again
     assert await dump(store) == before
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("call", CALLS, ids=str)
 async def test_the_same_id_with_other_values_is_refused_and_writes_nothing(store, call):
     memory = await make(store)
@@ -159,6 +162,21 @@ async def test_without_ids_every_call_still_writes_a_new_record(store):
     done = await memory.reasoning.complete_trace(ALICE, first.id, outcome="booked")
     again = await memory.reasoning.complete_trace(ALICE, first.id, outcome="cancelled")  # completed again, as before
     assert (done.outcome, again.outcome) == ("booked", "cancelled")
+
+
+async def test_a_trace_replayed_with_another_session_id_is_a_conflict(store):
+    """`session_id` belongs to the conversation; on a replay it is compared too, when one is
+    given (`None` is compared with nothing). Refused before the task is embedded."""
+    memory = await make(store)
+    await memory.reasoning.start_trace(ALICE, "task", trace_id="t-1", session_id="s-1")
+    before, embedded = await dump(store), list(memory.embedder.texts)
+    memory.store.calls.clear()
+    with pytest.raises(IdConflictError, match="exists with other values; ids are not reused"):
+        await memory.reasoning.start_trace(ALICE, "task", trace_id="t-1", session_id="s-2")
+    assert writes(memory) == [] and memory.embedder.texts == embedded
+    assert await dump(store) == before
+    assert (await memory.reasoning.start_trace(ALICE, "task", trace_id="t-1", session_id="s-1")).id == "t-1"
+    assert (await memory.reasoning.start_trace(ALICE, "task", trace_id="t-1")).id == "t-1"
 
 
 async def test_the_same_users_id_in_another_conversation_or_of_another_kind_is_a_conflict(store):
@@ -240,6 +258,7 @@ def id_calls(memory: Memory, value: Any) -> list[tuple[str, Any]]:
         ("tool_call_id", lambda: r.record_tool_call(ALICE, "s-1", "search", {}, tool_call_id=value)),
         ("statement_id", lambda: lt.add_fact(ALICE, "user", "HAS", "x", statement_id=value)),
         ("statement_id", lambda: lt.add_preference(ALICE, "travel", "trains", statement_id=value)),
+        ("decision_id", lambda: r.record_decision(ALICE, chosen="x", decision_id=value)),
         ("decision_id", lambda: r.set_decision_outcome(ALICE, value, "done")),
     ]
 
@@ -267,7 +286,7 @@ async def test_an_id_the_stores_cannot_keep_as_given_is_refused_before_anything_
 
 async def test_an_id_is_used_exactly_as_given(store):
     """The longest id of the widest characters is kept and found again; spaces around an id are
-    part of it, not stripped."""
+    part of it, not stripped — `decision_id` included."""
     memory = await make(store)
     longest = "😀" * MAX_ID_CHARS
     first = await memory.reasoning.start_trace(ALICE, "task", trace_id=longest)
@@ -275,6 +294,9 @@ async def test_an_id_is_used_exactly_as_given(store):
     padded = await memory.long_term.add_fact(ALICE, "user", "HAS", "x", statement_id=" f-1 ")
     assert padded.id == " f-1 "
     assert (await memory.long_term.add_fact(ALICE, "user", "HAS", "x", statement_id="f-1")).id == "f-1"
+    decision = await memory.reasoning.record_decision(ALICE, chosen="x", decision_id=" d-1 ")
+    assert decision.id == " d-1 "
+    assert (await memory.reasoning.record_decision(ALICE, chosen="y", decision_id="d-1")).id == "d-1"
 
 
 async def test_an_id_that_is_not_a_string_is_a_type_error(store):
@@ -336,24 +358,18 @@ async def parents(memory: Memory) -> None:
     await memory.reasoning.add_step(ALICE, "parent-trace", step_id="parent-step")
 
 
-def without_tool_use(dumped: dict[str, Any]) -> dict[str, Any]:
-    """A dump without the shared Tool node's `lastUsedAt`, which any write naming the tool sets."""
-    nodes = [{**n, "props": {k: v for k, v in n["props"].items() if not (n["labels"] == ["Tool"] and k == "lastUsedAt")}}
-             for n in dumped["nodes"]]
-    return {**dumped, "nodes": nodes}
-
-
 @pytest.mark.parametrize("kind", KINDS, ids=str)
 async def test_a_writer_that_did_not_see_the_id_changes_nothing_and_is_told(store, kind):
     first = await make(store)
     await parents(first)
     stored = await kind.write(first, "x-1", "first")
-    before = without_tool_use(await dump(store))
+    before = await dump(store)  # the Tool node's lastUsedAt included: only a creating writer sets it
     blind = Memory(Blind(store), CountingEmbedder(), CONFIG, clock=lambda: T0 + timedelta(days=1))
     with pytest.raises(IdConflictError, match="exists with other values"):
         await kind.write(blind, "x-1", "second")
-    assert without_tool_use(await dump(store)) == before
+    assert await dump(store) == before
     assert kind.value(await kind.write(blind, "x-1", "first")) == kind.value(stored)  # the same values: the record
+    assert await dump(store) == before
 
 
 # --- Two writers of one id at once: two Memory objects, on two connections on Neo4j ------------------
@@ -406,6 +422,47 @@ async def test_two_writers_of_one_message_id_in_two_conversations_store_one(two_
             return_exceptions=True)
         assert sum(isinstance(r, ScopeError) for r in results) == 1, results
         assert sum(not isinstance(r, BaseException) for r in results) == 1, results
+
+
+async def test_two_writers_completing_one_trace_store_one_completion(two_writers):
+    """`complete_trace` with `completed_at` writes only when the trace is not completed, or
+    completed with these values: one write is stored, and the other is told on its read back."""
+    first, second = two_writers
+    await first.reasoning.start_trace(ALICE, "task", trace_id="t-1", started_at=T0)
+    done = T0 + timedelta(minutes=1)
+    results = await asyncio.gather(
+        first.reasoning.complete_trace(ALICE, "t-1", outcome="booked", success=True, completed_at=done),
+        second.reasoning.complete_trace(ALICE, "t-1", outcome="cancelled", success=False,
+                                        completed_at=done + timedelta(days=1)),
+        return_exceptions=True)
+    stored = [r for r in results if not isinstance(r, BaseException)]
+    refused = [r for r in results if isinstance(r, BaseException)]
+    assert len(stored) == 1 and len(refused) == 1 and isinstance(refused[0], IdConflictError), results
+    trace = await first.reasoning.get_trace_with_steps(ALICE, "t-1")
+    assert (trace.outcome, trace.completed_at) == (stored[0].outcome, stored[0].completed_at)
+    same = await asyncio.gather(first.reasoning.complete_trace(ALICE, "t-1", outcome="booked", success=True,
+                                                              completed_at=done),
+                                second.reasoning.complete_trace(ALICE, "t-1", outcome="booked", success=True,
+                                                                completed_at=done))
+    assert [t.completed_at for t in same] == [done, done]
+
+
+async def test_only_the_writer_that_creates_a_tool_call_updates_lastUsedAt(two_writers, store):
+    """The shared Tool node's `lastUsedAt` is the creating writer's time: the writer that lost
+    the race for the tool-call id leaves it as it is."""
+    first, second = two_writers
+    await parents(first)
+    for i in range(10):
+        results = await asyncio.gather(
+            first.reasoning.record_tool_call(ALICE, "parent-step", "search", {"n": i}, tool_call_id=f"tc-race-{i}"),
+            second.reasoning.record_tool_call(ALICE, "parent-step", "search", {"n": i + 100},
+                                              tool_call_id=f"tc-race-{i}"),
+            return_exceptions=True)
+        stored = [r for r in results if not isinstance(r, BaseException)]
+        assert len(stored) == 1 and all(isinstance(r, IdConflictError) for r in results
+                                        if isinstance(r, BaseException)), results
+        used = (await store.read("MATCH (t:Tool {toolName: 'search'}) RETURN t.lastUsedAt AS used", {}))[0]["used"]
+        assert used == stored[0].created_at
 
 
 async def test_one_memory_writing_one_id_at_once_writes_it_once_and_tells_the_rest(store):

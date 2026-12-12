@@ -93,12 +93,12 @@ Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=
 | Tier | Give `Memory` | What it adds |
 |---|---|---|
 | No models | nothing | Storage of everything a caller writes explicitly; fulltext search; a context of message excerpts. No API key, no network. |
-| An embedder | `embedder=`: any neo4j-graphrag `Embedder`, with `embedding.dimensions` set to its vector size and `embedding.model` to its name, which the store records | Embeddings on every write; a vector leg in `search` and `context`; `reasoning.get_similar_traces` and `recall_traces`. |
+| An embedder | `embedder=`: any neo4j-graphrag `Embedder`, with `embedding.dimensions` set to its vector size and `embedding.model` to its name, which the store records | Embeddings on every write; a vector leg in `search` and `context`; vector matching in `reasoning.get_similar_traces` and `recall_traces` beside their keyword search. |
 | An LLM | `llm=`: any neo4j-graphrag LLM with structured output, or a mapping from model names to LLMs | The write stages that `flush()` runs, and `learn()`, once they are switched on. |
 
 ### The write path and the read path
 
-`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush()`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. A user scope processes that user's conversations and after-pass analyses; a conversation scope processes only that existing conversation and merely reports its per-user analyses; a shared scope (`Scope("")`) processes shared memory; and an omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
@@ -154,11 +154,11 @@ flowchart TB
     analytics --> store
 ```
 
-Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); a store may also declare `read_only` and `fulltext_limits()`, which both shipped stores do.
+Each layer depends only on the ones below it. The store protocol is four methods (`read`, `write`, `write_batch`, `close`); both shipped stores also declare `read_only` and `fulltext_limits()`. A store that does not declare `read_only` is writable. Whole-user `forget()` uses bounded, resumable jobs by default. For a custom store that only supports transactional deletion, set `forget.batch_nodes` to `None`. One without `fulltext_limits()` gets the default limit of 1,024 terms and 1,024 distinct terms on every index.
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 1). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 2). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -189,18 +189,31 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 1) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 2) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
-| `flush()` | `FlushResult` | Runs every enabled write stage until nothing is pending. Raises `ProcessingError`, carrying the result, after doing what it can. |
-| `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind (vector only). |
+| `flush(scope=None)` | `FlushResult` | Runs every enabled write stage until nothing is pending in the selected user, conversation or shared scope; `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
 | `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
-| `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. Needs an embedder. |
+| `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
 | `forget(scope)` | `None` | Deletes a conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory. |
 | `close()` | `None` | Closes the store. |
 
 The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
+
+### Individual stages, analyses and forget jobs
+
+Import `neo4j_agent_memory.engine` explicitly for these coroutine functions. Each takes a writable `Memory`.
+
+| Call | Returns | What it does |
+|---|---|---|
+| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs one named message-processing stage over explicit messages in one conversation, as one window, without reading or writing a cursor. The outcome stage cannot run this way. |
+| `reset_stage(memory, stage, scope)` | `int` | Deletes the named stage's cursors in a conversation, user or shared scope, and returns how many were deleted. |
+| `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled after-pass analysis for a user or the shared scope, with the same currentness checks as `flush()`. |
+| `reclaim(memory)` | `int` | Finishes every pending whole-user forget job and returns how many it finished. |
+
+The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) shows the stage functions; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains pending jobs and reclamation.
 
 ### Namespaces
 
@@ -245,7 +258,7 @@ All results are frozen dataclasses.
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
 | `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
 | `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
-| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
 | `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
 | `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
 
@@ -263,13 +276,13 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ProcessingError` | `flush()` or `learn()` did what it could and some work failed; `error.result` is the `FlushResult`. |
 | `SchemaError`, `UpgradeRequiredError`, `EmbeddingMismatchError` | The store's schema, its version or draft, or its embedding model or dimension is not the one configured; `UpgradeRequiredError` also refuses a write into a store at another version or draft. |
 | `EmbeddingLengthError` | An embedding does not have the configured number of dimensions. Neither engine refuses one, so the core does. |
-| `StoreError` | The store is closed or unusable, for example a `RelateStore` whose connection could not be returned to autocommit after a batch, which refuses every later call until it is opened again. |
+| `StoreError` | The store is closed or unusable, for example a `RelateStore` whose connection could not be returned to autocommit after a batch, which refuses every later call until it is opened again. If the batch committed, the error has `committed=True` and the write must not be sent again. |
 | `SnapshotError` | A snapshot or restore (`neo4j_agent_memory.snapshot`) cannot be made or applied. |
 | `AnalyticsUnavailableError` | A job needs Graph Data Science and the store's database does not have it. |
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python
@@ -282,7 +295,7 @@ assert config.distill.enabled
 assert config.to_dict()["context.statements"] is True  # every value under its dotted name
 ```
 
-The comments in `src/neo4j_agent_memory/config.py` describe each value.
+The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; reaching a configured ceiling finishes and writes the work in flight, then returns a deferred result. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
 
 ## Usage
 
@@ -542,9 +555,20 @@ with SyncMemory(Memory(RelateStore("./memory.rl"), read_only=True)) as reader:  
 ## Development
 
 ```bash
-uv sync --extra relate --extra tck
-NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest   # embedded Relate only; the Neo4j half skips
+make install   # uv sync --extra relate --extra tck
+make test      # embedded Relate only; the Neo4j half skips
 ```
+
+Run W0's exit test with the `w0_exit` marker:
+
+```bash
+NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -m w0_exit      # Relate half
+NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... uv run pytest -m w0_exit   # both engines; wipes that database
+```
+
+Passing means the Relate run passes and the second run passes both engine halves with nothing skipped on Neo4j.
+
+`make help` lists the supported development targets. `make test-library`, `make test-tck`, `make test-langchain` and `make test-pydantic-ai` run the corresponding suites through the CI runner below. `make docs` builds the documentation site, and the `ts-*` targets delegate to the TypeScript client's own npm scripts. There are no root example-application, Ruff, mypy or publishing targets in 1.0.
 
 Each store-level test runs on Neo4j and on embedded Relate. The suite reads Neo4j from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, and **wipes that database before every test**; unset, the URI defaults to the project's test container on port 17687. Point it only at a database you can lose. The password comes from `NAM_TEST_NEO4J_PASSWORD`: its default is a placeholder that no database accepts, so against a server that answers, the Neo4j tests fail with an authentication error until it is set. `tests/test_readme_examples.py` runs the Python blocks of this README marked `<!-- readme-test -->` on embedded Relate.
 
@@ -554,13 +578,13 @@ GitHub Actions, in `.github/workflows/`. CI is advisory: no branch protection de
 
 | When | What runs |
 |---|---|
-| Every pull request into `main` | `ci.yml`: each suite on embedded Relate, one job per suite in parallel, Python 3.13: the library suite, the compliance kit, and the LangChain and Pydantic AI adapters. No Neo4j: the Neo4j half of each suite skips by design. Beside them, the job `docs / site` builds the documentation site (below). |
-| A pull request labelled `ci:neo4j` | `ci-neo4j.yml` as well: the library suite, the compliance kit and the two framework adapters against Neo4j 2026.10.2 with GDS in a service container, one suite after another, with `NAM_TEST_REQUIRE_NEO4J=1`. Without the label this job shows as skipped. |
-| Every push to `main` | Both workflows. |
+| Every pull request into `main` or `v1.0-graphrag-gds` | `ci.yml`: each suite on embedded Relate, one job per suite in parallel, Python 3.13: the library suite, the compliance kit, and the LangChain and Pydantic AI adapters. No Neo4j: the Neo4j half of each suite skips by design. Beside them, the job `docs / site` builds the documentation site (below). |
+| A pull request into either branch labelled `ci:neo4j` | `ci-neo4j.yml` as well: the library suite, the compliance kit and the two framework adapters against Neo4j 2026.10.2 with GDS in a service container, one suite after another, with `NAM_TEST_REQUIRE_NEO4J=1`. Without the label this job shows as skipped. |
+| Every push to `main` or `v1.0-graphrag-gds` | Both workflows. |
 | Nightly (`nightly.yml`, 03:23 UTC) | Both workflows, plus the library suite on embedded Relate on Python 3.11 and 3.14, when `main` has had a commit in the last 24 hours; otherwise only the one-minute check that finds it idle. |
 | On demand | `nightly.yml` from the Actions tab (`workflow_dispatch`): both workflows; tick `pythons` to add 3.11 and 3.14. |
 
-To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` runs no CI.
+To opt a pull request into the Neo4j half, add the label: `gh pr edit <number> --add-label ci:neo4j`. It then runs on each later push too, until the label is removed. A pull request into any branch other than `main` or `v1.0-graphrag-gds` runs no Python CI.
 
 A job fails on any failed or erroring test, when no test passed, and when a test skips without a listed allowance. Each allowance in `.github/scripts/run_suite.sh` names a skip reason, which must match in full, and the tests it may cover. The Neo4j skip of a Relate run is allowed only on tests of the Neo4j half. For the library suite and the two framework adapters, every test of the Relate half must pass, and with Neo4j every test of both halves must pass; the one exception is a library test that relies on Python 3.12's `isinstance` behaviour, which may skip below Python 3.12. A small pytest plugin, `.github/scripts/nam_ci_backends.py`, records which half each test belongs to. The compliance kit has no halves: there, every test must pass. `.github/scripts/check_junit.py` makes the check from pytest's JUnit output. `test_check_junit.py` checks it on made-up results before every suite.
 
@@ -570,7 +594,7 @@ The same suites run locally with the same script, one at a time (each project's 
 UV_PYTHON=3.13 .github/scripts/run_suite.sh library relate   # or tck, langchain, pydantic-ai
 ```
 
-The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and from `nightly.yml`) installs the library with `uv sync --locked --extra relate` and the documentation's pinned Node packages with `npm ci`, builds the site with Antora, failing on any warning or broken cross-reference, prints the SHA-256 of the UI bundle it used, checks the built pages in headless Chrome (the runner's own), and uploads the site as the artifact `docs-site`. The UI bundle is Neo4j's unversioned "latest", so a new bundle from Neo4j can change or break this job with no change in this repository; the printed hash shows when it changed. The documentation's Python examples and its generated reference are checked by the library suite (`tests/test_docs_examples.py`, `tests/test_docs_site.py`), except the example groups that import a framework adapter (`requires` in their `group.toml`): the library suite skips those, with an allowance for each adapter's exact skip reason, and the LangChain and Pydantic AI jobs, in both workflows, run `tests/test_docs_examples.py` a second time in the adapter's own environment, after the adapter's tests, with a check of their own: every documentation group whose `requires` names the job's adapter must have a passing case (`check_junit.py --require-pass`, one pattern per group, which `tests/test_docs_examples.py --required-passes <module>` prints), the job fails when no group names its adapter, and the only skip allowed is the other adapter's. The documentation's conformance-kit example imports the kit, so the library suite needs the `tck` extra, which `run_suite.sh` syncs. The same build locally, from `docs/`:
+The job `docs / site` (in `ci.yml`, so it also runs on pushes to `main` and `v1.0-graphrag-gds` and from `nightly.yml`) installs the library with `uv sync --locked --extra relate` and the documentation's pinned Node packages with `npm ci`, builds the site with Antora, failing on any warning or broken cross-reference, prints the SHA-256 of the UI bundle it used, checks the built pages in headless Chrome (the runner's own), and uploads the site as the artifact `docs-site`. The UI bundle is Neo4j's unversioned "latest", so a new bundle from Neo4j can change or break this job with no change in this repository; the printed hash shows when it changed. The documentation's Python examples and its generated reference are checked by the library suite (`tests/test_docs_examples.py`, `tests/test_docs_site.py`), except the example groups that import a framework adapter (`requires` in their `group.toml`): the library suite skips those, with an allowance for each adapter's exact skip reason, and the LangChain and Pydantic AI jobs, in both workflows, run `tests/test_docs_examples.py` a second time in the adapter's own environment, after the adapter's tests, with a check of their own: every documentation group whose `requires` names the job's adapter must have a passing case (`check_junit.py --require-pass`, one pattern per group, which `tests/test_docs_examples.py --required-passes <module>` prints), the job fails when no group names its adapter, and the only skip allowed is the other adapter's. The documentation's conformance-kit example imports the kit, so the library suite needs the `tck` extra, which `run_suite.sh` syncs. The same build locally, from `docs/`:
 
 ```bash
 npm ci && npm run build && npm run test:browser   # needs uv and Google Chrome; docs/README.md has the details

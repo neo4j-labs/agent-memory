@@ -1,9 +1,7 @@
-"""`forget` removes what the graph rows wrote for the scope's user whatever the switches say
-(docs/candidates/10-salience-and-paths.md A3 and A11, after the second review; the owner's
-decision of 2026-11-27 that `forget` removes everything, ADR 0100 on branch phase-3). The
-track's results are written by a process with the values on; the forget comes from one with
-every value off. Both backends: salience by `degree`, path embeddings by `shortest`, and the
-structural vectors and edges through the internal writer the readers' tests use. No model."""
+"""`forget` removes what the graph-analytics steps wrote for the scope's user whatever the switches
+say (ADR 0100). The results are written by a process with the values on; the forget comes from
+one with every value off. Both backends: salience by `degree`, path embeddings by `shortest`, and
+the structural vectors and edges through the internal writer the readers' tests use. No model."""
 
 from __future__ import annotations
 
@@ -12,6 +10,7 @@ from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write.structural import write_structure
 from test_path_embeddings import Embedder, graph
+from support.recording_forget import bounded_forget_statement
 
 ON = CONFIG.with_values({"salience.enabled": True, "path_embeddings.enabled": True,
                          "path_embeddings.method": "shortest"})
@@ -49,7 +48,7 @@ async def seeded(store) -> tuple[Memory, dict[str, str]]:
     return memory, ids
 
 
-async def test_forget_with_the_values_off_removes_the_tracks_results(store):
+async def test_forget_with_the_values_off_removes_the_graph_analysis_results(store):
     memory, ids = await seeded(store)
     before_u2 = await derived(store, "u2")
     recording = RecordingStore(store)
@@ -69,15 +68,19 @@ async def test_forget_with_the_values_off_removes_the_tracks_results(store):
     assert await derived(store, "u2") == before_u2
 
 
-async def test_forget_with_every_value_off_on_a_store_the_track_never_wrote(store):
-    """The track's statements find nothing there, and nothing else changes."""
+async def test_forget_with_every_value_off_on_a_store_the_graph_analytics_never_wrote(store):
+    """The statements find nothing there, and nothing else changes."""
     recording = RecordingStore(store)
     off = Memory(recording, Embedder(), config=CONFIG)
     await off.setup()
     await graph(off)
     recording.reset()
     await off.forget(Scope("u1", conversation_id="c-u1"))
+    assert len(recording.writes) == 1 and recording.writes[0][0] == "write_batch"
+    assert tuple(recording.writes[0][1][-len(Q.ANALYSIS_FORGET):]) == Q.ANALYSIS_FORGET
+    recording.reset()
     await off.forget(Scope("u1"))
-    for call in recording.writes:
-        assert call[0] == "write_batch" and tuple(call[1][-len(Q.ANALYSIS_FORGET):]) == Q.ANALYSIS_FORGET
+    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
+    positions = [sent.index(bounded_forget_statement(statement)) for statement in Q.ANALYSIS_FORGET]
+    assert positions == sorted(positions)
     assert await store.read("MATCH (n) WHERE n.userId = 'u1' RETURN count(n) AS n", {}) == [{"n": 0}]

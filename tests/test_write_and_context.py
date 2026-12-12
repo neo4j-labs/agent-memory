@@ -1,9 +1,8 @@
-"""The context candidates (branch phase-3) and the write stages (branch phase-3-write)
-in one Memory, on both backends, after the two branches were merged. Every model is
-a scripted fake (`write_fakes`); no real model is called.
+"""The context sections and the write stages in one Memory, on both backends. Every model is a
+scripted fake (`write_fakes`); no real model is called.
 
-The context reads only messages, so what the stages write must not change it; and the
-stages must run as they do alone with the context switches on."""
+The context reads only messages, so what the stages write must not change it; and the stages must
+run as they do alone with the context switches on."""
 
 from __future__ import annotations
 

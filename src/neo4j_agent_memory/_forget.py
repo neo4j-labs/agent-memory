@@ -1,0 +1,171 @@
+"""Whole-user erase jobs and admission to a user's reads, writes and flush work."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.schema import manager as schema
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.stores.base import GraphStore
+
+_FORGET_PREFIX = "forget:"
+_JOB_PAGE = 100
+_T = TypeVar("_T")
+
+
+@dataclass(eq=False)
+class _WriteIntent:
+    forgotten: bool = False
+
+
+class ForgetJobs:
+    def __init__(self, store: Callable[[], GraphStore], batch_nodes: int | None) -> None:
+        self._store = store
+        self.batch_nodes = batch_nodes
+        self._active_jobs: set[str] = set()
+        self._during_flush: set[str] = set()
+        self._flushes = 0
+        self._writers: dict[str, set[asyncio.Future[None]]] = {}
+        self._intents: dict[str, set[_WriteIntent]] = {}
+
+    @property
+    def store(self) -> GraphStore:
+        return self._store()
+
+    @staticmethod
+    def _key(user: str) -> dict[str, str]:
+        return {"jobId": _FORGET_PREFIX + user}
+
+    async def hidden(self, user: str) -> bool:
+        if self.batch_nodes is None:
+            return False
+        if user in self._active_jobs:
+            return True
+        return bool(await self.store.read(Q.FORGET_JOB, self._key(user)))
+
+    async def read(self, user: str, read: Callable[[], Awaitable[_T]], hidden: _T) -> _T:
+        """Apply the same visibility rule to a single query or a composite read."""
+        if await self.hidden(user):
+            return hidden
+        return await read()
+
+    def interrupted(self, user: str) -> bool:
+        return user in self._active_jobs or user in self._during_flush
+
+    async def blocked(self, user: str) -> bool:
+        """Whether already-discovered work must be skipped, even after a job completes."""
+        return self.interrupted(user) or await self.hidden(user)
+
+    async def excluded_users(self) -> set[str]:
+        if self.batch_nodes is None:
+            return set()
+        rows = await self.store.read(Q.FORGET_JOBS, {})
+        return self._active_jobs | self._during_flush | {row["id"][len(_FORGET_PREFIX):] for row in rows}
+
+    @asynccontextmanager
+    async def flush(self) -> AsyncIterator[None]:
+        self._flushes += 1
+        try:
+            yield
+        finally:
+            self._flushes -= 1
+            if not self._flushes:
+                self._during_flush.clear()
+
+    @contextmanager
+    def intent(self, user: str) -> Iterator[_WriteIntent]:
+        """Keep an erase visible to a direct write while it prepares work outside the store."""
+        intent = _WriteIntent(forgotten=user in self._active_jobs)
+        active = self._intents.setdefault(user, set())
+        active.add(intent)
+        try:
+            yield intent
+        finally:
+            active.remove(intent)
+            if not active:
+                del self._intents[user]
+
+    async def write(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *, delayed: bool,
+                    intent: _WriteIntent | None = None) -> bool:
+        if self.batch_nodes is None:
+            await self.store.write_batch(ops)
+            return True
+        finished = asyncio.get_running_loop().create_future()
+        writers = self._writers.setdefault(user, set())
+        writers.add(finished)
+        try:
+            hidden = await (self.blocked(user) if delayed else self.hidden(user))
+            if hidden or user in self._active_jobs or (intent is not None and intent.forgotten):
+                return False
+            await self.store.write_batch(ops)
+            return True
+        finally:
+            writers.remove(finished)
+            finished.set_result(None)
+            if not writers:
+                del self._writers[user]
+
+    async def erase(self, scope: Scope, hide_retrievals: Callable[[], None]) -> None:
+        """Hide the user before erasing its data in resumable transactions."""
+        user = scope.user_id
+        self._active_jobs.add(user)
+        try:
+            await schema.require_schema_record(self.store)
+            job = self._key(user)
+            await self.store.write_batch([(Q.FORGET_JOB_START, job)])
+            if self._flushes:
+                self._during_flush.add(user)
+            for intent in self._intents.get(user, ()):
+                intent.forgotten = True
+            hide_retrievals()
+            await self._finish(scope, job)
+        finally:
+            self._active_jobs.remove(user)
+
+    async def _finish(self, scope: Scope, job: dict[str, str]) -> None:
+        steps = Q.user_forget_steps()
+        params = {**scope.params(), "conversationFound": True, "batchNodes": self.batch_nodes}
+        rows = await self.store.read(Q.FORGET_JOB, job)
+        start = int(rows[0]["nextStatement"]) if rows else 0
+        await self._pass(steps, start, params, job)
+        while True:
+            # Wait for every admitted write for this user, with model calls outside the barrier.
+            writers = self._writers.get(scope.user_id)
+            if writers:
+                await asyncio.wait(tuple(writers))
+            if not await self._pass(steps, 0, params, job):
+                break
+        await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
+
+    async def _pass(self, steps: Sequence[Q.ForgetStep], start: int, params: Mapping[str, Any],
+                    job: dict[str, str]) -> bool:
+        changed = False
+        for index in range(start, len(steps)):
+            step = steps[index]
+            while True:
+                found = bool((await self.store.read(step.remaining, params))[0]["n"])
+                changed = changed or found
+                await self.store.write_batch([(step.bounded, params)])
+                if not found:
+                    break
+            await self.store.write_batch([(Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1})])
+        return changed
+
+    async def reclaim(self, erase: Callable[[Scope], Awaitable[None]]) -> int:
+        if self.batch_nodes is None:
+            return 0
+        finished = 0
+        after = None
+        while True:
+            rows = await self.store.read(Q.FORGET_JOBS_PAGE, {"after": after, "limit": _JOB_PAGE})
+            for row in rows:
+                after = row["id"]
+                await erase(Scope(after[len(_FORGET_PREFIX):]))
+            finished += len(rows)
+            if len(rows) < _JOB_PAGE:
+                return finished

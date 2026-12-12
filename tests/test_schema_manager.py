@@ -1,4 +1,5 @@
-"""setup() and migrate() on both backends (DESIGN.md sections 6.4 and 6.6)."""
+"""The schema manager: setup, verification, migration from NAMS-provisioned and version 1 stores,
+and the refusals that change nothing, on both backends."""
 
 from __future__ import annotations
 
@@ -31,11 +32,11 @@ def statement_name(statement: str) -> str:
 # --- setup() -------------------------------------------------------------------
 
 
-CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 
 
 async def test_setup_on_an_empty_store_creates_schema_version_2(store, config):
-    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 1, with every
+    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 2, with every
     key's constraint in place of NAMS's range index on the same property (ADR 0242)."""
     status = await setup(store, config)
 
@@ -68,7 +69,7 @@ async def test_setup_twice_verifies_and_changes_nothing(store, config):
 
 @pytest.mark.parametrize("read_only", [False, True])
 async def test_setup_on_a_current_store_reports_missing_indexes_and_constraints(store, config, read_only):
-    """Issue 15: a store at the current version whose indexes or constraints were dropped is not
+    """A store at the current version whose indexes or constraints were dropped is not
     reported as verified: setup() raises SchemaError naming each one, and changes nothing."""
     await setup(store, config)
     await store.write("DROP INDEX idx_entity_fulltext", {})
@@ -231,7 +232,7 @@ async def test_setup_refuses_a_nams_store_and_migrate_upgrades_it(store, config)
 
 
 async def test_a_nams_store_refuses_writes_until_migrate(store, config):
-    """Issue 10's guard on a store NAMS provisioned: before migrate() it has no schema record, so a
+    """A store NAMS provisioned: before migrate() it has no schema record, so a
     write raises SchemaError naming migrate() and writes nothing; after migrate() writes go through."""
     await provision_like_nams(store)
     memory = Memory(store, config=config)

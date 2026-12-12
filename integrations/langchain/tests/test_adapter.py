@@ -1,6 +1,5 @@
-"""The LangChain reference adapter (docs/candidates/phase4-04-langchain-adapter.md section 7).
-The same code on both backends, through the `memory` fixture; test 6 runs it over a
-stand-in with only the protocol's ten calls."""
+"""The LangChain reference adapter. The same code on both backends, through the `memory` fixture;
+one test runs it over a stand-in with only the protocol's ten calls."""
 
 from __future__ import annotations
 

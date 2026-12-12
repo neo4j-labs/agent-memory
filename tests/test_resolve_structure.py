@@ -1,8 +1,6 @@
-"""Row 7's GDS parts and row 21c (docs/candidates/07-entity-resolution.md section 14,
-21-gds-experiments.md part C): neighbourhood embeddings (G6), component clusters (G5) and node
-similarity's pairs, decided after the passes by the cascade's own rule (`resolve_structure`).
-The decisions run on both backends over neighbourhood embeddings an internal writer wrote; the
-GDS steps on Neo4j. Every judge is a scripted fake; no model is called."""
+"""Entity resolution's graph-analytics parts (ADR 0105): structural neighbourhood vectors and node
+similarity, both GDS on Neo4j, and the portable scoring over what they write. No model is
+called."""
 
 from __future__ import annotations
 
@@ -269,7 +267,7 @@ async def test_resolve_structure_is_idempotent_and_scoped(store):
 
 async def test_with_every_value_off_resolution_decides_as_before(store):
     # The cascade's own examination is unchanged with the values off (test_write_resolve.py passes as it
-    # was); here the structural term reaches it only with resolve.structure on (section 14.6).
+    # was); here the structural term reaches it only with resolve.structure on.
     memory, a, b = await lisbon(store, RESOLVE)
     resolver = ResolveStage(memory)
     run = runner.StageRun(memory, resolver, asyncio.Semaphore(1))
@@ -278,10 +276,44 @@ async def test_with_every_value_off_resolution_decides_as_before(store):
 
     rows = {i: (await memory._read(Q.RESOLVE_ENTITY, {**Scope("u1").params(), "entityId": i}))[0] for i in (a, b)}
     scored, semantic = await resolver.score_pair(run, Scope("u1"), rows[a], rows[b])
-    assert semantic and scored.combined == pytest.approx(0.6 * 0.85 + 0.4 * 0.8333, abs=1e-3)  # section 13's band pair
+    assert semantic and scored.combined == pytest.approx(0.6 * 0.85 + 0.4 * 0.8333, abs=1e-3)  # the review band pair
     assert e["id"] == a
     lifted = await resolver._structured(memory, Scope("u1"), a, [scored])
     assert lifted[0].combined == scored.combined and lifted[0].structure is None  # resolve.structure off: no term
+
+
+async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_path, monkeypatch):
+    from graph_seed import T0
+    from support.recording import dump
+    from support.comparison import comparison_store
+
+    async def seed(memory: Memory) -> None:
+        for kind in ("location", "person"):
+            a, b = await place(memory, "u1", "Lisbon", kind), await place(memory, "u1", "Lisboa", kind)
+            await pending(memory, a, b)
+            await write_neighbourhoods(memory, "u1", {a: SAME, b: SAME})
+
+    cfg = STRUCTURE.with_values({"resolve.judge": True, "flush.max_model_calls": 1})
+    limited = Memory(store, NAMES, cfg, llm=ScriptedLLM(judge_reply("no", 0.5)), clock=lambda: T0)
+    await limited.setup()
+    await seed(limited)
+    monkeypatch.setattr(runner, "_after_pass_steps", lambda m: [ResolveStructureStep(m)])
+
+    first = await limited.flush()
+    report = first.stage("resolve_structure")
+    assert first.deferred and report is not None and report.model_calls == 1
+    assert any("flush.max_model_calls" in note for note in report.notes)
+    second = await limited.flush()
+    assert second.complete and not second.deferred and second.stage("resolve_structure").model_calls == 1
+    assert len(limited.llm.calls) == 2
+    async with comparison_store(store, tmp_path, "resolve-structure-budget") as (expected, other):
+        unbounded = Memory(other, NAMES, cfg.with_values({"flush.max_model_calls": None}),
+                           llm=ScriptedLLM(judge_reply("no", 0.5)), clock=lambda: T0)
+        await unbounded.setup()
+        await seed(unbounded)
+        assert (await unbounded.flush()).complete
+        assert len(unbounded.llm.calls) == 2
+        assert expected == await dump(other)
 
 
 # --- The GDS steps, Neo4j --------------------------------------------------------------------

@@ -1,14 +1,15 @@
-"""Entity resolution, queue row 7's cascade (docs/candidates/07-entity-resolution.md), on both
-backends. Entities come from the extract stage with a scripted fake LLM; the embedder is a
-table from names to chosen vectors, so a test decides which names are close. No real model
-is called."""
+"""Entity resolution's cascade, on both backends: exact and fuzzy names, vectors, the judge, property
+evidence, and what merges, holds or blocks. Every model is a scripted fake; no real model is
+called."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, AsyncIterator, Callable
 
 import pytest
@@ -17,19 +18,24 @@ from conftest import DIM, axis, wipe_neo4j
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from neo4j_agent_memory.write.resolve_candidates import Scored
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.resolve import (
     EXTRACT_OFF,
     JUDGE_V2,
+    MERGE_IDENTIFYING,
     NOTHING_EXTRACTED,
+    Action,
     Judgement,
+    ResolveStage,
+    _work_order,
     fuzzy,
     same_words,
     survivor,
     unmerge,
 )
-from support.recording import RecordingStore
+from support.recording import BrokenLimits, RecordingStore
 from write_fakes import ScriptedLLM, ent, extract_reply, item, items_reply, judge_reply, rel
 
 T0 = datetime(2023, 5, 10, 9, 0, tzinfo=timezone.utc)
@@ -135,6 +141,30 @@ def test_fuzzy_scores_are_difflibs():
         Judgement.model_validate_json('{"same": "yes", "confidence": 1.5}')
 
 
+async def test_empty_semantic_mapping_keeps_resolution_decisions(store):
+    """A semantic lookup that ran but found no hits must not disable name or property merges."""
+    cfg = ON.with_values({"extract.schema": "general", "extract.properties": True, "resolve.properties": True})
+    memory = await make(store, cfg=cfg, embedder=Names({}))
+    stage = ResolveStage(memory)
+    run = SimpleNamespace(memory=memory)
+    e = {"id": "a", "name": "Maria Lopez"}
+    same = Scored({"id": "b", "name": "Maria López"}, 1.0, "fuzzy")
+    assert stage._can_merge(e, "maria lopez", same, False) is False
+    assert stage._can_merge(e, "maria lopez", same, True) is True
+
+    identifying = Scored({"id": "b", "name": "Different"}, 1.0, "fuzzy", identifying=MERGE_IDENTIFYING)
+    assert stage._can_merge(e, "maria lopez", identifying, True) is True
+    assert stage._can_reopen(identifying, semantic_ran=True)
+    assert not stage._can_reopen(identifying, semantic_ran=False)
+
+    # A zero vector has no cosine: the semantic step runs, but produces no score for the pair.
+    e = {"id": "a", "type": "person", "name": "Maria Lopez", "aliases": [], "nameEmbedding": axis(0)}
+    x = {"id": "b", "type": "person", "name": "Maria López", "aliases": [], "nameEmbedding": [0.0] * DIM}
+    scored, ran = await stage.score_pair(run, Scope("u1"), e, x)
+    assert ran is True
+    assert scored is not None and scored.combined == pytest.approx(0.4)
+
+
 # --- Off, and what resolve leaves alone -------------------------------------------------------
 
 
@@ -188,7 +218,7 @@ async def test_similar_names_with_distant_embeddings_stay_apart(store):
     assert "merges" not in result.stage("resolve").written and await same_as(memory) == []
 
 
-# A synthetic set written for this test (never benchmark data). DISTINCT: different things
+# A synthetic set written for this test. DISTINCT: different things
 # whose names differ in one word, which a name embedding (it sees the name alone) puts as
 # close as difflib does; each would score 0.94 to 0.97 and be merged on scores alone.
 # SAME: one thing written two ways, with the same words once folded, reordered or respaced.
@@ -347,7 +377,90 @@ async def test_without_embedder_fuzzy_never_auto_merges(store):
     assert round(edge["props"]["confidence"], 3) == 0.947
 
 
-# --- Issue 58: the candidate lookup is cut to what the entity index accepts -----------------------
+async def test_pending_forget_drops_name_embeddings_without_counting_them(store):
+    memory = await make(store, embedder=Names({"Name": axis(0)}))
+    stage = ResolveStage(memory)
+    run = runner.StageRun(memory, stage, asyncio.Semaphore(1))
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u-embeddings"})
+
+    made = await stage.candidates.name_embeddings(run, Scope("u-embeddings"), [{"id": "e", "name": "Name"}])
+
+    assert made == {} and run.report().written == {}
+    assert run.report().dropped == {"the user is being forgotten": 1}
+
+
+async def test_forget_drops_a_resolve_review_without_a_successful_action(store, monkeypatch):
+    memory = await make(store, llm=ScriptedLLM(naming(("Jon Smith", "person"), ("John Smith", "person"))))
+    await say(memory, "u-review", "c1", "John Smith called.")
+    await say(memory, "u-review", "c2", "Jon Smith wrote.")
+    started, release = asyncio.Event(), asyncio.Event()
+    original_decide = ResolveStage._decide
+    original_act = ResolveStage._act_on
+    actions = []
+
+    async def delayed(self, *args, **kwargs):
+        started.set()
+        await release.wait()
+        return await original_decide(self, *args, **kwargs)
+
+    async def capture(self, *args, **kwargs):
+        acted = await original_act(self, *args, **kwargs)
+        actions.append(acted)
+        return acted
+
+    monkeypatch.setattr(ResolveStage, "_decide", delayed)
+    monkeypatch.setattr(ResolveStage, "_act_on", capture)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-review")), timeout=5)
+    release.set()
+    result = await flushing
+
+    assert [a.action for a in actions] == [Action.OPEN]
+    assert result.stage("resolve").written == {}
+    assert result.stage("resolve").dropped["the user is being forgotten"] >= 1
+    assert await same_as(memory) == []
+
+
+@pytest.mark.parametrize("verdict", ["yes", "no"])
+async def test_forget_drops_a_resolve_judgement_without_an_outcome(store, monkeypatch, verdict):
+    llm = ScriptedLLM(naming(("Jon Smith", "person"), ("John Smith", "person")),
+                      by_format={"Judgement": judge_reply(verdict, 1.0)})
+    memory = await make(store, cfg=JUDGE, llm=llm)
+    await say(memory, "u-judge", "c1", "John Smith called.")
+    await say(memory, "u-judge", "c2", "Jon Smith wrote.")
+    started, release = asyncio.Event(), asyncio.Event()
+    original_ask = ResolveStage._ask
+    original_judge = ResolveStage._judge
+    outcomes = []
+
+    async def delayed(self, run, messages):
+        answer = await original_ask(self, run, messages)
+        started.set()
+        await release.wait()
+        return answer
+
+    async def capture(self, *args, **kwargs):
+        outcome = await original_judge(self, *args, **kwargs)
+        outcomes.append(outcome)
+        return outcome
+
+    monkeypatch.setattr(ResolveStage, "_ask", delayed)
+    monkeypatch.setattr(ResolveStage, "_judge", capture)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-judge")), timeout=5)
+    release.set()
+    result = await flushing
+
+    assert outcomes == [None]
+    assert not {"reviews", "rejections", "merges"} & result.stage("resolve").written.keys()
+    assert result.stage("resolve").dropped["the user is being forgotten"] >= 1
+    assert await same_as(memory) == []
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-judge' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
+# --- The candidate lookup is cut to what the entity index accepts -------------------------------------
 
 
 async def test_an_entity_name_past_what_the_index_accepts_does_not_stop_flush(store):
@@ -387,6 +500,18 @@ async def test_the_candidate_lookup_is_cut_as_a_search_is(store, tmp_path):
             assert not report.failed and report.notes == ("semantic step skipped: no embedder is configured",)
 
 
+async def test_a_broken_fulltext_limits_still_raises_from_flush(store):
+    """With resolve on and keyword search on, the cascade's lookup meets the broken
+    `fulltext_limits()` and `flush()` raises the `StoreError` it is wrapped in."""
+    from neo4j_agent_memory import StoreError
+
+    memory = await make(BrokenLimits(store), llm=ScriptedLLM(naming(("Maria Lopez", "person"))),
+                        embedder=Names(CLOSE))
+    await say(memory, "u1", "c1", "Maria Lopez called.")
+    with pytest.raises(StoreError, match=r"BrokenLimits\.fulltext_limits raised RuntimeError: no limits here"):
+        await memory.flush()
+
+
 # --- The judge ----------------------------------------------------------------------------------
 
 
@@ -409,8 +534,8 @@ async def test_judge_decides_the_review_band(store, tmp_path):
             await say(memory, "u1", "c1", "Lisboa in June.", start=2)
             await memory.flush()
             (call,) = llm.of("Judgement")
-            # judge-v2 is the default since the owner's decision of 2026-11-28 (ADR 0121); judge-v1's text is
-            # pinned by tests/test_review_fixes.py and test_write_properties.py's judge tests.
+            # judge-v2 is the default (ADR 0121); judge-v1's text is
+            # pinned by tests/test_memory_regressions.py and test_write_properties.py's judge tests.
             assert call[0] == {"role": "system", "content": JUDGE_V2.replace("{type}", "location")}
             assert call[1]["content"].startswith("Entry A\nName: Lisboa\nOther names: none\nDescription: none\nMentioned in:\n"
                                                  "- [2023-05-10] user: Lisboa in June.\n\nEntry B\nName: Lisbon\n")
@@ -641,6 +766,14 @@ def test_the_survivor_rule():
         same = {"a": kind, "b": kind}
         assert survivor(explicit, extracted, same) == (extracted, explicit)
         assert survivor({"id": "b", "mentionCount": 2}, {"id": "a", "mentionCount": 2}, same)[0]["id"] == "a"
+
+
+def test_resolve_messages_omits_an_entity_whose_message_is_not_listed():
+    """An entity mentioned by a message outside `message_ids` gets no rank,
+    and is left out, rather than silently examined last."""
+    rows = [{"messageId": "m-outside", "entityId": "e1"}, {"messageId": "m1", "entityId": "e1"},
+            {"messageId": "m0", "entityId": "e2"}, {"messageId": "m-outside-only", "entityId": "e3"}]
+    assert _work_order(rows, ["m0", "m1"]) == ["e2", "e1"]
 
 
 async def test_an_explicit_entity_survives_a_merge_whatever_the_mentions(store):

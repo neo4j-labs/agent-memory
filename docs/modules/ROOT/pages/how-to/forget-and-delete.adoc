@@ -86,6 +86,9 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 `forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
 It returns nothing; an unknown or already forgotten scope is not an error.
 
+Forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
+Calling `forget()` for the same user resumes its job. `neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished; it takes no scope.
+
 == Know what remains
 
 [cols="1,2"]
@@ -117,8 +120,10 @@ Neither call is an erasure of what a message said: an entity description or a re
 
 == Know what it costs
 
-Each call sends one fixed list of statements in one transaction: 24 for `forget` with a user or the shared scope, 29 for `forget` with a conversation, and 15 for `delete_message`.
-In the same process, it waits for a running `flush()` or `learn()` to finish first, since they share a lock.
+Each call uses one fixed list of statements: 24 for `forget` with a user or the shared scope, 29 for `forget` with a conversation, and 15 for `delete_message`.
+A whole user's statements run in bounded form, each execution in its own transaction and deleting at most `forget.batch_nodes` nodes of one label (10,000 by default), with a second pass to catch a window written on the same `Memory`.
+A custom store can set `forget.batch_nodes` to `None` to run whole-user deletion in a single transaction.
+Conversation forget and `delete_message` keep their one transaction and wait for a running `flush()` or `learn()` on that `Memory`; whole-user forget does not wait for the flush lock and has no new wait timeout.
 A read-only memory refuses both with `ReadOnlyError`.
 On a store with no schema record, `forget()` raises `SchemaError` instead of sending its statements, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError` the same way; call `migrate()` first.
 

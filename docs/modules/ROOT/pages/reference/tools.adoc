@@ -27,14 +27,14 @@ include::partial$known-limits/long-queries.adoc[]
 
 include::partial$known-limits/no-token-budget.adoc[]
 
-`memory_recall_traces` needs an embedder: past runs are found only by the embedding of their task.
+`memory_recall_traces` finds past runs by the words of their task and, with an embedder, by their task's embedding.
 It is in `MEMORY_TOOLS`, but the default list, what `memory_tools()` and the adapters give when you name no tools, is `MEMORY_TOOLS` less `memory_recall_traces` when the memory has no embedder: a memory whose `embedder` is `None`, as a `Memory` created without one (or a `SyncMemory` over it) says. A memory that cannot say, such as another implementation of the protocol, gets all four. The default list is what `include=None`, the default, gives; any list you pass, `MEMORY_TOOLS` itself included, is taken as written, so name the tool to get it whatever the memory has.
 `default_tools(memory)` returns that list, and `default_tools(memory, include)` checks a list of your own, as `memory_tools()` and the adapters do.
 
 The rule reads the memory's public `embedder` attribute, which is not part of the `MemoryAPI` or `SyncMemoryAPI` protocol: an object without that attribute is treated as able to embed and keeps the tool, and an implementation that sets `embedder = None` for any other reason loses the tool from the default list, and can name it in `include` to offer it.
 An implementation of the protocol that predates `recall_traces` cannot say whether it has an embedder, so the default list keeps the tool and `memory_tools()` raises `TypeError` naming the missing call: pass `include` with the tools it can serve.
 
-Asked for by name over a memory with no embedder, every call returns an empty `context` and an `unavailable` entry saying why; so does every call when `search.vector` is off.
+Asked for by name over a memory with no embedder, every call reports the vector leg in `unavailable`; the fulltext leg can still return matching runs. The same applies when `search.vector` is off.
 Each of its lines is cut to `TOOL_TEXT_CHARS` characters, and it returns at most `limit` past runs (10 at most) and the warnings `context.traces_warnings` allows.
 
 [NOTE]

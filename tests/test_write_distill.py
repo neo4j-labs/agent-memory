@@ -1,5 +1,5 @@
-"""Statement distillation, queue row 3 (docs/candidates/03-statement-distillation.md), on
-both backends. Every model is a scripted fake (`write_fakes`); no real model is called."""
+"""Statement distillation, on both backends. Every model is a scripted fake (`write_fakes`); no real
+model is called."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def test_only_distillation_links_statements_to_messages():
     package = Path(Q.__file__).parent
     senders = sorted(p.relative_to(package).as_posix() for p in package.rglob("*.py")
                      if p.name != "queries.py" and "STATEMENT_SOURCES_WRITE" in p.read_text())
-    # Queue row 24's property facts are the second writer (write/extract.py, ADR 0088). They are
+    # Property facts are the second writer (write/extract.py, ADR 0088). They are
     # marked kind 'property', and while extract.properties is on, distillation and extraction send
     # the variants that leave them out.
     assert senders == ["write/distill.py", "write/extract.py"]
@@ -611,6 +611,15 @@ async def test_distill_needs_an_llm_with_structured_output_before_any_read(store
 # --- distill-v2 (03-statement-distillation.md, "`distill-v2`"; E9 of 2026-11-28) ------------------
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+def test_distill_versions_differ_only_in_rules_6_and_9():
+    v1, v2 = DISTILL_V1.splitlines(), DISTILL_V2.splitlines()
+    assert len(v1) == len(v2)
+    changed = [(old, new) for old, new in zip(v1, v2) if old != new]
+    assert len(changed) == 2
+    for (old, new), rule in zip(changed, ("6. ", "9. ")):
+        assert old.startswith(rule) and new.startswith(rule)
 
 
 def test_distill_v2_is_a_built_in_name_and_v1_stays_the_default():

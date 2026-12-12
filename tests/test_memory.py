@@ -1,4 +1,6 @@
-"""The Memory facade and its namespaces, on Neo4j and on embedded Relate."""
+"""The core `Memory` verbs and namespaces: storing and reading messages, entities, facts and
+preferences, the read-only store, id conflicts, scopes, and the argument and limit checks, on
+both backends."""
 
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from neo4j_agent_memory import (
     Scope,
     ScopeError,
 )
+from support.recording import dump
 
 ALICE = Scope("alice", conversation_id="c-alice")
 BOB = Scope("bob", conversation_id="c-bob")
@@ -85,12 +88,17 @@ async def test_metadata_round_trips_and_no_message_chain_is_written(memory, stor
     assert await count(store, "MATCH ()-[r]->() WHERE type(r) IN ['NEXT_MESSAGE', 'FIRST_MESSAGE'] RETURN count(r) AS n") == 0
 
 
+@pytest.mark.w0_exit
 async def test_replaying_a_write_changes_nothing(memory, store):
     batch = [{"role": "user", "content": "one", "id": "m-1"}, {"role": "user", "content": "two", "id": "m-2"}]
     first = await memory.remember(ALICE, batch)
+    before = await dump(store)
+    indexes = await store.read("SHOW INDEXES YIELD name, type, labelsOrTypes, properties RETURN *", {})
     again = await memory.remember(ALICE, batch)
     assert [(m.id, m.index) for m in again] == [(m.id, m.index) for m in first] == [("m-1", 0), ("m-2", 1)]
     assert await count(store, "MATCH (m:Message) RETURN count(m) AS n") == 2
+    assert await dump(store) == before
+    assert await store.read("SHOW INDEXES YIELD name, type, labelsOrTypes, properties RETURN *", {}) == indexes
 
 
 async def test_another_users_conversation_is_refused(memory):
@@ -188,7 +196,7 @@ async def test_read_only_refuses_every_write(store, config):
 
 
 async def test_a_write_before_setup_is_refused_and_leaves_the_store_usable(store, config):
-    """Issue 10: a write to a store with no schema record says to call setup() first and writes
+    """A write to a store with no schema record says to call setup() first and writes
     nothing, so setup() still creates the schema and the write then succeeds."""
     from neo4j_agent_memory import SchemaError
 
@@ -232,7 +240,7 @@ async def test_search_names_the_legs_that_did_not_run(store, config):
     legs = {(leg.kind, leg.leg): leg for leg in result.legs}
     assert legs[("message", "vector")].status == "skipped" and "embedder" in legs[("message", "vector")].reason
     assert legs[("message", "fulltext")].status == "ran" and legs[("message", "fulltext")].hits == 1
-    assert legs[("trace", "fulltext")].status == "skipped" and "ReasoningTrace" in legs[("trace", "fulltext")].reason
+    assert legs[("trace", "fulltext")].status == "ran" and legs[("trace", "fulltext")].hits == 0
 
     nothing = await memory.search("?!", ALICE, kinds=["message"])
     assert nothing.hits == () and nothing.legs[1].status == "skipped" and "letters" in nothing.legs[1].reason
@@ -379,7 +387,7 @@ async def test_a_trace_records_steps_and_tool_calls(memory):
 
 
 async def test_tool_stats_count_only_the_scopes_conversation_and_sessions_stay_user_wide(memory):
-    """Issue 12: with a scope that names a conversation, get_tool_stats counts that conversation's
+    """With a scope that names a conversation, get_tool_stats counts that conversation's
     tool calls only, as list_traces narrows to it; list_sessions lists every conversation of the
     user whatever the scope names."""
     for conversation, tool in (("c1", "search"), ("c2", "calc")):
@@ -405,11 +413,14 @@ async def test_traces_list_by_conversation_and_search_by_task(memory):
     assert len(await memory.reasoning.list_traces(Scope("alice"))) == 2
     similar = await memory.reasoning.get_similar_traces(Scope("alice"), "budget travel", limit=5)
     assert [t.id for t in similar.items()] == [first.id]  # the weather trace never succeeded
+    assert similar.hits[0].legs == ("vector", "fulltext")
     anything = await memory.reasoning.get_similar_traces(Scope("alice"), "budget travel", success_only=False)
     assert len(anything.items()) == 2
+    plain = await Memory(memory.store, None, memory.config).search("budget travel", Scope("alice"), kinds=["trace"])
+    assert [hit.id for hit in plain.hits] == [first.id] and plain.hits[0].legs == ("fulltext",)
 
 
-# --- Regressions from the Phase 1 review -------------------------------------------
+# --- Regression checks --------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -556,7 +567,7 @@ async def test_tool_payloads_round_trip_and_raw_strings_are_returned_unchanged(m
 
 
 def test_reconcile_and_summarize_configs_are_exported():
-    """The owner's decision of 2026-11-27 (second walkthrough): exported like the other sections."""
+    """Exported like the other sections."""
     import neo4j_agent_memory as package
     from neo4j_agent_memory import MemoryConfig, ReconcileConfig, SummarizeConfig
 
@@ -635,7 +646,7 @@ async def counting_memory(store, config) -> tuple[Memory, CountingStore]:
 
 @pytest.mark.parametrize("bad", [0, -1, True, 2.0, "5", None])
 async def test_every_positive_limit_and_k_is_checked_by_one_rule_before_any_query(store, config, bad):
-    """Issue 13: one rule (an integer, not a bool, of at least 1), one error type and a message
+    """One rule (an integer, not a bool, of at least 1), one error type and a message
     naming the argument the caller passed, before anything reaches the store, on either engine."""
     memory, counting = await counting_memory(store, config)
     for name, made in _positive_counts(memory, bad).items():

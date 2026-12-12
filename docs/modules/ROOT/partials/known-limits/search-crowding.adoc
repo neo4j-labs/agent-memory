@@ -11,9 +11,9 @@ When more rows than that rank above the item you want and fail a later filter, t
 A fulltext leg says when this may have happened: when it kept fewer than `k` rows although the index returned every row it asked for, its report has `crowded` set to `True` and a `reason` that says "possibly crowded", while its `status` stays `ran`.
 `SearchResult.crowded()` returns those reports (a `Context` has no such method: look for `crowded` in its `legs`); `skipped()` does not include them.
 The flag means "possibly": a user who simply has fewer than `k` matches, in an index whose page was filled by others, sees it too.
-Set `search.fulltext_max_fetch` (10,000 is a good value for a store many users share) and a crowded fulltext leg asks again for ten times as many rows, and again, up to that many; it is reported crowded only if it is still short at the last.
+Set `search.fulltext_max_fetch` (10,000 is a good value for a store many users share) and a crowded fulltext leg asks again for ten times as many rows, and again, up to that many or the kind's lower own ceiling; it is reported crowded only if it is still short at the last.
 It is off by default, so with the defaults a crowded leg is reported, not repaired.
-The vector leg over skills in `recall_procedures()` is flagged by the same rule, and reads deeper by itself, ten times at each step, up to 10,000 rows.
+The vector leg over skills in `recall_procedures()` is flagged by the same rule, and reads deeper by itself, ten times at each step, up to 10,000 rows or the lower `search.vector_max_fetch` ceiling when that is set.
 The other vector legs that filter after their index are not flagged and do not read deeper: a fact, preference, entity or trace search can still lose items there and report `ran`.
 
 The rows that crowd an item out need not belong to another user.

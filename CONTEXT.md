@@ -1,35 +1,47 @@
-# Neo4j Agent Memory
+# Neo4j Agent Memory 1.0 context
 
-A three-layer memory system for AI agents (short-term, long-term, reasoning) shipped as two SDKs (Python, TypeScript) over two backends: self-hosted Neo4j ("bolt") and the hosted Neo4j Agent Memory Service ("NAMS").
+This branch contains the unreleased Python 1.0 rewrite: graph-native agent memory on Neo4j 2026.x or embedded Relate, with optional neo4j-graphrag models and Neo4j Graph Data Science analytics. The TypeScript client for the hosted Neo4j Agent Memory Service remains a separate package under `typescript/`.
 
-## Language
+## Product language
 
-### Product & backends
+**Memory**:
+The async Python facade constructed over a `GraphStore`. Its `short_term`, `long_term`, `reasoning` and `retention` namespaces hold the corresponding operations. `SyncMemory` exposes the same behavior to synchronous callers.
+_Avoid_: `MemoryClient`, `MemorySettings` or other 0.8 entry points when describing 1.0.
+
+**MemoryConfig**:
+The frozen, grouped configuration for 1.0. Processing stages, additional context sections, procedural memory, retention and analytics are opt-in and off by default. “Off means unchanged” is a compatibility requirement, not merely a performance choice.
+
+**GraphStore**:
+The small storage protocol implemented by `Neo4jStore` and `RelateStore`. Both engines run the same portable Cypher against schema version 2, currently a draft. GDS-backed features require Neo4j; embedded Relate needs no server.
+
+**Scope**:
+The partition supplied to memory operations. `user_id` isolates a user's memory; `conversation_id` identifies a conversation; `workspace_id` is stored metadata, with actual workspace isolation determined by the selected database; `namespace` is reserved and must be `None`.
+_Avoid_: treating a workspace property alone as a security boundary.
+
+**Remember, flush, search and context**:
+`remember()` explicitly stores messages and does not invoke an LLM. `flush()` performs enabled, resumable write stages. `search()` fuses fulltext and optional vector legs and reports unavailable legs. `context()` renders enabled sections within a token budget. Do not describe `remember()` as implicitly performing extraction.
+
+**Write stage**:
+One resumable model-driven processing step, such as distill, extract, resolve, reconcile, summarize or outcome. Stages record progress and are disabled by default. Explicit namespace writes remain available without a model.
 
 **NAMS**:
-The hosted Neo4j Agent Memory Service (`memory.neo4jlabs.com`, REST `/v1`). Ships continuously; has no product version of its own — never tie NAMS to an SDK version number.
-_Avoid_: "hosted SDK", "NAMS v0.x"
+The hosted Neo4j Agent Memory Service (`memory.neo4jlabs.com`, REST `/v1`). It ships continuously and has no SDK-style product version. The existing TypeScript package is a NAMS client. Running the Python 1.0 core inside NAMS is planned, not current behavior.
+_Avoid_: “NAMS v0.x”, or claiming the Python 1.0 `Memory` object is the hosted REST client.
 
-**Bolt backend**:
-The self-hosted mode where the SDK talks to a user-managed Neo4j over the bolt protocol. The only backend where preferences, facts, client-side relationship creation, and the extraction pipeline configuration exist.
-_Avoid_: "local mode", "OSS mode"
+**TypeScript client**:
+`@neo4j-labs/agent-memory` under `typescript/`, an independently developed and released NAMS client with its own examples, tests, documentation and release tags. It does not implement the Python 1.0 `Memory` API.
 
-**POLE+O**:
-The default entity classification: **P**erson, **O**bject, **L**ocation, **E**vent — the POLE model from law-enforcement analysis — **plus O**rganization as the extension. Organization is the "+O"; Object is core POLE. (Confirmed by `POLEOEntityType` in the SDK and `PoleType` in the NAMS server.)
-_Avoid_: "Person, Organization, Location, Event + Object" (an inversion that appeared in one audit)
+**Framework adapters**:
+The separate LangChain and Pydantic AI distributions under `integrations/`. They call the `MemoryAPI` / `SyncMemoryAPI` protocols and have independent environments and lock files. They are not the bundled 0.8 integrations.
 
-**Conformance tier**:
-Bronze/Silver/Gold/Platinum labels from the agent-memory TCK certifying *client* behavioral conformance. Never a NAMS pricing, access, or service tier — NAMS has no paid tiers.
-_Avoid_: "NAMS Platinum", "higher tier", any feature "gated by tier"
+**Compliance kit**:
+The external `neo4j-labs/agent-memory-tck` behavioral suite, run through `conformance/`. Bronze, Silver, Gold and Platinum are client conformance levels, never NAMS pricing or access tiers.
 
-**Workspace**:
-The NAMS tenancy boundary. Selected by workspace-bound API key or `X-Workspace-Id` header (`MEMORY_WORKSPACE_ID`); distinct from per-conversation `user` scoping.
-_Avoid_: conflating with "user", "account"
+**Documentation site**:
+The Antora component under `docs/`, built locally and in CI but not yet published. Its examples are executable test fixtures and its generated reference comes from source introspection. `docs/README.md` is the contributor authority.
 
-### Docs effort
+## Branch and release language
 
-**Disposition table**:
-The triage artifact for an external docs audit: every finding classified as *already-fixed-in-repo* (→ ops handoff), *open* (→ fix now), or *rebutted* (audit wrong, with evidence).
+Python 1.0 is **in development and unreleased**. Installation instructions must name the `v1.0-graphrag-gds` branch until it merges. PyPI's `neo4j-agent-memory` 0.8 package is a different API; do not present it as this implementation. The schema remains a draft and may change before release.
 
-**Ops handoff**:
-Actions required to make merged docs true in public (tag releases, republish site, CDN purge, redirects) that cannot be done by editing this repo.
+Historical 0.8 entries in `CHANGELOG.md` describe earlier releases, not the current architecture. Root contributor and agent guides should describe the 1.0 layout above.

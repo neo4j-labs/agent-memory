@@ -24,6 +24,7 @@ over-fetches.
 
 from __future__ import annotations
 
+from neo4j_agent_memory._forget_queries import ForgetStep
 from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.scope import Scope
@@ -141,11 +142,11 @@ _CONVERSATION_ROW = (
     "c.updatedAt AS updatedAt, COUNT { (c)-[:HAS_MESSAGE]->(:Message) } AS messageCount"
 )
 
-_TRACE_ROW = (
-    "rt.id AS id, rt.conversationId AS conversationId, c.sessionId AS sessionId, rt.userId AS userId, "
-    "rt.task AS task, rt.outcome AS outcome, rt.success AS success, rt.startedAt AS startedAt, "
-    "rt.completedAt AS completedAt"
+_TRACE_FIELDS: Fields = (
+    *_props("rt", "id", "conversationId"), ("sessionId", "c.sessionId"),
+    *_props("rt", "userId", "task", "outcome", "success", "startedAt", "completedAt"),
 )
+_TRACE_ROW = _returns(_TRACE_FIELDS)
 
 _STEP_ROW = (
     "s.id AS id, s.traceId AS traceId, s.stepNumber AS stepNumber, s.reasoning AS reasoning, "
@@ -203,19 +204,22 @@ MESSAGE_IDS_ELSEWHERE = _HELD_ELSEWHERE + "WITH collect(x.id) AS ids " + _CONVER
 # createdAt, ingestedAt, extractionStatus) are set only when the message is
 # first written, so re-sending the batch moves nothing and does not reset the
 # processing status. `row.props` (role, content, metadata, embedding, an
-# explicit createdAt) is set every time. There is no NEXT_MESSAGE chain.
+# explicit createdAt) is set every time. The conversation's updatedAt moves
+# only when the batch creates a message. There is no NEXT_MESSAGE chain.
 # All or nothing: when any id of the batch is held by another conversation's
 # message, nothing at all is written, not even the conversation.
 MESSAGES_WRITE = scoped(
     _HELD_ELSEWHERE + "WITH count(x) AS elsewhere WHERE elsewhere = 0 "
-    + _CONVERSATION_MERGE + "WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) "
+    + _CONVERSATION_FOUND + "SET c.sessionId = coalesce(c.sessionId, $sessionId) "
+    "WITH c OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(x:Message) "
     "WITH c, coalesce(max(x.index), -1) AS last "
     "UNWIND $messages AS row "
     "MERGE (m:Message {id: row.id}) "
     "ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps "
     "WITH c, m, row WHERE m.conversationId = c.id "
     "SET m += row.props, m.userId = c.userId "
-    "MERGE (c)-[:HAS_MESSAGE]->(m)"
+    "MERGE (c)-[:HAS_MESSAGE]->(m) "
+    "WITH c, m WHERE m.ingestedAt = $now SET c.updatedAt = $now"
 )
 
 MESSAGES_BY_ID = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN {_MESSAGE_ROW}")
@@ -264,32 +268,58 @@ MESSAGE_DELETE = scoped(_SCOPE_MESSAGE + "DETACH DELETE m")
 
 _SCOPE_CONVERSATIONS = f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
 
-DELETE_SCOPE_TOOL_CALLS = scoped(
+_DELETE_SCOPE_TOOL_CALLS = ForgetStep(
     _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
-    "WITH DISTINCT tc DETACH DELETE tc"
+    "WITH DISTINCT tc",
+    "tc", "DETACH DELETE tc", scoped_match=True,
 )
-DELETE_SCOPE_STEPS = scoped(
-    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s DETACH DELETE s"
+DELETE_SCOPE_TOOL_CALLS = _DELETE_SCOPE_TOOL_CALLS.statement
+_DELETE_SCOPE_STEPS = ForgetStep(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_STEP]->(s:AgentStep) WITH DISTINCT s",
+    "s", "DETACH DELETE s", scoped_match=True,
 )
-DELETE_SCOPE_TRACES = scoped(
-    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} DETACH DELETE rt"
+DELETE_SCOPE_STEPS = _DELETE_SCOPE_STEPS.statement
+_DELETE_SCOPE_TRACES = ForgetStep(
+    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')}",
+    "rt", "DETACH DELETE rt", scoped_match=True,
 )
-DELETE_SCOPE_MESSAGES = scoped(f"MATCH (m:Message) WHERE {_in_user('m')} AND {_in_conversation('m')} DETACH DELETE m")
-DELETE_SCOPE_STATEMENTS = scoped(
-    f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')} DETACH DELETE s"
+DELETE_SCOPE_TRACES = _DELETE_SCOPE_TRACES.statement
+_DELETE_SCOPE_MESSAGES = ForgetStep(
+    f"MATCH (m:Message) WHERE {_in_user('m')} AND {_in_conversation('m')}",
+    "m", "DETACH DELETE m", scoped_match=True,
 )
+DELETE_SCOPE_MESSAGES = _DELETE_SCOPE_MESSAGES.statement
+_DELETE_SCOPE_STATEMENTS = ForgetStep(
+    f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')}",
+    "s", "DETACH DELETE s", scoped_match=True,
+)
+DELETE_SCOPE_STATEMENTS = _DELETE_SCOPE_STATEMENTS.statement
 # Forgetting a user removes every alias of one of the user's entities, whatever the alias's own
 # userId (the hosted service writes aliases without one), and every alias holding the user's userId
 # (ADR 0250), whether or not its entity is still there. The second is a plain equality, not the
 # scope's user fragment: in the shared scope that fragment would be `userId IS NULL`, which would
 # reach every alias written without a userId, other users' included; so it reaches nothing there.
-DELETE_SCOPE_ALIASES = scoped(
+_DELETE_SCOPE_ALIASES = ForgetStep(
     f"MATCH (a:Alias)-[:ALIAS_OF]->(e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} "
-    "WITH DISTINCT a DETACH DELETE a"
+    "WITH DISTINCT a",
+    "a", "DETACH DELETE a", scoped_match=True,
 )
-DELETE_USER_ALIASES = "MATCH (a:Alias) WHERE $conversationId IS NULL AND a.userId = $userId DETACH DELETE a"
-DELETE_SCOPE_ENTITIES = scoped(f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')} DETACH DELETE e")
-DELETE_SCOPE_CONVERSATIONS = scoped(_SCOPE_CONVERSATIONS + "DETACH DELETE c")
+DELETE_SCOPE_ALIASES = _DELETE_SCOPE_ALIASES.statement
+_DELETE_USER_ALIASES = ForgetStep(
+    "MATCH (a:Alias) WHERE $conversationId IS NULL AND a.userId = $userId",
+    "a", "DETACH DELETE a",
+)
+DELETE_USER_ALIASES = _DELETE_USER_ALIASES.statement
+_DELETE_SCOPE_ENTITIES = ForgetStep(
+    f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')}",
+    "e", "DETACH DELETE e", scoped_match=True,
+)
+DELETE_SCOPE_ENTITIES = _DELETE_SCOPE_ENTITIES.statement
+_DELETE_SCOPE_CONVERSATIONS = ForgetStep(
+    _SCOPE_CONVERSATIONS.rstrip(),
+    "c", "DETACH DELETE c", scoped_match=True,
+)
+DELETE_SCOPE_CONVERSATIONS = _DELETE_SCOPE_CONVERSATIONS.statement
 
 # forget(Scope(u, c)) reads this first: whether the store holds anything of the conversation for
 # the scope's user (the conversation, or a message, statement or trace that names it). The
@@ -528,14 +558,24 @@ STEP_HELD = f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}
 # re-sent write twice.
 def _tool_call_write(*, create_only: bool) -> str:
     on_create, after = _setting("tc += $toolCall", create_only=create_only)
+    if create_only:
+        # Only the writer whose MERGE creates the tool call updates the shared Tool node's
+        # `lastUsedAt`: a writer that lost the race for the id (its MERGE matched an existing
+        # call, or its guard filtered the row) changes nothing on the Tool. The read of the id
+        # before the MERGE tells the two apart, which the MERGE cannot.
+        fresh = "OPTIONAL MATCH (tc0:ToolCall {id: $toolCallId}) WITH s, tc0 IS NULL AS fresh "
+        last_used = "SET t.lastUsedAt = CASE WHEN fresh THEN $now ELSE t.lastUsedAt END "
+    else:
+        fresh, last_used = "", "SET t.lastUsedAt = $now "  # without a caller's id the call is new
     return scoped(
         f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) WHERE {_in_user('rt')} "
+        + fresh +
         "MERGE (tc:ToolCall {id: $toolCallId}) "
         f"ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId{on_create} "
-        f"WITH s, tc WHERE tc.stepId = s.id {after}"
+        f"WITH s, tc{', fresh' if fresh else ''} WHERE tc.stepId = s.id {after}"
         "MERGE (s)-[:USED_TOOL]->(tc) "
         "MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now "
-        "SET t.lastUsedAt = $now "
+        + last_used +
         "MERGE (tc)-[:INSTANCE_OF]->(t)"
     )
 
@@ -556,6 +596,21 @@ TOOL_CALL_HELD = (
 
 TRACE_COMPLETE = scoped(
     f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now"
+)
+
+# The replayable completion (`complete_trace` with `completed_at`). The first statement's no-op
+# SET takes the trace's write lock and writes nothing, so the second re-reads the trace under it:
+# of two writers completing one trace at the same moment on Neo4j, the second re-reads the
+# first's values and writes nothing, and its read back raises IdConflictError. Both statements
+# run in one transaction, so the lock is held to the end.
+TRACE_COMPLETE_LOCK = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} SET rt.updatedAt = rt.updatedAt"
+)
+TRACE_COMPLETE_REPLAY = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "WITH rt WHERE rt.completedAt IS NULL OR (rt.completedAt = $now AND rt.outcome = $outcome AND "
+    "(rt.success = $success OR (rt.success IS NULL AND $success IS NULL))) "
     "SET rt.outcome = $outcome, rt.success = $success, rt.completedAt = $now, rt.updatedAt = $now"
 )
 
@@ -603,16 +658,18 @@ TOOL_STATS = scoped(
 
 
 
-def _fulltext_paged(v: str, label: str, index: str, where: str, fields: Fields, order: str) -> str:
+def _fulltext_paged(v: str, label: str, index: str, where: str, fields: Fields, order: str,
+                    join: str = "") -> str:
     """One read-path fulltext statement: the index's page for $text and $fetch, and the first
     $k rows of it that pass `where` by `order`, with their `fields` and score. The kept rows
     are filtered, ordered and cut exactly as a one-row-per-hit statement cuts them (`WHERE`,
     then `ORDER BY ... LIMIT $k` over the index's rows in its own order), so
-    rows of equal score come out in the same order on each engine."""
-    return _paged(v, label, f"FULLTEXT INDEX {index} FOR $text", where, fields, order)
+    rows of equal score come out in the same order on each engine. `join` adds a read a row's
+    fields need, after the cut."""
+    return _paged(v, label, f"FULLTEXT INDEX {index} FOR $text", where, fields, order, join)
 
 
-def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: str) -> str:
+def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: str, join: str = "") -> str:
     """A statement in the paged shape: the page `source` (an index and what it is searched for)
     gives for $fetch, and the first $k rows of it that pass `where` by `order`."""
     return (
@@ -621,6 +678,7 @@ def _paged(v: str, label: str, source: str, where: str, fields: Fields, order: s
         f"WITH collect({{{v}: {v}, score: score}}) AS page "
         f"CALL (page) {{ UNWIND page AS hit WITH hit.{v} AS {v}, hit.score AS score WHERE {where} "
         f"WITH {v}, score ORDER BY {order} LIMIT $k "
+        f"{join}"
         f"RETURN collect({_as_map((*fields, ('score', 'score')))}) AS rows }} "
         "RETURN size(page) AS pageSize, rows"
     )
@@ -630,17 +688,24 @@ _MESSAGE_FIELDS = f"{_MESSAGE_ROW}, score"
 
 # ADR 0271: rows that tie on score. Every search orders its rows by score and then, among rows of
 # equal score, the older first: by when a message was written (then its place in its conversation and
-# its id), when a statement was said, when an entity was made (then its id), when a trace started
+# its id), when a statement was said (then its kind, its text
+# and its id), when an entity was made (then its id), when a trace started
 # (then its id). Where the vector index itself cut to $k, it picked which tied rows came back, and the
 # engines picked differently; so every vector leg asks the index for $fetch rows ($k times
 # `search.fulltext_overfetch`) and cuts to $k after this order. A tie wider than $fetch is still the
 # index's choice.
-_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt",), "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
+# as the statement legs, each kind in alphabetical label order.
+_STATEMENT_KIND_ORDER = ("CASE WHEN 'Decision' IN labels(s) THEN 0 WHEN 'Fact' IN labels(s) THEN 1 "
+                         "WHEN 'Preference' IN labels(s) THEN 2 WHEN 'Rule' IN labels(s) THEN 3 ELSE 4 END")
+_TIME_ORDER = {"m": ("createdAt", "index", "id"), "s": ("saidAt", _STATEMENT_KIND_ORDER, "s.text", "s.id"),
+               "e": ("createdAt", "id"), "rt": ("startedAt", "id")}
 
 
 def _by_score(v: str) -> str:
-    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`)."""
-    return ", ".join(("score DESC", *(f"{v}.{name}" for name in _TIME_ORDER[v])))
+    """The order of a search's rows of the node `v`: by score, then the older first (`_TIME_ORDER`;
+    a key written whole, such as a statement's kind, is used as it is)."""
+    return ", ".join(("score DESC", *(name if "." in name or "(" in name else f"{v}.{name}"
+                                      for name in _TIME_ORDER[v])))
 
 
 _MESSAGE_VECTOR_SEARCH = (
@@ -684,13 +749,15 @@ STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
 ))
 
 # `reasoning.get_precedents` (ADR 0256): the statement legs over decisions, each hit with every field
-# a Decision holds, its precedent and rule edges among them (`links`, the rows Decision.from_row
-# joins), so no read follows the search. The same filters, order and cut as the statement legs.
+# a Decision holds, its edges among them (`links`, the rows Decision.from_row joins and
+# `recall._precedent_items` renders), so no read follows the search. The same filters, order and cut
+# as the statement legs.
 _DECISION_FIELDS = (
     *_props("s", "id", "text", "chosen", "alternatives", "saidAt", "reason", "outcome", "status", "conversationId",
             "userId", "traceId", "origin"),
-    ("links", "COLLECT { MATCH (s)-[r]->(x:Statement) WHERE type(r) IN ['HAS_PRECEDENT', 'GOVERNED_BY'] "
-              "RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score} }"),
+    ("links", "COLLECT { MATCH (s)-[r]->(x) WHERE type(r) IN ['GROUNDED_IN', 'EXTRACTED_FROM', 'GOVERNED_BY', "
+              "'HAS_PRECEDENT'] RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score, "
+              "targetText: x.text, createdAt: x.createdAt} }"),
 )
 DECISION_VECTOR_SEARCH_USER = _statement_vector_search("s.userId = $userId", _returns(_DECISION_FIELDS))
 DECISION_VECTOR_SEARCH_SHARED = _statement_vector_search("s.userId IS NULL", _returns(_DECISION_FIELDS))
@@ -717,8 +784,7 @@ ENTITY_FULLTEXT_PAGED = scoped(_fulltext_paged(
     _by_score("e"),
 ))
 
-# Schema version 1 has no fulltext index on ReasoningTrace.task, so traces
-# have a vector leg only.
+# Trace tasks have vector and fulltext legs (schema version 2, draft 2).
 _TRACE_VECTOR_SEARCH = (
     "CYPHER 25 MATCH (rt:ReasoningTrace) "
     "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
@@ -728,6 +794,11 @@ _TRACE_VECTOR_SEARCH = (
 )
 TRACE_VECTOR_SEARCH_USER = _TRACE_VECTOR_SEARCH.format(where="rt.userId = $userId")
 TRACE_VECTOR_SEARCH_SHARED = _TRACE_VECTOR_SEARCH.format(where="rt.userId IS NULL")
+TRACE_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND ($successOnly = false OR rt.success = true)", _TRACE_FIELDS, _by_score("rt"),
+    join="OPTIONAL MATCH (c:Conversation {id: rt.conversationId}) ",
+))
 
 
 def for_scope(scope: Scope, *, user: str, shared: str, user_conversation: str, shared_conversation: str) -> str:
@@ -989,10 +1060,11 @@ CURSORS_RESET = scoped(
 )
 
 # Sent by every forget(), after DELETE_SCOPE_CONVERSATIONS (ADR 0100).
-DELETE_SCOPE_CURSORS = scoped(
-    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND {_in_user('p')} AND {_in_conversation('p')} "
-    "DETACH DELETE p"
+_DELETE_SCOPE_CURSORS = ForgetStep(
+    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage IS NOT NULL AND {_in_user('p')} AND {_in_conversation('p')}",
+    "p", "DETACH DELETE p", scoped_match=True,
 )
+DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
 # A graph snapshot carries the cursors, so a restored store is not processed again.
 SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE {_CURSOR} RETURN p.id AS id, properties(p) AS props ORDER BY id"
@@ -1850,13 +1922,16 @@ USER_REFLECTIONS_DELETE = (
 # forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
 # the scope's conversations' observations and reflections, every version; for a whole user
 # also the user-level reflections.
-DELETE_SCOPE_SUMMARIES = scoped(
-    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x DETACH DELETE x"
+_DELETE_SCOPE_SUMMARIES = ForgetStep(
+    _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x",
+    "x", "DETACH DELETE x", scoped_match=True,
 )
-DELETE_SCOPE_USER_REFLECTIONS = (
-    "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId "
-    "DETACH DELETE r"
+DELETE_SCOPE_SUMMARIES = _DELETE_SCOPE_SUMMARIES.statement
+_DELETE_SCOPE_USER_REFLECTIONS = ForgetStep(
+    "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId",
+    "r", "DETACH DELETE r",
 )
+DELETE_SCOPE_USER_REFLECTIONS = _DELETE_SCOPE_USER_REFLECTIONS.statement
 
 # --- Entity communities, their summaries, and graph retrieval ---------------------------
 #
@@ -1928,9 +2003,11 @@ COMMUNITIES_WRITE = (
 COMMUNITY_RUN_TOUCH = "MATCH (c:Community) WHERE c.userId = $userId SET c.runSize = $runSize, c.updatedAt = $now"
 DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId DETACH DELETE c"
 # forget(): a whole user's communities; a conversation's forgetting drops the user's summaries.
-DELETE_SCOPE_COMMUNITIES = scoped(
-    f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')} DETACH DELETE c"
+_DELETE_SCOPE_COMMUNITIES = ForgetStep(
+    f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')}",
+    "c", "DETACH DELETE c", scoped_match=True,
 )
+DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
     f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
     "REMOVE c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
@@ -2289,9 +2366,11 @@ ANALYSIS_SAME_AS_COUNTS_IN_SCOPE = scoped(
 # forget(): the scope user's analysis records, for a user and for one of its conversations (whose
 # forgetting makes the next flush compute every step of the user again). Sent whatever the
 # switches say (ADR 0100); the tuple joins forget's fixed lists (`forget_statements`).
-DELETE_SCOPE_ANALYSIS_RECORDS = (
-    f"MATCH (p:PipelineMeta) WHERE {_FORGET_FOUND} AND {_ANALYSIS} AND p.userId = $userId DELETE p")
-ANALYSIS_FORGET: tuple[str, ...] = (DELETE_SCOPE_ANALYSIS_RECORDS,)  # extended below by each analysis's deletes
+_DELETE_SCOPE_ANALYSIS_RECORDS = ForgetStep(
+    f"MATCH (p:PipelineMeta) WHERE {_FORGET_FOUND} AND {_ANALYSIS} AND p.userId = $userId",
+    "p", "DELETE p",
+)
+DELETE_SCOPE_ANALYSIS_RECORDS = _DELETE_SCOPE_ANALYSIS_RECORDS.statement
 
 # Salience: the degree method's per-node counts and the writes.
 SALIENCE_STATEMENT_LINKS = (
@@ -2322,11 +2401,12 @@ SALIENCE_CLEAR_STATEMENT = _salience_clear("Statement")
 SALIENCE_CLEAR_ENTITY = _salience_clear("Entity")
 # forget(): the scope user's salience scores, which forgetting a conversation would otherwise leave on
 # the statements and entities that stay, computed with it, until the next flush.
-FORGET_USER_SALIENCE = (
+_FORGET_USER_SALIENCE = ForgetStep(
     f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
-    "AND n.salience IS NOT NULL "
-    "REMOVE n.salience")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SALIENCE)
+    "AND n.salience IS NOT NULL",
+    "n", "REMOVE n.salience",
+)
+FORGET_USER_SALIENCE = _FORGET_USER_SALIENCE.statement
 # The feature leg's read, for the candidates the other legs found.
 SALIENCE_OF_MESSAGES = scoped(
     f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} AND m.salience IS NOT NULL "
@@ -2366,15 +2446,33 @@ def connecting_paths(max_hops: int) -> str:
 # conversation still reads the user's traces from every conversation. The "completed"
 # filter runs after the index, so the leg over-fetches ($fetch).
 
+_CONTEXT_TRACE_FIELDS: Fields = (*_props("rt", "id", "task", "outcome", "success", "completedAt"),)
 _CONTEXT_TRACES = (
     "CYPHER 25 MATCH (rt:ReasoningTrace) "
     "SEARCH rt IN (VECTOR INDEX idx_reasoningtrace_task_embedding FOR $embedding WHERE {where} LIMIT $fetch) "
     "SCORE AS score WHERE rt.completedAt IS NOT NULL "
-    "RETURN rt.id AS id, rt.task AS task, rt.outcome AS outcome, rt.success AS success, "
-    "rt.completedAt AS completedAt, score ORDER BY score DESC, id LIMIT $k"
+    f"RETURN {_returns(_CONTEXT_TRACE_FIELDS)}, score ORDER BY score DESC, id LIMIT $k"
 )
 CONTEXT_TRACES_USER = _CONTEXT_TRACES.format(where="rt.userId = $userId")
 CONTEXT_TRACES_SHARED = _CONTEXT_TRACES.format(where="rt.userId IS NULL")
+
+# A verdict is returned only while the trace is as it was judged (the text of its `updatedAt`, else
+# `completedAt`, is `judgedTraceUpdatedAt`): a trace changed since has none, whatever its failures.
+_JUDGED_CURRENT = "rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt))"
+_CONTEXT_TRACE_JUDGED_FIELDS: Fields = (
+    *_CONTEXT_TRACE_FIELDS,
+    ("judgedVerdict", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END"),
+    ("judgedScore", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedScore ELSE null END"),
+    ("judgedReason", f"CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedReason ELSE null END"),
+)
+CONTEXT_TRACES_FULLTEXT_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND rt.completedAt IS NOT NULL", _CONTEXT_TRACE_FIELDS, _by_score("rt"),
+))
+CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED = scoped(_fulltext_paged(
+    "rt", "ReasoningTrace", "idx_reasoningtrace_task_fulltext",
+    f"{_in_user('rt')} AND rt.completedAt IS NOT NULL", _CONTEXT_TRACE_JUDGED_FIELDS, _by_score("rt"),
+))
 
 # Each of these traces' steps with their tool calls, in TRACE_STEPS's pattern.
 TRACES_STEPS = scoped(
@@ -2388,11 +2486,8 @@ TRACES_STEPS = scoped(
     "ORDER BY traceKey, stepNumber, createdAt"
 )
 
-# The same read with the verdict the outcome stage judged (ADR 0144), sent in its place only while
-# `outcome.enabled` is on, so that with it off the statement is the one above, unchanged. A verdict
-# is returned only while the trace is as it was judged (the text of its `updatedAt`, else
-# `completedAt`, is `judgedTraceUpdatedAt`): a trace changed since has none, whatever its failures.
-_JUDGED_CURRENT = "rt.judgedTraceUpdatedAt = toString(coalesce(rt.updatedAt, rt.completedAt))"
+# The same vector read with the verdict the outcome stage judged (ADR 0144), sent in its place only
+# while `outcome.enabled` is on, so that with it off the statement is the one above, unchanged.
 _CONTEXT_TRACES_JUDGED = _CONTEXT_TRACES.replace(
     "rt.completedAt AS completedAt, score",
     f"rt.completedAt AS completedAt, CASE WHEN {_JUDGED_CURRENT} THEN rt.judgedVerdict ELSE null END AS judgedVerdict, "
@@ -2464,13 +2559,13 @@ OUTCOME_CONVERSATION_COUNTS_IN_SCOPE = scoped(
 OUTCOME_CONVERSATIONS = (
     "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
     "OR c.judgedVerdict IS NOT NULL "
-    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
 OUTCOME_CONVERSATIONS_IN_SCOPE = scoped(
     f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
     "AND (c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL OR c.judgedVerdict IS NOT NULL) "
-    "RETURN c.id AS id, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
+    "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
 
@@ -2747,19 +2842,29 @@ _FORGET_SKILL = (
 def _delete_skill_parts(relationship: str, label: str) -> str:
     return (
         f"MATCH (sk:Skill)-[:HAS_VERSION]->(:SkillVersion)-[:{relationship}]->(p:{label}) WHERE {_FORGET_SKILL} "
-        "WITH DISTINCT p DETACH DELETE p"
+        "WITH DISTINCT p"
     )
 
 
-DELETE_SCOPE_SKILL_STEPS = scoped(_delete_skill_parts("HAS_STEP", "SkillStep"))
-DELETE_SCOPE_SKILL_COMPONENTS = scoped(_delete_skill_parts("HAS_COMPONENT", "SkillComponent"))
+_DELETE_SCOPE_SKILL_STEPS = ForgetStep(
+    _delete_skill_parts("HAS_STEP", "SkillStep"),
+    "p", "DETACH DELETE p", scoped_match=True,
+)
+DELETE_SCOPE_SKILL_STEPS = _DELETE_SCOPE_SKILL_STEPS.statement
+_DELETE_SCOPE_SKILL_COMPONENTS = ForgetStep(
+    _delete_skill_parts("HAS_COMPONENT", "SkillComponent"),
+    "p", "DETACH DELETE p", scoped_match=True,
+)
+DELETE_SCOPE_SKILL_COMPONENTS = _DELETE_SCOPE_SKILL_COMPONENTS.statement
 # The skill and its versions in one statement: a later statement could no longer find the
 # skill through versions that are gone.
-DELETE_SCOPE_SKILLS = scoped(
+_DELETE_SCOPE_SKILLS = ForgetStep(
     f"MATCH (sk:Skill) WHERE {_FORGET_SKILL} "
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
-    "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n DETACH DELETE n"
+    "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
+    "n", "DETACH DELETE n", scoped_match=True,
 )
+DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
 
 # Before the conversation's messages go: their ids leave every relation's sourceMessages
 # (the relation stays, with an empty list when every source was forgotten).
@@ -2814,9 +2919,44 @@ FORGET_DRAWN_USER_REFLECTIONS = scoped(
 )
 
 
+# A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
+# existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
+FORGET_JOB = (
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
+)
+FORGET_JOB_START = (
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) ON CREATE SET j.nextStatement = 0"
+)
+FORGET_JOB_ADVANCE = (
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
+)
+FORGET_JOB_DELETE = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) DELETE j"
+FORGET_JOBS = (
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' RETURN j.id AS id"
+)
+
+
+FORGET_JOBS_PAGE = (
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' "
+    "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id ORDER BY id LIMIT $limit"
+)
+
+
+def user_forget_steps() -> tuple[ForgetStep, ...]:
+    """Durable order: pending jobs store an index into this sequence."""
+    return (
+        _DELETE_SCOPE_SKILL_STEPS, _DELETE_SCOPE_SKILL_COMPONENTS, _DELETE_SCOPE_SKILLS,
+        _DELETE_SCOPE_TOOL_CALLS, _DELETE_SCOPE_STEPS, _DELETE_SCOPE_TRACES, _DELETE_SCOPE_MESSAGES,
+        _DELETE_SCOPE_STATEMENTS, _DELETE_SCOPE_ALIASES, _DELETE_USER_ALIASES, _DELETE_SCOPE_ENTITIES,
+        _DELETE_SCOPE_SUMMARIES, _DELETE_SCOPE_USER_REFLECTIONS, _DELETE_SCOPE_CONVERSATIONS,
+        _DELETE_SCOPE_CURSORS, _DELETE_SCOPE_COMMUNITIES, *_ANALYSIS_FORGET_STEPS,
+    )
+
+
 def forget_statements(scope: Scope) -> tuple[str, ...]:
-    """What `Memory.forget(scope)` sends, in order, in one transaction: one fixed list per
-    shape of scope, whatever the configuration (ADR 0100). A feature that writes something
+    """What `Memory.forget(scope)` sends, in order: one fixed list per shape of scope, whatever
+    the configuration (ADR 0100). A conversation's list runs in one transaction; a whole user's
+    uses the bounded forms of the same operations. A feature that writes something
     these lists would leave adds its statement here in the same change. Every
     statement is sent with the scope's parameters and `conversationFound`
     (FORGET_CONVERSATION_FOUND); a statement that resets something of the whole user when a
@@ -2827,10 +2967,7 @@ def forget_statements(scope: Scope) -> tuple[str, ...]:
     # whole set goes, so the next flush computes it without the conversation. ANALYSIS_FORGET is
     # read at call time because each analysis's section further down this module extends it.
     if scope.conversation_id is None:
-        return (*skills, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES, DELETE_SCOPE_MESSAGES,
-                DELETE_SCOPE_STATEMENTS, DELETE_SCOPE_ALIASES, DELETE_USER_ALIASES, DELETE_SCOPE_ENTITIES, DELETE_SCOPE_SUMMARIES,
-                DELETE_SCOPE_USER_REFLECTIONS, DELETE_SCOPE_CONVERSATIONS, DELETE_SCOPE_CURSORS,
-                DELETE_SCOPE_COMMUNITIES, *ANALYSIS_FORGET)
+        return tuple(step.statement for step in user_forget_steps())
     return (*skills, FORGET_RELATION_SOURCES,
             for_user(scope, user=FORGET_MENTION_COUNTS_USER, shared=FORGET_MENTION_COUNTS_SHARED),
             FORGET_CONVERSATION_RULES, DELETE_SCOPE_TOOL_CALLS, DELETE_SCOPE_STEPS, DELETE_SCOPE_TRACES,
@@ -2870,6 +3007,9 @@ FULLTEXT_INDEX_OF: dict[str, str] = {
     CURRENT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     CONTEXT_STATEMENT_FULLTEXT_PAGED: "idx_statement_fulltext",
     ENTITY_FULLTEXT_PAGED: "idx_entity_fulltext",
+    TRACE_FULLTEXT_PAGED: "idx_reasoningtrace_task_fulltext",
+    CONTEXT_TRACES_FULLTEXT_PAGED: "idx_reasoningtrace_task_fulltext",
+    CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED: "idx_reasoningtrace_task_fulltext",
     RECALL_SKILL_FULLTEXT_PAGED: "idx_skill_fulltext",
     DECISION_FULLTEXT_PAGED: "idx_statement_fulltext",
     # The write stages' lookups, one row per hit: resolve's candidates, learn's decision entities,
@@ -3067,14 +3207,18 @@ for _label in _STRUCT_LABELS:
 del _label, _upper, _other
 # forget(Scope(u, c)): the user's text-derived structural results go with the analysis records, so the
 # next flush computes them without the forgotten conversation.
-FORGET_USER_STRUCT_EDGES = (
+_FORGET_USER_STRUCT_EDGES = ForgetStep(
     f"MATCH (a)-[r:STRUCT_SIMILAR]->() WHERE {_FORGET_FOUND} AND (a:Message OR a:Statement OR a:Entity) "
-    "AND a.userId = $userId DELETE r")
-FORGET_USER_STRUCT_VECTORS = (
+    "AND a.userId = $userId",
+    "r", "DELETE r",
+)
+FORGET_USER_STRUCT_EDGES = _FORGET_USER_STRUCT_EDGES.statement
+_FORGET_USER_STRUCT_VECTORS = ForgetStep(
     f"MATCH (n) WHERE {_FORGET_FOUND} AND (n:Message OR n:Statement OR n:Entity) AND n.userId = $userId "
-    "AND n.structEmbedding IS NOT NULL "
-    "REMOVE n.structEmbedding")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_STRUCT_EDGES, FORGET_USER_STRUCT_VECTORS)
+    "AND n.structEmbedding IS NOT NULL",
+    "n", "REMOVE n.structEmbedding",
+)
+FORGET_USER_STRUCT_VECTORS = _FORGET_USER_STRUCT_VECTORS.statement
 
 # Path embeddings.
 PATH_ENTITY_NAMES = (
@@ -3115,8 +3259,11 @@ PATH_STEP_STATEMENTS = scoped(
     "RETURN DISTINCT step[0] AS a, step[1] AS b, s.id AS id, s.saidAt AS createdAt ORDER BY a, b, id"
 )
 # forget(): the scope user's paths, for the user and for one of its conversations.
-DELETE_SCOPE_PATHS = f"MATCH (p:EntityPath) WHERE {_FORGET_FOUND} AND p.userId = $userId DETACH DELETE p"
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, DELETE_SCOPE_PATHS)
+_DELETE_SCOPE_PATHS = ForgetStep(
+    f"MATCH (p:EntityPath) WHERE {_FORGET_FOUND} AND p.userId = $userId",
+    "p", "DETACH DELETE p",
+)
+DELETE_SCOPE_PATHS = _DELETE_SCOPE_PATHS.statement
 
 # --- Retention ----------------------------------------------------------------------------------
 #
@@ -3318,15 +3465,29 @@ BRIDGE_OF_STATEMENTS = scoped(
 # forget() (ADR 0100): the user's suggestions, neighbourhood embeddings and betweenness, for a user
 # and for one of its conversations (whose forgetting makes the next flush compute them again).
 # Each checks `_FORGET_FOUND`: a conversation the store holds nothing of resets none.
-FORGET_USER_SUGGESTIONS = (
-    f"MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE {_FORGET_FOUND} AND a.userId = $userId DELETE r")
-FORGET_USER_NEIGHBOURHOOD = (
-    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL "
-    "REMOVE e.neighbourhoodEmbedding"
+_FORGET_USER_SUGGESTIONS = ForgetStep(
+    f"MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE {_FORGET_FOUND} AND a.userId = $userId",
+    "r", "DELETE r",
 )
-FORGET_USER_BETWEENNESS = (
-    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.betweenness IS NOT NULL REMOVE e.betweenness")
-ANALYSIS_FORGET = (*ANALYSIS_FORGET, FORGET_USER_SUGGESTIONS, FORGET_USER_NEIGHBOURHOOD, FORGET_USER_BETWEENNESS)
+FORGET_USER_SUGGESTIONS = _FORGET_USER_SUGGESTIONS.statement
+_FORGET_USER_NEIGHBOURHOOD = ForgetStep(
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.neighbourhoodEmbedding IS NOT NULL",
+    "e", "REMOVE e.neighbourhoodEmbedding",
+)
+FORGET_USER_NEIGHBOURHOOD = _FORGET_USER_NEIGHBOURHOOD.statement
+_FORGET_USER_BETWEENNESS = ForgetStep(
+    f"MATCH (e:Entity) WHERE {_FORGET_FOUND} AND e.userId = $userId AND e.betweenness IS NOT NULL",
+    "e", "REMOVE e.betweenness",
+)
+FORGET_USER_BETWEENNESS = _FORGET_USER_BETWEENNESS.statement
+
+_ANALYSIS_FORGET_STEPS = (
+    _DELETE_SCOPE_ANALYSIS_RECORDS, _FORGET_USER_SALIENCE,
+    _FORGET_USER_STRUCT_EDGES, _FORGET_USER_STRUCT_VECTORS, _DELETE_SCOPE_PATHS,
+    _FORGET_USER_SUGGESTIONS, _FORGET_USER_NEIGHBOURHOOD, _FORGET_USER_BETWEENNESS,
+)
+ANALYSIS_FORGET = tuple(step.statement for step in _ANALYSIS_FORGET_STEPS)
+
 
 # --- Integration: the neo4j-graphrag entity resolver ------------------------------------
 

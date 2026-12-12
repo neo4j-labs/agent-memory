@@ -1,6 +1,6 @@
-"""`memory.reasoning.record_decision` and `get_precedents` and the `Decision` type (ADR 0098;
-docs/candidates/hardening-2026-11-27.md section 2), on both backends. No model is called;
-the embedder is deterministic."""
+"""`reasoning.record_decision` and `get_precedents` (ADR 0098), on both backends: what a recorded
+decision holds, its grounding, and how past decisions are found and rendered. No model is called;
+the writes are direct."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import pytest
 import neo4j_agent_memory
 from conftest import DIM, axis
 from neo4j_agent_memory import Decision, EmbeddingConfig, Memory, MemoryConfig, ReadOnlyError, Scope, ScopeError
+from support.fulltext import LimitedStore
 from write_fakes import LearnLLM
 
 T0 = datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc)
@@ -268,29 +269,22 @@ async def test_get_precedents_names_a_leg_that_could_not_run(store):
         await memory.reasoning.get_precedents(U1, None)  # type: ignore[arg-type]
 
 
-class _ForgetsAfterTheFirstSearch:
+class _ForgetsAfterTheFirstSearch(LimitedStore):
     """A store through which another writer deletes the decision `gone` as soon as the first decision
-    search has returned: the moment at which a hit used to be lost between the search and a second read."""
+    search has returned: the moment at which a hit used to be lost between the search and a second read.
+    It is `LimitedStore` with the deletion, and so passes through what the wrapper does not read."""
 
     def __init__(self, inner: Any, gone: str) -> None:
-        self.inner, self.gone, self.reads, self.done = inner, gone, [], False
+        super().__init__(inner, inner.fulltext_limits(1))
+        self.gone, self.reads, self.done = gone, [], False
 
     async def read(self, cypher, params):
+        rows = await super().read(cypher, params)
         self.reads.append(cypher)
-        rows = await self.inner.read(cypher, params)
         if "idx_statement_" in cypher and not self.done:
             self.done = True
             await self.inner.write("MATCH (s:Statement {id: $id}) DETACH DELETE s", {"id": self.gone})
         return rows
-
-    async def write(self, cypher, params):
-        await self.inner.write(cypher, params)
-
-    async def write_batch(self, ops):
-        await self.inner.write_batch(ops)
-
-    async def close(self):
-        await self.inner.close()
 
 
 async def test_a_hit_the_search_found_is_returned_though_its_decision_is_deleted_at_once(store):
@@ -305,7 +299,7 @@ async def test_a_hit_the_search_found_is_returned_though_its_decision_is_deleted
     racing = _ForgetsAfterTheFirstSearch(store, trains.id)
     found = await Memory(racing, Embedder(), BASE).reasoning.get_precedents(U1, "train")
     assert [h.id for h in found.hits] == [trains.id] and found.hits[0].item == trains
-    assert set(racing.reads) == {Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
+    assert set(racing.reads) - {Q.FORGET_JOB} == {Q.DECISION_VECTOR_SEARCH_USER, Q.DECISION_FULLTEXT_PAGED}
 
 
 async def test_each_hits_decision_is_the_decision_as_recorded(store):
@@ -333,8 +327,9 @@ async def test_each_hits_decision_is_the_decision_as_recorded(store):
 
 async def test_the_decision_legs_keep_the_rows_the_statement_legs_found(store):
     """The decision statements filter, order and cut as the statement statements they replaced in
-    `get_precedents` did: the same rows in the same order, ties included (four texts, each shared by
-    several decisions and users), and the same page size, for each scope shape."""
+    `get_precedents` did: the same rows with the same scores, ties included (four texts, each shared by
+    several decisions and users), and the same page size, for each scope shape. Where the old
+    statement left tied rows to the engine, the new one's tie order is its own (the next test's)."""
     from support.fulltext import bound
     from neo4j_agent_memory import queries as Q
 
@@ -356,12 +351,11 @@ async def test_the_decision_legs_keep_the_rows_the_statement_legs_found(store):
             old, new = pairs[user is None]
             before = await memory.store.read(old, bound(old, params))
             after = await memory.store.read(new, bound(new, params))
-            assert [(r["id"], r["score"]) for r in after] == [(r["id"], r["score"]) for r in before], (user, k, fetch)
+            assert {(r["id"], r["score"]) for r in after} == {(r["id"], r["score"]) for r in before}, (user, k, fetch)
             (before,) = await memory.store.read(Q.STATEMENT_FULLTEXT_PAGED, bound(Q.STATEMENT_FULLTEXT_PAGED, params))
             (after,) = await memory.store.read(Q.DECISION_FULLTEXT_PAGED, bound(Q.DECISION_FULLTEXT_PAGED, params))
             assert after["pageSize"] == before["pageSize"], (user, k, fetch)
             assert [(r["id"], r["score"]) for r in after["rows"]] == [(r["id"], r["score"]) for r in before["rows"]]
-
 
 # --- Where it meets learn, recall_procedures and forget ---------------------------------------
 
@@ -394,6 +388,25 @@ async def test_recall_procedures_renders_an_explicit_precedent_first(store):
     found = await memory.recall_procedures("Chose the train once more", Scope("u1"), char_budget=600)
     [line] = [line for line in found.sections[0].lines if line.kind == "precedent" and "once more" in line.text]
     assert line.text.endswith("It followed: Chose the train because cheap.")  # the explicit precedent
+
+
+async def test_a_precedent_slots_links_come_from_the_decision_legs(store):
+    """The decision legs' rows carry the links, so recall reads the decisions by id and
+    no links read of its own: one fewer read per call with decision hits."""
+    from support.recording import RecordingStore
+
+    from neo4j_agent_memory import queries as Q
+
+    cfg = LEARN.with_values({"procedures.recall": True, "procedures.slots": ["precedent"]})
+    recording = RecordingStore(store)
+    memory = await make(recording, cfg, llm=LearnLLM())
+    first = await memory.reasoning.record_decision(U1, chosen="the train", reason="cheap")
+    await memory.reasoning.record_decision(U1, chosen="the train again", precedent=first.id)
+    recording.calls.clear()
+    found = await memory.recall_procedures("Chose the train again", Scope("u1"))
+    assert found.sections
+    reads = [call[1] for call in recording.calls if call[0] == "read"]
+    assert Q.RECALL_DECISIONS in reads and Q.RECALL_STATEMENT_LINKS not in reads
 
 
 async def test_forget_of_the_traces_conversation_deletes_the_decision(store):

@@ -52,9 +52,10 @@ An entity's description and aliases, a relationship (kept, with an empty list of
 
 === How forgetting works, and why
 
-Each kind of scope has one fixed list of delete statements, and `forget` sends the whole list in one transaction.
+Each kind of scope has one fixed list of delete statements.
 The list does not depend on the configuration: it removes what every processing step could have written for the scope, whether or not that step is on now, so a store written with a feature on is cleaned completely after the feature is turned off.
-A deletion either happens completely or not at all.
+A conversation's list runs in one transaction, so that deletion either happens completely or not at all.
+A whole user's list runs in bounded, resumable transactions after a job has hidden the user from the public API; `forget()` returns only after a confirming pass deletes nothing and the job is removed.
 
 Because the graph links what was derived to what it was derived from, deletion can follow those links: it can tell a summary drawn only from the forgotten messages from one that also rests on messages that stay.
 

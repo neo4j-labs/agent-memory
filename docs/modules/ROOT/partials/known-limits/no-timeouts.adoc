@@ -1,8 +1,7 @@
 // One wording of this known limit for every page that states it. Change it here when the behaviour changes.
 [NOTE]
-.Known limit: no timeouts or spending limits of the library's own
+.Known limit: the ceilings and timeouts are off
 ====
-The library sets no timeout on a model or embedding call and no limit on the calls, tokens, cost or time one `flush()` may spend; a call waits as long as the model client lets it.
-Turning a write stage on over a store that already holds many messages sends all of them in the selected scope to the model at the next `flush()`, every user's when unscoped.
-Pass a timeout to your model client when you create it, and turn stages on deliberately; xref:how-to/timeouts-and-limits.adoc[] says how.
+The library can bound one `flush()` by chat calls (`flush.max_model_calls`), input tokens (`flush.max_input_tokens`) and time (`flush.deadline_seconds`), and can time out a stage chat call (`flush.call_timeout_seconds`) and an embedding call (`embedding.timeout_seconds`). Every one of these is off (`None`) by default: with none set, a call waits as long as the model client lets it, and a flush sends all the work in its selected scope.
+There is still no ceiling on cost: set a spending limit with your provider, and pass a timeout to your model client for the calls outside the write stages. xref:how-to/timeouts-and-limits.adoc[] says how to turn these on.
 ====

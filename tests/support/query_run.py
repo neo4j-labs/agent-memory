@@ -70,7 +70,7 @@ async def seed(store) -> None:
     # And a step and call of t1 for grounding links to point at (STEP_WRITE and TOOL_CALL_WRITE sort later).
     await store.write("CREATE (:SkillVersion {id: 'sv-1', skillId: 'sk-1'}) "
                       "CREATE (:AgentStep {id: 'as-g', traceId: 't1'})-[:USED_TOOL]->(:ToolCall {id: 'tc-g', status: 'success'})", {})
-    # Candidate 26: three completed traces of a user of their own, judged failed as the outcome stage writes
+    # Three completed traces of a user of their own, judged failed as the outcome stage writes
     # it (the marker the engine's own text of the trace's time): current with no recorded success; stale
     # (marked for another time); and current but with a success recorded, so not read.
     await store.write(
@@ -82,7 +82,7 @@ async def seed(store) -> None:
                   {"id": "tj-2", "at": T0.replace(hour=2), "success": None, "stale": True},
                   {"id": "tj-3", "at": T0.replace(hour=3), "success": True, "stale": False}]},
     )
-    # Queue row 24: a property fact about e3's tombstone, from m2.
+    # A property fact about e3's tombstone, from m2.
     await store.write(
         "MATCH (m2:Message {id: 'm2'}), (e4:Entity {id: 'e4'}) "
         "CREATE (s:Statement:Fact {id: 'pf-1', kind: 'property', userId: 'alice', conversationId: 'c-alice', "
@@ -117,6 +117,7 @@ async def run_all(store, config, params_of=sample_params) -> tuple[dict[str, lis
     writes = [n for n in QUERY_NAMES if not is_read(getattr(Q, n)) and not is_last(n)]
     reads = [n for n in QUERY_NAMES if is_read(getattr(Q, n))]
     last = [n for n in QUERY_NAMES if not is_read(getattr(Q, n)) and is_last(n)]
+    last.sort(key=lambda n: n == "FORGET_JOB_DELETE")  # the job write's conformance cleanup runs last
     results: dict[str, list[dict]] = {}
     failures: dict[str, str] = {}
     for name in [*writes, *writes, *reads, *last]:

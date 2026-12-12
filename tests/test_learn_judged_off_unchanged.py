@@ -1,11 +1,9 @@
-"""With `learn.judged_outcomes` off (the default; docs/candidates/26-learn-from-judged-outcomes.md
-section 10.1), `learn()` sends the same statements with the same parameters, the same model
-requests and the same writes, stores the same digests and returns the same report as before the
-value existed, also on a store holding judged verdicts of every kind.
+"""With `learn.judged_outcomes` off (the default), `learn()` sends the same statements with the same
+parameters, the same model requests and the same writes, stores the same digests and returns the
+same report as with the value unavailable, also on a store holding judged verdicts of every kind.
 
-The recording in `fixtures/learn_judged_off_unchanged.json` was made by `record()` below on the
-unchanged code, an export of commit b6ab338 (branch phase-3-f-outcome: phase-3 at c3eff40 plus the
-specification), before any change for the feature: `NAM_RECORD_LEARN_JUDGED_FIXTURE=1 uv run pytest
+The recording in `fixtures/learn_judged_off_unchanged.json` was made by `record()` below:
+`NAM_RECORD_LEARN_JUDGED_FIXTURE=1 uv run pytest
 tests/test_learn_judged_off_unchanged.py` rewrites the entry of each backend it runs on. The store
 holds traces with recorded successes and failures and, for traces with `success` None, current
 verdicts of all three kinds, a stale verdict, a verdict on a trace whose `success` was recorded
@@ -16,10 +14,9 @@ recorded: `all` (every kind of verdict) and `no-failed` (no current judged failu
 `success` None). Do not rewrite the recording to make this test pass: a difference is a change in
 what `learn()` does with the switch off. Every model is a scripted fake.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -36,7 +33,9 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import LearnLLM
-from support.w0_recordings import assert_as_recorded, translate
+from support.recording_compatibility import assert_as_recorded, translate
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "learn_judged_off_unchanged.json"
 T0 = datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc)
@@ -44,10 +43,10 @@ MODEL = "fake-model"
 POLICY = "Changes are free up to 24 hours before departure; later changes cost 50 EUR."
 BASE = MemoryConfig(embedding=EmbeddingConfig(model="fixed-embedder", dimensions=DIM))
 # Row 9's values (sb-learn-procedures), with the model the fake answers as.
-ROW9 = {"learn.enabled": True, "learn.model": MODEL, "procedures.recall": True, "procedures.char_budget": 650,
+LEARN_CONFIG = {"learn.enabled": True, "learn.model": MODEL, "procedures.recall": True, "procedures.char_budget": 650,
         "flush.concurrency": 1}
 CONFIGS = {
-    "row9": {},
+    "learn": {},
     "rules": {"learn.rules": True, "learn.prompt": "skills-v2"},
     "decisions": {"learn.decisions": True},
     "grounding": {"learn.grounding": True},
@@ -190,7 +189,7 @@ async def record(backend: Any, monkeypatch: Any, variant: str, extra: dict[str, 
     out: dict[str, Any] = {"ids": ids}
     for name, values in CONFIGS.items():
         model = LearnLLM(model_name=MODEL)
-        cfg = BASE.with_values({**ROW9, **values, **(extra or {})})
+        cfg = BASE.with_values({**LEARN_CONFIG, **values, **(extra or {})})
         memory = Memory(store, Embedder(), cfg, llm=model, clock=clock)
         for label, scope in [*SCOPES.items(), ("u1-again", Scope("u1"))]:
             model.calls.clear()
@@ -242,7 +241,7 @@ def _as_switch_off(value: Any) -> Any:
 
 
 async def test_with_the_switch_on_and_no_current_judged_failure_only_the_trace_read_differs(store, monkeypatch):
-    """Section 10.1: every verdict on a trace with success None is a success, "cannot tell", stale or
+    """Every verdict on a trace with success None is a success, "cannot tell", stale or
     given up (the `no-failed` store); failures sit only where they cannot count (a recorded outcome,
     another user). The model requests, the writes and the digests are those of the recording."""
     from neo4j_agent_memory import queries as Q
@@ -267,4 +266,4 @@ async def test_with_the_switch_on_and_no_current_judged_failure_only_the_trace_r
             assert [*mine[:7], notes] == theirs, key
     assert reads == len(CONFIGS) * 3  # the judged statement in place of the plain one, every time
     # The stale, the given-up and the never-judged trace of u1 have no current verdict.
-    assert "3 trace(s) with no recorded outcome had no current judged verdict" in recording["row9/u1"]["report"][0][7]
+    assert "3 trace(s) with no recorded outcome had no current judged verdict" in recording["learn/u1"]["report"][0][7]

@@ -1,10 +1,6 @@
-"""`short_term.delete_message` removes what was derived only from the message (the owner's decision
-of 2026-11-28, D6; ADR 0123; docs/candidates/decisions-2026-11-28.md section 1), on both backends.
-
-With every value off: the fixed list, the message alone removed, nothing sent for a message that is
-not the scope's. On a store seeded as the write stages leave it (Cypher, so that each kind of
-derived item is present in a known shape): every row of section 1.3's table. With the write stages
-on (scripted fakes, `test_four_tracks_meet.everything`): what a real flush wrote. No real model."""
+"""`short_term.delete_message` removes what was derived only from the message (ADR 0123), on both
+backends. The derived items are written by a real flush (scripted fakes,
+`test_write_read_integration.everything`). No real model."""
 
 from __future__ import annotations
 
@@ -77,7 +73,7 @@ async def test_a_message_that_is_not_the_scopes_deletes_nothing_and_sends_nothin
     for scope, message in ((Scope("u2"), "c1-0"), (Scope("u1", conversation_id="c2"), "c1-0"), (Scope("u1"), "nothing"),
                            (Scope(""), "c1-0")):
         assert await other.short_term.delete_message(scope, message) is False, (scope, message)
-    assert [call[0] for call in recording.calls] == ["read"] * 4
+    assert [call[0] for call in recording.calls] == ["read"] * 8  # a job lookup and the find per call
     assert await ids_of(store, "MATCH (m:Message) RETURN m.id AS id") == ["c1-0", "c2-0", "c9-0"]
 
 
@@ -221,7 +217,7 @@ async def test_a_deletion_then_a_message_behind_the_cursor_is_noticed(store):
 
 
 async def test_with_every_stage_on_what_the_flush_wrote(store):
-    from test_four_tracks_meet import everything
+    from test_write_read_integration import everything
 
     memory, _, ids = await everything(store)
     target = (await store.read("MATCH (m:Message {conversationId: 'c2', content: 'Dmitri moved to Porto'}) "

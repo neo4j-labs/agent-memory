@@ -341,16 +341,18 @@ class GuardedEmbedder:
     configuration error that stops the flush; `returned` counts the embeddings it gave (cache hits
     never reach it)."""
 
-    def __init__(self, embedder: Any, stage: str, model: str, dimensions: int) -> None:
+    def __init__(self, embedder: Any, stage: str, model: str, dimensions: int,
+                 timeout: float | None = None) -> None:
         self._embedder = embedder
         self._stage = stage
         self._model = model
         self._dimensions = dimensions
+        self._timeout = timeout
         self.returned = 0
 
     async def async_embed_query(self, text: str) -> list[float]:
         try:
-            vector = await _embed_query(self._embedder, text)
+            vector = await _embed_query(self._embedder, text, timeout=self._timeout)
         except Exception as error:  # noqa: BLE001 - every embedder failure is a window failure
             raise EmbeddingCallError(self._stage, self._model, error) from error
         vector = check_embedding(vector, self._dimensions)

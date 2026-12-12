@@ -66,6 +66,7 @@ def test_config_values_have_dotted_names():
         "embedding.model": None,
         "embedding.dimensions": 1536,
         "embedding.max_input_bytes": 8000,
+        "embedding.timeout_seconds": None,
         "search.vector": True,
         "search.fulltext": True,
         "search.fulltext_overfetch": 10,
@@ -73,7 +74,7 @@ def test_config_values_have_dotted_names():
         "long_term.allowed_relations": (
             "WORKS_AT", "FOUNDED_BY", "LIVES_IN", "LOCATED_IN", "MEMBER_OF", "SUBSIDIARY_OF", "PARTICIPATED_IN", "KNOWS",
         ),
-        # Every default reproduces today's top 20 messages, whole (Phase 3 candidate 1).
+        # Every default reproduces the plain top 20 messages, whole.
         "context.assemble": False,
         "context.fusion": "interleave",
         "context.rrf_k": 60,
@@ -84,8 +85,7 @@ def test_config_values_have_dotted_names():
         "context.whole_top": 0,
         "context.user_excerpt_chars": None,
         "context.assistant_excerpt_chars": None,
-        # The Timeline section and session labels (candidate 2) and the Guidance section
-        # (candidate 3, ADR 0065) are off.
+        # The Timeline section and session labels, and the Guidance section (ADR 0065), are off.
         "context.timeline": False,
         "context.timeline_pool": 200,
         "context.timeline_per_session": 3,
@@ -129,7 +129,7 @@ def test_config_values_have_dotted_names():
         "context.outline_spread": 3,
         "context.outline_leg": False,
         "context.outline_leg_weight": 1.0,
-        # Community retrieval (row 15) and graph-expansion ranking (row 8): every leg and section off.
+        # Community retrieval and graph-expansion ranking: every leg and section off.
         "context.community_leg": False,
         "context.community_leg_weight": 1.0,
         "context.community_from_hits": 5,
@@ -152,7 +152,7 @@ def test_config_values_have_dotted_names():
         "context.pagerank_leg_weight": 1.0,
         "context.pagerank_damping": 0.85,
         "context.pagerank_iterations": 20,
-        # The Traces section (queue row 16): off.
+        # The Traces section: off.
         "context.traces": False,
         "context.traces_max": 3,
         "context.traces_pool": 20,
@@ -162,16 +162,22 @@ def test_config_values_have_dotted_names():
         "context.traces_failed": "warn",
         "context.traces_warnings": 1,
         "context.traces_dedupe": True,
-        # The read side's hardening (docs/candidates/hardening-2026-11-27.md section 5): every fix off.
+        # The read-side fixes: each off by default.
         "context.entities_superseded": "show",
         "context.anchor_names": False,
         "context.instructions_complete": False,
-        # The write path (docs/candidates/write-path-runner.md): every stage off.
+        # Whole-user forget is batched; conversation forget and delete_message keep one transaction.
+        "forget.batch_nodes": 10000,
+        # The write path: every stage off.
         "flush.concurrency": 8,
         "flush.batch_windows": 32,
         "flush.attempts": 2,
         "flush.max_failures": 3,
         "flush.max_passes": 10,
+        "flush.max_model_calls": None,
+        "flush.max_input_tokens": None,
+        "flush.deadline_seconds": None,
+        "flush.call_timeout_seconds": None,
         "distill.enabled": False,
         "distill.model": None,
         "distill.prompt": "distill-v1",
@@ -204,7 +210,7 @@ def test_config_values_have_dotted_names():
         "extract.max_relations": 40,
         "extract.properties": False,
         "extract.max_properties": 80,
-        "extract.key_scope": "user",  # candidate 12, conversation keys (ADR 0154)
+        "extract.key_scope": "user",  # conversation keys (ADR 0154)
         "resolve.enabled": False,
         "resolve.auto_merge": 0.92,
         "resolve.review": 0.78,
@@ -215,16 +221,16 @@ def test_config_values_have_dotted_names():
         "resolve.min_fuzzy_chars": 5,
         "resolve.judge": False,
         "resolve.model": None,
-        "resolve.prompt": "judge-v2",  # ADR 0121 (the owner's decision of 2026-11-28)
+        "resolve.prompt": "judge-v2",  # ADR 0121
         "resolve.judge_threshold": 0.8,
         "resolve.judge_excerpts": 3,
         "resolve.properties": False,
         "resolve.identifying": ("date_of_birth", "country", "date", "place"),  # ADR 0122: headquarters descriptive
         "resolve.identifying_weight": 0.10,
         "resolve.descriptive_weight": 0.03,
-        "resolve.same_name_prompt": "same-name-v1",  # candidate 12 (ADR 0154)
+        "resolve.same_name_prompt": "same-name-v1",  # ADR 0154
         "resolve.same_name_reopen": 2,
-        # Row 7's GDS parts and row 21c (07-entity-resolution.md section 14.1), each off.
+        # Resolution's graph-analytics parts, each off.
         "resolve.structure": False,
         "resolve.structure_dimension": 64,
         "resolve.structure_seed": 42,
@@ -250,7 +256,7 @@ def test_config_values_have_dotted_names():
         "reconcile.similarity_floor": 0.8,
         "reconcile.slot_candidates": 3,
         "reconcile.kind_candidates": 0,  # the same-kind lane, off (F14 of 2026-11-30)
-        "reconcile.exclude_same_conversation": False,  # 05-reconciliation.md section 22
+        "reconcile.exclude_same_conversation": False,  # the conversation filter's default
         "reconcile.max_candidates": 5,
         "reconcile.judge_pairs": 12,
         "reconcile.batch_statements": 64,
@@ -278,7 +284,7 @@ def test_config_values_have_dotted_names():
         "summarize.reflect_max_inputs": 30,
         "summarize.recurring_max_periods": 40,
         "summarize.max_summary_chars": 1500,
-        # Entity communities (row 14) and their summaries (row 6, second part): both steps off.
+        # Entity communities and their summaries: both steps off.
         "communities.enabled": False,
         "communities.algorithm": "leiden",
         "communities.seed": 42,
@@ -294,14 +300,14 @@ def test_config_values_have_dotted_names():
         "communities.rerun_fraction": 0.1,
         "communities.summaries": False,
         "communities.model": None,
-        "communities.prompt": "community-summary-v1",
+        "communities.prompt": "community-summary-v2",
         "communities.summary_min_size": 3,
         "communities.summary_members": 20,
         "communities.summary_relations": 30,
         "communities.summary_facts": 40,
         "communities.summary_input_chars": 12000,
         "communities.summary_max_chars": 1000,
-        # Procedural and decision memory (queue rows 9, 17, 18; ADR 0097): learn off, recall not used.
+        # Procedural and decision memory (ADR 0097): learn off, recall not used.
         "learn.enabled": False,
         "learn.model": None,
         "learn.prompt": "skills-v1",
@@ -327,10 +333,10 @@ def test_config_values_have_dotted_names():
         "learn.retire_min_later": 3,
         "learn.retire_below": 0.5,
         "learn.tool_failures": 3,
-        "learn.judged_outcomes": False,  # candidate 26 (ADR 0153): off by default
-        "learn.linear_history": True,  # ADR 0108, accepted 2026-11-28: the fixes are the defaults
+        "learn.judged_outcomes": False,  # ADR 0153: off by default
+        "learn.linear_history": True,  # ADR 0108: the fixes are the defaults
         "learn.later_runs": "leader",
-        # G2 (09-procedural-memory.md section 24.2), read only with learn.grouping "gds".
+        # Graph Data Science grouping, read only with learn.grouping "gds".
         "learn.gds_top_k": 5,
         "learn.gds_similarity_cutoff": 0.5,
         "learn.gds_task_weight": 1.0,
@@ -338,14 +344,14 @@ def test_config_values_have_dotted_names():
         "learn.gds_gamma": 1.0,
         "learn.gds_seed": 42,
         "procedures.recall": False,
-        "procedures.recall_traces": False,  # ADR 0143: the STATE-Bench adapter's switch
+        "procedures.recall_traces": False,  # ADR 0143: optional trace recall
         "procedures.slots": ("procedure", "rule", "anti_pattern"),
         "procedures.char_budget": 800,
         "procedures.pool": 10,
         "procedures.rrf_k": 60,
         "procedures.evidence": False,
-        # The graph rows (docs/candidates/10-salience-and-paths.md, 19-structural-node-embeddings.md):
-        # the GDS bounds, and rows 10 and 19, every switch off.
+        # The graph-analytics values: the GDS bounds, salience, paths and structural
+        # embeddings, every switch off.
         "analytics.timeout_seconds": 300.0,
         "analytics.query_timeout_seconds": 10.0,
         "analytics.grace_seconds": 5.0,
@@ -403,11 +409,12 @@ def test_config_values_have_dotted_names():
         "context.path_min_anchors": 2,
         "context.path_top": 5,
         "context.excerpts_share": 0.0,
-        # Rows 22 and 23, retention (docs/candidates/22-time-based-forgetting.md A11): every value off or inert.
+        # Retention: every value off or inert.
         "search.exclude_archived": False,
         "search.archived_overfetch": 2,
-        # W0 (ADRs 0229 and 0245): one fetch unless a ceiling is set; queries cut at 1,024 terms.
+        # ADRs 0229 and 0245: one fetch unless a ceiling is set; queries cut at 1,024 terms.
         "search.fulltext_max_fetch": None,
+        "search.vector_max_fetch": None,
         "search.fulltext_max_terms": 1024,
         "context.retention": "ignore",
         "context.retention_demote_factor": 0.9,
@@ -424,7 +431,7 @@ def test_config_values_have_dotted_names():
         "retention.demote_after_days": 90.0,
         "retention.archive_after_days": 365.0,
         "retention.superseded_archive_after_days": 30.0,
-        "retention.relevance_rules": ("superseded", "covered_observation"),  # ADR 0112's note of 2026-11-28
+        "retention.relevance_rules": ("superseded", "covered_observation"),  # ADR 0112
         "retention.salience_floor": 0.0,
         "retention.relevance_min_age_days": 7.0,
         "retention.min_reads": 100,
@@ -448,7 +455,7 @@ def test_config_values_have_dotted_names():
         "betweenness.sampling_size": None,
         "betweenness.sampling_seed": 42,
         "betweenness.rerun_fraction": 0.1,
-        # The outcome scorer (ADR 0144, docs/candidates/25-outcome-scoring.md), both switches off.
+        # The outcome scorer (ADR 0144), both switches off.
         "outcome.enabled": False,
         "outcome.model": None,
         "outcome.prompt": "outcome-v1",
@@ -488,6 +495,9 @@ def test_config_refuses_unknown_names(name):
         lambda: SearchConfig(fulltext_max_fetch=0),
         lambda: SearchConfig(fulltext_max_fetch=True),
         lambda: SearchConfig(fulltext_max_fetch=10.0),
+        lambda: SearchConfig(vector_max_fetch=0),
+        lambda: SearchConfig(vector_max_fetch=True),
+        lambda: SearchConfig(vector_max_fetch=10.0),
         lambda: SearchConfig(fulltext_max_terms=0),
         lambda: SearchConfig(fulltext_max_terms=None),
         lambda: SearchConfig(fulltext_max_terms=False),
@@ -639,7 +649,7 @@ def test_check_embeddings_finds_every_embedding_in_a_write():
         check_embeddings({"embedding": [0.0] * 8}, 4)
 
 
-# --- Fulltext sanitiser (spike S1, finding 6) ---------------------------------------
+# --- Fulltext sanitiser -----------------------------------------------------------------------
 
 SANITISED = [
     ("what's my budget?", "what s my budget"),
@@ -692,7 +702,7 @@ def test_section_values_normalise_as_a_loaded_configuration_gives_them():
     ("context.communities_route", "words"), ("context.communities_share", 0), ("context.pagerank_damping", 1.0),
     ("context.expansion_from_hits", -1), ("context.spread_leg_weight", -1), ("context.community_leg", "yes"),
 ])
-def test_the_gds_tracks_values_are_validated(dotted, value):
+def test_the_gds_values_are_validated(dotted, value):
     with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):
         MemoryConfig().with_values({dotted: value})
 

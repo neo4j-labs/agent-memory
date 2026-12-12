@@ -20,7 +20,7 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import analyse, runner
-from phase4_support import BACKENDS, sync_memory
+from sync_support import BACKENDS, sync_memory
 from support.recording import RecordingStore, assert_scoped_discovery, dump
 from write_fakes import ScriptedLLM, distill_reply, ent, extract_reply
 
@@ -118,6 +118,7 @@ def user_dump(state: dict[str, Any], user: str) -> dict[str, Any]:
     return {"nodes": nodes, "relationships": relationships}
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("scope_kind", ["user", "conversation"])
 async def test_scoped_then_unscoped_equals_unscoped_alone(store, monkeypatch, scope_kind):
     """The selected work is a prefix of the same unscoped flush, including per-user analyses."""
@@ -157,7 +158,8 @@ async def test_invalid_scopes_and_no_work_calls_touch_no_store(store):
         with pytest.raises(TypeError, match="Scope or None"):
             await memory.flush(invalid)
     assert await memory.flush(Scope("alice", conversation_id="missing")) == FlushResult()
-    assert recording.calls == []
+    assert recording.calls == [["read", Q.FORGET_JOB, {"jobId": "forget:alice"}]]
+    recording.calls.clear()
 
     for config in (MemoryConfig(), DISTILL):
         reader = Memory(recording, config=config, read_only=True, llm=ScriptedLLM(distill_reply))
@@ -300,6 +302,18 @@ async def test_scoped_after_pass_discovery_never_reads_store_wide_candidates(sto
     scoped = {Q.COMMUNITY_USER_SIZES_IN_SCOPE, Q.COMMUNITY_RUNS_IN_SCOPE,
               Q.COMMUNITY_SUMMARY_TARGETS_IN_SCOPE, Q.RETENTION_REFERENCES_IN_SCOPE}
     assert_scoped_discovery(recording.calls, unscoped, scoped, "alice")
+
+
+def test_flush_selection_owns_scoped_parameters_and_query_choice():
+    from neo4j_agent_memory.write.discovery import FlushSelection
+
+    unscoped = FlushSelection()
+    scoped = FlushSelection(Scope("alice", conversation_id="c1"))
+    assert unscoped.params() == {} and unscoped.params({"stage": "extract"}) == {"stage": "extract"}
+    assert unscoped.query("all", "selected") == "all"
+    assert scoped.params({"stage": "extract"}) == {
+        "userId": "alice", "workspaceId": None, "conversationId": "c1", "stage": "extract"}
+    assert scoped.query("all", "selected") == "selected"
 
 
 async def test_conversation_scope_reports_after_pass_steps_without_running_them(store):

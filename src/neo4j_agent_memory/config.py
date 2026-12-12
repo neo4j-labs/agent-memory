@@ -32,12 +32,15 @@ class EmbeddingConfig:
     # UTF-8 bytes of a text passed to the embedder; the rest is not embedded
     # but is stored and keyword-searchable (ADR 0047). None: no cut.
     max_input_bytes: int | None = 8000
+    # Seconds each embedding call may take. None: wait for the embedder.
+    timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.model is not None and not isinstance(self.model, str):
             raise ConfigError(f"embedding.model must be a string or None, got {self.model!r}")
         _check_positive("embedding", self, "dimensions")
         _check_optional_positive("embedding", self, "max_input_bytes")
+        _check_optional_positive_number("embedding", self, "timeout_seconds")
 
 
 # The most terms a fulltext query may hold on either engine (stores.base.FULLTEXT_CLAUSES).
@@ -71,12 +74,16 @@ class SearchConfig:
     # FULLTEXT_ENGINE_TERMS: both engines refuse a longer query (measured 2026-12-05). A leg cuts
     # lower where its index accepts fewer on the engine in use (search._term_limits).
     fulltext_max_terms: int = 1024
+    # The most index rows a paged vector lookup asks for when it is crowded and reads deeper.
+    # `None` (the default): no ceiling beyond the engines' own. Reconcile's
+    # `_other_conversations` stops doubling at it, as the skill legs' reads do.
+    vector_max_fetch: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("vector", "fulltext", "exclude_superseded", "exclude_archived"):
             _check_bool("search", name, getattr(self, name))
         _check_positive("search", self, "fulltext_overfetch", "archived_overfetch", "fulltext_max_terms")
-        _check_optional_positive("search", self, "fulltext_max_fetch")
+        _check_optional_positive("search", self, "fulltext_max_fetch", "vector_max_fetch")
         if self.fulltext_max_terms > FULLTEXT_ENGINE_TERMS:
             raise ConfigError(f"search.fulltext_max_terms must be at most {FULLTEXT_ENGINE_TERMS}, the most terms either "
                               f"engine's fulltext index accepts, got {self.fulltext_max_terms!r}")
@@ -368,9 +375,9 @@ class ContextConfig:
         object.__setattr__(self, "traces_share", float(share))
         if self.traces_failed not in TRACES_FAILED:
             raise ConfigError(f"context.traces_failed must be one of {list(TRACES_FAILED)}, got {self.traces_failed!r}")
-        self._check_row10_values()
+        self._check_salience_and_path_values()
         self._check_retention_values()
-        self._check_row21_values()
+        self._check_spread_and_betweenness_values()
 
     def _check_retention_values(self) -> None:
         _check_choice("context", "retention", self.retention, CONTEXT_RETENTION)
@@ -424,7 +431,7 @@ class ContextConfig:
     recency_half_life_days: float = 30.0
     recency_reference: str = "history"
 
-    def _check_row10_values(self) -> None:
+    def _check_salience_and_path_values(self) -> None:
         for name in ("salience", "paths"):
             _check_bool("context", name, getattr(self, name))
         weight = self.salience_weight
@@ -475,7 +482,7 @@ class ContextConfig:
     betweenness_feature: bool = False
     betweenness_weight: float = 0.25
 
-    def _check_row21_values(self) -> None:
+    def _check_spread_and_betweenness_values(self) -> None:
         for name in ("spread_suggested", "betweenness_feature"):
             _check_bool("context", name, getattr(self, name))
         if self.spread_suggested and not self.spread_leg:
@@ -568,6 +575,17 @@ def _check_optional_positive(section: str, obj: Any, *names: str) -> None:
             raise ConfigError(f"{section}.{name} must be a positive integer or None, got {value!r}")
 
 
+def _check_optional_positive_number(section: str, obj: Any, *names: str) -> None:
+    for name in names:
+        value = getattr(obj, name)
+        if value is None:
+            continue
+        number = not isinstance(value, bool) and isinstance(value, (int, float))
+        if not number or not 0 < value < float("inf"):
+            raise ConfigError(f"{section}.{name} must be a finite number above 0 or None, got {value!r}")
+        object.__setattr__(obj, name, float(value))
+
+
 def _check_model(section: str, value: Any) -> None:
     if value is not None and (not isinstance(value, str) or not value.strip()):
         raise ConfigError(f"{section}.model must be a model name or None, got {value!r}")
@@ -614,6 +632,19 @@ def _unit_float(section: str, obj: Any, *names: str) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgetConfig:
+    """How a whole user's memory is deleted after its forget job hides it."""
+
+    # The most nodes one execution of one forget statement deletes, per label.
+    # None uses a single transaction, for stores without resumable jobs.
+    batch_nodes: int | None = 10_000
+
+    def __post_init__(self) -> None:
+        if self.batch_nodes is not None:
+            _check_positive("forget", self, "batch_nodes")
+
+
+@dataclass(frozen=True, slots=True)
 class FlushConfig:
     """How `flush()` runs the enabled stages. Only acts when a stage is enabled.
     `concurrency` and `batch_windows` do not change what is written."""
@@ -628,9 +659,21 @@ class FlushConfig:
     max_failures: int = 3
     # Upper bound on passes over the stages in one call.
     max_passes: int = 10
+    # Chat calls one flush() may send, fresh ones only (a cache hit is not one). None: no bound.
+    max_model_calls: int | None = None
+    # Input tokens one flush() may send: with a ModelCaller, the growth of its ledger's
+    # input_tokens over the chat calls of this flush; without, the estimate of each request's
+    # text. None: no bound.
+    max_input_tokens: int | None = None
+    # Seconds from the start of the flush() call. None: no deadline.
+    deadline_seconds: float | None = None
+    # Seconds each stage chat call may take (each try separately). None: wait for the LLM.
+    call_timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes")
+        _check_optional_positive("flush", self, "max_model_calls", "max_input_tokens")
+        _check_optional_positive_number("flush", self, "deadline_seconds", "call_timeout_seconds")
 
 
 @dataclass(frozen=True, slots=True)
@@ -986,7 +1029,7 @@ class OutcomeConfig:
 
 
 COMMUNITY_ALGORITHMS = ("leiden", "label_propagation")
-COMMUNITY_PROMPTS = ("community-summary-v1",)
+COMMUNITY_PROMPTS = ("community-summary-v1", "community-summary-v2")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1009,7 +1052,7 @@ class CommunitiesConfig:
     rerun_fraction: float = 0.1  # a user is computed again when their graph's size moved by this share
     summaries: bool = False  # summarise communities (a model call each; no GDS)
     model: str | None = None  # None: the LLM given to Memory
-    prompt: str = "community-summary-v1"
+    prompt: str = "community-summary-v2"
     summary_min_size: int = 3
     summary_members: int = 20
     summary_relations: int = 30
@@ -1445,6 +1488,7 @@ class MemoryConfig:
     search: SearchConfig = field(default_factory=SearchConfig)
     long_term: LongTermConfig = field(default_factory=LongTermConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
+    forget: ForgetConfig = field(default_factory=ForgetConfig)
     flush: FlushConfig = field(default_factory=FlushConfig)
     distill: DistillConfig = field(default_factory=DistillConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)

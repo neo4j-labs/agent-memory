@@ -25,7 +25,7 @@ from neo4j_agent_memory.write.communities import relation_types
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 NODE_SIMILARITY = "node_similarity"
 
@@ -55,11 +55,12 @@ class NodeSimilarityStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> None:
+        async def one(user: str, size: int) -> bool:
             pairs = await offered_pairs(memory, user, self.config)
             after.pairs[user] = pairs  # the record is written by resolve_structure, after its decisions
             after.pairs_config = config
             run.count("pairs", len(pairs))
+            return True
 
         # Decisions must not lag: any change of the graph runs the user again.
         await analyse.each_user(run, NODE_SIMILARITY, config, 0.0, one)

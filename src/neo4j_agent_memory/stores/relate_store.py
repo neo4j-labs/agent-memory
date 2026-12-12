@@ -75,6 +75,7 @@ class RelateStore:
     synchronously, for callers outside an event loop.
     """
 
+
     def __init__(self, path: str | os.PathLike[str], *, read_only: bool = False) -> None:
         opening = _Opening.start(path, read_only)
         try:
@@ -157,9 +158,14 @@ class RelateStore:
                     error.add_note(f"RelateStore {self._path}: the connection could not then be returned to "
                                    f"autocommit ({type(failure).__name__}: {failure}); every later call is refused")
                 raise
-            # The batch is committed: it returns as done even if the store breaks here, so that it is
-            # not sent again; the broken store refuses the next call.
-            self._restore_autocommit(conn)
+            # The batch is committed. If returning to autocommit fails, say so without hiding that
+            # fact: the caller must not send the batch again, and the broken store refuses later calls.
+            failure = self._restore_autocommit(conn)
+            if failure is not None:
+                raise StoreError(
+                    f"RelateStore {self._path}: the batch was committed, but the connection could not be returned "
+                    "to autocommit; close the store and open it again", committed=True,
+                ) from failure
 
         await self._retrying(work)
 

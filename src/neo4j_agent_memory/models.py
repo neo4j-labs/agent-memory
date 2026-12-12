@@ -448,11 +448,14 @@ class StageReport:
 class FlushResult:
     """What `flush()` did: one report per enabled stage in run order, the number
     of passes that found work, and the number of messages with no `index`, which
-    no stage can reach. `flush()` raises `ProcessingError` when it is not `complete`."""
+    no stage can reach. `flush()` raises `ProcessingError` when it is not `complete`.
+    `deferred` is true when a flush ceiling (`flush.max_model_calls`, `flush.max_input_tokens`
+    or `flush.deadline_seconds`) stopped it between work units; the next `flush()` continues."""
 
     stages: tuple[StageReport, ...] = ()
     passes: int = 0
     unindexed: int = 0
+    deferred: bool = False
 
     @property
     def failed(self) -> bool:

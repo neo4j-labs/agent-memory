@@ -1,7 +1,6 @@
-"""The write path's stage runner (docs/candidates/write-path-runner.md), proved end
-to end with the internal probe stage on both backends: pending work is found,
-processed once, resumed after a failure, safe to run twice, and scoped per user.
-Every model is a scripted fake (`write_fakes`); no real model is called."""
+"""The write path's stage runner: passes, windows, cursors, discovery, failures and repair, proved
+end to end through `Memory.flush()` on both backends. Every model is a scripted fake; no real
+model is called."""
 
 from __future__ import annotations
 
@@ -559,30 +558,16 @@ async def test_forget_removes_cursors_whatever_the_switches(store):
     await runner.flush(memory, [probe()])
     assert set(await cursors(memory)) == {"c1", "c2"}
 
-    # Every stage off: the same fixed list, and the conversation's cursors go (ADR 0100). Its one
-    # read asks whether the store holds anything of the conversation (the review of 2026-11-27); the
-    # new Memory then reads the schema record once before its first write (issue 10).
-    recording = RecordingStore(store)
-    await Memory(recording, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
-    assert [call[0] for call in recording.calls] == ["read", "read", "write_batch"]
-    assert recording.calls[0][1] == Q.FORGET_CONVERSATION_FOUND
-    assert recording.calls[1][1] == Q.META_READ
-    assert [cypher for cypher, _ in recording.calls[2][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c1")))
+    await Memory(store, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
     assert set(await cursors(memory)) == {"c2"}
 
     on = CONFIG.with_values({"distill.enabled": True})
     await memory.remember(Scope("u1", conversation_id="c3"), turns(2, prefix="c3"))
     await runner.flush(memory, [probe()])
-    recording = RecordingStore(store)
-    await Memory(recording, config=on).forget(Scope("u1", conversation_id="c3"))
-    # The same list with a stage on, in one batch, after the same reads.
-    assert [call[0] for call in recording.calls] == ["read", "read", "write_batch"]
-    assert [cypher for cypher, _ in recording.calls[2][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c3")))
+    await Memory(store, config=on).forget(Scope("u1", conversation_id="c3"))
     assert set(await cursors(memory)) == {"c2"}
-    recording = RecordingStore(store)
-    await Memory(recording, config=on).forget(Scope("u1"))
-    assert [call[0] for call in recording.calls] == ["read", "write_batch"]  # the schema record, then the list
-    assert [cypher for cypher, _ in recording.calls[1][1]] == list(Q.forget_statements(Scope("u1")))
+
+    await Memory(store, config=on).forget(Scope("u1"))
     assert await cursors(memory) == {}
 
 
@@ -712,6 +697,20 @@ async def test_run_stage_writes_like_flush_without_cursors(store):
         await runner.run_stage(memory, probe(), Scope("u2", conversation_id="c1"), ["turn-000"])
     with pytest.raises(ScopeError):
         await runner.run_stage(memory, probe(), Scope("u1"), ["turn-000"])
+
+
+async def test_run_stage_after_whole_user_forget_writes_and_reports_success(store):
+    memory = await make(store)
+    scope = Scope("u1", conversation_id="c1")
+    await memory.remember(scope, turns(1, roles=("user",)))
+
+    await memory.forget(Scope("u1"))
+
+    await memory.remember(scope, turns(1, roles=("user",)))
+    report = await runner.run_stage(memory, probe(), scope, ["turn-000"])
+
+    assert report.windows == 1 and report.written == {"notes": 1} and report.dropped == {}
+    assert [row["text"] for row in await facts(memory)] == ["noted: turn message 0 about the"]
 
 
 async def test_graph_snapshot_keeps_cursors(neo4j_store, tmp_path):

@@ -86,8 +86,8 @@ from the first round's hits, and a Communities section of community summaries,
 for a query the router judges broad, renders after Entities and before Excerpts.
 
 - **Traces** (`context.traces`):
-  the scope user's completed reasoning traces most similar to the query (the task
-  embedding; one vector leg, no fulltext index on `ReasoningTrace.task`), successful
+  the scope user's completed reasoning traces most similar to the query (vector and
+  fulltext legs over the task), successful
   ones first, then those with no recorded outcome, each on one line with its task, the
   steps that mattered with their tool calls, the tools used and the outcome, within a
   share of the budget; a failed one at most as a one-line warning after them. A line's
@@ -101,10 +101,12 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
+from neo4j_agent_memory import _leg_gates
+from neo4j_agent_memory._trace_search import TRACE, ranked_traces
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory._render import (
@@ -118,7 +120,8 @@ from neo4j_agent_memory.models import Context, ContextLine, ContextSection, Hit,
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import (
-    FULLTEXT, NO_TERMS, VECTOR, _used, fulltext_leg, interleave, query_embedding, reciprocal_rank_fusion, run_legs,
+    FULLTEXT, NO_TERMS, VECTOR, _interleaved_ids, _used, forgetting_reports, fulltext_leg, interleave, lookup_fetch,
+    query_embedding, reciprocal_rank_fusion, run_legs,
 )
 
 if TYPE_CHECKING:
@@ -1351,41 +1354,25 @@ def tool_chain_of(steps: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 TRACES = "traces"
-TRACE = "trace"
-_NO_TRACE_FULLTEXT = "schema version 1 has no fulltext index on ReasoningTrace.task"
 
 
-async def trace_lines(memory: Memory, scope: Scope, config: ContextConfig, embedding: list[float] | None,
+async def trace_lines(memory: Memory, query: str, scope: Scope, config: ContextConfig, embedding: list[float] | None,
                       reports: list[LegReport], budget: _Budget, share: _Budget) -> tuple[ContextLine, ...]:
     """The scope user's most similar completed traces as lines, successful first, then those
     with no recorded outcome (at most `config.traces_max`), a failed one only as a warning
     after them; each line taken while it fits both `budget` and `share`. The one reader of
-    `context()`'s Traces section and of `Memory.recall_traces` (ADR 0143): one vector
-    read, then one batched read of the found traces' steps.
+    `context()`'s Traces section and of `Memory.recall_traces` (ADR 0143): vector and fulltext
+    reads, merged rank by rank, then one batched read of the found traces' steps.
 
-    With `outcome.enabled` on (ADR 0144) the read also returns the outcome stage's verdicts of
+    With `outcome.enabled` on (ADR 0144) the reads also return the outcome stage's verdicts of
     traces unchanged since they were judged, and the order is: runs the caller recorded as
     successful, then runs a model judged successful, then runs with no verdict or "cannot tell",
     similarity order within each group and the judged score not used; failed runs, recorded or
     judged, as warnings. A recorded `success` is never replaced by a verdict. With it off the
-    statement does not read verdicts and the order uses the recorded `success` alone."""
+    statements do not read verdicts and the order uses the recorded `success` alone."""
     judged = memory.config.outcome.enabled
-    reports_ = []
-    if not memory.config.search.vector:
-        reports_.append(LegReport(TRACE, VECTOR, "off", reason="search.vector is off"))
-    elif embedding is None:
-        reports_.append(LegReport(TRACE, VECTOR, "skipped", reason="no embedder is configured"))
-    rows: list[dict[str, Any]] = []
-    if not reports_:
-        if judged:
-            cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_JUDGED_USER, shared=Q.CONTEXT_TRACES_JUDGED_SHARED)
-        else:
-            cypher = Q.for_user(scope, user=Q.CONTEXT_TRACES_USER, shared=Q.CONTEXT_TRACES_SHARED)
-        rows = await _read(memory, cypher, {**scope.params(), "embedding": embedding, "k": config.traces_pool,
-                                            "fetch": config.traces_pool * memory.config.search.fulltext_overfetch})
-        reports_.append(LegReport(TRACE, VECTOR, "ran", len(rows)))
-    reports_.append(LegReport(TRACE, FULLTEXT, "skipped", reason=_NO_TRACE_FULLTEXT))
-    reports.extend(reports_)
+    rows, trace_reports = await ranked_traces(memory, query, scope, config, embedding, judged)
+    reports.extend(trace_reports)
     if not rows:
         return ()
     steps: dict[str, list[dict[str, Any]]] = {}
@@ -1443,30 +1430,75 @@ async def trace_lines(memory: Memory, scope: Scope, config: ContextConfig, embed
     return tuple(lines)
 
 
-async def _traces(memory: Memory, scope: Scope, config: ContextConfig, budget: _Budget,
+async def _traces(memory: Memory, query: str, scope: Scope, config: ContextConfig, budget: _Budget,
                   embedding: list[float] | None, reports: list[LegReport]) -> ContextSection:
     """The Traces section: `trace_lines` within the context's budget and the section's share of it."""
     share = _share(budget, config.traces_share)
-    return ContextSection(TRACES, await trace_lines(memory, scope, config, embedding, reports, budget, share))
+    return ContextSection(TRACES, await trace_lines(memory, query, scope, config, embedding, reports, budget, share))
 
 
-async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int | None = None) -> Context:
+@dataclass(frozen=True)
+class _LegPlan:
+    """The gates and pending-forget reports for one context configuration."""
+
+    graph_on: bool
+    anchors_on: bool
+    forgotten: tuple[LegReport, ...]
+
+
+def _leg_plan(config: ContextConfig) -> _LegPlan:
+    """Plan assembly and its pending-forget result from the same enabled-leg gates."""
+    graph_on = _leg_gates.any_on(config) or _leg_gates.features_on(config) or config.paths
+    # Salience and betweenness reorder hits without needing anchors; the other graph readers do.
+    anchors_on = (config.entities or config.entity_leg or _leg_gates.any_on(config) or config.paths
+                  or config.structural_feature)
+    reports = forgetting_reports(("message",))
+
+    def add(kind: str, *legs: str) -> None:
+        reports.extend(forgetting_reports((kind,), legs))
+
+    if anchors_on:
+        add(ENTITY, FULLTEXT)
+        if config.anchor_names:
+            add(ENTITY, "name")
+    for kind in ("message", *(("statement",) if config.statements else ())):
+        if kind == STATEMENT:
+            reports.extend(forgetting_reports((STATEMENT,)))
+        if config.entity_leg:
+            add(kind, ENTITY)
+        for leg in (*_leg_gates.graph_legs(config), *_leg_gates.feature_legs(config)):
+            add(kind, leg)
+    if config.traces:
+        reports.extend(forgetting_reports(("trace",)))
+    if config.paths:
+        add("path", "connect")
+    if config.communities:
+        add("community", "route")
+    if config.outline and config.outline_leg:
+        add("message", OUTLINE_LEG)
+    return _LegPlan(graph_on, anchors_on, tuple(reports))
+
+
+async def assemble(
+    memory: Memory, query: str, scope: Scope, token_budget: int | None = None
+) -> Context:
     """The context for `query` in `scope` (see the module docstring)."""
     if not isinstance(query, str):
         raise TypeError(f"query must be a string, got {type(query).__name__}")
     check_count(token_budget, "token_budget", optional=True)
     config = memory.config.context
     tokens = token_budget if token_budget is not None else config.token_budget
-    # The graph legs and the Communities section;
-    # nothing of them is imported or read while all four values are off.
-    graph_on = config.community_leg or config.communities or config.spread_leg or config.pagerank_leg
-    # The salience, structural and path legs and the paths section.
-    row10_on = (config.salience or config.paths or config.structural_leg or config.structural_feature
-                or config.path_leg)
-    anchors_on = (config.entities or config.entity_leg or graph_on or config.paths or config.structural_leg
-                  or config.structural_feature or config.path_leg)
-    graph_on = graph_on or row10_on or config.betweenness_feature  # the betweenness feature leg
-    if graph_on:
+    plan = _leg_plan(config)
+    return await memory._read_scope(
+        scope, lambda: _assemble(memory, query, scope, config, tokens, plan),
+        hidden=Context("", (), plan.forgotten, 0, tokens),
+    )
+
+
+async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextConfig, tokens: int,
+                    plan: _LegPlan) -> Context:
+    # Nothing of the graph readers is imported while every graph value is off.
+    if plan.graph_on:
         from neo4j_agent_memory import graph_legs
 
         if config.pagerank_leg:
@@ -1494,7 +1526,7 @@ async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int |
     legs = [(leg, rows[:config.leg_depth] if leg == VECTOR else rows) for leg, rows in full]
     reports = list(reports)
     # The entities the query names, for the Entities section and the entity-anchored leg.
-    anchors = await _anchors(memory, query, scope, config, reports) if anchors_on else []
+    anchors = await _anchors(memory, query, scope, config, reports) if plan.anchors_on else []
     if config.entity_leg:
         rows, report = await _anchored(memory, scope, anchors, "message", config.leg_depth)
         reports.append(report)
@@ -1502,7 +1534,7 @@ async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int |
             legs.append((ENTITY, rows))
     ranked = await fuse("message", legs)
     graph = None
-    if graph_on:  # a second round of fusion, with the graph legs built from the first round's hits
+    if plan.graph_on:  # a second round of fusion, with the graph legs built from the first round's hits
         graph = graph_legs.GraphRead(memory, scope, config, anchors, ranked)
         graph.embedding = embedding
         await graph.prepare()
@@ -1538,7 +1570,7 @@ async def assemble(memory: Memory, query: str, scope: Scope, token_budget: int |
         standing = await _instructions_reconciled(memory, scope, config, budget, marks, reports, view)
     else:
         standing = await _instructions(memory, scope, config, budget, reports, view) if config.instructions else []
-    traces = await _traces(memory, scope, config, budget, embedding, reports) if config.traces else None
+    traces = await _traces(memory, query, scope, config, budget, embedding, reports) if config.traces else None
     matching: list[Statement] = []
     fused_statements: list[Hit] = []
     if config.statements:

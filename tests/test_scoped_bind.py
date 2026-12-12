@@ -269,7 +269,7 @@ async def test_in_this_suite_a_statement_derived_from_a_scoped_one_fails_at_the_
 def test_each_keyword_statement_is_scoped_and_its_variants_are_no_lookup_key():
     """`search._term_limits` finds a keyword statement's index by its text in
     `queries.FULLTEXT_INDEX_OF`; the stores bind that text afterwards, so no variant is a key."""
-    assert len(Q.FULLTEXT_INDEX_OF) == 10
+    assert len(Q.FULLTEXT_INDEX_OF) == 13
     for text in Q.FULLTEXT_INDEX_OF:
         assert isinstance(text, ScopedStatement)
         for params in (USER, USER_IN, SHARED, SHARED_IN):

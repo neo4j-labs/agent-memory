@@ -42,7 +42,6 @@ from pathlib import Path
 from neo4j_agent_memory import context as context_module
 from neo4j_agent_memory import search as search_module
 from neo4j_agent_memory.config import ContextConfig, MemoryConfig, SearchConfig
-from neo4j_agent_memory.scope import Scope
 
 HERE = Path(__file__).resolve().parent
 NOTES = HERE / "search_context_notes.toml"
@@ -62,31 +61,20 @@ def load_notes() -> dict:
 # --- What the code says ----------------------------------------------------------------------
 
 
-def _index_filter(cypher: str) -> str:
-    """The filter a vector search applies inside the index: its `SEARCH ... WHERE ... LIMIT`."""
-    found = re.search(r"VECTOR INDEX \w+ FOR \$embedding WHERE (.*?) LIMIT", cypher)
-    if not found:
-        raise SystemExit(f"a vector search with no filter inside the index: {cypher[:80]}; update _index_filter()")
-    return found.group(1)
-
-
 def search_kinds() -> list[dict]:
-    """Each kind `search()` accepts, in the code's order."""
+    """Each kind `search()` accepts, in the code's order: its item and indexes as the kind spec
+    declares them, and its filters as the spec says they run."""
     rows = []
     for kind, spec in search_module.KINDS.items():
-        user = spec.vector(Scope("u"))
-        in_conversation = spec.vector(Scope("u", conversation_id="c"))
-        vector = re.search(r"VECTOR INDEX (\w+)", user)
-        fulltext = re.search(r"FULLTEXT INDEX (\w+)", spec.fulltext) if spec.fulltext else None
         rows.append({
             "kind": kind,
-            "item": spec.build.__self__.__name__,
+            "item": spec.item,
             "default": kind in search_module.DEFAULT_KINDS,
-            "vector": vector.group(1) if vector else None,
-            "fulltext": fulltext.group(1) if fulltext else None,
+            "vector": spec.vector_index,
+            "fulltext": search_module.Q.FULLTEXT_INDEX_OF[spec.fulltext] if spec.fulltext else None,
             "no_fulltext": spec.no_fulltext,
-            "conversation": "conversationId" in _index_filter(in_conversation),
-            "post_filter": bool(re.search(r"SCORE AS score WHERE ", user)),
+            "conversation": spec.conversation,
+            "post_filter": spec.post_filter,
         })
     return rows
 
@@ -119,7 +107,7 @@ def code_legs() -> list[str]:
 
 def section_order() -> list[str]:
     """The names, in `context.assemble`, of the sections in the order they are rendered."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(context_module.assemble)))
+    tree = ast.parse(textwrap.dedent(inspect.getsource(context_module._assemble)))
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id == "memories"):
@@ -129,7 +117,7 @@ def section_order() -> list[str]:
                 break
     else:
         raise SystemExit("context.assemble no longer builds `memories` from a tuple of sections; update section_order()")
-    source = inspect.getsource(context_module.assemble)
+    source = inspect.getsource(context_module._assemble)
     if "sections = ((guidance,)" not in source:
         raise SystemExit("context.assemble no longer puts the guidance section first; update section_order()")
     return ["guidance", *names]

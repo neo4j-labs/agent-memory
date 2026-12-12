@@ -142,7 +142,7 @@ class MemoryMessageHistory(MessageHistory):
 # --- The retrievers -------------------------------------------------------------------
 #
 # Neither calls Retriever.__init__, which needs a neo4j.Driver; neither has a
-# `driver`. tests/test_phase4_graphrag.py pins that the base class's other methods work so.
+# `driver`. tests/test_graphrag.py pins that the base class's other methods work so.
 
 
 class MemoryContextRetriever(Retriever):
@@ -174,7 +174,8 @@ class MemoryContextRetriever(Retriever):
             "tokens": ctx.tokens,
             "token_budget": ctx.token_budget,
             "sections": [section.name for section in ctx.sections],
-            # Never the crowded flag or a ran fulltext leg's reason (ADR 0228; search.shown_reason).
+            # Never a leg's application-only state (ADR 0228; search.shown_reason): the crowded and
+            # cut flags, and the reason of a leg that carries either.
             "legs": [{"kind": leg.kind, "leg": leg.leg, "status": leg.status, "hits": leg.hits,
                       "reason": shown_reason(leg)} for leg in ctx.legs],
         }
@@ -302,54 +303,55 @@ class MemoryKGWriter(KGWriter):
 
         candidates = checked.candidates
         keys = [entity_key(scope, c.type, c.name) for c in candidates]
-        vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
-        rows = [
-            {"key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
-             "type": c.type, "description": c.description, "embedding": vector}
-            for key, c, vector in zip(keys, candidates, vectors)
-        ]
-        live: dict[str, str] = {}
-        if rows:
-            params = {**scope.params(), "now": memory._now(), "entities": rows}
-            ops = [(Q.ENTITIES_WRITE, params)]
-            if any_stage_enabled(memory.config):
-                ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
-            await memory._write(ops)
-            for row in await memory._read(Q.ENTITIES_BY_KEYS, {**scope.params(), "keys": keys}):
-                live[row["key"]] = row["mergedInto"] or row["id"]
-        key_of = {id(c): key for c, key in zip(candidates, keys)}
+        async with memory._scoped_write(scope) as commit:
+            vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
+            rows = [
+                {"key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
+                 "type": c.type, "description": c.description, "embedding": vector}
+                for key, c, vector in zip(keys, candidates, vectors)
+            ]
+            live: dict[str, str] = {}
+            if rows:
+                params = {**scope.params(), "now": memory._now(), "entities": rows}
+                ops = [(Q.ENTITIES_WRITE, params)]
+                if any_stage_enabled(memory.config):
+                    ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
+                await commit(ops)
+                for row in await memory._read(Q.ENTITIES_BY_KEYS, {**scope.params(), "keys": keys}):
+                    live[row["key"]] = row["mergedInto"] or row["id"]
+            key_of = {id(c): key for c, key in zip(candidates, keys)}
 
-        allowed = memory.config.long_term.allowed_relations
-        edges: dict[str, tuple[str, str, str, Optional[str], str, dict[str, Any]]] = {}
-        for rel in graph.relationships:
-            if rel.type in lexical_types or rel.start_node_id in lexical_ids or rel.end_node_id in lexical_ids:
-                skipped["lexical_relationships"] += 1
-                continue
-            start, end = by_node.get(rel.start_node_id), by_node.get(rel.end_node_id)
-            source = live.get(key_of[id(start)]) if start is not None else None
-            target = live.get(key_of[id(end)]) if end is not None else None
-            if source is None or target is None:
-                skipped["relationship_unknown_node"] += 1
-                continue
-            if source == target:
-                skipped["relationship_self"] += 1
-                continue
-            try:
-                kind, predicate = relation_type(rel.type, allowed)
-            except ValueError:
-                skipped["relationship_type"] += 1
-                continue
-            props = {}
-            for key, value in rel.properties.items():
-                if key in _RESERVED_EDGE_PROPERTIES or not _edge_value(value):
-                    skipped["relationship_properties"] += 1
-                else:
-                    props[key] = value
-            skipped["embedding_properties"] += len(rel.embedding_properties)
-            edge_id = derived_id("relationship", source, kind, predicate or "", target)
-            edges.setdefault(edge_id, (source, target, kind, predicate, "explicit", props))
-        if edges:
-            await memory.long_term._write_relationships(scope, list(edges.values()))
+            allowed = memory.config.long_term.allowed_relations
+            edges: dict[str, tuple[str, str, str, Optional[str], str, dict[str, Any]]] = {}
+            for rel in graph.relationships:
+                if rel.type in lexical_types or rel.start_node_id in lexical_ids or rel.end_node_id in lexical_ids:
+                    skipped["lexical_relationships"] += 1
+                    continue
+                start, end = by_node.get(rel.start_node_id), by_node.get(rel.end_node_id)
+                source = live.get(key_of[id(start)]) if start is not None else None
+                target = live.get(key_of[id(end)]) if end is not None else None
+                if source is None or target is None:
+                    skipped["relationship_unknown_node"] += 1
+                    continue
+                if source == target:
+                    skipped["relationship_self"] += 1
+                    continue
+                try:
+                    kind, predicate = relation_type(rel.type, allowed)
+                except ValueError:
+                    skipped["relationship_type"] += 1
+                    continue
+                props = {}
+                for key, value in rel.properties.items():
+                    if key in _RESERVED_EDGE_PROPERTIES or not _edge_value(value):
+                        skipped["relationship_properties"] += 1
+                    else:
+                        props[key] = value
+                skipped["embedding_properties"] += len(rel.embedding_properties)
+                edge_id = derived_id("relationship", source, kind, predicate or "", target)
+                edges.setdefault(edge_id, (source, target, kind, predicate, "explicit", props))
+            if edges:
+                await memory.long_term._write_relationships(scope, commit, list(edges.values()))
 
         nodes_per_label = Counter(c.type for c in candidates)
         rel_per_type = Counter(edge[2] for edge in edges.values())  # the stored type: RELATED_TO for the fallback
@@ -409,14 +411,17 @@ class MemoryEntityResolver(EntityResolver):
     async def _resolve(self, entity_ids: Optional[list[str]]) -> ResolutionStats:
         from neo4j_agent_memory.write import runner
         from neo4j_agent_memory._render import is_user
+        from neo4j_agent_memory.write.llm import UserForgotten
         from neo4j_agent_memory.write.resolve import ResolveStage
+        from neo4j_agent_memory.write.stage_run import StageRun
 
         memory, scope = self._memory, self.scope
         memory._writable()
         stage = ResolveStage(memory)
         runner.check_stages(memory, [stage])  # ConfigError before any store access, as flush() raises
-        async with memory._flush_lock():
-            run = runner.StageRun(memory, stage, asyncio.Semaphore(memory.config.flush.concurrency))
+        async with memory._flush_lock(), memory._forget.flush():
+            await memory._refuse_forgetting(scope)
+            run = StageRun(memory, stage, asyncio.Semaphore(memory.config.flush.concurrency))
             if entity_ids is not None:
                 wanted = list(dict.fromkeys(entity_ids))
                 rows = await memory._read(Q.RESOLVE_ENTITIES_BY_IDS, {**scope.params(), "entityIds": wanted})
@@ -425,7 +430,11 @@ class MemoryEntityResolver(EntityResolver):
             else:
                 work = await memory._read(Q.RESOLVE_USER_ENTITIES, scope.params())
             work = [row for row in work if not row["mergedInto"] and not is_user(row)]
-            await stage.examine_all(run, scope, work)
+            try:
+                with run.user_work(scope.user_id):
+                    await stage.examine_all(run, scope, work)
+            except UserForgotten:
+                run.drop("the user is being forgotten")
             self.last_report = run.report()
         merges = run.written.get("merges", 0)
         return ResolutionStats(number_of_nodes_to_resolve=len(work), number_of_created_nodes=len(work) - merges)

@@ -260,7 +260,7 @@ A coroutine: call it with `await`.
 async def memory.flush(scope: Scope | None = None) -> FlushResult
 ----
 
-Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model.
+Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
 
 A coroutine: call it with `await`.
 
@@ -297,7 +297,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only, even when no stage is on.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
-|A conversation scope names a conversation that does not exist or belongs to another user.
+|A conversation scope names a conversation that does not exist or belongs to another user, or the selected user's whole-user forget job is pending.
 
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
@@ -328,7 +328,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items.
 
-*Needs.* An embedder for the vector leg; without one, only the fulltext leg runs. Traces have no fulltext leg, so `trace` needs an embedder.
+*Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
 .Parameters of `search()`
 [cols="2,3,2,6",options="header"]
@@ -502,8 +502,11 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only, even when `learn.enabled` is off.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The user's whole-user forget job is pending; write again after `forget()` returns.
+
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
-|With `learn.decisions` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do).
+|With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them.
 
 |`ValueError`
 |The scope has a `conversation_id`.
@@ -607,7 +610,7 @@ A coroutine: call it with `await`.
 
 *Scope.* Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation.
 
-*Needs.* An embedder: traces are matched by their task's embedding only, so without one the result is empty and its vector leg is reported as skipped.
+*Needs.* Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs.
 
 .Parameters of `recall_traces()`
 [cols="2,3,2,6",options="header"]
@@ -649,6 +652,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do).
+
 |`TypeError`
 |`task` is not a string.
 
@@ -668,7 +674,7 @@ A coroutine: call it with `await`.
 async def memory.forget(scope: Scope) -> None
 ----
 
-Deletes the scope's memory, in one transaction: with a `conversation_id`, that conversation and everything recorded in it; without one, all of the user's memory. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
+Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
 
 A coroutine: call it with `await`.
 
@@ -699,6 +705,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record, because `setup()` has not run on it. Nothing is written.
 
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|A conversation forget is requested while the user's whole-user forget job is pending; write again after that job returns. A second whole-user `forget()` instead resumes the job.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
@@ -721,6 +730,37 @@ A coroutine: call it with `await`.
 
 // end::Memory.close[]
 // end::Memory[]
+
+// tag::engine.reclaim[]
+[#api-reclaim]
+== `reclaim()`
+
+[source,python]
+----
+async def reclaim(memory: Memory) -> int
+----
+
+From `neo4j_agent_memory.engine`.
+
+Finishes every pending whole-user forget job, resuming each at its recorded statement and deleting its job only after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
+
+A coroutine: call it with `await`.
+
+.Parameters of `reclaim()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+memory+`
+|`+Memory+`
+|required
+|The writable `Memory` whose store holds the jobs.
+
+|===
+
+*Returns* `+int+`. The number of pending jobs finished.
+
+// end::engine.reclaim[]
 
 // tag::engine.reset_stage[]
 [#api-reset-stage]

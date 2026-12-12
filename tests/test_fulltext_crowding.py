@@ -1,13 +1,5 @@
-"""A fulltext leg crowded by other rows says so, and can read deeper (ADRs 0228 and 0229), on both
-engines; the paged statements return what the per-row statements they replaced returned, in the
-same order (docs/candidates/28-w0-foundations.md, sections 2.2 to 2.5).
-
-Every fulltext leg asks its index for `k * search.fulltext_overfetch` rows across every user and
-filters by scope afterwards. In issue 26's setting (alice's one message about her Lisbon hotel, and
-500 other users' messages that each say "Lisbon hotel" three times and so outrank it) the leg keeps
-none of alice's rows. With the defaults the hit is lost and the report says `crowded`; with
-`search.fulltext_max_fetch` set the leg reads deeper and finds it. This is W0's exit test.
-"""
+"""Fulltext crowding: when a leg asks for $k rows and the index returns a full page of $fetch, the
+leg reports itself crowded and the result keeps the same order (ADR 0245), on both engines."""
 
 from __future__ import annotations
 
@@ -18,10 +10,9 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import sanitise_fulltext
 from neo4j_agent_memory.models import LegReport, SearchResult
-from neo4j_agent_memory.recall import _skill_config
 from neo4j_agent_memory.search import FULLTEXT, run_legs
 from support.fulltext import CROWD, OTHERS, T0, bound, crowd_messages
-from support.w0_recordings import old_statement
+from support.recording_compatibility import old_statement
 
 ALICE = Scope("alice", conversation_id="c-alice")
 QUERY = "Lisbon hotel"
@@ -49,9 +40,10 @@ def fulltext_report(result, kind: str = "message") -> LegReport:
     return next(leg for leg in result.legs if leg.kind == kind and leg.leg == FULLTEXT)
 
 
-# --- W0's exit test ------------------------------------------------------------------------------
+# --- Crowding at the defaults ----------------------------------------------------------------------
 
 
+@pytest.mark.w0_exit
 async def test_with_the_defaults_the_hit_is_lost_and_the_leg_says_crowded(crowded):
     result = await memory(crowded).search(QUERY, ALICE, kinds=["message"], k=10)
     assert result.hits == ()
@@ -61,6 +53,7 @@ async def test_with_the_defaults_the_hit_is_lost_and_the_leg_says_crowded(crowde
     assert result.crowded() == (report,) and report not in result.skipped()
 
 
+@pytest.mark.w0_exit
 async def test_with_fulltext_max_fetch_set_the_leg_reads_deeper_and_finds_the_hit(crowded):
     result = await memory(crowded, fulltext_max_fetch=10_000).search(QUERY, ALICE, kinds=["message"], k=10)
     assert [hit.id for hit in result.hits] == ["own"]
@@ -69,12 +62,14 @@ async def test_with_fulltext_max_fetch_set_the_leg_reads_deeper_and_finds_the_hi
     assert result.crowded() == ()
 
 
+@pytest.mark.w0_exit
 async def test_a_ceiling_below_the_crowd_still_reports_crowded_at_the_last_fetch(crowded):
     result = await memory(crowded, fulltext_max_fetch=200).search(QUERY, ALICE, kinds=["message"], k=10)
     report = fulltext_report(result)
     assert result.hits == () and report.crowded and "first 200 rows" in report.reason
 
 
+@pytest.mark.w0_exit
 async def test_a_ceiling_below_the_first_fetch_reads_once(crowded):
     from support.recording import RecordingStore
 
@@ -84,6 +79,7 @@ async def test_a_ceiling_below_the_first_fetch_reads_once(crowded):
     assert [call[2]["fetch"] for call in recording.calls if call[1] == Q.MESSAGE_FULLTEXT_PAGED] == [100]
 
 
+@pytest.mark.w0_exit
 async def test_context_flags_its_message_leg_and_finds_the_line_with_the_ceiling(crowded):
     plain = await memory(crowded).context(QUERY, ALICE)
     assert "Casa do Rio" not in plain.text
@@ -92,6 +88,7 @@ async def test_context_flags_its_message_leg_and_finds_the_line_with_the_ceiling
     assert "Casa do Rio" in deeper.text and not fulltext_report(deeper).crowded
 
 
+@pytest.mark.w0_exit
 async def test_fact_search_is_flagged_and_found_the_same_way(store):
     await memory(store).setup()
     await memory(store).long_term.add_fact(ALICE, "my hotel", "IN", "Lisbon")
@@ -104,6 +101,7 @@ async def test_fact_search_is_flagged_and_found_the_same_way(store):
     assert len(deeper.hits) == 1 and not fulltext_report(deeper, "fact").crowded
 
 
+@pytest.mark.w0_exit
 async def test_the_context_entity_anchor_leg_is_flagged_and_found_the_same_way(store):
     await memory(store).setup()
     await memory(store).long_term.add_entity(ALICE, "Lisbon", "location")
@@ -121,6 +119,7 @@ async def test_the_context_entity_anchor_leg_is_flagged_and_found_the_same_way(s
     assert not entity_leg(deeper).crowded and entity_leg(deeper).hits == 1
 
 
+@pytest.mark.w0_exit
 async def test_a_conversation_scoped_search_crowded_by_the_users_other_conversations_is_flagged(store):
     await memory(store).setup()
     await memory(store).remember(ALICE, [{"id": "own", "role": "user", "content": OWN, "created_at": T0}])
@@ -132,6 +131,7 @@ async def test_a_conversation_scoped_search_crowded_by_the_users_other_conversat
     assert len(whole.hits) == 10 and not fulltext_report(whole).crowded
 
 
+@pytest.mark.w0_exit
 async def test_a_short_leg_from_a_page_that_is_not_full_is_not_crowded(store):
     await memory(store).setup()
     await memory(store).remember(ALICE, [{"id": "own", "role": "user", "content": OWN, "created_at": T0}])
@@ -140,6 +140,28 @@ async def test_a_short_leg_from_a_page_that_is_not_full_is_not_crowded(store):
     assert [hit.id for hit in result.hits] == ["own"] and not fulltext_report(result).crowded
 
 
+@pytest.mark.w0_exit
+@pytest.mark.parametrize("k, reads", [(2_147_483_647, 1), (2_147_483_648, 0)],
+                         ids=["at-the-boundary", "beyond-it"])
+async def test_a_fetch_past_the_engines_rows_raises_before_any_query(store, k, reads):
+    """`k` times `search.fulltext_overfetch` past the rows an
+    index may be asked for (2,147,483,647) raises a `ValueError` before the store is read, where
+    each engine raises its own error; at the boundary the search runs."""
+    from support.recording import RecordingStore
+
+    recording = RecordingStore(store)
+    m = memory(recording, fulltext_overfetch=1)
+    await m.setup()
+    recording.calls.clear()
+    if reads:
+        await m.search(QUERY, ALICE, kinds=["message"], k=k)
+    else:
+        with pytest.raises(ValueError, match="2,147,483,647"):
+            await m.search(QUERY, ALICE, kinds=["message"], k=k)
+    assert len([call for call in recording.calls if call[0] == "read" and call[1] != Q.FORGET_JOB]) == reads
+
+
+@pytest.mark.w0_exit
 def test_skipped_leaves_a_crowded_leg_out_and_crowded_names_it():
     crowded = LegReport("message", FULLTEXT, "ran", 0, reason="possibly crowded", crowded=True)
     skipped = LegReport("message", "vector", "skipped", reason="no embedder is configured")
@@ -149,9 +171,10 @@ def test_skipped_leaves_a_crowded_leg_out_and_crowded_names_it():
                                                            "crowded", "cut"]
 
 
+@pytest.mark.w0_exit
 async def test_recall_finds_a_crowded_skill_by_reading_deeper_as_before(store):
     """The skill fulltext leg reads deeper the way every crowded fulltext leg does, with the
-    ceiling recall gives it (`recall._skill_config`), until the user's skill is found."""
+    ceiling the skill kind declares (`search.MAX_SKILL_FETCH`), until the user's skill is found."""
     m = memory(store)
     await m.setup()
     rows = [{"id": f"sk-{i}", "props": {"userId": f"other-{i}", "name": "booking flights", "status": "published",
@@ -162,8 +185,6 @@ async def test_recall_finds_a_crowded_skill_by_reading_deeper_as_before(store):
     await store.write("UNWIND $rows AS row MERGE (sk:Skill {id: row.id}) SET sk += row.props", {"rows": rows})
     pool = m.config.procedures.pool
     legs, reports = await run_legs(store, m.config, "booking flights", Scope("alice"), "skill", pool, None)
-    assert dict(legs)[FULLTEXT] == [] and next(r for r in reports if r.leg == FULLTEXT).crowded
-    legs, reports = await run_legs(store, _skill_config(m.config), "booking flights", Scope("alice"), "skill", pool, None)
     assert [row["id"] for row in dict(legs)[FULLTEXT]] == ["sk-own"]
     assert not next(r for r in reports if r.leg == FULLTEXT).crowded
     context = await m.recall_procedures("booking flights", Scope("alice"))
@@ -173,13 +194,28 @@ async def test_recall_finds_a_crowded_skill_by_reading_deeper_as_before(store):
 # --- The paged statements against the statements they replaced ----------------------------------
 
 
+async def test_a_paged_statement_returning_no_row_raises():
+    """A paged statement always returns one row (the page size with the rows); a store that
+    returns none is not an empty page, and is not mistaken for a leg that is not crowded."""
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.errors import StoreError
+    from neo4j_agent_memory.search import _paged_rows
+
+    class NoRow:
+        async def read(self, cypher, params):
+            return []
+
+    with pytest.raises(StoreError, match="returned no row"):
+        await _paged_rows(NoRow(), Q.MESSAGE_FULLTEXT_PAGED, {}, 1, 10, 10)
+
+
 @pytest.mark.own_cypher  # runs the statements the recordings hold, as written
 @pytest.mark.parametrize("k, fetch", [(3, 30), (10, 100), (5, 12), (40, 400)])
 async def test_the_paged_message_statement_keeps_the_old_rows_and_their_order_ties_included(store, k, fetch):
     """Twelve users each with sixteen messages of four identical texts (so every score is tied
     with three others or more), and some messages of other scopes in between: the new statement
     returns the rows the old one kept from the same page, every field as it returned them, in the
-    order every search now gives (issue 61): by score, then, among equal scores, the older first
+    order every search now gives: by score, then, among equal scores, the older first
     (`createdAt`, then `index`, then `id`; here all written at once, so by id)."""
     await memory(store).setup()
     texts = ["budget note", "the budget", "budget budget plan", "a note on the travel budget"]
@@ -218,10 +254,25 @@ async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(stor
             params = bound(new, params)
             kept = await store.read(old_statement(new), {**params, "k": fetch})  # every row the old one kept
             (after,) = await store.read(new, params)
-            # Among equal scores the older first (issue 61): none of these rows has a time, so by id
-            # where the order has one (entities, skills), and in the engine's order for statements.
+            # Among equal scores the older first, and a statement
+            # then by its kind, text and id: none of these rows has a time, so by kind (all Fact),
+            # text and id where the order has one (entities, skills and statements now).
             if new in (Q.ENTITY_FULLTEXT_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED):
                 assert after["rows"] == sorted(kept, key=lambda r: (-r["score"], r["id"]))[:k]
             else:
                 assert len(after["rows"]) == min(k, len(kept)) and all(r in kept for r in after["rows"])
                 assert [r["score"] for r in after["rows"]] == sorted((r["score"] for r in kept), reverse=True)[:k]
+
+
+async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
+    """After score and `saidAt`, tied statements order by kind
+    (the first of `Decision`, `Fact`, `Preference` and `Rule`), then text, then id, on both engines."""
+    subject = memory(store)
+    await subject.setup()
+    rows = (("z-decision", "Decision"), ("a-fact", "Fact"), ("z-fact", "Fact"), ("z-preference", "Preference"),
+            ("z-rule", "Rule"))
+    for id, label in rows:
+        await store.write(f"CREATE (s:Statement:{label} {{id: $id}}) SET s += $props",
+                          {"id": id, "props": {"userId": "u1", "text": "the same words", "saidAt": T0}})
+    legs, _ = await run_legs(subject.store, subject.config, "the same words", Scope("u1"), "statement", 10, None)
+    assert [row["id"] for row in dict(legs)[FULLTEXT]] == [id for id, _ in rows]

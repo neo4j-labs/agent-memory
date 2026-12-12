@@ -40,7 +40,7 @@ The scripts below open and close the store as `search_all.py` does; only the sea
 == Search some kinds
 
 Pass `kinds`, a list of kind names: `message`, `fact`, `preference`, `entity` and `trace`.
-`trace` is not searched by default, and needs an embedder (see <<vector-hits>>).
+`trace` is not searched by default. An embedder adds vector hits to its keyword hits (see <<vector-hits>>).
 
 [source,python]
 ----
@@ -96,7 +96,7 @@ include::example$search/search_skipped.out[]
 ----
 
 The vector leg is skipped when `Memory` has no embedder.
-The fulltext leg is skipped when the query has no letter or digit, and for traces, which have no fulltext index.
+The fulltext leg is skipped when the query has no letter or digit.
 When every leg is skipped or off, `hits` is empty and nothing is raised: check `skipped()` before you conclude that the memory holds nothing.
 
 The two legs' hits are merged rank by rank: the vector leg's first hit, then the fulltext leg's first, then each leg's second, and so on, each item once, cut to `k`.
@@ -153,7 +153,7 @@ Note that they take the scope first and the query second:
 
 |`reasoning.get_similar_traces`
 |`trace`
-|`success_only` (default `True`): only traces completed with `success=True`; `limit` (default 5). Needs an embedder.
+|`success_only` (default `True`): only traces completed with `success=True`; `limit` (default 5). An embedder adds vector hits.
 
 |`reasoning.get_precedents`
 |`decision`

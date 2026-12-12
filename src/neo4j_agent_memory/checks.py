@@ -5,12 +5,12 @@ fulltext queries."""
 from __future__ import annotations
 
 import math
-from typing import AbstractSet, Any, Mapping, Sequence
+from typing import AbstractSet, Any, Mapping, NamedTuple, Sequence
 
 from neo4j_agent_memory._counts import is_count
 from neo4j_agent_memory.errors import EmbeddingLengthError
-from neo4j_agent_memory.schema import v1
-from neo4j_agent_memory.stores.base import fulltext_limits_of
+from neo4j_agent_memory.schema import v1, v2
+from neo4j_agent_memory.stores.base import GraphStore, fulltext_limits_of
 
 # Every property a vector index covers, read from schema version 1.
 EMBEDDING_PROPERTIES = frozenset(
@@ -34,6 +34,20 @@ def check_count(
     else:
         rule = {0: "a non-negative integer", 1: "a positive integer"}.get(minimum, f"an integer of at least {minimum}")
     raise ValueError(f"{name} must be {rule}{' or None' if optional else ''}, got {value!r}")
+
+
+# The most rows either engine asks an index for: past it, Neo4j refuses the parameter and Relate its
+# own, each with an error of its own, after the query has reached the store.
+MAX_INDEX_ROWS = 2_147_483_647
+
+
+def check_fetch(count: int, overfetch: int, *, name: str = "k") -> None:
+    """That a leg's fetch, `count` times `search.fulltext_overfetch` index rows, stays within
+    `MAX_INDEX_ROWS`: past it each engine raises its own error, so this raises a plain `ValueError`
+    before any query is sent (`search.run_legs`, `search.fulltext_leg`)."""
+    if count * overfetch > MAX_INDEX_ROWS:
+        raise ValueError(f"{name} * search.fulltext_overfetch must be at most {MAX_INDEX_ROWS:,} index rows, "
+                         f"got {count:,} * {overfetch:,}")
 
 
 def check_embedding(embedding: Sequence[float], dimensions: int) -> list[float]:
@@ -108,14 +122,21 @@ def capped_terms(text: str, cap: int, distinct: int) -> str:
 def fulltext_index_properties(index: str) -> int:
     """How many properties the fulltext index named `index` covers, from the schema's declared
     indexes (KeyError for an unknown one)."""
-    return len(v1.FULLTEXT_PROPERTIES[index])
+    return len(v2.FULLTEXT_PROPERTIES[index])
 
 
-def term_limits(store: Any, index: str, max_terms: int) -> tuple[int, int]:
+class TermLimits(NamedTuple):
+    """The (terms, distinct terms) a fulltext query may hold."""
+
+    terms: int
+    distinct: int
+
+
+def term_limits(store: GraphStore, index: str, max_terms: int) -> TermLimits:
     """The most terms and the most distinct terms one query of the fulltext index `index` may hold:
     at most `max_terms` (`search.fulltext_max_terms`), and at most what the index accepts on the
     store's engine, the store's declared `fulltext_limits` for the index's number of properties or
     the default (`stores.base.fulltext_limits_of`). Every keyword query is cut to them by
     `capped_terms`: the read path's legs (ADR 0245) and the write stages' lookups."""
     terms, distinct = fulltext_limits_of(store, fulltext_index_properties(index))
-    return min(max_terms, terms), min(max_terms, distinct)
+    return TermLimits(min(max_terms, terms), min(max_terms, distinct))

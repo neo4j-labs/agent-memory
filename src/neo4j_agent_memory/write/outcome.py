@@ -68,7 +68,7 @@ from neo4j_agent_memory.config import OUTCOME_PROMPTS
 from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
 from neo4j_agent_memory.write.discovery import conversation_rows
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
-from neo4j_agent_memory.write.llm import CallFailure, gather_calls, parse, with_retries
+from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, parse, with_retries
 from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_block, quote_block, quote_line
 
 if TYPE_CHECKING:
@@ -233,7 +233,7 @@ def render_step(number: int, step: Mapping[str, Any], config: OutcomeConfig) -> 
         status = call.get("status") or "unknown"
         shown = call.get("error") if call.get("error") else _payload(call.get("output"), call.get("payloadFormat"))
         given = quote_block(_clip(_payload(call.get("input"), call.get("payloadFormat")), INPUT_CHARS))
-        text = (f"Tool call: {call.get('toolName')}({given})"
+        text = (f"Tool call: {call.get('toolName') or 'unknown'}({given})"
                 f"\nStatus: {status}" + (f"\nResult: {quote_block(_clip(shown, limit))}" if str(shown or "").strip() else ""))
         lines.append(indent_block(text))
     if str(step.get("result") or "").strip():
@@ -343,28 +343,27 @@ class OutcomeStage:
     # --- What needs a judgement -------------------------------------------------------------
 
     async def _traces(self, run: Any) -> list[_Unit]:
-        scope = run.selection.scope
-        query = Q.OUTCOME_TRACES if scope is None else Q.OUTCOME_TRACES_IN_SCOPE
-        params = {"prompt": self.prompt} if scope is None else {**scope.params(), "prompt": self.prompt}
-        rows = await run.memory._read(query, params)
+        selection = run.selection
+        rows = await run.memory._read(
+            selection.query(Q.OUTCOME_TRACES, Q.OUTCOME_TRACES_IN_SCOPE), selection.params({"prompt": self.prompt}))
         return [_Unit("trace", row["id"], row["version"], int(row.get("judgedFailures") or 0), row)
                 for row in sorted(rows, key=_order)]
 
-    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[str]]:
+    async def _conversations(self, run: Any) -> tuple[list[_Unit], list[_Unit]]:
         """The conversations due a judgement, and those whose judgement goes; counted over the
         messages of `outcome.roles` only, so a message of another role never triggers a call."""
         memory = run.memory
-        scope = run.selection.scope
-        params = {} if scope is None else scope.params()
+        selection = run.selection
+        params = selection.params()
         roles = {"roles": list(self.config.roles)}
-        count_query = Q.OUTCOME_CONVERSATION_COUNTS if scope is None else Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE
-        marker_query = Q.OUTCOME_CONVERSATIONS if scope is None else Q.OUTCOME_CONVERSATIONS_IN_SCOPE
-        through_query = Q.OUTCOME_CONVERSATIONS_THROUGH if scope is None else Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE
+        count_query = selection.query(Q.OUTCOME_CONVERSATION_COUNTS, Q.OUTCOME_CONVERSATION_COUNTS_IN_SCOPE)
+        marker_query = selection.query(Q.OUTCOME_CONVERSATIONS, Q.OUTCOME_CONVERSATIONS_IN_SCOPE)
+        through_query = selection.query(Q.OUTCOME_CONVERSATIONS_THROUGH, Q.OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE)
         counts = {row["id"]: row for row in conversation_rows(await memory._read(count_query, {**params, **roles}))}
         markers = {row["id"]: row for row in await memory._read(marker_query, params)}
         through = {row["id"]: int(row["through"]) for row in await memory._read(through_query, {**params, **roles})}
         due: list[_Unit] = []
-        clear: list[str] = []
+        clear: list[_Unit] = []
         for cid in sorted(set(counts) | set(markers), key=lambda c: _order(counts.get(c) or {"id": c})):
             marker = markers.get(cid)
             # A conversation with no counts row holds no message of `outcome.roles`: its count is 0, below
@@ -376,7 +375,8 @@ class OutcomeStage:
                 assert row is not None, cid
                 due.append(_Unit("conversation", cid, None, int((marker or {}).get("judgedFailures") or 0), row))
             elif decided == "clear":
-                clear.append(cid)
+                assert marker is not None
+                clear.append(_Unit("conversation", cid, None, int(marker.get("judgedFailures") or 0), marker))
         return due, clear
 
     async def _render(self, run: Any, batch: Sequence[_Unit]) -> None:
@@ -413,11 +413,13 @@ class OutcomeStage:
         did any work."""
         memory = run.memory
         units = await self._traces(run)
-        clear: list[str] = []
+        clear: list[_Unit] = []
         if self.config.conversations:
             conversations, clear = await self._conversations(run)
             units += conversations
-        units = [u for u in units if u.key not in failed_call]
+        excluded = await memory._forget.excluded_users() if units or clear else set()
+        units = [u for u in units if u.key not in failed_call and (u.row.get("userId") or "") not in excluded]
+        clear = [u for u in clear if (u.row.get("userId") or "") not in excluded]
         room = max(0, self.config.max_items - self.attempted)
         if len(units) > room:  # `outcome.max_items`: the rest wait for the next flush, and the report says so
             left = len(units) - room
@@ -426,21 +428,38 @@ class OutcomeStage:
         self.attempted += len(units)
         if clear:
             empty = dict.fromkeys(OUTCOME_CONVERSATION_PROPERTIES)
-            await memory._write([(Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in clear])
-            run.count("conversations_cleared", len(clear))
+            by_user: dict[str, list[str]] = {}
+            for unit in clear:
+                by_user.setdefault(unit.row.get("userId") or "", []).append(unit.id)
+            for user, ids in by_user.items():
+                if await run.write_for_user(user, [
+                    (Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in ids
+                ]):
+                    run.count("conversations_cleared", len(ids))
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
-            batch = units[start:start + size]
+            batch = self._admitted(run, units[start:start + size])
+            if not batch:
+                continue
+            if not run.checkpoint():  # this batch, and every later one, waits for the next flush
+                break
             await self._render(run, batch)
+            batch = self._admitted(run, batch)
             outcomes = await gather_calls(self._attempt(run, unit) for unit in batch)
             for unit, outcome in zip(batch, outcomes):
-                if isinstance(outcome, CallFailure):
+                if outcome is None:
+                    run.drop("the user is being forgotten")
+                elif isinstance(outcome, CallFailure):
                     await self._failed(run, unit, outcome, failed_call)
                 else:
                     await self._judged(run, unit, outcome)
         if self.deferred and not units and not clear:
             return False
         return bool(units or clear)
+
+    @staticmethod
+    def _admitted(run: Any, units: Sequence[_Unit]) -> list[_Unit]:
+        return [unit for unit in units if not run.memory._forget.interrupted(unit.row.get("userId") or "")]
 
     async def finish(self, run: Any) -> None:
         """The note a flush that left items for the next one carries (`outcome.max_items`)."""
@@ -449,7 +468,7 @@ class OutcomeStage:
             run.notes.append(f"outcome: {self.deferred} item(s) left for the next flush; outcome.max_items is "
                              f"{self.config.max_items}")
 
-    async def _attempt(self, run: Any, unit: _Unit) -> Judged:
+    async def _attempt(self, run: Any, unit: _Unit) -> Judged | None:
         """One item's call, tried `flush.attempts` times; the last failure is raised."""
         from neo4j_agent_memory.write import runner  # the backoff is read at call time
 
@@ -457,7 +476,11 @@ class OutcomeStage:
         async def ask() -> Judged:
             return parse(Judged, await run.call(messages, Judged), self.name)
 
-        return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+        try:
+            with run.user_work(unit.row.get("userId") or ""):
+                return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+        except UserForgotten:
+            return None
 
     def _prompt(self, unit: _Unit) -> str:
         """The name of the prompt the unit is judged under, and recorded with."""
@@ -484,7 +507,8 @@ class OutcomeStage:
             "judgedBy": JUDGED_BY, "judgedModel": run.model, "judgedPrompt": self._prompt(unit), "judgedAt": run.memory._now(),
             **self._marker(unit),
         }
-        await run.memory._write([self._write_op(unit, props)])
+        if not await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)]):
+            return
         run.windows += 1
         run.count(f"{unit.kind}s")
         run.count(judged.verdict)
@@ -508,4 +532,4 @@ class OutcomeStage:
         else:
             props = {"judgedFailures": failures, "judgedError": message[:ERROR_CHARS]}
         failed_call.add(unit.key)
-        await run.memory._write([self._write_op(unit, props)])
+        await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)])

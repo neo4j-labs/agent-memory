@@ -1,5 +1,5 @@
-"""`Memory.recall_procedures` (DESIGN.md 8.3; docs/candidates/09-procedural-memory.md section
-12, 17-decision-traces.md section 9, 18-skill-grounding.md section 7), on both backends."""
+"""`Memory.recall_procedures`: the learned skills and policy rules that fit a task, keyword and
+vector legs, grounding, and the render's slots, on both backends."""
 
 from __future__ import annotations
 
@@ -150,9 +150,9 @@ SKILLS = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimension
 TASK = "plan the route"  # no skill's name or description holds these words: the fulltext leg finds none
 
 
-async def crowded_skills(store, others: int) -> Memory:
+async def crowded_skills(store, others: int, config: MemoryConfig = SKILLS) -> Memory:
     """Alice's published skill, and `others` other users' published skills nearer every query."""
-    memory = Memory(store, Toward(), SKILLS)
+    memory = Memory(store, Toward(), config)
     await memory.setup()
     rows = [{"id": f"sk-{i:04d}", "props": {"userId": f"other-{i}", "name": "unrelated", "status": "published",
                                             "publishedVersionId": f"v-{i}", "embedding": axis(0)}} for i in range(others)]
@@ -162,13 +162,12 @@ async def crowded_skills(store, others: int) -> Memory:
     return memory
 
 
-async def skill_legs(memory: Memory):
-    from neo4j_agent_memory.recall import _skill_config
+async def skill_legs(memory: Memory, task: str = TASK):
     from neo4j_agent_memory.search import query_embedding, run_legs
 
     recording = RecordingStore(memory.store)
-    legs, reports = await run_legs(recording, _skill_config(memory.config), TASK, Scope("alice"), "skill",
-                                   memory.config.procedures.pool, await query_embedding(memory.embedder, memory.config, TASK))
+    legs, reports = await run_legs(recording, memory.config, task, Scope("alice"), "skill",
+                                   memory.config.procedures.pool, await query_embedding(memory.embedder, memory.config, task))
     fetches = [call[2]["fetch"] for call in recording.calls if call[1] == Q.RECALL_SKILL_VECTOR_PAGED]
     vector = next(r for r in reports if r.leg == "vector")
     return [row["id"] for row in dict(legs)["vector"]], vector, fetches, recording.calls
@@ -188,7 +187,7 @@ async def test_a_vector_skill_leg_still_short_at_the_ceiling_is_reported_crowded
     from neo4j_agent_memory import search
 
     # A ceiling of 125 rows: the deepest multiple of the pool within it is 120.
-    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], vector_max_fetch=125))
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
     memory = await crowded_skills(store, 150)
     ids, report, fetches, _ = await skill_legs(memory)
     assert ids == [] and fetches == [100, 120]
@@ -196,6 +195,30 @@ async def test_a_vector_skill_leg_still_short_at_the_ceiling_is_reported_crowded
         "ran", 0, True, "possibly crowded: 0 of the index's first 120 rows are in scope")
     context = await memory.recall_procedures(TASK, Scope("alice"))
     assert [(r.leg, r.crowded) for r in context.legs if r.kind == "skill"] == [("vector", True), ("fulltext", False)]
+
+
+async def test_a_vector_skill_leg_uses_the_lower_configured_ceiling(store, monkeypatch):
+    from dataclasses import replace
+
+    from neo4j_agent_memory import search
+
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
+    memory = await crowded_skills(store, 150, SKILLS.with_values({"search.vector_max_fetch": 110}))
+    ids, report, fetches, _ = await skill_legs(memory)
+    assert ids == [] and fetches == [100, 110]
+    assert (report.status, report.hits, report.crowded, report.reason) == (
+        "ran", 0, True, "possibly crowded: 0 of the index's first 110 rows are in scope")
+
+
+async def test_a_fulltext_skill_leg_uses_the_lower_configured_ceiling(store, monkeypatch):
+    from dataclasses import replace
+
+    from neo4j_agent_memory import search
+
+    monkeypatch.setitem(search.INTERNAL_KINDS, "skill", replace(search.INTERNAL_KINDS["skill"], max_fetch=125))
+    memory = await crowded_skills(store, 150, SKILLS.with_values({"search.fulltext_max_fetch": 110}))
+    _, _, _, calls = await skill_legs(memory, "unrelated")
+    assert [call[2]["fetch"] for call in calls if call[1] == Q.RECALL_SKILL_FULLTEXT_PAGED] == [100, 110]
 
 
 async def test_a_short_vector_skill_leg_from_a_page_that_is_not_full_reads_once(store):
@@ -211,7 +234,7 @@ async def test_the_paged_vector_skill_statement_returns_what_the_two_it_replaced
     skills all score the same): the leg's rows at each fetch are the same, and so is its decision
     to read deeper, so with the same sequence of fetches it returns the same rows."""
     from support.fulltext import bound
-    from support.w0_recordings import RECALL_SKILL_VECTOR_PAGE, old_statement
+    from support.recording_compatibility import RECALL_SKILL_VECTOR_PAGE, old_statement
 
     memory = await crowded_skills(store, 150)
     await store.write("MATCH (sk:Skill) WHERE sk.id IN ['sk-0003', 'sk-0007'] SET sk.status = 'draft'", {})

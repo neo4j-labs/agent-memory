@@ -149,10 +149,10 @@ Each hit's text, and each past run's line, is cut to `TOOL_TEXT_CHARS` character
 `unavailable` is always present in the results of `memory_search` and `memory_recall_traces`, as an empty list when every leg could run.
 It lists only legs that could not run: a leg that ran but may have been crowded out, or whose query was cut at the term limit, is not listed, and nothing in a tool's result says so: xref:how-to/many-users.adoc[] explains crowding, and the known limit on long queries at the end of this page explains the cut.
 
-`memory_recall_traces` finds past runs only by the embedding of their task, so it needs an embedder, both when the traces are recorded and when the model asks.
-Over a memory with no embedder the default list leaves it out (see "Get the tool definitions"); asked for by name there, every call returns an empty `context` and `unavailable: ["trace vector: no embedder is configured"]`, and with `search.vector` off, `unavailable: ["trace vector: search.vector is off"]`.
+`memory_recall_traces` finds past runs by the words of their task and, with an embedder, by their task's embedding.
+Over a memory with no embedder the default list leaves it out (see "Get the tool definitions"); asked for by name there, it reports `unavailable: ["trace vector: no embedder is configured"]`, and with `search.vector` off, `unavailable: ["trace vector: search.vector is off"]`. The fulltext leg can still return matching runs.
 An empty `context` with an empty `unavailable` means the search ran and found no similar past run.
-To find past runs, configure an embedder (xref:how-to/add-embedder.adoc[]).
+Configure an embedder to add matches by meaning (xref:how-to/add-embedder.adoc[]).
 xref:reference/tools.adoc[] gives every tool's result.
 
 [NOTE]
@@ -168,7 +168,7 @@ If the size of a result matters, cut `results` in your program before you send i
 The eight tools are the only ones the library defines.
 Today none of them:
 
-* reads decisions or learned procedures back, or a trace by its id: there is no tool for `recall_procedures()`, `list_traces()`, `get_trace_with_steps()` or `get_precedents()`; a model reads past runs through `memory_recall_traces`, or through `memory_context` when the configuration puts them in the context (the `context.traces` setting, off by default), and both need an embedder;
+* reads decisions or learned procedures back, or a trace by its id: there is no tool for `recall_procedures()`, `list_traces()`, `get_trace_with_steps()` or `get_precedents()`; a model reads past runs through `memory_recall_traces`, or through `memory_context` when the configuration puts them in the context (the `context.traces` setting, off by default), and both can add an embedder's vector matches to keyword search;
 * records a decision, or stores an entity, a relationship, a fact or a preference directly: `memory_remember` stores the note as a message, an `assistant` message of the bound conversation;
 * forgets, deletes or flushes anything.
 

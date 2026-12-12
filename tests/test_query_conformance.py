@@ -138,7 +138,7 @@ EXPECTED = {
     "USER_EDGES_FROM_ENTITY": lambda r: sorted((x["source"], x["target"]) for x in r)
     == [("e1", "e2"), ("e1", "e2"), ("e1", "e2"), ("e1", "m1"), ("e1", "m9"), ("e3", "e1"), ("e3", "e2"), ("e5", "m1")],
     # STATEMENT_SOURCES_WRITE and ABOUT_WRITE linked st-1 to m1 and e1.
-    # And the seed's property fact pf-1, ABOUT e4 and EXTRACTED_FROM m2; and queue row 5's
+    # And the seed's property fact pf-1, ABOUT e4 and EXTRACTED_FROM m2; and reconciliation's
     # links (st-1 SUPERSEDED_BY pf-1, pf-1 CONTRADICTS st-d).
     "USER_EDGES_FROM_STATEMENT": lambda r: sorted((x["source"], x["target"]) for x in r)
     # CHOSE_WRITE and REJECTED_WRITE linked st-1 to e1 too (the shared `links` sample); st-d governed by rule-1.
@@ -149,12 +149,14 @@ EXPECTED = {
     == [(["Decision", "Statement"], "alice", None, 0)],
     "DECISIONS_BY_ID": lambda r: [(x["id"], x["chosen"]) for x in r] == [("dec-r", "the bus"), ("st-d", "the train")],
     "DECISION_LINKS": lambda r: [(x["type"], x["targetId"], x["method"]) for x in r] == [("HAS_PRECEDENT", "st-d", "explicit")],
-    # get_precedents' legs (ADR 0256): each hit with its decision's fields and its precedent and rule edges.
+    # get_precedents' legs (ADR 0256): each hit with its decision's fields and its links (the
+    # precedent and rule edges `Decision.from_row` joins, and the grounding `recall` renders).
     # No decision of the seed has an embedding (tests/test_reasoning_decisions.py runs them over some that do).
     "DECISION_VECTOR_SEARCH_USER": lambda r: r == [],
     "DECISION_VECTOR_SEARCH_SHARED": lambda r: r == [],
     "DECISION_FULLTEXT_PAGED": lambda r: [(x["id"], x["chosen"], sorted((y["type"], y["targetId"]) for y in x["links"]))
-                                          for x in kept(r)] == [("st-d", "the train", [("GOVERNED_BY", "rule-1")])],
+                                          for x in kept(r)] == [("st-d", "the train", [("GOVERNED_BY", "rule-1"),
+                                                                                       ("GROUNDED_IN", "as-g")])],
     "OWNED_STATEMENTS": lambda r: sorted(x["id"] for x in r) == ["st-1"],
     "OWNED_MESSAGES": lambda r: sorted(x["id"] for x in r) == ["m1", "m9"],
     "USER_EDGES_FROM_MESSAGE": lambda r: sorted((x["source"], x["target"]) for x in r) == [("m1", "e1"), ("m1", "e4"), ("m2", "e3")],
@@ -196,7 +198,7 @@ EXPECTED = {
     "ENTITY_NAME_VECTOR_SEARCH_SHARED": lambda r: r == [],
     "SAME_AS_BETWEEN": lambda r: [(x["otherId"], x["outgoing"], x["status"]) for x in r] == [("e2", True, "pending")],
     "RESOLVE_EXCERPTS": lambda r: ids(r) == ["m2", "m1"],
-    # Candidate 12, conversation keys (ADR 0154): the same reads over EXTRACTED_FROM. e1 was derived from
+    # Conversation keys (ADR 0154): the same reads over EXTRACTED_FROM. e1 was derived from
     # m1 and m9 (m9, the one message with an index, is in the unit's range), e5 from m1; e3 counts its
     # own mention (m2) and its tombstone e4's (m1).
     "RESOLVE_WORK_EXTRACTED": lambda r: [(x["id"], x["first"], x["normName"]) for x in r] == [("e1", 0, "grace")],
@@ -220,7 +222,7 @@ EXPECTED = {
         ("e1", "KNOWS", False, "e3"), ("e1", "RELATED_TO", True, "e2"), ("e1", "WORKS_AT", True, "e2"),
         ("e2", "RELATED_TO", False, "e1"), ("e2", "WORKS_AT", False, "e1"), ("e2", "WORKS_AT", False, "e3"),
         ("e3", "KNOWS", True, "e1"), ("e3", "WORKS_AT", True, "e2")],
-    # pf-1, row 24's property fact about e3's tombstone e4, is read through to e3: an entity's
+    # pf-1, a property fact about e3's tombstone e4, is read through to e3: an entity's
     # extracted properties reach the Entities section as statements about it (ADR 0081).
     "CONTEXT_ENTITY_STATEMENTS_USER": lambda r: sorted((x["entityId"], x["id"]) for x in r) == [("e1", "st-1"), ("e3", "pf-1")],
     "CONTEXT_ENTITY_STATEMENTS_SHARED": lambda r: r == [],
@@ -229,7 +231,7 @@ EXPECTED = {
     "ANCHORED_MESSAGES_SHARED": lambda r: r == [],
     "ANCHORED_STATEMENTS_USER": lambda r: [(x["id"], x["score"]) for x in r] == [("pf-1", 1.0), ("st-1", 1.0)],
     "ANCHORED_STATEMENTS_SHARED": lambda r: r == [],
-    # Queue row 24's property facts (pf-1, about e3's tombstone e4, from m2).
+    # Property facts (pf-1, about e3's tombstone e4, from m2).
     "STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES": lambda r: [(x["id"], x["messageId"]) for x in r] == [("st-1", "m1")],
     "PROPERTY_FACTS_OF_MESSAGES": lambda r: ids(r) == ["pf-1"],
     "PROPERTY_FACTS_OF_ENTITIES_USER": lambda r: [(x["entityId"], x["factId"], x["predicate"], x["object"]) for x in r]
@@ -238,7 +240,7 @@ EXPECTED = {
     "RESOLVE_PROPERTY_CANDIDATES_USER": lambda r: ids(r) == ["e3"],
     "RESOLVE_PROPERTY_CANDIDATES_SHARED": lambda r: r == [],
     "RESOLVE_PROPERTY_WORK": lambda r: r == [],  # m1 and m2 have no index
-    # Queue row 5: reconciliation and its read side.
+    # Reconciliation and its read side.
     "LAST_MESSAGE": lambda r: [(x["id"], x["index"]) for x in r] == [("m9", 0)],
     "RECONCILE_WORK": lambda r: r == [],  # m9 is the only indexed message, and nothing is derived from it
     "RECONCILE_WORK_OF_MESSAGES": lambda r: [(x["id"], x["sourceId"]) for x in r] == [("st-1", "m1")],
@@ -259,7 +261,7 @@ EXPECTED = {
     "STATEMENT_VECTOR_SEARCH_CURRENT_USER": lambda r: r == [],  # st-1 is superseded
     "STATEMENT_VECTOR_SEARCH_CURRENT_SHARED": lambda r: r == [],
     "CURRENT_STATEMENT_FULLTEXT_PAGED": lambda r: kept(r) == [],
-    # Queue row 6: summaries.
+    # Summaries.
     "CONVERSATION_OBSERVATIONS": lambda r: [(x["id"], x["sourceMsgIds"], x["startIndex"]) for x in r] == [("o-1", ["m1"], 0)],
     "CONVERSATION_LIVE_REFLECTIONS": lambda r: [(x["id"], x["sourceObsIds"], x["inputKey"]) for x in r] == [("r-1", ["o-1"], "k1")],
     "SUMMARY_NODES_USER": lambda r: sorted((x["conversationId"], x["id"]) for x in r) == [("c-alice", "o-1"), ("c-alice", "r-1")],
@@ -285,14 +287,14 @@ EXPECTED = {
     "SPREAD_MESSAGE_LINKS_SHARED": lambda r: r == [],
     "LEG_MESSAGES_BY_ID": lambda r: sorted(ids(r)) == ["m1", "m9"],
     "LEG_STATEMENTS_BY_ID": lambda r: ids(r) == ["st-1"],
-    # Reasoning memory as context (row 16): t1 is completed, with one step and its call.
+    # Reasoning memory as context: t1 is completed, with one step and its call.
     "CONTEXT_TRACES_USER": lambda r: [(x["id"], x["success"]) for x in r] == [("t1", True)],
     "CONTEXT_TRACES_SHARED": lambda r: r == [],
     "TRACES_STEPS": lambda r: [(x["traceKey"], x["id"], [c["id"] for c in x["toolCalls"]]) for x in r] == [("t1", "step-1", ["tc-1"])],
     # Procedural and decision memory (rows 9, 17, 18).
     "LEARN_TRACES_USER": lambda r: [(x["id"], x["steps"]) for x in r] == [("t1", 1)],
     "LEARN_TRACES_SHARED": lambda r: r == [],
-    # Candidate 26: a current judged failure with no recorded success is read; a stale one is not; nor is
+    # A current judged failure with no recorded success is read; a stale one is not; nor is
     # one on a trace whose success is recorded.
     "LEARN_TRACES_JUDGED_USER": lambda r: [(x["id"], x["success"], x["judgedVerdict"], x["judgedReason"]) for x in r]
     == [("tj-1", None, "failed", "Not done: tj-1"), ("tj-2", None, None, None), ("tj-3", True, None, None)],
@@ -311,7 +313,7 @@ EXPECTED = {
     "TOOLS_KNOWN": lambda r: r == [{"name": "calculator", "known": True}],
     "GROUNDING_TOOL_CALLS_USER": lambda r: [(x["id"], x["status"]) for x in r] == [("tc-1", "success")],
     "LEARNED_DECISIONS_OF_TRACES": lambda r: r == [],
-    # Row 7's GDS parts and row 21: written on live entities only (e4 is e3's tombstone), read through tombstones.
+    # Resolution's graph-analytics parts: written on live entities only (e4 is e3's tombstone), read through tombstones.
     "USER_SAME_AS_LINKS": lambda r: [(x["a"], x["b"], x["status"]) for x in r] == [("e1", "e2", "pending")],
     "NEIGHBOURHOOD_OF": lambda r: [(x["id"], x["v"]) for x in r] == [("e3", [0.6, 0.8])],
     "USER_SUGGESTIONS": lambda r: [(x["a"], x["b"], x["common"]) for x in r] == [("e1", "e3", 2)],
@@ -383,6 +385,10 @@ def canonical_value(key, v):
         return round(v, 4)
     if isinstance(v, list):
         items = [canonical_value(None, x) for x in v]
+        # A list of maps is a collection the statement does not order (`links`), so its rows are
+        # compared as a set; a list of values (an alternative's spellings, an entity's aliases) keeps its order.
+        if items and all(isinstance(item, dict) for item in items):
+            return sorted(items, key=repr)
         return sorted(items, key=repr) if key in ("labels", "sourceLabels", "targetLabels") else items
     if isinstance(v, dict):
         return {k: canonical_value(k, x) for k, x in sorted(v.items())}
@@ -432,6 +438,8 @@ PAGED = {
     "CURRENT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "budget"}, {"label": "Fact", "category": None}),
     "CONTEXT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "budget"}, {}),
     "ENTITY_FULLTEXT_PAGED": ("Entity", {"name": "budget"}, {}),
+    "TRACE_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "budget"}, {"successOnly": False}),
+    "CONTEXT_TRACES_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "budget", "completedAt": "2026-01-01"}, {}),
     "RECALL_SKILL_FULLTEXT_PAGED": ("Skill", {"name": "budget", "status": "published"}, {}),
     "DECISION_FULLTEXT_PAGED": ("Statement:Decision", {"text": "budget"}, {"label": "Decision", "category": None}),
 }
@@ -443,9 +451,9 @@ def test_every_paged_fulltext_statement_is_tested_for_its_page_size():
 
 def test_every_fulltext_statement_is_listed_with_the_index_it_queries():
     """Each keyword query is cut to what its index accepts by the index this lists, the read path's
-    and the write stages' alike (issue 58), so every statement that queries a fulltext index is here."""
+    and the write stages' alike, so every statement that queries a fulltext index is here."""
     fulltext = {getattr(Q, name) for name in QUERY_NAMES if "FULLTEXT INDEX" in getattr(Q, name)}
-    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 10
+    assert set(Q.FULLTEXT_INDEX_OF) == fulltext and len(fulltext) == 13
     for statement, index in Q.FULLTEXT_INDEX_OF.items():
         assert f"(FULLTEXT INDEX {index} FOR $text" in statement
 

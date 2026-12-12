@@ -53,6 +53,10 @@ include::partial$not-run/clusters.adoc[]
 |Not available: features that need it raise `ConfigError` when they would start.
 |===
 
+If a `RelateStore` commits a batch but then cannot return its connection to autocommit, `write_batch()` raises `StoreError` with `committed=True`.
+The store is broken and refuses later calls until it is closed and opened again.
+`Memory` passes that error on unchanged: the write is stored, so do not send the batch again.
+
 Opening a Relate store and giving it to `Memory`:
 
 [source,python]
@@ -72,7 +76,8 @@ include::partial$generated/api-stores.adoc[tag=stores.GraphStore]
 A long keyword query, a search's or a write stage's lookup, is cut at what the index it is sent to accepts on the engine in use, which `RelateStore` and `Neo4jStore` state with `fulltext_limits()` (xref:how-to/search.adoc#_limits_and_paging[]).
 A store of your own, or one that wraps a shipped store to record or change its calls, can state it too, by passing the call on to the store it wraps; one that does not is held to 1,024 terms on every index, within `search.fulltext_max_terms`.
 That is what Relate accepts. Over Neo4j, where the entity and skill indexes take at most 512 distinct words, either pass `fulltext_limits()` on, or set `search.fulltext_max_terms` to 512 when entities or skills are searched.
-A `fulltext_limits(properties)` of your own must return a pair of positive integers, the most terms and the most distinct terms; one that raises or returns anything else makes the search raise `StoreError`, naming the store's class and what it returned, rather than falling back to the default.
+A `fulltext_limits(properties)` of your own must return a pair of positive integers, the most terms and the most distinct terms; one that raises or returns anything else makes the search or lookup raise `StoreError`, naming the store's class and what it returned, rather than falling back to the default.
+A write stage reads the limits only when it has a query to send: with `search.fulltext` off, `learn()` does not read them at all.
 
 The library writes one statement for a user's scope and for the shared scope, with a user condition that serves both and a conversation condition that applies only when the scope names one.
 `RelateStore` and `Neo4jStore` turn each of those conditions into the plain form that fits the parameters they are sent before they run the statement: `userId = $userId` for a user, `userId IS NULL` for the shared scope, `conversationId = $conversationId` or nothing for the conversation.

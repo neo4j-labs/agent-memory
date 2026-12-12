@@ -1,12 +1,11 @@
 """`search()` returns a fulltext hit's reciprocal rank in its leg, not the engine's raw score
-(ADR 0230; docs/candidates/28-w0-foundations.md, section 4), on both engines.
+(ADR 0230), on both engines.
 
 A BM25 score is computed with term weights and the average document length of the whole index,
 every user's text included, so a raw score, or a ratio of two, tells a user how much other users
 wrote, and roughly what. A reciprocal rank (1, 1/2, 1/3, ...) tells only what the order tells. The
 order of a user's own hits still moves with other users' writes; that is the limit that remains
-(the last test pins it), and only separate stores remove it.
-"""
+(the last test pins it), and only separate stores remove it."""
 
 from __future__ import annotations
 

@@ -444,7 +444,7 @@ None calls a model; every one but the PageRank leg reads only what is already st
 |Recalling procedures and past runs
 |`recall_procedures`, `recall_traces`
 |Yes |Yes |Yes
-|What `learn()` wrote, for procedures; an embedder for past runs (their only leg is a vector leg).
+|What `learn()` wrote, for procedures; an embedder adds vector matches for past runs to keyword search.
 
 |The neo4j-graphrag integration
 |`neo4j_agent_memory.graphrag`
@@ -454,7 +454,7 @@ None calls a model; every one but the PageRank leg reads only what is already st
 |Memory tools
 |`neo4j_agent_memory.tools`
 |Yes |Yes |Yes
-|Nothing, except `memory_recall_traces`, which needs an embedder; `memory_tools` returns neo4j-graphrag `Tool` objects.
+|Nothing; `memory_tools` returns neo4j-graphrag `Tool` objects. The default list includes `memory_recall_traces` only with an embedder.
 
 |Tracing an agent's run
 |`traced`, `tool` in `neo4j_agent_memory.tracing`

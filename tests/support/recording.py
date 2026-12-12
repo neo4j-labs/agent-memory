@@ -33,6 +33,14 @@ class RecordingStore:
         await self.inner.close()
 
 
+
+class BrokenLimits(RecordingStore):
+    """A store whose optional fulltext limit declaration raises."""
+
+    def fulltext_limits(self, properties: int) -> tuple[int, int]:
+        raise RuntimeError("no limits here")
+
+
 def assert_scoped_discovery(
     calls: Sequence[Sequence[Any]],
     unscoped: set[str],

@@ -1,10 +1,5 @@
-"""The context sections that read what the write path stores (step 2 of ADR 0074):
-the always-on Instructions block (queue row 4), the Statements section (row 3's read
-half) and the Entities section with the entity-anchored leg (row 12's read half).
-docs/candidates/04-always-on-block.md, 03-statements-section.md, 12-entities-section.md.
-
-Every test runs on Neo4j and on embedded Relate. What the sections read is written by
-the real stages (distill and extract) driven by scripted fakes; no real model is called."""
+"""The assembled context sections: the always-on Instructions block, the Statements section and the
+Entities section with the entity-anchored leg, on both backends."""
 
 from __future__ import annotations
 
@@ -215,7 +210,7 @@ async def test_with_nothing_distilled_or_extracted_the_sections_render_nothing(s
         assert statuses[("message", "entity")] == "skipped" and statuses[("statement", "entity")] == "skipped"
 
 
-# --- The always-on block (row 4) -------------------------------------------------------------
+# --- The always-on Instructions block ---------------------------------------------------------
 
 
 async def test_the_block_holds_the_users_standing_instructions_and_preferences_whatever_the_query(store):
@@ -269,7 +264,7 @@ async def test_a_restated_preference_is_one_line_and_shared_statements_stay_apar
     assert shared == ["[2030-01-01] preference (food): A shared preference for tea."]
 
 
-# --- The Statements section (row 3) ------------------------------------------------------------
+# --- The Statements section ---------------------------------------------------------------------
 
 
 async def test_the_statements_section_shows_matching_statements_dated_and_linked_to_their_messages(store):
@@ -332,7 +327,7 @@ async def test_the_statements_share_caps_the_section_and_the_excerpts_take_the_r
     assert tight.section("excerpts").lines and tight.tokens <= budget
 
 
-# --- The Entities section and the entity-anchored leg (row 12) -----------------------------------
+# --- The Entities section and the entity-anchored leg -------------------------------------------
 
 
 async def test_the_entities_section_shows_the_entity_the_query_names_with_relations_and_facts(store):

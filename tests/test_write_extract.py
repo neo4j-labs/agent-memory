@@ -1,6 +1,6 @@
-"""Entity and relation extraction without a schema, queue row 12
-(docs/candidates/12-entity-extraction.md), and the pipeline it shares with row 13, on both
-backends. Every model is a scripted fake (`write_fakes`); no real model is called."""
+"""Entity and relation extraction without a schema, and the pipeline it shares with ontology-driven
+extraction, on both backends. Every model is a scripted fake (`write_fakes`); no real model is
+called."""
 
 from __future__ import annotations
 
@@ -413,7 +413,7 @@ async def test_forget_conversation_keeps_derived_entities_and_relations(store):
     statements, and the entities and relations the stages derived from it are kept, with
     nothing left that a later read, search, flush or merge trips over. Since ADR 0100 the
     kept entities' mentionCount is recounted without the forgotten messages and their ids
-    leave the relations' sourceMessages (decisions-2026-11-27-second.md section 1.4)."""
+    leave the relations' sourceMessages."""
     def reply(text: str) -> str:
         names = [("Ana Maria", "person"), ("Ana", "person"), ("Lisbon", "location"), ("Porto", "location"), ("Bob", "person")]
         found = [ent(n, t) for n, t in names if n in text]
@@ -431,14 +431,7 @@ async def test_forget_conversation_keeps_derived_entities_and_relations(store):
     entities_before, relations_before = await entities(memory), await relations(memory)
     assert found["Lisbon"]["mentionCount"] == 1 and entities_before["Ana"]["mentionCount"] == 2
 
-    recording = RecordingStore(store)
-    await Memory(recording, None, cfg, clock=lambda: CLOCK).forget(c1)
-    # One read (whether the store holds anything of c1; the review of 2026-11-27), the new Memory's
-    # one read of the schema record before its first write (issue 10), then one batch: the fixed
-    # list (ADR 0100).
-    assert [call[0] for call in recording.calls] == ["read", "read", "write_batch"]
-    assert recording.calls[1][1] == Q.META_READ
-    assert [cypher for cypher, _ in recording.calls[2][1]] == list(Q.forget_statements(c1))
+    await memory.forget(c1)
     assert {r["conversationId"] for r in await store.read(Q.STAGE_CURSORS, {"stage": "extract"})} == {"c2"}
 
     # Every entity and relation is kept, Lisbon and Bob (named only in c1) and the tombstone

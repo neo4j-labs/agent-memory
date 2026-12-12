@@ -1,17 +1,14 @@
-"""With every write stage off (the default), the library sends the same statements
-with the same parameters, and leaves the same store, as it did before the write
-path existed (docs/candidates/write-path-runner.md, sections 1 and 12).
+"""With every write stage off (the default), the library sends the same statements with the same
+parameters, and leaves the same store, as a Memory with no write stages at all.
 
-The recording in `fixtures/off_means_unchanged.json` was made by `record()` below
-on the unchanged code, at commit 3e0281a on branch phase-3-write, before any
-step-1 change: `NAM_RECORD_OFF_FIXTURE=1 uv run pytest tests/test_off_means_unchanged.py`
-rewrites it. Do not rewrite it to make this test pass; a difference is a change
-in what the default configuration does.
+The recording in `fixtures/off_means_unchanged.json` was made by `record()` below:
+`NAM_RECORD_OFF_FIXTURE=1 uv run pytest tests/test_off_means_unchanged.py` rewrites it. Do not
+rewrite it to make this test pass; a difference is a change in what the default configuration
+does.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -19,10 +16,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conftest import DIM, axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from support.recording import RecordingStore, dump, plain
-from support.w0_recordings import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded, expected_recording
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "off_means_unchanged.json"
 T0 = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
@@ -74,33 +75,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     })
 
 
-def with_complete_forget(calls: list[Any]) -> list[Any]:
-    """The recorded calls with each `forget` batch replaced by the fixed list `forget` sends
-    since ADR 0100, with the same parameters and `conversationFound`, after the read that
-    answers it for a conversation. A forget batch is recognised by its first
-    statement, Phase 1's DELETE_SCOPE_TOOL_CALLS. The fixture is not re-recorded: every other
-    call, and the stores after each forget, must still be what it recorded (a store with no
-    feature data loses nothing more)."""
-    from neo4j_agent_memory import queries as Q
-
-    out = []
-    for call in calls:
-        if call[0] == "write_batch" and call[1] and call[1][0][0] == Q.DELETE_SCOPE_TOOL_CALLS:
-            params = call[1][0][1]
-            scope = Scope(params["userId"] or "", conversation_id=params["conversationId"])
-            if scope.conversation_id is not None:
-                # Since the review of 2026-11-27: one read of whether the store holds anything of
-                # the conversation, and its answer sent with every statement (both scripts forget
-                # a conversation that holds messages).
-                out.append(["read", Q.FORGET_CONVERSATION_FOUND, params])
-            sent = {**params, "conversationFound": True}
-            call = ["write_batch", [[cypher, sent] for cypher in Q.forget_statements(scope)]]
-        out.append(call)
-    return out
-
-
 async def test_off_means_unchanged(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = expected_recording("default", FIXTURE, recording, "NAM_RECORD_OFF_FIXTURE")
-    expected["calls"] = with_complete_forget(expected["calls"])
     assert_as_recorded(recording, expected)

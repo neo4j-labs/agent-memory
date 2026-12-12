@@ -1,6 +1,6 @@
 # Compliance kit runs
 
-The compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), pinned to a commit in `pyproject.toml` under `[tool.uv.sources]`) is installed by the `tck` extra. These commands run the kit's own Bronze, Silver and Gold tests, unmodified, against `neo4j_agent_memory.tck_adapter.MemoryAdapter`. No LLM is configured. Platinum (hosted-service operations) is not part of Phase 1 and is deselected.
+The compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), pinned to a commit in `pyproject.toml` under `[tool.uv.sources]`) is installed by the `tck` extra. These commands run the kit's own Bronze, Silver and Gold tests, unmodified, against `neo4j_agent_memory.tck_adapter.MemoryAdapter`. No LLM is configured. Platinum (hosted-service operations) is deselected.
 
 Run from the repository root. Install once:
 
@@ -26,7 +26,7 @@ The server is read from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_N
 
 ## Options
 
-- `--nam-embedder=mock` (default) uses the kit's deterministic `MockEmbedder` (1536 dimensions) so the vector legs run; `--nam-embedder=none` runs with no embedder, fulltext only. Without an embedder, `get_similar_traces` has no leg that can run (schema version 1 has no fulltext index on `ReasoningTrace.task`), so it returns no traces; the kit's three similar-trace tests still pass because they assert only the type, the limit and the empty case.
+- `--nam-embedder=mock` (default) uses the kit's deterministic `MockEmbedder` (1536 dimensions) so the vector legs run; `--nam-embedder=none` runs with no embedder, fulltext only. Without an embedder, `get_similar_traces` searches the fulltext index on `ReasoningTrace.task` and its vector leg reports itself skipped.
 - Add `--json-report --json-report-file=results.json` for the kit's report format (`uv run tck results.json ...`).
 
 ## Why `python -m pytest` and `--noconftest`

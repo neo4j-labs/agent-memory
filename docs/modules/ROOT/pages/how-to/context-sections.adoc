@@ -72,7 +72,7 @@ Sections that need only what you write, with no model:
 |At least two entities that the question names, joined by typed relationships, such as `LOCATED_IN`, within `context.paths_max_hops` hops (3 by default).
 |===
 
-A section that needs an embedder:
+The Traces section matches by keywords and can also use an embedder:
 
 [cols="1,2,4"]
 |===
@@ -80,7 +80,7 @@ A section that needs an embedder:
 
 |Traces
 |`context.traces`
-|An embedder, and reasoning traces started while `Memory` had it: the section finds past runs by the embedding of their task, and has no fulltext leg. xref:how-to/add-embedder.adoc[]
+|Reasoning traces. An embedder adds matches by the embedding of their task to the fulltext matches. xref:how-to/add-embedder.adoc[]
 |===
 
 Sections that read what a write stage or a `flush()` step writes:

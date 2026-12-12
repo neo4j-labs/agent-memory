@@ -1,10 +1,6 @@
-"""A store opened read-only (issue 11, ADR 0226), on Neo4j and on embedded Relate.
-
-Relate opens the file with relate-db's read-only open: no file is created, a write fails at
-the engine and a missing file is an error. Neo4j runs every transaction of the store in read
-access mode (its reads always were). On both, the store's `write()` and `write_batch()`
-raise ReadOnlyError before anything is sent, and a `Memory` over the store is read-only.
-"""
+"""A store opened read-only (ADR 0226), on Neo4j and on embedded Relate. Every write is refused with
+ReadOnlyError and sends nothing; reads work; setup() verifies the schema and refuses to create
+it; a read-only Memory over an empty store says to call setup() first."""
 
 from __future__ import annotations
 
@@ -187,9 +183,8 @@ async def test_neo4j_read_only_sessions_run_in_read_access_mode(neo4j_store):
 
 
 async def test_restore_graph_into_a_read_only_store_is_refused_before_anything_is_written(engine, tmp_path):
-    """Review of the W0 fixes: a restore into a store opened read-only raises the store's
-    ReadOnlyError before it writes, not a SnapshotError telling the caller to wipe a store it
-    never touched."""
+    """A restore into a store opened read-only raises the store's ReadOnlyError before it
+    writes, not a SnapshotError telling the caller to wipe a store it never touched."""
     from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 
     source = await engine.writable()

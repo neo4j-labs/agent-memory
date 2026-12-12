@@ -44,16 +44,17 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.context import _contains_run, _entity_names, _words, clip, compact
-from neo4j_agent_memory.checks import capped_terms, sanitise_fulltext, term_limits
 from neo4j_agent_memory.errors import ProcessingError
 from neo4j_agent_memory.keys import derived_id, normalise_name
 from neo4j_agent_memory.models import FlushResult
 from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.families import Family, LearnTrace, families, families_for
-from neo4j_agent_memory.write.llm import CallFailure, gather_calls, llm_params, parse, stage_llm, with_retries
+from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, llm_params, parse, stage_llm, with_retries
 from neo4j_agent_memory.write import runner as _runner
-from neo4j_agent_memory.write.runner import StageRun, check_stages
+from neo4j_agent_memory.write.runner import check_stages
+from neo4j_agent_memory.write.stage_run import StageRun
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import LearnConfig
@@ -1040,15 +1041,17 @@ async def _decision_ops(run: StageRun, done: Distilled, scope: Scope) -> list[tu
         ops.append((Q.DECISION_RULES_WRITE, {"links": rule_links}))
         run.count("decision_rules", len(rule_links))
     about, chose, rejected = [], [], []
-    overfetch = memory.config.search.fulltext_overfetch
-    limits = term_limits(memory.store, Q.FULLTEXT_INDEX_OF[Q.ENTITY_FULLTEXT_SEARCH], memory.config.search.fulltext_max_terms)
-    for d in decisions:
-        text = capped_terms(sanitise_fulltext(" ".join([d.text, d.chosen, *d.alternatives])), *limits)
-        if not text or not memory.config.search.fulltext:
-            continue
-        candidates = await memory._read(Q.ENTITY_FULLTEXT_SEARCH, {**params, "text": text, "k": 20, "fetch": 20 * overfetch})
+    # One keyword lookup per decision, built by `search.keyword_query` and asked together, in the
+    # order the decisions are written: `gather` keeps it. With `search.fulltext` off, or a decision
+    # whose text sanitises to nothing, nothing is read and the store's limits are not read either.
+    lookups = [(d, keyword_query(memory.store, memory.config, Q.ENTITY_FULLTEXT_SEARCH,
+                                 " ".join([d.text, d.chosen, *d.alternatives]))) for d in decisions]
+    sent = [(d, text) for d, text in lookups if text]
+    candidates = await asyncio.gather(*(memory._read(Q.ENTITY_FULLTEXT_SEARCH, {
+        **params, "text": text, "k": 20, "fetch": lookup_fetch(20, memory.config)}) for _, text in sent))
+    for (d, _), rows in zip(sent, candidates):
         words = _words(d.text)
-        for row in candidates:
+        for row in rows:
             if is_user(row):
                 continue
             if any(_contains_run(words, name) for name in _entity_names(row)):
@@ -1070,15 +1073,26 @@ def _distinct(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def learn(memory: Memory, scope: Scope) -> FlushResult:
-    """See the module docstring. `Memory.learn` has checked the configuration and holds the flush lock."""
-    config = memory.config.learn
-    stage = LearnStage(config)
+    """See the module docstring. `Memory.learn` has run every preflight and holds the flush lock."""
+    stage = LearnStage(memory.config.learn)
     run = StageRun(memory, stage, asyncio.Semaphore(memory.config.flush.concurrency))
+    try:
+        with run.user_work(scope.user_id):
+            await _learn_user(run, scope)
+    except UserForgotten:
+        run.drop("the user is being forgotten")
+    result = FlushResult((run.report(),), 1, 0)
+    if result.failed:
+        raise ProcessingError(result)
+    return result
+
+
+async def _learn_user(run: StageRun, scope: Scope) -> None:
+    memory = run.memory
+    config = memory.config.learn
     assert run.model is not None
     digest = settings_digest(memory, run.model)
     params = scope.params()
-    if config.grouping == "gds":
-        await require_gds(memory)
     traces, unjudged, skipped_judged = await _read_traces(memory, scope, config)
     skills = await memory._read(Q.LEARN_SKILLS, params)
     groups = await families_for(memory, traces, config) if config.grouping == "gds" else families(traces, config)
@@ -1126,7 +1140,11 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
             for reason, n in sorted(outcome.result.dropped.items()):
                 run.drop(reason, n)
             now = memory._now()
-            await memory._write(await _family_ops(run, outcome, scope, p.digest, now))
+            before = dict(run.written)
+            ops = await _family_ops(run, outcome, scope, p.digest, now)
+            if not await run.write_for_user(scope.user_id, ops):
+                run.written = before  # constructing the operations must not count a write forget dropped
+                continue
             run.windows += 1
             if p.skill:
                 distilled.add(p.skill["id"])
@@ -1134,16 +1152,13 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
         await _grounding_pass(run, scope, [p for p in plans if p.skill and p.skill["id"] not in distilled], plans)
     forgotten = [row for row in untaken if row.get("status") == "published"]
     if forgotten:
-        await memory._write([(Q.SKILLS_ARCHIVE, {**params, "now": memory._now(),
-                                                 "skills": [{"id": r["id"], "reason": "sources_forgotten"} for r in forgotten]})])
-        run.count("archived", len(forgotten))
-        run.notes += [f"skill {r['id']} archived: every trace it came from was forgotten" for r in forgotten]
+        ops = [(Q.SKILLS_ARCHIVE, {**params, "now": memory._now(),
+                                  "skills": [{"id": r["id"], "reason": "sources_forgotten"} for r in forgotten]})]
+        if await run.write_for_user(scope.user_id, ops, n=len(forgotten)):
+            run.count("archived", len(forgotten))
+            run.notes += [f"skill {r['id']} archived: every trace it came from was forgotten" for r in forgotten]
     if config.decisions:
         await _precedent_pass(run, scope)
-    result = FlushResult((run.report(),), 1, 0)
-    if result.failed:
-        raise ProcessingError(result)
-    return result
 
 
 # --- The grounding pass ---------------------------------------------------------------------
@@ -1208,10 +1223,10 @@ async def _grounding_pass(run: StageRun, scope: Scope, plans: Sequence[Plan], ev
             reason = "later_runs_failed"
         if reason is not None:
             ops.append((Q.SKILLS_ARCHIVE, {**params, "now": now, "skills": [{"id": skill["id"], "reason": reason}]}))
-            run.count("retired")
-            run.notes.append(f"skill {skill['id']} retired: {reason}")
         if ops:  # a second learn() with nothing new writes nothing
-            await memory._write(ops)
+            if await run.write_for_user(scope.user_id, ops) and reason is not None:
+                run.count("retired")
+                run.notes.append(f"skill {skill['id']} retired: {reason}")
 
 
 def _later_run_owners(plans: Sequence[Plan], config: Any) -> dict[str, str]:
@@ -1264,7 +1279,7 @@ async def _precedent_pass(run: StageRun, scope: Scope) -> None:
     cypher = Q.for_user(scope, user=Q.DECISIONS_UNCHECKED_USER, shared=Q.DECISIONS_UNCHECKED_SHARED)
     search = Q.for_user(scope, user=Q.DECISION_PRECEDENT_SEARCH_USER, shared=Q.DECISION_PRECEDENT_SEARCH_SHARED)
     k = 10
-    fetch = k * memory.config.search.fulltext_overfetch
+    fetch = lookup_fetch(k, memory.config)
     rows: list[dict[str, Any]] = []
     linked = 0
     for decision in await memory._read(cypher, params):
@@ -1281,6 +1296,6 @@ async def _precedent_pass(run: StageRun, scope: Scope) -> None:
                 break  # the best earlier one of another trace decides
         rows.append({"id": decision["id"], "precedentId": precedent, "score": score})
         linked += precedent is not None
-    if rows:
-        await memory._write([(Q.PRECEDENTS_WRITE, {**params, "now": memory._now(), "rows": rows})])
-    run.count("precedents", linked)
+    if rows and await run.write_for_user(scope.user_id, [(Q.PRECEDENTS_WRITE, {**params, "now": memory._now(), "rows": rows})],
+                                         n=linked):
+        run.count("precedents", linked)

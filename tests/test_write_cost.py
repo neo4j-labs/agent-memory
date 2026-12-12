@@ -1,7 +1,6 @@
-"""Queue row 11 (docs/candidates/11-cost-reductions.md): `llm` as a mapping of model names
-to LLMs (ADR 0075), and the skip rule behind `distill.skip_trivial` and
-`extract.skip_trivial`, on both backends. Every model is a scripted fake (`write_fakes`);
-no real model is called."""
+"""Cost controls for model calls: `llm` as a mapping of model names to LLMs (ADR 0075), and the skip
+rule behind `distill.skip_trivial` and `extract.skip_trivial`, on both backends. Every model is a
+scripted fake (`write_fakes`); no real model is called."""
 
 from __future__ import annotations
 

@@ -14,6 +14,7 @@ _about = "The embedding model, as the store records it. Read whenever an embedde
 model = "The embedding model's name. `setup()` records it in the store and refuses a store recorded with another model. `None`: no name is recorded or compared."
 dimensions = "The size of the embedding vectors. `setup()` sizes every vector index with it and refuses a store built with another size, so choose it before the first `setup()`."
 max_input_bytes = "UTF-8 bytes of a text passed to the embedder at most; the rest is not embedded, but is stored and found by fulltext search. `None`: no cut."
+timeout_seconds = "Seconds each embedding call may take. The wait stops; a blocking embedder's worker thread, already started, goes on. A call that times out inside `remember()` or a search raises `TimeoutError` from it; inside `flush()` it fails only that stage's window, like any embedding failure. `None`: wait for the embedder."
 
 [search]
 _about = "`Memory.search()` and the namespace search methods: which legs run, and how many hits each asks for."
@@ -23,7 +24,8 @@ fulltext_overfetch = "The fulltext leg asks its index for `k` times this many hi
 exclude_superseded = "Fact and preference search leave out statements that a later statement superseded. Supersession is written by the reconcile stage."
 exclude_archived = "Message, fact and preference search leave out items that retention archived."
 archived_overfetch = "With `exclude_archived` on, each leg asks for `k` times this many rows before the archived ones are removed."
-fulltext_max_fetch = "The most rows a fulltext leg asks its index for when it is crowded: when it kept fewer than `k` hits although the index returned every row asked for, it asks again for ten times as many, up to this many, and reports `crowded` if it is still short at the last. `None`: one fetch, and a crowded leg is only reported. No second fetch happens when `k` times `fulltext_overfetch` already reaches this value. `recall_procedures()` widens its skill legs on its own, up to 10,000 rows, whatever this value is."
+fulltext_max_fetch = "The most rows a fulltext leg asks its index for when it is crowded: when it kept fewer than `k` hits although the index returned every row asked for, it asks again for ten times as many, up to this many, and reports `crowded` if it is still short at the last. `None`: no configured ceiling; a kind without its own ceiling makes one fetch and only reports crowding. No second fetch happens when `k` times `fulltext_overfetch` already reaches this value. `recall_procedures()` skill legs also have a 10,000-row ceiling; the lower of that and this value wins."
+vector_max_fetch = "The most index rows a vector lookup asks its index for when it reads deeper after a filter crowded it. `None` (the default): no ceiling beyond the engines' own and any ceiling declared by the kind. Reconciliation's vector lane, which asks again with twice the rows while the new statement's own conversation fills the pool, stops doubling at this. The `recall_procedures()` skill legs also have a 10,000-row ceiling; the lower of that and this value wins."
 fulltext_max_terms = "The most search terms a fulltext query keeps, a search's or a write stage's lookup. A longer query (counted after the words are split at every character that is not a letter or digit) has its repeated terms dropped and is then cut to this many, and a search leg's report says `query cut to N of M terms` (a write stage's lookup reports nothing). The default is the most terms either engine's fulltext index accepts. An index may cut lower on the engine in use, where it accepts fewer: on Neo4j an index over several properties counts each distinct term once per property, so the entity and skill indexes, over two, take at most 512 distinct terms. No query an engine would run is cut."
 
 [long_term]
@@ -107,7 +109,7 @@ pagerank_leg = "Adds a leg ranked by personalized PageRank from the query's enti
 pagerank_leg_weight = "The PageRank leg's weight in reciprocal rank fusion."
 pagerank_damping = "PageRank's damping factor."
 pagerank_iterations = "PageRank's iterations at most."
-traces = "Turns on the Traces section: the user's most similar completed reasoning traces, successful ones first, a failed one only as a warning. Needs an embedder."
+traces = "Turns on the Traces section: the user's completed reasoning traces that match the query by keywords or embedding, successful ones first, a failed one only as a warning. An embedder adds vector matches; keyword search runs without one."
 traces_max = "Trace lines shown at most, warnings not counted."
 traces_pool = "Hits asked of the trace vector leg."
 traces_share = "Share of the token budget the Traces section may use."
@@ -149,6 +151,10 @@ spread_suggested = "The spreading leg also follows the suggested relationships l
 betweenness_feature = "Adds a feature leg that reorders candidates by the betweenness the `betweenness` step writes. Needs `fusion` set to `rrf`."
 betweenness_weight = "The betweenness leg's weight in reciprocal rank fusion."
 
+[forget]
+_about = "How `forget()` deletes a whole user after its job has hidden the user from the public API. Conversation forget and `delete_message()` do not use these values."
+batch_nodes = "The most nodes one execution of one forget statement deletes of one label, in its own transaction. Use `None` to run whole-user deletion in one transaction for a custom store."
+
 [flush]
 _about = "How `flush()` runs the write stages that are on. Read only when a stage is on. `concurrency` and `batch_windows` do not change what is written."
 concurrency = "Model calls in flight at once, across every stage of one `flush()`."
@@ -156,6 +162,10 @@ batch_windows = "Windows whose model calls run together before their writes are 
 attempts = "Tries for one window within one `flush()` before it counts as failed."
 max_failures = "Calls of `flush()` in which the same window may fail, by a failure that counts, before it is given up. A rate limit, an outage or a timeout never counts, and nor does a failure with no evidence that the model works (no other answer in the same flush, nor one the store recorded since the window last failed)."
 max_passes = "Passes over the stages in one `flush()` at most."
+max_model_calls = "Chat calls one `flush()` may send, fresh ones only: a call answered from the call cache is not sent. When the count is reached, no further round, unit, batch or after-pass step starts; the work in flight finishes and is written, and the rest waits for the next `flush()`, whose `FlushResult.deferred` says so. `None`: no bound."
+max_input_tokens = "Input tokens one `flush()` may send: with a `ModelCaller` given to `Memory` as `calls`, what its ledger records for the flush's chat calls; without one, an estimate of each request's text, at about four characters a token. Checked, and a flush deferred, as `max_model_calls` is; embeddings are not counted. `None`: no bound."
+deadline_seconds = "Seconds from the start of one `flush()` call. Checked, and a flush deferred, as `max_model_calls` is; the work in flight when the deadline passes still finishes and is written. `None`: no deadline."
+call_timeout_seconds = "Seconds each stage chat call may take, each try of a window separately. A call that runs past it fails as a timeout: retried like any window failure, and never counted towards `max_failures`, while the ledger records a failed request. `None`: wait for the LLM, whose own client timeout applies."
 
 [distill]
 _about = "The distill stage: a model turns windows of messages into statements (facts, preferences, instructions and decisions)."
@@ -467,6 +477,11 @@ batch_rows = "Rows written in one batch."
 # `inside` change must build and each `outside` change must raise ConfigError, which
 # tests/test_docs_site.py checks against the library; it also fails when the code refuses a
 # value its first check accepts and no entry here states the rule.
+
+[accepts."forget.batch_nodes"]
+text = "a positive integer or `None`"
+inside = [{ "forget.batch_nodes" = 1 }, { "forget.batch_nodes" = 10000 }]
+outside = [{ "forget.batch_nodes" = 0 }, { "forget.batch_nodes" = -1 }]
 
 [accepts."communities.summary_max_chars"]
 text = "an integer of at least 4, room for the mark ` […]` that ends a cut summary"

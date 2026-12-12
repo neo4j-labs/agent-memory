@@ -20,7 +20,6 @@ It finds exact names, numbers and rare words that an embedding can blur.
 It needs nothing: it is what the library searches with when there is no model at all.
 
 Each kind of memory has its own legs over its own indexes: messages, facts, preferences, entities, and the tasks of traces.
-Traces have only a vector leg, because the schema has no fulltext index on a trace's task.
 By default `search` reads messages, facts, preferences and entities.
 
 The two legs fail differently, which is why there are two.
@@ -79,7 +78,7 @@ A search that cannot run a leg says so instead of quietly returning less.
 Every result carries a report for each leg of each kind, with one of three statuses:
 
 * `ran`, with the number of hits it returned; a fulltext leg that ran is also marked `crowded` when it may have missed matches (see the known limit below), and `cut` when its query was shortened (below);
-* `skipped`, when the leg could not run, with the reason: no embedding model is configured, the query has no letters or digits left once punctuation is removed, or the kind has no fulltext index;
+* `skipped`, when the leg could not run, with the reason: no embedding model is configured, or the query has no letters or digits left once punctuation is removed;
 * `off`, when the configuration turned it off: `search.vector` or `search.fulltext` set to false, or, in `context`, a fulltext weight of 0.
 
 `skipped` is the normal state of the vector leg in a store with no embedding model, and it explains why such a search can miss what a paraphrase would find.

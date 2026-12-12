@@ -1,25 +1,22 @@
 """With `extract.key_scope = "user"` (the default; ADR 0154) on a store that holds no conversation
 key, every statement, parameter and model request the library sends is byte-identical to what it
-sent before conversation-scoped keys existed (docs/candidates/12-conversation-scoped-entity-keys.md
-section 4.12).
+sends with no conversation-scoped key support at all.
 
-The recording in `fixtures/key_scope_off_unchanged.json` was made by `record()` below on the
-unchanged code: on an export of commit 4cb963e (branch phase-3-f-traces), the build's starting
-commit, before any change for the candidate: `NAM_RECORD_KEY_SCOPE_FIXTURE=1 uv run pytest
-tests/test_key_scope_off_unchanged.py` rewrites the entry of each backend it runs on. Do not rewrite
-the recording to make this test pass: a difference is a change in what the library does with the
-switch off. Every model is a scripted fake; none is called.
+The recording in `fixtures/key_scope_off_unchanged.json` was made by `record()` below:
+`NAM_RECORD_KEY_SCOPE_FIXTURE=1 uv run pytest tests/test_key_scope_off_unchanged.py` rewrites the
+entry of each backend it runs on. Do not rewrite the recording to make this test pass: a
+difference is a change in what the library does with the switch off. Every model is a scripted
+fake; none is called.
 
-The script: extraction on the schema-free path and on the schema path with `extract.properties` and
-`resolve.properties`; resolution with the judge off and on, including a held same-words pair, a
-row-24 split and a re-examined pending pair; `add_entity` of a name extraction also wrote;
-`context()` with `context.entities`, `context.entity_leg` and `context.anchor_names`; `forget` of a
-conversation. Each scenario runs on a store of its own.
+The script: extraction on the schema-free path and on the schema path with `extract.properties`
+and `resolve.properties`; resolution with the judge off and on, including a held same-words pair,
+a property-qualified split and a re-examined pending pair; `add_entity` of a name extraction also
+wrote; `context()` with `context.entities`, `context.entity_leg` and `context.anchor_names`;
+`forget` of a conversation. Each scenario runs on a store of its own.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -38,7 +35,9 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, ent, node, targets
-from support.w0_recordings import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded, expected_recording
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "key_scope_off_unchanged.json"
 T0 = datetime(2026, 4, 6, 9, 0, tzinfo=timezone.utc)
@@ -50,7 +49,7 @@ JUDGE = RESOLVE.with_values({"resolve.judge": True})
 PROPERTIES = JUDGE.with_values({"extract.schema": "general", "extract.properties": True, "resolve.properties": True})
 READ = BASE.with_values({"context.assemble": True, "context.entities": True, "context.entity_leg": True,
                          "context.anchor_names": True})
-# The values candidate 12 (conversation keys) adds; absent from the recording, at their defaults now.
+# The values conversation keys (ADR 0154) add; absent from the recording, at their defaults now.
 NEW_VALUES = {"extract.key_scope": "user", "resolve.same_name_prompt": "same-name-v1", "resolve.same_name_reopen": 2}
 
 
@@ -146,7 +145,7 @@ def _report(result: Any) -> Any:
 
 
 def _values(config: MemoryConfig) -> dict[str, Any]:
-    """The extract and resolve values, as a benchmark's snapshot key holds them."""
+    """The extract and resolve values, as a snapshot key holds them."""
     return {k: v for k, v in config.to_dict().items() if k.startswith(("extract.", "resolve."))}
 
 
@@ -246,7 +245,7 @@ async def record(store: Any, tmp_path: Path, monkeypatch: Any) -> dict[str, Any]
 
 
 def _without_new_values(recording: dict[str, Any]) -> dict[str, Any]:
-    """The recording with the three values candidate 12 added taken out of each `values` entry,
+    """The recording with the three values conversation keys add taken out of each `values` entry,
     after checking that each is at its default."""
     out = {}
     for key, value in recording.items():

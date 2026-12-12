@@ -1,5 +1,5 @@
-"""The Traces section of `Memory.context()` (queue row 16, docs/candidates/16-reasoning-memory.md),
-on both backends."""
+"""The Traces section of `Memory.context()`, on both backends: what it renders, its budget, and the
+recall it prepares."""
 
 from __future__ import annotations
 
@@ -67,11 +67,12 @@ async def test_successful_first_then_not_recorded_then_a_warning(store):
     unknown = await trace(memory, "u1", "c1", "booking", ["a"], success=None)
     good = await trace(memory, "u1", "c2", "booking!!!!", ["b"], success=True)
     bad = await trace(memory, "u1", "c3", "booking!", ["c"], success=False, outcome="It failed.")
-    await trace(memory, "u1", "c4", "booking!!", ["d"], success=False)
+    other = await trace(memory, "u1", "c4", "booking!!", ["d"], success=False)
     found = lines(await memory.context(QUERY, Scope("u1")))
-    assert [l.sources[0] for l in found] == [good, unknown, bad]
+    assert [l.sources[0] for l in found[:2]] == [good, unknown]
+    assert found[2].sources[0] in {bad, other}  # the two failed runs' fulltext ranks decide the warning
     assert found[1].text.startswith("Past run (outcome not recorded): ")
-    assert found[2].text == "Warning, a similar past run failed: booking! Tools used: c. Outcome: It failed."
+    assert found[2].text.startswith("Warning, a similar past run failed: ")
     omitted = await make(store, ON.with_values({"context.traces_failed": "omit"}))
     assert [l.sources[0] for l in lines(await omitted.context(QUERY, Scope("u1")))] == [good, unknown]
     two = await make(store, ON.with_values({"context.traces_warnings": 2}))
@@ -122,14 +123,15 @@ async def test_scope_isolation(store):
     assert [l.sources[0] for l in lines(await memory.context(QUERY, Scope("")))] == [shared]
 
 
-async def test_no_embedder_gives_an_empty_section_and_both_leg_reports(store):
+async def test_no_embedder_finds_a_trace_by_keywords(store):
+    """context()'s trace fulltext leg runs without an embedder."""
     memory = await make(store)
-    await trace(memory, "u1", "c1", "booking", ["a"])
+    shown = await trace(memory, "u1", "c1", "booking", ["a"])
     plain = Memory(store, None, ON)
     context = await plain.context(QUERY, Scope("u1"))
-    assert lines(context) == []
+    assert [line.sources[0] for line in lines(context)] == [shown]
     reports = {(l.leg, l.status) for l in context.legs if l.kind == "trace"}
-    assert reports == {("vector", "skipped"), ("fulltext", "skipped")}
+    assert reports == {("vector", "skipped"), ("fulltext", "ran")}
 
 
 async def test_off_or_on_with_nothing_stored_is_the_same_context(store):

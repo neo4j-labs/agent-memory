@@ -1,6 +1,5 @@
-"""Schema version 2's draft (ADRs 0241, 0242, 0249, 0250): its declarations, and the step from
-version 1 on both engines, on stores with data, with duplicates, interrupted, at another draft,
-provisioned by NAMS, and opened read-only."""
+"""Schema version 2 (draft 2): its objects, the constraints and indexes it adds to version 1, the
+step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-DRAFT_1 = {"schemaVersion": 2, "schemaDraft": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -27,7 +26,7 @@ KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agents
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
 ADDED = {"idx_community_user", "idx_entitypath_user", "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
-         "idx_alias_user"}
+         "idx_alias_user", "idx_reasoningtrace_task_fulltext"}
 
 
 # --- The declarations -------------------------------------------------------------------------
@@ -42,13 +41,13 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(1, False), (True, True), (1.0, True), ("1", True), (None, True), (2, True)])
-def test_only_the_integer_draft_1_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(2, False), (True, True), (2.0, True), ("2", True), (None, True), (1, True)])
+def test_only_the_integer_draft_2_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
 
-def test_version_2_is_version_1_with_each_keys_index_replaced_and_six_indexes_added():
+def test_version_2_is_version_1_with_each_keys_index_replaced_and_seven_indexes_added():
     replaced = {o.name for objects in v2.REPLACED_INDEXES.values() for o in objects}
     assert replaced == REPLACED
     assert v2.DECLARED_INDEXES == (v1.DECLARED_INDEXES - REPLACED) | ADDED
@@ -65,7 +64,10 @@ def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
         "CREATE CONSTRAINT conversation_id IF NOT EXISTS FOR (c:Conversation) REQUIRE c.id IS UNIQUE",
     )
     assert "CREATE CONSTRAINT alias_id IF NOT EXISTS FOR (a:Alias) REQUIRE a.id IS UNIQUE" in statements
-    assert statements[-1] == "CREATE INDEX idx_alias_user IF NOT EXISTS FOR (a:Alias) ON (a.userId)"
+    assert statements[-2:] == (
+        "CREATE INDEX idx_alias_user IF NOT EXISTS FOR (a:Alias) ON (a.userId)",
+        "CREATE FULLTEXT INDEX idx_reasoningtrace_task_fulltext IF NOT EXISTS FOR (rt:ReasoningTrace) ON EACH [rt.task]",
+    )
     drops = [s.split()[2] for s in statements if s.startswith("DROP INDEX")]
     assert set(drops) == REPLACED and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
     assert [m.source for m in MIGRATIONS] == [0, 1] and MIGRATIONS[-1].target == 2
@@ -149,7 +151,7 @@ async def test_concurrent_writers_of_one_new_alias_make_one_node_and_no_error(ne
 
 
 async def test_an_alias_a_hosted_service_writer_adds_without_a_user_is_found_and_forgotten(store, config):
-    """A store at draft 1 into which a writer adds an alias as the hosted service does (no id, no
+    """A store at the current draft into which a writer adds an alias as the hosted service does (no id, no
     userId): the resolver's lookup finds it, and forgetting the user removes it with the user's
     other aliases, and the alias holding the user's userId whose entity is gone; another user's
     and the shared scope's aliases stay."""
@@ -217,7 +219,7 @@ async def aliases(store) -> list[tuple]:
     return [(row["norm"], row["id"], row["userId"]) for row in rows]
 
 
-async def test_migrate_brings_a_version_1_store_to_draft_1_and_keeps_every_row(store, config):
+async def test_migrate_brings_a_version_1_store_to_draft_2_and_keeps_every_row(store, config):
     await make_version_1_store(store)
     before = await contents(store)
     with pytest.raises(UpgradeRequiredError, match=r"schema version 1") as raised:
@@ -227,7 +229,7 @@ async def test_migrate_brings_a_version_1_store_to_draft_1_and_keeps_every_row(s
     status = await migrate(store, config)
 
     assert (status.version, status.action, len(status.applied)) == (2, "migrated", 1)
-    assert await record(store) == DRAFT_1
+    assert await record(store) == CURRENT_DRAFT
     assert await contents(store) == before
     # Each alias's id is keys.alias_id(entityId, norm); its userId is that of the entity its entityId
     # names, linked or not (robbie), and none when that entity is shared (acme corp) or gone (ghost).
@@ -353,12 +355,12 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     status = await migrate(store, config)
 
     assert (status.version, status.action) == (2, "migrated")
-    assert await record(store) == DRAFT_1
+    assert await record(store) == CURRENT_DRAFT
     assert KEY_CONSTRAINTS <= set((await schema_snapshot(store))["constraints"])
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_1_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_2_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -366,7 +368,7 @@ async def test_a_store_at_draft_1_is_current_and_left_as_it_is(store, config):
     assert await schema_snapshot(store) == before
 
 
-@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (2, "draft 2")])
+@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (1, "draft 1"), (3, "draft 3")])
 async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, config, draft, found):
     """ADR 0241: a store recorded at version 2 with another draft, older, newer or none, is refused by
     setup() (read-only or not) and migrate(), naming a rebuild, and nothing is changed."""
@@ -377,12 +379,12 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 1" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 2" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
 
-async def test_a_store_nams_provisioned_reaches_draft_1_and_nams_ddl_then_changes_nothing(store, config):
+async def test_a_store_nams_provisioned_reaches_draft_2_and_nams_ddl_then_changes_nothing(store, config):
     """ADR 0252's hosted-service store: migrate() runs both steps; NAMS's aliases get their keys; and
     NAMS's own DDL, run again afterwards (`IF NOT EXISTS`), creates nothing on either engine."""
     await provision_like_nams(store)
@@ -392,7 +394,7 @@ async def test_a_store_nams_provisioned_reaches_draft_1_and_nams_ddl_then_change
     status = await migrate(store, config)
 
     assert (status.version, status.action, len(status.applied)) == (2, "migrated", 2)
-    assert await record(store) == DRAFT_1
+    assert await record(store) == CURRENT_DRAFT
     assert await aliases(store) == [("grace", "2eecb252-9bfc-5c11-bbfa-c44c497d2b3a", "alice")]
     after = await schema_snapshot(store)
     assert KEY_CONSTRAINTS <= set(after["constraints"]) and not REPLACED & {name for name, _ in after["indexes"]}
@@ -437,7 +439,7 @@ async def test_a_read_only_store_at_version_1_is_refused_before_anything_is_writ
         await reader.close()
 
 
-# --- Writes into a store at another version or draft (the owner's decision of 2026-12-06) -------------
+# --- Writes into a store at another version or draft ---------------------------------------------
 
 
 async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(store, config):
@@ -458,9 +460,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 2}, "The store is at schema version 2 with draft 2, and this library's is draft 1; nothing was written",
+    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 2; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 1; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 2; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),

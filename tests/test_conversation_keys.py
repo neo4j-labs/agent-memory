@@ -1,8 +1,5 @@
-"""Candidate 12, conversation keys (ADR 0154; docs/candidates/12-conversation-scoped-entity-keys.md):
-with `extract.key_scope = "conversation"` an extracted entity's key holds its conversation, and a
-same-name pair in which either key has a conversation part is joined only on the judge's confident
-"yes". The store-backed tests run on both backends with a scripted fake LLM; no real model is called.
-`tests/test_key_scope_off_unchanged.py` shows that the default leaves everything as it was."""
+"""Conversation-scoped entity keys (ADR 0154), on both backends: what the extract stage keys, what
+resolution holds and joins, and what `add_entity` and the KG writer keep apart."""
 
 from __future__ import annotations
 

@@ -38,6 +38,12 @@ def _stage_processing_error(stage: str, error: ModelCallError | OutputError | Wi
     return ProcessingError(result)
 
 
+async def reclaim(memory: Memory) -> int:
+    """Finish every pending whole-user forget job and return how many were finished."""
+    memory._writable()
+    return await memory._forget.reclaim(memory._erase_user)
+
+
 async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
     """Delete a stage's cursors in the scope and return how many were deleted."""
     if not isinstance(stage, str):
@@ -84,16 +90,18 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
             "run flush() with communities.enabled instead of running community_summaries alone"
         )
     memory._writable()
-    runner.check_stages(memory, [chosen])
-    try:
-        await analyse.preflight(memory, [chosen])
-        reports = await analyse.run_after_pass(
-            memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
-        )
-        report = reports[0]
-        result = FlushResult(stages=(report,))
-        if not result.complete:
-            raise ProcessingError(result)
-        return report
-    except (ModelCallError, OutputError, WindowAbandoned) as error:
-        raise _stage_processing_error(step, error) from error
+    async with memory._forget.flush():
+        await memory._refuse_forgetting(scope)
+        runner.check_stages(memory, [chosen])
+        try:
+            await analyse.preflight(memory, [chosen])
+            reports = await analyse.run_after_pass(
+                memory, [chosen], asyncio.Semaphore(memory.config.flush.concurrency), selection=FlushSelection(scope)
+            )
+            report = reports[0]
+            result = FlushResult(stages=(report,))
+            if not result.complete:
+                raise ProcessingError(result)
+            return report
+        except (ModelCallError, OutputError, WindowAbandoned) as error:
+            raise _stage_processing_error(step, error) from error

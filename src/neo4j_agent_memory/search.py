@@ -36,12 +36,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.checks import capped_terms, check_count, sanitise_fulltext, term_limits
+from neo4j_agent_memory.checks import TermLimits, capped_terms, check_count, check_fetch, sanitise_fulltext, term_limits
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.embedding import embed_texts
+from neo4j_agent_memory.errors import StoreError
 from neo4j_agent_memory.models import Decision, Entity, Fact, Hit, LegReport, Message, Preference, SearchResult, Trace
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GraphStore
@@ -50,6 +51,13 @@ VECTOR = "vector"
 FULLTEXT = "fulltext"
 # The reason a leg that reads the query's words gives when it has none (`checks.sanitise_fulltext`).
 NO_TERMS = "the query has no letters or digits"
+FORGET_REASON = "the user is being forgotten"
+
+
+def forgetting_reports(kinds: Sequence[str], legs: Sequence[str] = (VECTOR, FULLTEXT)) -> list[LegReport]:
+    """The requested legs of these kinds skipped while the scope's whole-user forget job exists."""
+    return [LegReport(kind, leg, "skipped", reason=FORGET_REASON)
+            for kind in dict.fromkeys(kinds) for leg in legs]
 
 
 @dataclass(frozen=True)
@@ -57,13 +65,23 @@ class _Kind:
     vector: Callable[[Scope], str]
     fulltext: str | None
     build: Callable[[Mapping[str, Any]], Any]
+    # Declared, for the documentation's generator: the item class, the vector index the leg
+    # queries, whether that index filters on the scope's conversation, and whether a filter runs
+    # after it.
+    item: str
+    vector_index: str | None
+    conversation: bool = False
+    post_filter: bool = False
     params: Mapping[str, Any] = field(default_factory=dict)
     no_fulltext: str | None = None
-    # Set for a vector statement in the paged shape (`pageSize` and `rows`, as the fulltext legs'
-    # statements return them): its leg reads ten times deeper while crowded (`page_crowded`), up to
-    # the deepest multiple of its depth within this many index rows, and is reported `crowded` when
-    # still short there (ADR 0258). Unset, the vector statement returns its rows, read once.
-    vector_max_fetch: int | None = None
+    # `True` for a vector statement in the paged shape (`pageSize` and `rows`, as the fulltext
+    # legs' statements return them): its leg reads ten times deeper while crowded
+    # (`page_crowded`). False, the vector statement returns its rows, read once.
+    vector_paged: bool = False
+    # The most index rows either leg of this kind reads when it can read deeper (`page_crowded`),
+    # whichever leg it is: the one policy for the skill legs' depth (ADR 0258). None, a leg's
+    # depth is its own `search.fulltext_max_fetch` or `search.vector_max_fetch` configuration.
+    max_fetch: int | None = None
 
 
 def _messages(scope: Scope) -> str:
@@ -91,26 +109,35 @@ def _decision(row: Mapping[str, Any]) -> Decision:
 
 
 KINDS: dict[str, _Kind] = {
-    "message": _Kind(_messages, Q.MESSAGE_FULLTEXT_PAGED, Message.from_row),
-    "fact": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Fact.from_row, params={"label": "Fact"}),
-    "preference": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Preference.from_row, params={"label": "Preference"}),
+    "message": _Kind(_messages, Q.MESSAGE_FULLTEXT_PAGED, Message.from_row, item="Message",
+                     vector_index="idx_message_embedding", conversation=True),
+    "fact": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Fact.from_row, item="Fact",
+                  vector_index="idx_statement_embedding", post_filter=True,
+                  params={"label": "Fact"}),
+    "preference": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, Preference.from_row, item="Preference",
+                        vector_index="idx_statement_embedding", post_filter=True,
+                        params={"label": "Preference"}),
     "entity": _Kind(
         lambda scope: Q.for_user(scope, user=Q.ENTITY_VECTOR_SEARCH_USER, shared=Q.ENTITY_VECTOR_SEARCH_SHARED),
         Q.ENTITY_FULLTEXT_PAGED,
         Entity.from_row,
+        item="Entity",
+        vector_index="idx_entity_embedding",
+        post_filter=True,
     ),
     "trace": _Kind(
         lambda scope: Q.for_user(scope, user=Q.TRACE_VECTOR_SEARCH_USER, shared=Q.TRACE_VECTOR_SEARCH_SHARED),
-        None,
+        Q.TRACE_FULLTEXT_PAGED,
         Trace.from_row,
-        no_fulltext="schema version 1 has no fulltext index on ReasoningTrace.task",
+        item="Trace",
+        vector_index="idx_reasoningtrace_task_embedding",
+        post_filter=True,
     ),
 }
 
 DEFAULT_KINDS = ("message", "fact", "preference", "entity")
-# The most index rows a skill leg reads when other users' skills crowd the scope's out of the first
-# page, each retry asking for ten times as many: the vector leg's ceiling here, and the fulltext
-# leg's through `recall._skill_config`.
+# The most index rows a skill leg reads when other rows crowd the scope's out of the first page,
+# each retry asking for ten times as many: both legs' ceiling, declared here, on the kind.
 MAX_SKILL_FETCH = 10_000
 ARCHIVED_KINDS = ("message", "fact", "preference")  # what `search.exclude_archived` applies to
 
@@ -123,15 +150,22 @@ INTERNAL_KINDS: dict[str, _Kind] = {
                                  shared=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED),
         Q.CONTEXT_STATEMENT_FULLTEXT_PAGED,
         dict,
+        item="dict",
+        vector_index="idx_statement_embedding",
     ),
     # `recall_procedures`: skills, with
     # the namespace filter inside the index and the user and status filters after it, and
     # the verbatim rules and the decisions, through the statement legs with their label. The decision
-    # legs return each Decision whole (`reasoning.get_precedents`, ADR 0256).
+    # legs return each Decision whole (`reasoning.get_precedents`, ADR 0256). The skill kind's
+    # `max_fetch` is both legs' depth: the index filters on `namespace` only, so many users holding
+    # similar skills can fill either page.
     "skill": _Kind(lambda scope: Q.RECALL_SKILL_VECTOR_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED, dict,
-                   vector_max_fetch=MAX_SKILL_FETCH),
-    "rule": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, dict, params={"label": "Rule"}),
-    "decision": _Kind(_decisions, Q.DECISION_FULLTEXT_PAGED, _decision, params={"label": "Decision"}),
+                   item="dict", vector_index="idx_skill_embedding", post_filter=True,
+                   vector_paged=True, max_fetch=MAX_SKILL_FETCH),
+    "rule": _Kind(_statements, Q.STATEMENT_FULLTEXT_PAGED, dict, item="dict",
+                  vector_index="idx_statement_embedding", post_filter=True, params={"label": "Rule"}),
+    "decision": _Kind(_decisions, Q.DECISION_FULLTEXT_PAGED, _decision, item="Decision",
+                      vector_index="idx_statement_embedding", post_filter=True, params={"label": "Decision"}),
 }
 
 
@@ -142,14 +176,26 @@ def _current_statements(scope: Scope) -> str:
 
 
 CURRENT_KINDS: dict[str, _Kind] = {
-    "fact": _Kind(_current_statements, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Fact.from_row, params={"label": "Fact"}),
+    "fact": _Kind(_current_statements, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Fact.from_row, item="Fact",
+                  vector_index="idx_statement_embedding", post_filter=True, params={"label": "Fact"}),
     "preference": _Kind(_current_statements, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Preference.from_row,
+                        item="Preference", vector_index="idx_statement_embedding", post_filter=True,
                         params={"label": "Preference"}),
 }
 
 
 def _spec(kind: str) -> _Kind:
     return KINDS[kind] if kind in KINDS else INTERNAL_KINDS[kind]
+
+
+def validate_search(kinds: Sequence[str], k: int) -> None:
+    """The public search arguments, checked before any store access."""
+    if isinstance(kinds, str):
+        raise TypeError("kinds must be a sequence of kind names, not a string")
+    unknown = sorted(set(kinds) - KINDS.keys())
+    if unknown:
+        raise ValueError(f"unknown search kinds {unknown}; known: {sorted(KINDS)}")
+    check_count(k, "k")
 
 
 async def search(
@@ -170,12 +216,7 @@ async def search(
 
     `category` filters preferences and `success_only` filters traces.
     """
-    if isinstance(kinds, str):
-        raise TypeError("kinds must be a sequence of kind names, not a string")
-    unknown = sorted(set(kinds) - KINDS.keys())
-    if unknown:
-        raise ValueError(f"unknown search kinds {unknown}; known: {sorted(KINDS)}")
-    check_count(k, "k")
+    validate_search(kinds, k)
     embedding = await query_embedding(embedder, config, query, calls)
     hits: list[Hit] = []
     reports: list[LegReport] = []
@@ -217,7 +258,8 @@ async def query_embedding(embedder: Any, config: MemoryConfig, query: str, calls
     if not config.search.vector or embedder is None:
         return None
     return (await embed_texts(embedder, [query], config.embedding.dimensions, calls=calls, model=config.embedding.model,
-                              stage="search", max_bytes=config.embedding.max_input_bytes))[0]
+                              stage="search", max_bytes=config.embedding.max_input_bytes,
+                              timeout=config.embedding.timeout_seconds))[0]
 
 
 async def run_legs(
@@ -240,12 +282,13 @@ async def run_legs(
     not running the fulltext leg, which is then reported as off. `vector_k`
     asks the vector leg for that many rows instead of `k` (the context's timeline)."""
     spec = _spec(kind)
+    check_fetch(k, config.search.fulltext_overfetch)  # before any read: the engines' own limit (checks.check_fetch)
     if config.search.exclude_superseded and kind in CURRENT_KINDS:
         spec = CURRENT_KINDS[kind]
     base = {
         **scope.params(),
         "k": k,
-        "fetch": k * config.search.fulltext_overfetch,
+        "fetch": lookup_fetch(k, config),
         "label": None,
         "category": category,
         "successOnly": success_only,
@@ -263,27 +306,32 @@ async def run_legs(
         depth = k if vector_k is None else vector_k
         # Every vector leg asks its index for more rows than it returns: for the filters some kinds
         # apply after the index, and for the order of tied rows (ADR 0271).
-        fetch = depth * config.search.fulltext_overfetch
+        fetch = lookup_fetch(depth, config)
         cypher = spec.vector(scope)
         params = {**base, "embedding": embedding}
         crowded, reason = False, None
-        if spec.vector_max_fetch is None:
+        if not spec.vector_paged:
             rows = await store.read(cypher, _used(cypher, {**params, "k": depth, "fetch": fetch}))
         else:
-            ceiling = depth * max(1, spec.vector_max_fetch // depth)
+            ceilings = [limit for limit in (config.search.vector_max_fetch, spec.max_fetch) if limit is not None]
+            ceiling = _fetch_ceiling(depth, min(ceilings) if ceilings else None)
             rows, fetch, crowded = await _paged_rows(store, cypher, params, depth, fetch, ceiling)
             reason = _crowding_note(len(rows), fetch) if crowded else None
         if threshold is not None:
             rejected = {row["id"] for row in rows if row["score"] < threshold}
             rows = [row for row in rows if row["id"] not in rejected]
         legs.append((VECTOR, rows))
-        reports.append(LegReport(kind, VECTOR, "ran", len(rows), reason=reason, thresholded=len(rejected),
-                                 crowded=crowded))
+        reports.append(LegReport(kind, VECTOR, "ran", len(rows), reason=reason,
+                                 thresholded=len(rejected), crowded=crowded))
 
     if spec.fulltext is None:
         reports.append(LegReport(kind, FULLTEXT, "skipped", reason=spec.no_fulltext))
     else:
-        rows, report = await fulltext_leg(store, config, kind, spec.fulltext, base, query, k, off=fulltext_off)
+        # The tighter of the kind's own ceiling and the configured one: one policy for both legs.
+        ceilings = [limit for limit in (config.search.fulltext_max_fetch, spec.max_fetch) if limit is not None]
+        ceiling = min(ceilings) if ceilings else None
+        rows, report = await fulltext_leg(store, config, kind, spec.fulltext, base, query, k, off=fulltext_off,
+                                          ceiling=ceiling)
         if report.status == "ran":
             rows = [row for row in rows if row["id"] not in rejected]
             legs.append((FULLTEXT, rows))
@@ -294,50 +342,68 @@ async def run_legs(
 
 async def fulltext_leg(
     store: GraphStore, config: MemoryConfig, kind: str, cypher: str, params: Mapping[str, Any], query: str, k: int,
-    *, off: str | None = None,
+    *, off: str | None = None, ceiling: int | None = None,
 ) -> tuple[list[dict[str, Any]], LegReport]:
     """Every read-path fulltext leg (a `*_FULLTEXT_PAGED` statement): at most `k` rows in the
-    index's order, and its report. `off` gives the caller's reason for not running it.
+    index's order, and its report. `off` gives the caller's reason for not running it;
+    `ceiling`, the kind's own limit on how deep the leg reads, in place of
+    `search.fulltext_max_fetch`.
 
     The leg is `off` when `search.fulltext` is or the caller says so, and `skipped` when the
     query has no letter or digit. Otherwise the query is cut to `search.fulltext_max_terms`
     terms, or fewer where the statement's index accepts fewer on the store's engine
     (`_term_limits`), and the report says so. The leg asks for `k * search.fulltext_overfetch`
     index rows; when it keeps fewer than `k` of a full page, other rows may have crowded the
-    scope's out. With `search.fulltext_max_fetch` set it asks again for ten times as many, up
+    scope's out. With a ceiling set it asks again for ten times as many, up
     to that many; a leg still short of `k` from a full page at the last fetch is reported
     `crowded`, its status `ran` and its `hits` the rows it kept."""
     if not config.search.fulltext:
         return [], LegReport(kind, FULLTEXT, "off", reason="search.fulltext is off")
     if off is not None:
         return [], LegReport(kind, FULLTEXT, "off", reason=off)
-    text = sanitise_fulltext(query)
-    if not text:
+    check_fetch(k, config.search.fulltext_overfetch)  # before any read: the engines' own limit (checks.check_fetch)
+    sent = keyword_query(store, config, cypher, query)
+    if sent is None:  # the query has no letter or digit
         return [], LegReport(kind, FULLTEXT, "skipped", reason=NO_TERMS)
-    sent = capped_terms(text, *_term_limits(store, config, cypher))
-    fetch = k * config.search.fulltext_overfetch
-    ceiling = config.search.fulltext_max_fetch
+    text = sanitise_fulltext(query)
+    fetch = lookup_fetch(k, config)
+    # The kind's own ceiling, when it declares one; otherwise the configuration's, and when neither
+    # is set the first fetch (`_paged_rows` reads no deeper).
+    limit = config.search.fulltext_max_fetch if ceiling is None else ceiling
     rows, fetch, crowded = await _paged_rows(store, cypher, {**params, "text": sent}, k, fetch,
-                                             fetch if ceiling is None else ceiling)
+                                             fetch if limit is None else limit)
     # Two separate facts, each a flag on the report the application reads, and each a note in its
     # readable reason: the cut, which depends on the caller's query alone (ADR 0259), and the
     # crowding, which depends on how many other rows match (ADR 0228). Outputs for a model or an
     # end user show neither (`shown_reason`).
     cut = sent != text
-    notes = (f"query cut to {len(sent.split())} of {len(text.split())} terms" if cut else None,
-             _crowding_note(len(rows), fetch) if crowded else None)
-    reason = "; ".join(note for note in notes if note) or None
-    return rows, LegReport(kind, FULLTEXT, "ran", len(rows), reason=reason, crowded=crowded, cut=cut)
+    notes = ()
+    if cut:
+        notes += (f"query cut to {len(sent.split())} of {len(text.split())} terms",)
+    if crowded:
+        notes += (_crowding_note(len(rows), fetch),)
+    return rows, LegReport(kind, FULLTEXT, "ran", len(rows), reason="; ".join(notes) or None,
+                           crowded=crowded, cut=cut)
+
+
+def _fetch_ceiling(depth: int, max_fetch: int | None) -> int:
+    """The deepest multiple of `depth` within `max_fetch` index rows: the ceiling a paged leg
+    whose kind declares one reads to."""
+    return depth * max(1, (max_fetch or depth) // depth)
 
 
 async def _paged_rows(store: GraphStore, cypher: str, params: Mapping[str, Any], k: int, fetch: int,
                       ceiling: int) -> tuple[list[dict[str, Any]], int, bool]:
     """A statement in the paged shape (`pageSize` and `rows`) read for `k` rows of `fetch` index
     rows, and while the page was crowded (`page_crowded`) again with ten times the fetch, up to
-    `ceiling`: the rows, the last fetch, and whether the leg was still crowded there."""
+    `ceiling`: the rows, the last fetch, and whether the leg was still crowded there. A paged
+    statement always returns one row (`queries._paged`); a store that returns none is not an
+    empty page but a statement the store cannot run, and raises."""
     while True:
         found = await store.read(cypher, _used(cypher, {**params, "k": k, "fetch": fetch}))
-        page, rows = (found[0]["pageSize"], found[0]["rows"]) if found else (0, [])
+        if not found:
+            raise StoreError(f"the paged statement returned no row: {cypher[:120]}...")
+        page, rows = found[0]["pageSize"], found[0]["rows"]
         crowded = page_crowded(len(rows), k, page, fetch)
         deeper = min(fetch * 10, ceiling)
         if not crowded or deeper <= fetch:
@@ -357,11 +423,32 @@ def _crowding_note(kept: int, fetch: int) -> str:
     return f"possibly crowded: {kept} of the index's first {fetch} rows are in scope"
 
 
-def _term_limits(store: GraphStore, config: MemoryConfig, cypher: str) -> tuple[int, int]:
+def _term_limits(store: GraphStore, config: MemoryConfig, cypher: str) -> TermLimits:
     """The most terms and the most distinct terms the statement's query may hold: at most
     `search.fulltext_max_terms`, and at most what the statement's index accepts on the store's
     engine (`checks.term_limits`)."""
     return term_limits(store, Q.FULLTEXT_INDEX_OF[cypher], config.search.fulltext_max_terms)
+
+
+def keyword_query(store: GraphStore, config: MemoryConfig, cypher: str, text: str) -> str | None:
+    """A keyword lookup's query text, for a fulltext statement of `queries.FULLTEXT_INDEX_OF`
+    (`cypher`): the raw text sanitised and cut to the statement's index's term limits. `None`
+    when `search.fulltext` is off or the text sanitises to nothing. The limits are read only
+    when a query will be sent: with `search.fulltext` off, a store whose `fulltext_limits()`
+    raises is never asked."""
+    if not config.search.fulltext:
+        return None
+    text = sanitise_fulltext(text)
+    if not text:
+        return None
+    limits = _term_limits(store, config, cypher)
+    return capped_terms(text, limits.terms, limits.distinct)
+
+
+def lookup_fetch(k: int, config: MemoryConfig) -> int:
+    """A keyword or vector lookup's fetch size: `k` rows asked of the index, read
+    `search.fulltext_overfetch` times as deep, for the filters that run after it."""
+    return k * config.search.fulltext_overfetch
 
 
 def shown_reason(report: LegReport) -> str | None:
@@ -418,20 +505,27 @@ def reciprocal_rank_fusion(kind: str, legs: Legs, rrf_k: int, weights: Mapping[s
     return [fused[i] for i in order]
 
 
-def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]], k: int) -> list[Hit]:
-    merged: dict[str, Hit] = {}
+def _interleaved_ids(legs: Legs) -> Iterable[str]:
+    """Every leg's first hit, then every leg's second, and so on, de-duplicated."""
+    seen: set[str] = set()
     depth = max((len(rows) for _, rows in legs), default=0)
     for rank in range(depth):
-        for leg, rows in legs:
-            if rank >= len(rows):
-                continue
-            row = rows[rank]
+        for _, rows in legs:
+            if rank < len(rows) and rows[rank]["id"] not in seen:
+                seen.add(rows[rank]["id"])
+                yield rows[rank]["id"]
+
+
+def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]], k: int) -> list[Hit]:
+    merged: dict[str, Hit] = {}
+    for leg, rows in legs:
+        for row in rows:
             hit = merged.get(row["id"])
             if hit is None:
                 merged[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
             else:
                 hit.scores[leg] = row["score"]
-    return list(merged.values())[:k]
+    return [merged[id_] for id_ in _interleaved_ids(legs)][:k]
 
 
 def _used(cypher: str, params: Mapping[str, Any]) -> dict[str, Any]:

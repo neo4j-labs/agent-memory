@@ -1,4 +1,5 @@
-"""Snapshot and restore: a round trip keeps counts and search results, on both backends."""
+"""Graph snapshots: what `snapshot_graph` writes, what `restore_graph` accepts, and the schema draft
+it records, on both backends."""
 
 from __future__ import annotations
 
@@ -155,7 +156,7 @@ async def test_restore_checks_the_target_schema(store, config, tmp_path):
         await other.close()
 
 
-@pytest.mark.parametrize("draft", [2, "absent"])
+@pytest.mark.parametrize("draft", [1, "absent"])
 async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(store, config, tmp_path, draft):
     """The header carries the source's schema draft, and restore_graph refuses a snapshot of another
     draft as it refuses another version; a header with no draft (written before drafts) has none."""
@@ -165,7 +166,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     await snapshot_graph(store, path)
     header, *rest = path.read_text().splitlines()
     meta = json.loads(header)["meta"]
-    assert meta == {"schemaVersion": 2, "schemaDraft": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+    assert meta == {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
     if draft == "absent":
         del meta["schemaDraft"]
     else:
@@ -174,7 +175,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     target = await RelateStore.open(tmp_path / "target.rl")
     try:
         await Memory(target, config=config).setup()
-        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("2" if draft == 2 else "None") + r", 1\)"):
+        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 2\)"):
             await restore_graph(target, path)
     finally:
         await target.close()
@@ -305,7 +306,7 @@ async def test_restore_relate_refuses_a_held_target_and_a_missing_snapshot(tmp_p
         await held.close()
 
 
-# --- File modes (issue 17) ---------------------------------------------------------
+# --- File modes ---------------------------------------------------------------------
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
 

@@ -1,9 +1,5 @@
-"""Synthetic per-user memory graphs, in the shape spike S3 used.
-
-Statements clustered by topic, entities (a tenth as many), one message per
-statement, and ABOUT, EXTRACTED_FROM and RELATED_TO edges. Used by the
-PageRank and analytics tests and by spikes/o7_relate_pagerank/run.py.
-"""
+"""Synthetic per-user memory graphs for tests: a small social graph, turns that name its entities,
+facts about them, and completed agent runs. Used by the PageRank and analytics tests."""
 
 from __future__ import annotations
 

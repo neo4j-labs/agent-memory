@@ -38,6 +38,7 @@ class Neo4jStore:
     driver and the credentials can still write through any other session.
     """
 
+
     def __init__(
         self, driver: AsyncDriver, database: str = "neo4j", *, owns_driver: bool = False, read_only: bool = False
     ) -> None:

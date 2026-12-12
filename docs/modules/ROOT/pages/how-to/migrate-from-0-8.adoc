@@ -94,7 +94,7 @@ In 0.8, short-term and reasoning calls took a `session_id` string, and entities 
 
 |`reasoning.get_trace`, `get_trace_with_steps`, `list_traces`, `get_session_traces`, `get_similar_traces`, `get_tool_stats`
 |`get_trace_with_steps`, `list_traces`, `get_similar_traces`, `get_tool_stats` under `memory.reasoning`
-|`get_session_traces` is `list_traces` with a scope that names the conversation. `get_similar_traces` needs an embedder.
+|`get_session_traces` is `list_traces` with a scope that names the conversation. `get_similar_traces` searches by keywords and, with an embedder, by embedding.
 
 |`client.get_context`
 |`memory.context`

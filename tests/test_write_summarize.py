@@ -1,7 +1,5 @@
-"""Observations and reflections, queue row 6's first part
-(docs/candidates/06-observations-and-reflections.md and its review, section 16), and the
-Outline section, on both backends. The summarizer is a fake that writes from the stored words
-only. No real model is called."""
+"""Observations and reflections, the `summarize` stage's conversation half, and the readers of what
+it writes, on both backends. Every model is a scripted fake; no real model is called."""
 
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
-"""`Memory.learn()`: procedural memory, verbatim rules, decision traces and skill grounding
-(queue rows 9, 17 and 18; docs/candidates/09-procedural-memory.md, 17-decision-traces.md,
-18-skill-grounding.md), on both backends. Every model is a scripted fake (`write_fakes`)
-and every embedder deterministic; no real model is called."""
+"""Procedural memory: `learn()` distils skills from the user's completed traces, judges them by
+later outcomes, and records decisions and rules; `recall_procedures()` reads what it wrote.
+On both backends. Every model is a scripted fake; no real model is called."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -14,13 +14,14 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, FlushResult, Memory, MemoryConfig, ProcessingError, ReadOnlyError, Scope
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
+from neo4j_agent_memory.write import learn as learn_module
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.families import Family, LearnTrace, by_signature, families
 from neo4j_agent_memory.write.learn import (
     Learned, SKILLS_V1, RULES_BLOCK, DECISIONS_BLOCK, family_policies, render_family, system_prompt, validate,
     with_policies,
 )
-from support.recording import RecordingStore, dump
+from support.recording import BrokenLimits, RecordingStore, dump
 from write_fakes import LearnLLM, learn_reply, learned, rendered_calls, skill_, step_
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
@@ -118,7 +119,7 @@ def test_learn_values_are_validated():
     assert BASE.with_values({"procedures.slots": ["rule"]}).procedures.slots == ("rule",)
 
 
-# --- Grouping (section 6) ------------------------------------------------------------------
+# --- Grouping --------------------------------------------------------------------------------------
 
 
 def trace(i: int, tools: list[str], embedding: list[float] | None = None, success: bool | None = True) -> LearnTrace:
@@ -152,7 +153,7 @@ def test_adding_a_later_trace_never_moves_an_earlier_one():
     assert all(any(set(group) <= set(later) for later in after) for group in before)
 
 
-# --- Rendering (section 7) -----------------------------------------------------------------
+# --- Rendering -------------------------------------------------------------------------------------
 
 
 def test_rendering_has_refs_cuts_and_no_ids_or_times():
@@ -259,6 +260,32 @@ async def test_a_second_learn_makes_no_call_and_writes_nothing(store):
     assert len(llm.calls) == 1 and result.stage("learn").model_calls == 0
     assert not [c for c in recording.calls if c[0] != "read"]
     assert await dump(store) == before
+
+
+async def test_forget_drops_a_delayed_learn_write_without_counting_it(store, monkeypatch):
+    memory = await make(store, ON)
+    await record(memory, "u-forget", "c0", "Change booking", BOOKING)
+    started, release = asyncio.Event(), asyncio.Event()
+    original = learn_module._attempt
+
+    async def delayed(*args):
+        distilled = await original(*args)
+        started.set()
+        await release.wait()
+        return distilled
+
+    monkeypatch.setattr(learn_module, "_attempt", delayed)
+    learning = asyncio.create_task(memory.learn(Scope("u-forget")))
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-forget")), timeout=5)
+    release.set()
+    result = await learning
+
+    report = result.stage("learn")
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
+    assert await skills(memory) == []
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-forget' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
 async def test_a_new_model_or_enough_new_traces_distil_again(store):
@@ -504,7 +531,7 @@ async def test_scope_isolation_and_the_shared_scope(store):
 
 
 async def test_forget_removes_the_learned_skills_drawn_from_a_conversation(store):
-    """ADR 0100 (the specification's reading, section 1.5): a skill with a version distilled
+    """ADR 0100: a skill with a version distilled
     from a run of the forgotten conversation goes whole; one drawn from other runs stays."""
     memory = await make(store, ON)
     await record(memory, "u1", "c0", "Change booking", BOOKING)
@@ -527,7 +554,7 @@ async def test_forget_removes_the_learned_skills_drawn_from_a_conversation(store
 
 async def test_forget_with_learn_off_removes_skills(store):
     """ADR 0100: forget removes what learn wrote whatever learn.enabled says (this was the
-    documented gap of 09-procedural-memory.md section 14)."""
+    known gap of the procedural-memory reader)."""
     memory = await make(store, ON)
     await record(memory, "u1", "c0", "Change booking", BOOKING)
     await record(memory, "u1", "c1", "Find order", [("lookup_order", {"x": 1}, "success")])
@@ -629,7 +656,7 @@ async def test_a_reused_decision_id_keeps_nothing_of_the_old_decision(store):
 async def test_a_version_written_again_keeps_only_the_new_replys_parts(store):
     """Settings A, then B, then A again with a cache miss and another reply: the version
     id of A is written a second time, and it keeps only the new reply's steps, components
-    and rules. With `learn.linear_history` off, the earlier behaviour: since the owner's decision
+    and rules. With `learn.linear_history` off, the earlier behaviour:
     of 2026-11-28 (ADR 0108) the default gives the third version a new id
     (`tests/test_learn_hardening.py`)."""
     cfg = ALL.with_values({"learn.linear_history": False})
@@ -664,7 +691,7 @@ async def test_decisions_off_asks_for_none_and_writes_none(store):
     assert await count(memory, "MATCH (d:Statement) WHERE d:Decision RETURN count(d) AS n") == 0
 
 
-# --- Issue 58: the decision-entity lookup is cut to what the entity index accepts ------------------
+# --- The decision-entity lookup is cut to what the entity index accepts -----------------------------
 
 DECISIONS = ON.with_values({"learn.prompt": "skills-v2", "learn.decisions": True})
 
@@ -704,6 +731,26 @@ async def test_the_decision_entity_lookup_is_cut_to_the_stores_declared_limits(s
     # "Chose to call find_booking. find_booking not calling it": ten terms, eight distinct.
     assert limited.sent(Q.ENTITY_FULLTEXT_SEARCH) == ["chose to call"]
     assert report.written["decisions"] == 1 and not report.failed
+
+
+async def test_learn_with_keyword_search_off_reads_no_limits(store):
+    """With `search.fulltext` off and `learn.decisions` on, the decision entities'
+    lookup is not built, so a store whose `fulltext_limits()` raises does not stop `learn()`."""
+    memory = await make(BrokenLimits(store), DECISIONS.with_values({"search.fulltext": False}))
+    await record(memory, "u1", "c0", "Change booking", BOOKING)
+    report = (await memory.learn(Scope("u1"))).stage("learn")
+    assert report.written["decisions"] == 1 and not report.failed
+
+
+async def test_a_broken_fulltext_limits_still_raises_from_learn(store):
+    """With `learn.decisions` and keyword search on, the decision entities' lookup meets the broken
+    `fulltext_limits()` and `learn()` raises the `StoreError` it is wrapped in."""
+    from neo4j_agent_memory import StoreError
+
+    memory = await make(BrokenLimits(store), DECISIONS)
+    await record(memory, "u1", "c0", "Change booking", BOOKING)
+    with pytest.raises(StoreError, match=r"BrokenLimits\.fulltext_limits raised RuntimeError: no limits here"):
+        await memory.learn(Scope("u1"))
 
 
 # --- Row 18: grounding, the tool check, later runs and retirement ----------------------------

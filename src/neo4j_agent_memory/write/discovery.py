@@ -11,7 +11,7 @@ from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import CursorWrite
+    from neo4j_agent_memory.write.cursors import CursorWrite
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +19,14 @@ class FlushSelection:
     """The rows and non-shared users selected by one flush (all of them when `scope` is None)."""
 
     scope: Scope | None = None
+
+    def params(self, values: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """The selected scope's parameters, with any statement-specific values added."""
+        return {**({} if self.scope is None else self.scope.params()), **(values or {})}
+
+    def query(self, unscoped: str, scoped: str) -> str:
+        """The unscoped or scoped form of one statement, without changing its text."""
+        return unscoped if self.scope is None else scoped
 
     def users(self, rows: Iterable[str | Mapping[str, Any] | None]) -> list[str]:
         """The selected, non-shared user ids named by rows or by an iterable of ids, sorted."""
@@ -53,25 +61,25 @@ class _PassState:
                  discovered: Sequence[Mapping[str, Any]] | None = None) -> None:
         self.memory = memory
         self.selection = selection or FlushSelection()
-        self.scope = self.selection.scope
         self._discovered = list(discovered) if discovered is not None else None
+        self._filtered = False
         self._cursors: dict[str, dict[str, Mapping[str, Any]]] = {}
 
     async def conversations(self) -> list[Mapping[str, Any]]:
         if self._discovered is None:
-            if self.scope is None:
-                rows = await self.memory._read(Q.FLUSH_CONVERSATIONS, {})
-            else:
-                rows = await self.memory._read(Q.FLUSH_SCOPED_CONVERSATIONS, self.scope.params())
+            rows = await self.memory._read(
+                self.selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), self.selection.params())
             self._discovered = conversation_rows(rows)
+        if not self._filtered:
+            forgotten = await self.memory._forget.excluded_users()
+            self._discovered = [row for row in self._discovered if (row["userId"] or "") not in forgotten]
+            self._filtered = True
         return self._discovered
 
     async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:
         if stage not in self._cursors:
-            if self.scope is None:
-                rows = await self.memory._read(Q.STAGE_CURSORS, {"stage": stage})
-            else:
-                rows = await self.memory._read(Q.STAGE_CURSORS_IN_SCOPE, {**self.scope.params(), "stage": stage})
+            rows = await self.memory._read(
+                self.selection.query(Q.STAGE_CURSORS, Q.STAGE_CURSORS_IN_SCOPE), self.selection.params({"stage": stage}))
             self._cursors[stage] = {row["conversationId"]: row for row in rows}
         return self._cursors[stage]
 

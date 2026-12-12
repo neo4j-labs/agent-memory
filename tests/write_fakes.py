@@ -161,7 +161,7 @@ def judge_reply(same: str, confidence: float) -> Callable[[str], str]:
     return lambda text: json.dumps({"same": same, "confidence": confidence})
 
 
-# --- Procedural memory: learn (queue rows 9, 17, 18) ----------------------------------------
+# --- Procedural memory: learn ------------------------------------------------------------------
 
 CALL_LINE = re.compile(r"^Call (\d+)\.(\d+)\.(\d+): (\S+) status (\S+)$", re.M)
 RUN_LINE = re.compile(r"^Run (\d+) \((succeeded|failed|not recorded)\)$", re.M)
@@ -325,8 +325,7 @@ def _evidence_node(node: Any) -> bool:
 
 
 def calls_without_evidence(calls: list[Any]) -> list[Any]:
-    """Recorded store calls (`RecordingStore.calls`) without the EVIDENCE_WRITE batches a flush
-    writes once its stage's model or embedder answered fresh."""
+    """Recorded store calls without model-evidence write batches."""
     if not isinstance(calls, list):
         raise TypeError(f"expected a list of recorded calls, got {type(calls).__name__}")
     return [call for call in calls if not _evidence_call(call)]

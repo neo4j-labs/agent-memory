@@ -20,7 +20,7 @@ from neo4j_agent_memory.models import Context, Hit, LegReport, Retained  # Retai
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
-    from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.memory import Memory, _Commit
     from neo4j_agent_memory.stores.base import GraphStore
 
 MARK = " (archived)"  # ADR 0112: what a line whose first source is archived ends with
@@ -308,8 +308,7 @@ def _invalidate(scope: Scope) -> tuple[str, Mapping[str, Any]]:
 
 
 async def _change(memory: Memory, scope: Scope, ids: Sequence[str], statements: Mapping[str, str], pick: Any,
-                  extra: Mapping[str, Any]) -> int:
-    memory._writable()
+                  extra: Mapping[str, Any], commit: _Commit) -> int:
     async with memory._flush_lock():
         owned = await _owned(memory, scope, ids)
         ops: list[tuple[str, Mapping[str, Any]]] = []
@@ -320,29 +319,27 @@ async def _change(memory: Memory, scope: Scope, ids: Sequence[str], statements: 
                 ops.append((statements[label], {"userId": scope.user_id, "rows": chosen, **extra}))
                 n += len(chosen)
         if ops:
-            await memory._write([*ops, _invalidate(scope)])
+            await commit([*ops, _invalidate(scope)])
         return n
 
 
-async def reinstate(memory: Memory, scope: Scope, ids: Sequence[str]) -> int:
-    """Mark the scope user's given items `kept`: no policy changes them. Returns how many were set."""
+async def reinstate(memory: Memory, scope: Scope, ids: Sequence[str], commit: _Commit) -> int:
+    """Mark the scope user's given items as kept. Returns how many were set."""
     _user(scope)
-    memory._writable()
     since = await _since(memory, scope)
     return await _change(memory, scope, ids, Q.RETENTION_KEEP, lambda state: state != KEPT,
-                         {"since": since, "now": memory._now()})
+                         {"since": since, "now": memory._now()}, commit)
 
 
-async def release(memory: Memory, scope: Scope, ids: Sequence[str]) -> int:
-    """Give the scope user's given `kept` items back to the policies (the next flush decides them)."""
-    return await _change(memory, scope, ids, Q.RETENTION_RELEASE, lambda state: state == KEPT, {})
+async def release(memory: Memory, scope: Scope, ids: Sequence[str], commit: _Commit) -> int:
+    """Give the scope user's given kept items back to the policies."""
+    return await _change(memory, scope, ids, Q.RETENTION_RELEASE, lambda state: state == KEPT, {}, commit)
 
 
-async def clear_states(memory: Memory, scope: Scope) -> int:
-    """Remove every state but `kept` from the scope user's items (after switching retention off)."""
+async def clear_states(memory: Memory, scope: Scope, commit: _Commit) -> int:
+    """Remove every state except kept from the scope user's items."""
     params = _user(scope)
     held = []
     for label in _LABELS.values():
         held += [row["id"] for row in await memory.store.read(Q.RETENTION_HELD[label], {**params, "conversationId": None})]
-    return await _change(memory, scope, held, Q.RETENTION_UNSET, lambda state: state in (DEMOTED, ARCHIVED), {})
-
+    return await _change(memory, scope, held, Q.RETENTION_UNSET, lambda state: state in (DEMOTED, ARCHIVED), {}, commit)

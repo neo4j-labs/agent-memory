@@ -51,7 +51,10 @@ class RetentionMemory:
             if not values or not set(values) <= set(allowed):
                 raise ValueError(f"{name} must be a non-empty list from {list(allowed)}, got {list(values)!r}")
         check_count(limit, "limit")
-        return await _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit)
+        return await self._m._read_scope(
+            scope, lambda: _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit),
+            hidden=[],
+        )
 
     async def reinstate(self, scope: Scope, ids: Sequence[str]) -> int:
         """Mark the given items of the scope user `kept`: no policy changes them until
@@ -60,16 +63,16 @@ class RetentionMemory:
         again."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"))
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"), commit)
 
     async def release(self, scope: Scope, ids: Sequence[str]) -> int:
         """Give the given `kept` items of the scope user back to the policies; the next flush
         with the step on decides them. Returns how many were released."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        return await _retention.release(self._m, scope, _list_arg(ids, "ids"))
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.release(self._m, scope, _list_arg(ids, "ids"), commit)
 
     async def clear(self, scope: Scope) -> int:
         """Remove every state but `kept` from the scope user's items, for instance after
@@ -77,5 +80,5 @@ class RetentionMemory:
         Returns how many items were cleared."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        return await _retention.clear_states(self._m, scope)
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.clear_states(self._m, scope, commit)

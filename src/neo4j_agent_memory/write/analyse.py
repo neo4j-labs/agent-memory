@@ -29,8 +29,9 @@ import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
+from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
@@ -39,7 +40,7 @@ from neo4j_agent_memory.write.discovery import FlushSelection
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 ERROR_CHARS = 200  # of one user's error in a step's report
 
@@ -142,18 +143,23 @@ async def preflight(memory: Memory, steps: Sequence[Any]) -> None:
 
 
 async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asyncio.Semaphore,
-                         selection: FlushSelection | None = None) -> list[StageReport]:
+                         selection: FlushSelection | None = None,
+                         budget: Any = None) -> list[StageReport]:
     """Run the after-pass steps for every user, or only a scoped flush's user.
 
-    The same AfterPass hands communities and node-similarity results to their consumers;
+    The same AfterPass hands on communities and node-similarity results to their consumers;
     per-step currentness is still decided by each selected user's own analysis record.
+    With a `FlushBudget`, no step starts once a ceiling is reached: its report says so.
     """
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
     after = AfterPass()
     reports = []
     for step in steps:
-        run = StageRun(memory, step, semaphore, selection)
+        run = StageRun(memory, step, semaphore, selection, budget)
+        if not run.checkpoint():
+            reports.append(run.report())
+            break
         # The community steps run through communities.py's own functions.
         if step.name in ("communities", "community_summaries"):
             from neo4j_agent_memory.write import communities
@@ -193,34 +199,35 @@ async def user_sizes(memory: Memory, selection: FlushSelection | None = None) ->
     relations, RESTATES and SAME_AS, read once for all of them."""
     from neo4j_agent_memory.write.communities import relation_types
 
-    scope = selection.scope if selection is not None else None
-    params = {} if scope is None else scope.params()
+    selection = selection or FlushSelection()
+    params = selection.params()
     sizes: dict[str, int] = {}
 
     def add(user: Any, n: Any) -> None:
         if isinstance(user, str):
             sizes[user] = sizes.get(user, 0) + int(n or 0)
 
-    community = Q.COMMUNITY_USER_SIZES if scope is None else Q.COMMUNITY_USER_SIZES_IN_SCOPE
-    for row in await memory._read(community, {**params, "relationTypes": relation_types(memory)}):
+    community = selection.query(Q.COMMUNITY_USER_SIZES, Q.COMMUNITY_USER_SIZES_IN_SCOPE)
+    for row in await memory._read(community, selection.params({"relationTypes": relation_types(memory)})):
         add(row["userId"], int(row["live"] or 0) + int(row["mentions"] or 0) + int(row["about"] or 0)
             + int(row["relations"] or 0))
-    messages = Q.ANALYSIS_MESSAGE_COUNTS if scope is None else Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE
+    messages = selection.query(Q.ANALYSIS_MESSAGE_COUNTS, Q.ANALYSIS_MESSAGE_COUNTS_IN_SCOPE)
     for row in await memory._read(messages, params):
         add(row["userId"], row["messages"])
-    statements = Q.ANALYSIS_STATEMENT_COUNTS if scope is None else Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE
+    statements = selection.query(Q.ANALYSIS_STATEMENT_COUNTS, Q.ANALYSIS_STATEMENT_COUNTS_IN_SCOPE)
     for row in await memory._read(statements, params):
         add(row["userId"], int(row["statements"] or 0) + int(row["restates"] or 0))
-    same_as = Q.ANALYSIS_SAME_AS_COUNTS if scope is None else Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE
+    same_as = selection.query(Q.ANALYSIS_SAME_AS_COUNTS, Q.ANALYSIS_SAME_AS_COUNTS_IN_SCOPE)
     for row in await memory._read(same_as, params):
         add(row["userId"], row["sameAs"])
     return sizes
 
 
 async def records(memory: Memory, step: str, selection: FlushSelection | None = None) -> dict[str, dict[str, Any]]:
-    scope = selection.scope if selection is not None else None
-    if scope is not None:
-        rows = await memory._read(Q.ANALYSIS_RECORD, {"step": step, "recordId": record_id(step, scope.user_id)})
+    selection = selection or FlushSelection()
+    if selection.scope is not None:
+        rows = await memory._read(
+            Q.ANALYSIS_RECORD, {"step": step, "recordId": record_id(step, selection.scope.user_id)})
     else:
         rows = await memory._read(Q.ANALYSIS_RECORDS, {"step": step})
     return {row["userId"]: row for row in rows if isinstance(row["userId"], str)}
@@ -233,20 +240,29 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
     return abs(size - record["runSize"]) < max(1, fraction * record["runSize"])
 
 
-async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Any) -> None:
-    """Run `body(user, size)` for every user that is not current, in `userId` order. One
-    user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
+async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Callable[[str, int], Awaitable[bool]]) -> None:
+    """Run `body(user, size)` for every user that is not current, in `userId` order. The body
+    returns whether its work was written; False records a forget-winning drop, not a user run.
+    One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
     sizes = await user_sizes(memory, run.selection)
     known = await records(memory, step, run.selection)
     for user in run.selection.users(sizes):
+        if not run.checkpoint():
+            break
         try:
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
                 continue
-            await body(user, sizes[user])
+            with run.user_work(user):
+                written = await body(user, sizes[user])
+            if not written:
+                run.drop("the user is being forgotten")
+                continue
             run.windows += 1
             run.count("users_run")
+        except UserForgotten:
+            run.drop("the user is being forgotten")
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
             run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:ERROR_CHARS])

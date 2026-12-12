@@ -100,7 +100,7 @@ def test_the_scope_pairs_are_every_pair_that_holds_the_user_half():
 # record from a free key (they return the owner, which the caller compares): not scoped, by design,
 # and planned here all the same, in their one shape `as written`.
 OWNER_READS = ("STATEMENT_HELD", "TRACE_HELD", "STEP_HELD", "TOOL_CALL_HELD", "CONVERSATION_OWNER",
-               "MESSAGE_IDS_ELSEWHERE")
+               "MESSAGE_IDS_ELSEWHERE", "FORGET_JOB")
 
 
 def scoped() -> dict[str, str]:
@@ -337,6 +337,7 @@ def test_shapes_follow_the_fragments_a_statement_holds():
     assert set(shapes(Q.RESOLVE_USER_ENTITIES, "RESOLVE_USER_ENTITIES")) == {USER, SHARED}
 
 
+@pytest.mark.w0_exit
 @pytest.mark.parametrize("engine", ENGINES)
 async def test_no_scoped_statement_scans_where_an_index_could_serve_it(engine, tmp_path):
     found = await explain_all(engine, tmp_path)

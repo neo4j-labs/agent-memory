@@ -66,6 +66,7 @@ include::example$record-traces-decisions/replay.py[tags=record]
 
 A call that gives an id the scope's user already holds, with the same values, returns what is stored and writes nothing: no second trace, step or tool call, and no change to any time.
 The values compared are the ones you pass (for a trace, its task and conversation; for a step, its trace, thought, action and observation; for a tool call, everything you pass), and a time only when you give one.
+A `session_id` you pass is compared too: a trace replayed with a different one raises `IdConflictError` (without one, the conversation's stays as it is).
 The same id with other values raises `IdConflictError`, and writes nothing:
 
 [source,python]
@@ -81,6 +82,7 @@ include::example$record-traces-decisions/replay.out[]
 `IdConflictError` is a `ScopeError`, so code that catches `ScopeError` catches it too.
 An id another user holds raises `ScopeError` itself, and writes nothing either.
 `complete_trace()` with `completed_at` returns a trace already completed with the same outcome, success and time as it is, and raises `IdConflictError` for one completed with other values; without `completed_at` it completes the trace again, as before.
+The completion is written only when the trace is not completed, or completed with these values, so of two programs completing one trace at the same moment exactly one wins and the other gets `IdConflictError`.
 A trace id belongs to the user, not to one conversation: the same id given in another of the user's conversations is a conflict too.
 The rule holds when two programs write the same new id at the same moment: a trace, step, tool call, fact or preference is written only if its id is new, so one program's values are stored and the other gets `IdConflictError`, or, with the same values, the stored record.
 
@@ -118,7 +120,7 @@ A decision made without a trace takes the scope's conversation: one that does no
 == Update a decision
 
 Recording again with the same `decision_id` replaces the decision.
-`record_decision()` strips the spaces around a `decision_id`, unlike the other calls that take your ids, and `set_decision_outcome()` below takes the id as it was stored (xref:reference/scope.adoc#_ids_you_give[Ids you give]).
+The `decision_id` is used exactly as given, like every other id you give (xref:reference/scope.adoc#_ids_you_give[Ids you give]): the spaces around it are part of it, and a blank one is refused rather than replaced by a new id.
 Every field and link is replaced by what the new call passes, and a field left out is cleared, so pass them all again:
 
 [source,python]
@@ -138,7 +140,7 @@ To change only the outcome, which is often known later, call `set_decision_outco
 include::example$record-traces-decisions/update_decision.py[tags=outcome]
 ----
 
-Only decisions recorded with `record_decision()` can be changed this way: the id of a decision a write stage wrote, or of a statement of another kind, raises `ValueError`; another user's id raises `ScopeError`; and an id nothing holds raises `NotFoundError`.
+Only decisions recorded with `record_decision()` can be changed this way: the id of a decision a write stage wrote, or of a statement of another kind, raises `ValueError`; another user's id is not told from an id nothing holds — both raise `NotFoundError`, so a caller cannot learn that another user's decision exists.
 
 So an id given again means one of three things, by what it names: a message sent again with its id has its content and metadata replaced (xref:how-to/store-messages.adoc[]); a decision recorded again with its id is replaced; and a trace, step, tool call, fact or preference given again with its id is either the same record, which changes nothing, or a conflict.
 

@@ -38,10 +38,14 @@ Messages are searched within the scope's conversation when it has one, and acros
 A scope whose `user_id` is `""` reads only the items stored with no user.
 The vector indexes apply the scope inside the index; the fulltext indexes cannot, so the fulltext leg filters on the scope after the index (see the `fulltext` leg).
 Every vector leg asks its index for `k` times `search.fulltext_overfetch` rows and keeps the best `k`: of those that pass its filter after the index, where it has one (a statement's label, a preference's `category`, an entity merged into another, `success_only` for traces).
-Every leg, vector and fulltext, orders its rows by score and, among rows of equal score, the older first: a message by when it was written, then its place in its conversation, then its id; a statement by when it was said; an entity by when it was made, then its id; a trace by when it started, then its id.
+Every leg, vector and fulltext, orders its rows by score and, among rows of equal score, the older first: a message by when it was written, then its place in its conversation, then its id; a statement by when it was said, then by its kind, its text and its id; an entity by when it was made, then its id; a trace by when it started, then its id.
 So when more rows tie on score than a leg returns, both engines return the same ones, the oldest, as long as the tied rows are among the rows the leg read.
 A tie wider than that is still the index's choice, and the engines can choose differently; so can one engine after an index is rebuilt.
-Statements said at the same moment, such as a fact and a preference taken from one message, are not ordered further, and each engine keeps its own order for them.
+Statements said at the same moment are ordered by their kind (a `Decision` before a `Fact` before a `Preference` before a `Rule`), then by their text, then by their id, on both engines.
+
+include::partial$known-limits/tie-order-relate.adoc[]
+
+include::partial$known-limits/relate-vector-scan.adoc[]
 
 `context()` searches two kinds of its own: `message`, as above, and `statement`, every statement whatever its label, with no filter after the index.
 `recall_procedures()` and `reasoning.get_precedents()` run the same two legs over skills, rules and decisions.

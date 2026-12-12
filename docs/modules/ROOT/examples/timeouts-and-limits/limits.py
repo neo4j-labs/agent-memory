@@ -1,8 +1,8 @@
-"""Bound how long a flush() may take, cache model calls, and read what they used."""
+"""Bound one flush() by time, cache model calls, and read what they used."""
 
 import asyncio
 
-from neo4j_agent_memory import DistillConfig, Memory, MemoryConfig, ProcessingError, Scope
+from neo4j_agent_memory import DistillConfig, FlushConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory.model_calls import FileCache, ModelCaller
 from neo4j_agent_memory.stores import RelateStore
 
@@ -12,7 +12,8 @@ from models import EMBEDDING, embedder, llm
 async def main() -> None:
     # tag::calls[]
     calls = ModelCaller(cache=FileCache("./model-calls"))
-    config = MemoryConfig(embedding=EMBEDDING, distill=DistillConfig(enabled=True))
+    config = MemoryConfig(embedding=EMBEDDING, distill=DistillConfig(enabled=True),
+                          flush=FlushConfig(deadline_seconds=600.0))
     memory = Memory(await RelateStore.open("./memory.rl"), embedder=embedder, llm=llm, config=config, calls=calls)
     # end::calls[]
     await memory.setup()
@@ -23,10 +24,9 @@ async def main() -> None:
 
     # tag::deadline[]
     try:
-        async with asyncio.timeout(600):
-            await memory.flush()
-    except TimeoutError:
-        print("flush() stopped after 10 minutes; the next flush() resumes where it stopped")
+        result = await memory.flush()
+        while result.deferred:  # a ceiling stopped it: the next flush() continues
+            result = await memory.flush()
     except ProcessingError as error:
         print("some windows failed; the next flush() tries them again:", error)
     # end::deadline[]

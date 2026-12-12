@@ -1,21 +1,18 @@
 """With the outcome stage off (`outcome.enabled` and `outcome.conversations` false, the defaults;
 ADR 0144), `flush()`, `context()`, `recall_traces` and every statement and model request they send
-are byte-identical to what they were before the stage existed, also on a store holding judgements
-that an earlier flush with the stage on wrote.
+are byte-identical to what they are with the stage unavailable, also on a store holding judgements
+an earlier flush with the stage on wrote.
 
-The recording in `fixtures/outcome_off_unchanged.json` was made by `record()` below on the unchanged
-code: first on an export of commit f08aac9 (branch phase-3-f-traces, the base of phase-3-f-outcome),
-and again, with the timeline and the conversation reads added for ADR 0147, on an export of f302dcf
-(branch phase-3-write, merged into this branch), each before any change for the stage: `NAM_RECORD_OUTCOME_FIXTURE=1 uv run pytest tests/test_outcome_off_unchanged.py`
-rewrites the entry of each backend it runs on. The judgements are written straight into the store
-below the recording (`_judge_by_hand`), with the property names the stage writes, so the unchanged
-code read past them too. Do not rewrite the recording to make this test pass: a difference is a
-change in what the library does with the stage off. Every model is a scripted fake; none is called.
+The recording in `fixtures/outcome_off_unchanged.json` was made by `record()` below:
+`NAM_RECORD_OUTCOME_FIXTURE=1 uv run pytest tests/test_outcome_off_unchanged.py` rewrites the
+entry of each backend it runs on. The judgements are written straight into the store below the
+recording (`_judge_by_hand`), with the property names the stage writes, so the stage-off reader
+reads past them too. Do not rewrite the recording to make this test pass: a difference is a change
+in what the library does with the stage off. Every model is a scripted fake; none is called.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -31,7 +28,9 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
-from support.w0_recordings import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded, expected_recording
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "outcome_off_unchanged.json"
 T0 = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)

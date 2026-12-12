@@ -18,20 +18,20 @@
 [legs.vector]
 used_by = "`search()` and the namespace searches; `context()` (messages, the Statements section, the Traces section)"
 kinds = "In `search()`, every kind asked for. In `context()`, `message`, `statement` and `trace`."
-searches = "The vector index of the kind (table above), for the items nearest the query's embedding. The scope's user is filtered inside the index, and for messages the scope's conversation too. The index is asked for `k` times `search.fulltext_overfetch` rows and the best `k` are kept, so that among rows tied on score the oldest come first on both engines; a tie wider than that is still the index's choice."
+searches = "The vector index of the kind (table above), for the items nearest the query's embedding. The scope's user is filtered inside the index, and for messages the scope's conversation too. The index is asked for `k` times `search.fulltext_overfetch` rows and the best `k` are kept, so that among rows tied on score the oldest come first on both engines; a tie wider than that is still the index's choice. A vector read that filters beyond the scope and reads deeper stops at the tighter of its kind's own ceiling and `search.vector_max_fetch` when that is set."
 needs = "An embedder given to `Memory`, and items written while it was given, since an item written without one has no embedding."
 values = ["search.vector"]
 off = ["search.vector is off"]
 skipped = ["no embedder is configured"]
 
 [legs.fulltext]
-used_by = "`search()` and the namespace searches; `context()` (messages and the Statements section)"
-kinds = "In `search()`, every kind asked for except `trace`. In `context()`, `message` and `statement`."
-searches = "The fulltext index of the kind (table above), for the query's words: letters and digits are kept, everything else becomes a space, and the words are lower-cased; a query longer than `search.fulltext_max_terms` words, or than its index accepts on the engine in use (on Neo4j, 1,024 divided by the number of properties the index covers, in distinct words), has its repeated words dropped and is cut to that many. The index is asked for `k` times `search.fulltext_overfetch` rows over every user of the database, and the scope is filtered after that. A leg that keeps fewer than `k` rows although the index returned every row asked for is reported `crowded` (status still `ran`); with `search.fulltext_max_fetch` set it first asks again for ten times as many rows, up to that many."
+used_by = "`search()` and the namespace searches; `context()` (messages, the Statements section and the Traces section)"
+kinds = "In `search()`, every kind asked for. In `context()`, `message`, `statement` and `trace`."
+searches = "The fulltext index of the kind (table above), for the query's words: letters and digits are kept, everything else becomes a space, and the words are lower-cased; a query longer than `search.fulltext_max_terms` words, or than its index accepts on the engine in use (on Neo4j, 1,024 divided by the number of properties the index covers, in distinct words), has its repeated words dropped and is cut to that many. The index is asked for `k` times `search.fulltext_overfetch` rows over every user of the database, and the scope is filtered after that. A leg that keeps fewer than `k` rows although the index returned every row asked for is reported `crowded` (status still `ran`); with `search.fulltext_max_fetch` set it first asks again for ten times as many rows, up to the tighter of that value and its kind's own ceiling."
 needs = "Nothing beyond the store."
 values = ["search.fulltext", "search.fulltext_overfetch", "search.fulltext_max_fetch", "search.fulltext_max_terms", "context.fulltext_weight"]
 off = ["search.fulltext is off", "context.fulltext_weight is 0"]
-skipped = ["the query has no letters or digits", "schema version 1 has no fulltext index on ReasoningTrace.task"]
+skipped = ["the query has no letters or digits"]
 reasons = ["query cut to {} of {} terms", "possibly crowded: {} of the index's first {} rows are in scope"]
 
 [legs.entity]
@@ -157,7 +157,7 @@ skipped = ["the scope has no message with a time"]
 # --- Values that apply to search or to the context as a whole -------------------------------
 
 [search_general]
-values = ["search.exclude_superseded"]
+values = ["search.exclude_superseded", "search.vector_max_fetch"]
 
 [context_general]
 values = ["context.assemble", "context.fusion", "context.rrf_k", "context.leg_depth", "context.token_budget", "context.excerpts_share"]
@@ -184,8 +184,8 @@ values = ["context.instructions", "context.instructions_kinds", "context.instruc
 variable = "traces"
 constant = "neo4j_agent_memory.context:TRACES"
 line_kind = "`trace`"
-holds = "The user's completed reasoning traces whose task is nearest the query: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`."
-needs = "An embedder, and traces started while it was given (the leg is a vector leg only: there is no fulltext index on a trace's task)."
+holds = "The user's completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`."
+needs = "Traces. An embedder adds vector matches; the fulltext leg runs without one."
 values = ["context.traces", "context.traces_max", "context.traces_pool", "context.traces_share", "context.traces_steps", "context.traces_chars", "context.traces_failed", "context.traces_warnings", "context.traces_dedupe"]
 
 [sections.statements]

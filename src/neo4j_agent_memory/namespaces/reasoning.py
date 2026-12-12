@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory import search as _search
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.errors import NotFoundError, ScopeError
 from neo4j_agent_memory.models import (
@@ -26,7 +25,7 @@ from neo4j_agent_memory.models import (
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _list_arg, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation, refuse_foreign_conversation
 from neo4j_agent_memory.namespaces._ids import (
-    STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, id_text, required_id, write_once,
+    STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, required_id, write_once,
 )
 from neo4j_agent_memory.schema.v1 import RULE_LABEL
 from neo4j_agent_memory.scope import Scope
@@ -72,34 +71,43 @@ class ReasoningMemory:
         With `trace_id`, a trace of the scope with that id, task, conversation and (when given)
         `started_at` is returned as stored and nothing is written; one with other values raises
         IdConflictError, and an id another scope holds raises ScopeError, before anything is
-        written. `session_id` belongs to the conversation, not to the trace: it is not compared.
+        written. `session_id` belongs to the conversation, not to the trace: on a replay it is
+        compared too, when one is given, and a different one raises IdConflictError (`None` is
+        compared with nothing, and leaves the conversation's as it is).
         `started_at` is when the trace started (now by default)."""
         self._m._writable()
         _conversation(scope)
         _aware(started_at, "started_at")
-        values = Values({"conversationId": scope.conversation_id, "task": task}, {"startedAt": started_at})
+        trace_id = caller_id(trace_id, "trace_id")
+        # The trace stores no session_id of its own: the conversation's is what a replay compares,
+        # when the caller gave one (`None` is not "clear it", so it is compared with nothing).
+        given = {"conversationId": scope.conversation_id, "task": task}
+        if session_id is not None:
+            given["sessionId"] = session_id
+        values = Values(given, {"startedAt": started_at})
+        async with self._m._scoped_write(scope) as commit:
 
-        async def send(statement: str, new_id: str) -> None:
-            # Another user's conversation is refused before the task is embedded; the write's own
-            # guard still refuses one another user created meanwhile (nothing written; ScopeError below).
-            await refuse_foreign_conversation(self._m._read, scope)
-            now = self._m._now()
-            trace = {
-                "task": task,
-                "taskEmbedding": (await self._m._embed([task]))[0],
-                "workspaceId": scope.workspace_id,
-                "startedAt": started_at or now,
-                "updatedAt": now,
-            }
-            params = {**scope.params(), "sessionId": session_id, "now": now, "traceId": new_id, "trace": trace}
-            async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
-                await self._m._write([(statement, params)])
+            async def send(statement: str, new_id: str) -> None:
+                # Another user's conversation is refused before the task is embedded; the write's own
+                # guard still refuses one another user created meanwhile (nothing written; ScopeError below).
+                await refuse_foreign_conversation(self._m._read, scope)
+                now = self._m._now()
+                trace = {
+                    "task": task,
+                    "taskEmbedding": (await self._m._embed([task]))[0],
+                    "workspaceId": scope.workspace_id,
+                    "startedAt": started_at or now,
+                    "updatedAt": now,
+                }
+                params = {**scope.params(), "sessionId": session_id, "now": now, "traceId": new_id, "trace": trace}
+                async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
+                    await commit([(statement, params)])
 
-        _, row = await write_once(self._io, scope, TRACE, caller_id(trace_id, "trace_id"), values, send,
-                                  lambda new_id: self._row(Q.TRACE_GET, {**scope.params(), "traceId": new_id}))
-        if row is None:
-            raise ScopeError(f"conversation {scope.conversation_id} belongs to another scope")
-        return Trace.from_row(row)
+            _, row = await write_once(self._io, scope, TRACE, trace_id, values, send,
+                                      lambda new_id: self._row(Q.TRACE_GET, {**scope.params(), "traceId": new_id}))
+            if row is None:
+                raise ScopeError(f"conversation {scope.conversation_id} belongs to another scope")
+            return Trace.from_row(row)
 
     async def add_step(
         self,
@@ -121,21 +129,23 @@ class ReasoningMemory:
         default)."""
         self._m._writable()
         _aware(created_at, "created_at")
+        step_id = caller_id(step_id, "step_id")
         step = {"reasoning": thought, "actionTaken": action, "result": observation}
         values = Values({"traceId": trace_id, **step}, {"createdAt": created_at})
+        async with self._m._scoped_write(scope) as commit:
 
-        async def send(statement: str, new_id: str) -> None:
-            now = self._m._now()
-            params = {**scope.params(), "traceId": trace_id, "stepId": new_id, "now": now,
-                      "step": {**step, "createdAt": created_at or now}}
-            async with self._m._serial(f"trace:{trace_id}"):  # the write reads the highest step number, then writes
-                await self._m._write([(statement, params)])
+            async def send(statement: str, new_id: str) -> None:
+                now = self._m._now()
+                params = {**scope.params(), "traceId": trace_id, "stepId": new_id, "now": now,
+                          "step": {**step, "createdAt": created_at or now}}
+                async with self._m._serial(f"trace:{trace_id}"):  # the write reads the highest step number, then writes
+                    await commit([(statement, params)])
 
-        _, row = await write_once(self._io, scope, STEP, caller_id(step_id, "step_id"), values, send,
-                                  lambda new_id: self._row(Q.STEP_GET, {**scope.params(), "stepId": new_id}))
-        if row is None:
-            raise NotFoundError(f"no trace {trace_id} in this scope")
-        return Step.from_row(row)
+            _, row = await write_once(self._io, scope, STEP, step_id, values, send,
+                                      lambda new_id: self._row(Q.STEP_GET, {**scope.params(), "stepId": new_id}))
+            if row is None:
+                raise NotFoundError(f"no trace {trace_id} in this scope")
+            return Step.from_row(row)
 
     async def record_tool_call(
         self,
@@ -145,7 +155,7 @@ class ReasoningMemory:
         arguments: Any,
         *,
         result: Any = None,
-        status: ToolCallStatus | str = "success",
+        status: ToolCallStatus | str | _Valued = "success",
         duration_ms: int | None = None,
         error: str | None = None,
         tool_call_id: str | None = None,
@@ -162,6 +172,7 @@ class ReasoningMemory:
         self._m._writable()
         status = _status(status)
         _aware(created_at, "created_at")
+        tool_call_id = caller_id(tool_call_id, "tool_call_id")
         call = {
             "toolName": tool_name,
             "input": encode_json(arguments),
@@ -172,19 +183,20 @@ class ReasoningMemory:
             "error": error,
         }
         values = Values({"stepId": step_id, **call}, {"createdAt": created_at})
+        async with self._m._scoped_write(scope) as commit:
 
-        async def send(statement: str, new_id: str) -> None:
-            now = self._m._now()
-            params = {**scope.params(), "stepId": step_id, "toolCallId": new_id, "now": now,
-                      "toolCall": {**call, "createdAt": created_at or now}}
-            async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
-                await self._m._write([(statement, params)])
+            async def send(statement: str, new_id: str) -> None:
+                now = self._m._now()
+                params = {**scope.params(), "stepId": step_id, "toolCallId": new_id, "now": now,
+                          "toolCall": {**call, "createdAt": created_at or now}}
+                async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
+                    await commit([(statement, params)])
 
-        _, row = await write_once(self._io, scope, TOOL_CALL, caller_id(tool_call_id, "tool_call_id"), values, send,
-                                  lambda new_id: self._row(Q.TOOL_CALL_GET, {**scope.params(), "toolCallId": new_id}))
-        if row is None:
-            raise NotFoundError(f"no step {step_id} in this scope")
-        return ToolCall.from_row(row)
+            _, row = await write_once(self._io, scope, TOOL_CALL, tool_call_id, values, send,
+                                      lambda new_id: self._row(Q.TOOL_CALL_GET, {**scope.params(), "toolCallId": new_id}))
+            if row is None:
+                raise NotFoundError(f"no step {step_id} in this scope")
+            return ToolCall.from_row(row)
 
     async def complete_trace(
         self,
@@ -202,33 +214,45 @@ class ReasoningMemory:
         Without `completed_at` (now), a trace completed before is completed again with these
         values. With it the completion is replayable: a trace completed with the same outcome,
         success and time is returned as stored and nothing is written; one completed with other
-        values raises IdConflictError before anything is written; and the read back after the
-        write raises IdConflictError when another writer, outside this Memory, completed it
-        with other values in between (the last write is then what is stored)."""
+        values raises IdConflictError before anything is written. The write is conditional, so
+        of two programs completing one trace at the same moment exactly one wins: the other
+        reads the winner's values back and raises IdConflictError."""
         self._m._writable()
         _aware(completed_at, "completed_at")
         replay = Values({"outcome": outcome, "success": success}, {"completedAt": completed_at})
-        missing = NotFoundError(f"no trace {trace_id} in this scope")
-        params = {**scope.params(), "traceId": trace_id}
-        async with self._m._serial(f"trace:{trace_id}"):
+        async with self._m._scoped_write(scope) as commit:
+            missing = NotFoundError(f"no trace {trace_id} in this scope")
+            params = {**scope.params(), "traceId": trace_id}
+            async with self._m._serial(f"trace:{trace_id}"):
+                if completed_at is not None:
+                    found = await self._row(Q.TRACE_GET, params)
+                    if found is None:
+                        raise missing
+                    if found["completedAt"] is not None:
+                        check_held(replay, IdKind.TRACE, trace_id, found)
+                        return Trace.from_row(found)
+                # The caller's time, when given, is the time of this write: the trace's updatedAt too.
+                # Then the write takes the trace's lock first (TRACE_COMPLETE_LOCK) and re-checks
+                # under it (TRACE_COMPLETE_REPLAY): only a trace that is not completed, or completed
+                # with these values, is written, so of two writers completing one trace at the same
+                # moment exactly one wins. Without a `completed_at` the write is the replace it was.
+                now = completed_at or self._m._now()
+                completion = {**params, "outcome": outcome, "success": success, "now": now}
+                statements = [(Q.TRACE_COMPLETE, completion)]
+                if completed_at is not None:
+                    statements = [(Q.TRACE_COMPLETE_LOCK, params), (Q.TRACE_COMPLETE_REPLAY, completion)]
+                await commit(statements)
+            row = await self._row(Q.TRACE_GET, params)
+            if row is None:
+                raise missing
             if completed_at is not None:
-                found = await self._row(Q.TRACE_GET, params)
-                if found is None:
-                    raise missing
-                if found["completedAt"] is not None:
-                    check_held(replay, IdKind.TRACE, trace_id, found)
-                    return Trace.from_row(found)
-            # The caller's time, when given, is the time of this write: the trace's updatedAt too.
-            now = completed_at or self._m._now()
-            await self._m._write([(Q.TRACE_COMPLETE, {**params, "outcome": outcome, "success": success, "now": now})])
-        row = await self._row(Q.TRACE_GET, params)
-        if row is None:
-            raise missing
-        if completed_at is not None:
-            check_held(replay, IdKind.TRACE, trace_id, row)
-        return Trace.from_row(row)
+                check_held(replay, IdKind.TRACE, trace_id, row)
+            return Trace.from_row(row)
 
     async def get_trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
+        return await self._m._read_scope(scope, lambda: self._trace_with_steps(scope, trace_id), hidden=None)
+
+    async def _trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
         found = await self._get(scope, trace_id)
         if found is None:
             return None
@@ -238,21 +262,21 @@ class ReasoningMemory:
     async def list_traces(self, scope: Scope, *, limit: int = 100) -> list[Trace]:
         """The user's traces, newest first; only the conversation's when the scope has one."""
         check_count(limit, "limit", minimum=0)
-        rows = await self._m._read(Q.TRACES_LIST, {**scope.params(), "limit": limit})
+        rows = await self._m._read_scoped(scope, Q.TRACES_LIST, {**scope.params(), "limit": limit})
         return [Trace.from_row(row) for row in rows]
 
     async def get_tool_stats(self, scope: Scope, tool_name: str | None = None) -> list[ToolStats]:
         """Usage per tool, counted from the scope's tool calls: the user's, and only the
         conversation's when the scope has one."""
-        rows = await self._m._read(Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
+        rows = await self._m._read_scoped(scope, Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
         return [ToolStats.from_row(row) for row in rows]
 
     async def get_similar_traces(
         self, scope: Scope, task: str, *, limit: int = 5, success_only: bool = True
     ) -> SearchResult:
-        """Traces whose task is near this one. Needs an embedder; without one
-        the result has no hits and names the legs that could not run."""
-        return await self._m._search(task, scope, "trace", limit, success_only=success_only)
+        """Traces whose task matches this one by keywords or embedding. Without an
+        embedder the vector leg is skipped and the fulltext leg still runs."""
+        return await self._m._search("trace", task, scope, limit=limit, success_only=success_only)
 
     async def record_decision(
         self,
@@ -284,95 +308,98 @@ class ReasoningMemory:
             raise ValueError("chosen must be a non-empty string")
         reason, text, outcome = (_text_arg(v, n) for v, n in ((reason, "reason"), (text, "text"), (outcome, "outcome")))
         precedent, trace_id = _text_arg(precedent, "precedent"), _text_arg(trace_id, "trace_id")
-        decision_id = _text_arg(decision_id, "decision_id")
-        if decision_id is not None:
-            id_text(decision_id, "decision_id")
+        decision_id = caller_id(decision_id, "decision_id")
         alternatives = _list_arg(alternatives, "alternatives", fold=True)
         based_on, entities, rules = (_list_arg(v, n) for v, n in ((based_on, "based_on"), (entities, "entities"), (rules, "rules")))
-        if text is None:
-            text = "Chose " + chosen
-            if alternatives:
-                text += " over " + ", ".join(alternatives)
-            if reason:
-                text += " because " + reason
-            text += "."
+        if precedent is not None and precedent == decision_id:
+            raise ValueError("a decision cannot be its own precedent")
+        async with self._m._scoped_write(scope) as commit:
+            if text is None:
+                text = "Chose " + chosen
+                if alternatives:
+                    text += " over " + ", ".join(alternatives)
+                if reason:
+                    text += " because " + reason
+                text += "."
 
-        if decision_id is None:
-            decision_id = keys.new_id()
-        else:
-            await self._recorded_decision(scope, decision_id)  # free, or one this scope recorded
-        grounding = await self._owned_sources(scope, decision_id, based_on)
-        await self._owned_entities(scope, entities)
-        await self._owned_statements(scope, rules, RULE_LABEL, "is not a policy rule")
-        if precedent is not None:
-            if precedent == decision_id:
-                raise ValueError("a decision cannot be its own precedent")
-            await self._owned_statements(scope, [precedent], "Decision", "is not a decision")
-        conversation_id = scope.conversation_id
-        if trace_id is not None:
-            trace = await self._get(scope, trace_id)
-            if trace is None:
-                raise ScopeError(f"no trace {trace_id} in this scope")
-            if scope.conversation_id is not None and trace.conversation_id != scope.conversation_id:
-                raise ScopeError(f"trace {trace_id} is not in this scope's conversation")
-            conversation_id = trace.conversation_id
+            if decision_id is None:
+                decision_id = keys.new_id()
+            else:
+                await self._recorded_decision(scope, decision_id)  # free, or one this scope recorded
+            grounding = await self._owned_sources(scope, decision_id, based_on)
+            await self._owned_entities(scope, entities)
+            await self._owned_statements(scope, rules, RULE_LABEL, "is not a policy rule")
+            if precedent is not None:
+                await self._owned_statements(scope, [precedent], "Decision", "is not a decision")
+            conversation_id = scope.conversation_id
+            if trace_id is not None:
+                trace = await self._get(scope, trace_id)
+                if trace is None:
+                    raise ScopeError(f"no trace {trace_id} in this scope")
+                if scope.conversation_id is not None and trace.conversation_id != scope.conversation_id:
+                    raise ScopeError(f"trace {trace_id} is not in this scope's conversation")
+                conversation_id = trace.conversation_id
 
-        now = self._m._now()
-        conversation = await ensure_conversation(self._m._read, scope, now) if trace_id is None else []
-        embedding = (await self._m._embed([text]))[0]
-        props = {
-            "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
-            "status": "decided", "conversationId": conversation_id, "traceId": trace_id, "embedding": embedding,
-            "precedentCheckedAt": now if precedent is not None else None,
-        }
-        user = scope.params()
-        one = {**user, "id": decision_id}
-        ops: list[tuple[str, Mapping[str, Any]]] = [
-            *conversation,
-            (Q.DECISION_RECORD, {**one, "now": now, "props": props}),
-            (Q.DECISION_UNLINK_OWN, one),
-            (Q.DECISION_UNLINK_FOLLOWERS, one),
-        ]
-        for label, ids in grounding.items():
-            links = [{"sourceId": decision_id, "targetId": i, "props": {"sourceType": label, "role": "based_on"}} for i in ids]
-            ops.append((Q.RECORDED_DECISION_GROUNDING_WRITE[label], {"links": links}))
-        if entities:
-            ops.append((Q.ABOUT_WRITE, {"links": [{"statementId": decision_id, "entityId": e} for e in entities]}))
-        if rules:
-            ops.append((Q.DECISION_RULES_WRITE, {"links": [{"decisionId": decision_id, "ruleId": r} for r in rules]}))
-        if precedent is not None:
-            ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
-        await self._m._write(ops)
-        found = await self._decisions(scope, [decision_id])
-        if not found:
-            raise ScopeError(f"decision {decision_id} was not written")
-        return found[0]
+            now = self._m._now()
+            conversation = await ensure_conversation(self._m._read, scope, now) if trace_id is None else []
+            embedding = (await self._m._embed([text]))[0]
+            props = {
+                "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
+                "status": "decided", "conversationId": conversation_id, "traceId": trace_id, "embedding": embedding,
+                "precedentCheckedAt": now if precedent is not None else None,
+            }
+            user = scope.params()
+            one = {**user, "id": decision_id}
+            ops: list[tuple[str, Mapping[str, Any]]] = [
+                *conversation,
+                (Q.DECISION_RECORD, {**one, "now": now, "props": props}),
+                (Q.DECISION_UNLINK_OWN, one),
+                (Q.DECISION_UNLINK_FOLLOWERS, one),
+            ]
+            for label, ids in grounding.items():
+                links = [{"sourceId": decision_id, "targetId": i, "props": {"sourceType": label, "role": "based_on"}} for i in ids]
+                ops.append((Q.RECORDED_DECISION_GROUNDING_WRITE[label], {"links": links}))
+            if entities:
+                ops.append((Q.ABOUT_WRITE, {"links": [{"statementId": decision_id, "entityId": e} for e in entities]}))
+            if rules:
+                ops.append((Q.DECISION_RULES_WRITE, {"links": [{"decisionId": decision_id, "ruleId": r} for r in rules]}))
+            if precedent is not None:
+                ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
+            await commit(ops)
+            found = await self._decisions(scope, [decision_id])
+            if not found:
+                raise ScopeError(f"decision {decision_id} was not written")
+            return found[0]
 
     async def set_decision_outcome(self, scope: Scope, decision_id: str, outcome: str | None) -> Decision:
         """Set the outcome of a decision the scope recorded with `record_decision`, and nothing
         else of it; `None` clears it. A decision a write stage wrote is refused, as
-        `record_decision` refuses it."""
+        `record_decision` refuses it. An id another user's decision holds is not told from an
+        unknown one: both raise NotFoundError."""
         self._m._writable()
         decision_id, outcome = required_id(decision_id, "decision_id"), _text_arg(outcome, "outcome")
-        if await self._recorded_decision(scope, decision_id) is None:
-            raise NotFoundError(f"no decision {decision_id} in this scope")
-        params = {**scope.params(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
-        await self._m._write([(Q.DECISION_OUTCOME_SET, params)])
-        return (await self._decisions(scope, [decision_id]))[0]
+        async with self._m._scoped_write(scope) as commit:
+            missing = NotFoundError(f"no decision {decision_id} in this scope")
+            try:
+                found = await self._recorded_decision(scope, decision_id)
+            except ScopeError:  # another user's decision: not told from an unknown one here
+                raise missing from None
+            if found is None:
+                raise missing
+            params = {**scope.params(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
+            await commit([(Q.DECISION_OUTCOME_SET, params)])
+            return (await self._decisions(scope, [decision_id]))[0]
 
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:
         """Past decisions of the scope's user near this situation (ADR 0098): the
-        statement legs over decisions, run by `search()`'s own path for one kind (`search_kind`),
+        statement legs over decisions, run by the namespaces' one search seam (`Memory._search`),
         at most `k` hits of kind `decision` with `Decision` items. Superseded decisions are not
         left out. Each hit's decision comes from the search itself, so every hit it found is
         returned and nothing is read after it (ADR 0256)."""
         if not isinstance(situation, str):
             raise TypeError(f"situation must be a string, got {type(situation).__name__}")
         check_count(k, "k")
-        m = self._m
-        embedding = await _search.query_embedding(m.embedder, m.config, situation, m.calls)
-        hits, reports = await _search.search_kind(m.store, m.config, situation, scope, "decision", k, embedding)
-        return SearchResult(tuple(hits), tuple(reports))
+        return await self._m._search("decision", situation, scope, limit=k)
 
     async def _decisions(self, scope: Scope, ids: Sequence[str]) -> list[Decision]:
         if not ids:

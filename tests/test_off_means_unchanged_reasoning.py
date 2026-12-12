@@ -1,18 +1,15 @@
-"""With every value of rows 9, 16, 17 and 18 at its default, the reasoning namespace,
-search over traces, the context and `forget` send the same statements with the same
-parameters, and leave the same store, as they did before those rows were built
-(docs/candidates/16-reasoning-memory.md section 7, 09-procedural-memory.md section 15).
+"""With every reasoning-related value at its default, the reasoning namespace, search over traces,
+the context and `forget` send the same statements with the same parameters, and leave the same
+store, as a Memory with no reasoning values on.
 
-The recording in `fixtures/off_means_unchanged_reasoning.json` was made by `record()`
-below on the unchanged code, at commit d38a7c6 on branch phase-3-context, before any
-change for those rows: `NAM_RECORD_OFF_FIXTURE=1 uv run pytest
-tests/test_off_means_unchanged_reasoning.py` rewrites it. Do not rewrite it to make
-this test pass; a difference is a change in what the default configuration does.
+The recording in `fixtures/off_means_unchanged_reasoning.json` was made by `record()` below:
+`NAM_RECORD_OFF_FIXTURE=1 uv run pytest tests/test_off_means_unchanged_reasoning.py` rewrites it.
+Do not rewrite it to make this test pass; a difference is a change in what the default
+configuration does.
 
-Since W0, the statements a W0 change replaced are expected in their new form through the one
-translation table, `tests/support/w0_recordings.py` (ADR 0244); every result must still be what
-was recorded.
-"""
+The statements a later change replaced are expected in their current form through the one
+translation table, `tests/support/recording_compatibility.py`; every result must still be what
+was recorded."""
 
 from __future__ import annotations
 
@@ -20,11 +17,15 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conftest import DIM
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from support.recording import RecordingStore, dump, plain
-from test_off_means_unchanged import T0, Embedder, with_complete_forget
-from support.w0_recordings import assert_as_recorded, expected_recording
+from test_off_means_unchanged import T0, Embedder
+from support.recording_compatibility import assert_as_recorded, expected_recording
+
+pytestmark = pytest.mark.w0_exit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "off_means_unchanged_reasoning.json"
 
@@ -85,5 +86,4 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 async def test_off_means_unchanged_for_reasoning(store, monkeypatch):
     recording = await record(store, monkeypatch)
     expected = expected_recording("reasoning", FIXTURE, recording, "NAM_RECORD_OFF_FIXTURE")
-    expected["calls"] = with_complete_forget(expected["calls"])  # ADR 0100
     assert_as_recorded(recording, expected)

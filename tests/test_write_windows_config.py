@@ -1,5 +1,5 @@
-"""Windows (runner specification, section 6.3) and the four write-path configuration
-sections (ADR 0076, Proposed). No store and no model."""
+"""Windows and the four write-path configuration values that shape them: the rules each value
+accepts and what each stage does with it. On both backends where a store is involved; no model."""
 
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ def test_every_write_stage_is_off_by_default():
     for name in ("flush.concurrency", "distill.enabled", "extract.schema", "resolve.auto_merge", "resolve.judge"):
         assert name in values
     assert [values[f"{s}.enabled"] for s in ("distill", "extract", "resolve")] == [False, False, False]
-    assert [values[f"{s}.skip_trivial"] for s in ("distill", "extract")] == [False, False]  # queue row 11
+    assert [values[f"{s}.skip_trivial"] for s in ("distill", "extract")] == [False, False]  # both stages skip
     assert any_stage_enabled(config.with_values({"resolve.enabled": True}))
 
 

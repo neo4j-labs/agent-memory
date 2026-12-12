@@ -29,7 +29,7 @@ from neo4j_agent_memory.write.communities import build_graph, relation_types
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 LINK_PREDICTION = "link_prediction"
 
@@ -61,10 +61,12 @@ class LinkPredictionStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> None:
+        async def one(user: str, size: int) -> bool:
             rows = await suggestions(memory, user, self.config)
-            await write_suggestions(memory, user, rows, config=config, size=size)
+            if not await write_suggestions(memory, user, rows, config=config, size=size):
+                return False
             run.count("suggestions", len(rows))
+            return True
 
         await analyse.each_user(run, LINK_PREDICTION, config, self.config.rerun_fraction, one)
 
@@ -132,9 +134,10 @@ async def suggestions(memory: Memory, user: str, config: Any) -> list[dict[str, 
 
 
 async def write_suggestions(memory: Memory, user: str, rows: Sequence[Mapping[str, Any]], *, config: str = "given",
-                            size: int = 0) -> None:
+                            size: int = 0) -> bool:
     """One transaction for the user (A.4): the lock, the user's suggestions replaced, the record.
-    Also the internal writer the readers' tests use on both backends."""
+    Also the internal writer the readers' tests use on both backends. False when a whole-user
+    forget won the race."""
     memory._writable()
     rows = [{"common": 0, "score": 0.0, **r, "id": r.get("id") or derived_id("suggested-relation", user, r["a"], r["b"])}
             for r in rows]
@@ -146,4 +149,4 @@ async def write_suggestions(memory: Memory, user: str, rows: Sequence[Mapping[st
         ops.append((Q.SUGGESTIONS_WRITE, {"userId": user, "rows": [dict(r) for r in rows], "runHash": digest,
                                           "now": memory._now()}))
     ops.append(analyse.record_op(memory, LINK_PREDICTION, user, config, size, digest))
-    await memory._write(ops)
+    return await memory._write_for_user(user, ops)

@@ -1,13 +1,11 @@
 """A fulltext query is cut to `search.fulltext_max_terms` terms (default 1,024), repeats dropped
-first, and the leg's report says so (ADR 0245; docs/candidates/28-w0-foundations.md, sections 2.2
-and 2.5), on both engines.
+first, and the leg's report says so (ADR 0245), on both engines.
 
 Before the cut, a query of more than 1,024 sanitised terms raised on Relate (`more than 1024
 clauses`) through `search()`, `context()` and the `memory_search` tool; Neo4j 2026.10 raised from
 1,025 terms too, as measured on 2026-12-05. The documentation writers met it as a "1,024-word
 prompt" through the Pydantic AI adapter: sanitising splits `don't` and `$6,200` in two, so about
-1,024 words give more than 1,024 terms. At the default cap no query that ran before is cut.
-"""
+1,024 words give more than 1,024 terms. At the default cap no query that ran before is cut."""
 
 from __future__ import annotations
 
@@ -63,6 +61,41 @@ def test_a_distinct_limit_cuts_distinct_terms_and_leaves_repeats_alone():
     assert capped_terms("a b a b", 4, 2) == "a b a b"  # 4 terms, 2 distinct: within both
     assert capped_terms("a b c a", 4, 2) == "a b"  # 3 distinct
     assert capped_terms("a a a a a", 4, 2) == "a"  # 5 terms
+
+
+# --- The write path's helpers ---------------------------------------------------------------------
+
+
+def test_the_lookup_query_is_none_with_keyword_search_off_or_no_text():
+    """`search.keyword_query`: `None` when `search.fulltext` is off or the text sanitises to
+    nothing, and the store's limits are not read in either case."""
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.search import keyword_query
+
+    class NoLimits:
+        def fulltext_limits(self, properties):
+            raise AssertionError("the limits were read")
+
+    config = MemoryConfig()
+    assert keyword_query(NoLimits(), config.with_values({"search.fulltext": False}), Q.ENTITY_FULLTEXT_SEARCH, "budget") is None
+    assert keyword_query(NoLimits(), config, Q.ENTITY_FULLTEXT_SEARCH, " - !?") is None
+
+
+def test_the_lookup_query_is_cut_at_the_indexs_limits_and_the_setting():
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.search import keyword_query
+
+    config = MemoryConfig()
+    assert keyword_query(_Declaring((3, 2)), config, Q.ENTITY_FULLTEXT_SEARCH, "a b a c") == "a b"
+    assert keyword_query(_Declaring((3, 2)), config.with_values({"search.fulltext_max_terms": 1}),
+                         Q.ENTITY_FULLTEXT_SEARCH, "a b a c") == "a"
+
+
+def test_the_lookup_fetch_size_is_k_times_the_overfetch():
+    from neo4j_agent_memory.search import lookup_fetch
+
+    config = MemoryConfig().with_values({"search.fulltext_overfetch": 7})
+    assert lookup_fetch(3, config) == 21
 
 
 # --- Through the library, on both engines --------------------------------------------------------
@@ -150,6 +183,8 @@ STATEMENTS = {  # name: (label, properties to store, parameters)
                                          {"label": "Fact", "category": None}),
     "CONTEXT_STATEMENT_FULLTEXT_PAGED": ("Statement:Fact", {"text": "w5 w511 w600 budget"}, {}),
     "ENTITY_FULLTEXT_PAGED": ("Entity", {"name": "w5 budget", "description": "w511 w600"}, {}),
+    "TRACE_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "w5 w511 w600 budget"}, {"successOnly": False}),
+    "CONTEXT_TRACES_FULLTEXT_PAGED": ("ReasoningTrace", {"task": "w5 w511 w600 budget", "completedAt": "2026-01-01"}, {}),
     "RECALL_SKILL_FULLTEXT_PAGED": ("Skill", {"name": "w5 budget", "description": "w511 w600", "status": "published"}, {}),
     "DECISION_FULLTEXT_PAGED": ("Statement:Decision", {"text": "w5 w511 w600 budget"},
                                 {"label": "Decision", "category": None}),
@@ -211,8 +246,9 @@ async def test_each_statement_is_cut_at_what_its_index_accepts(indexed, name):
 
 # Every paged statement that replaced a statement of the starting commit. DECISION_FULLTEXT_PAGED
 # replaced STATEMENT_FULLTEXT_PAGED in get_precedents with other fields (the decision's), so its rows
-# are compared with that statement's by id and score in tests/test_reasoning_decisions.py.
-REPLACED = sorted(set(STATEMENTS) - {"DECISION_FULLTEXT_PAGED"})
+# are compared with that statement's by id and score in tests/test_reasoning_decisions.py. The trace
+# fulltext statements are new with schema draft 2 and have no starting-commit form.
+REPLACED = sorted(set(STATEMENTS) - {"DECISION_FULLTEXT_PAGED", "TRACE_FULLTEXT_PAGED", "CONTEXT_TRACES_FULLTEXT_PAGED"})
 
 
 @pytest.mark.own_cypher  # runs the statements the recordings hold, as written
@@ -222,7 +258,7 @@ async def test_no_query_the_starting_commit_ran_returns_anything_else(indexed, n
     whole) against today's: where the old one ran, the rows are the same and nothing is cut;
     where it raised, it raised because the query was past the index's limit, and today's runs."""
     from neo4j_agent_memory import queries as Q
-    from support.w0_recordings import old_statement
+    from support.recording_compatibility import old_statement
     from support.fulltext import bound
 
     old = old_statement(getattr(Q, name))
@@ -239,7 +275,8 @@ async def test_no_query_the_starting_commit_ran_returns_anything_else(indexed, n
         assert (before is not None) == within, (name, len(terms), len(set(terms)))
         rows, report = await leg(indexed, name, text)
         if before is not None:
-            assert rows == before and report.reason is None and not report.cut, (name, len(terms))
+            assert {r["id"] for r in rows} == {r["id"] for r in before} and report.reason is None and not report.cut, (
+                name, len(terms))
         else:
             assert report.cut and report.reason.startswith("query cut to"), (name, len(terms))
 

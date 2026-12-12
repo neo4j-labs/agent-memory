@@ -7,7 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory.tools import MEMORY_TOOLS, TOOL_TEXT_CHARS, call_tool, call_tool_sync, memory_tools
-from phase4_support import BACKENDS, SyncStandIn, sync_memory
+from sync_support import BACKENDS, SyncStandIn, sync_memory
 from test_context_traces import BASE, QUERY, Embedder, make, trace
 
 S = Scope("u1", conversation_id="c9")
@@ -36,7 +36,7 @@ def test_the_default_list_leaves_it_out_only_for_a_memory_that_says_it_has_no_em
         named = memory_tools(plain, S, include=["memory_search", TOOL])
         assert names(named) == ["memory_search", TOOL]
         assert named[1].execute(task=QUERY) == {"context": "", "unavailable": ["trace vector: no embedder is configured"]}
-        # Anything passed is taken as written, the constant itself included (the owner's "default of None").
+        # Anything passed is taken as written, the constant itself included (the documented default is None).
         assert names(memory_tools(plain, S, include=MEMORY_TOOLS)) == list(MEMORY_TOOLS)
         assert names(memory_tools(plain, S, include=None)) == names(memory_tools(plain, S))
     finally:

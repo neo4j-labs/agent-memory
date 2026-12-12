@@ -124,7 +124,7 @@ def test_search_runs_the_vector_leg_before_the_fulltext_leg():
 
     class Store:
         async def read(self, cypher, params):
-            return []
+            return [{"pageSize": 0, "rows": []}]  # a paged statement's one row, empty
 
     legs, reports = asyncio.run(search.run_legs(
         Store(), MemoryConfig(), "hotel", Scope("alice"), "message", 10, [0.0] * 8))

@@ -41,22 +41,27 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
-from itertools import chain, islice
-from typing import TYPE_CHECKING, Any, Iterator, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, cut
 from neo4j_agent_memory._render import Statement
-from neo4j_agent_memory.checks import capped_terms, sanitise_fulltext, term_limits
 from neo4j_agent_memory.config import RECONCILE_PROMPTS
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import derived_id, normalise_name
-from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, parse, with_retries
+from neo4j_agent_memory.write.reconcile_candidates import (
+    CandidateDiscovery,
+    Item,
+    Lane,
+    Pair,
+    _distinct,
+    _slot_order,
+    _Standing,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import ReconcileConfig
@@ -146,8 +151,6 @@ assert tuple(PROMPTS) == RECONCILE_PROMPTS
 SUPERSEDED_BY, CONTRADICTS = "SUPERSEDED_BY", "CONTRADICTS"
 REASON_CHARS = 200
 FIELD_CHARS = 60  # a category or a date on a pair's header line
-KNN_SEED = 7
-KNN_OVERFETCH = 4  # KNN's topK multiplier while `reconcile.exclude_same_conversation` is on
 DISTILL_OFF = "distill.enabled is off: reconcile covers only messages an earlier distillation processed"
 SHARED_KNN = "reconcile: shared statements use the vector lane; KNN runs per user"
 NO_EMBEDDER_KNN = "reconcile: no embedder, so the fulltext lane is used"
@@ -176,59 +179,11 @@ class Reconciled(BaseModel):
 # --- Statements as reconciliation sees them ---------------------------------------------
 
 
-def family(row: Mapping[str, Any]) -> str | None:
-    """Statements are compared only within a family."""
-    labels = row.get("labels") or ()
-    if "Decision" in labels:
-        return "decision"
-    if "Preference" in labels:
-        return "preference"
-    if "Fact" in labels:
-        return "property" if row.get("kind") == "property" else "fact"
-    return None
-
-
 def _clean(value: Any, limit: int | None = None) -> str:
     """White space, every line boundary included, collapsed to single spaces (`collapse`); cut
     with ` […]`."""
     text = collapse(value)
     return text if limit is None else cut(text, limit)
-
-
-@dataclass
-class Item:
-    row: dict[str, Any]
-
-    @property
-    def id(self) -> str:
-        return self.row["id"]
-
-    @property
-    def family(self) -> str | None:
-        return family(self.row)
-
-    @property
-    def said_at(self) -> datetime | None:
-        said = self.row.get("saidAt")
-        return said if isinstance(said, datetime) else None
-
-    @property
-    def source_id(self) -> str | None:
-        return self.row.get("sourceId")
-
-    def order(self) -> tuple:
-        """When it was said, then its conversation, then its place in it, then its id."""
-        said = self.said_at
-        index = self.row.get("sourceIndex")
-        return (said is not None, said.timestamp() if said else 0.0, self.row.get("sourceConversationId") or "",
-                index if isinstance(index, int) else -1, self.id)
-
-    def text_key(self) -> str:
-        return " ".join((self.row.get("text") or self.row.get("preference") or "").lower().split())
-
-    def slot(self) -> tuple[str, str, str, bool]:
-        return (normalise_name(self.row.get("subject") or ""), normalise_name(self.row.get("predicate") or ""),
-                normalise_name(self.row.get("object") or ""), bool(self.row.get("denial")))
 
 
 def render_line(role: str, item: Item, chars: int) -> str:
@@ -251,18 +206,6 @@ def render_pairs(pairs: Sequence[tuple[Item, Item]], chars: int) -> str:
 
 
 @dataclass
-class Pair:
-    new: Item
-    candidate: Item
-    lane: str
-    similarity: float | None
-
-    @property
-    def ordered(self) -> tuple[Item, Item]:
-        return tuple(sorted((self.new, self.candidate), key=Item.order))  # type: ignore[return-value]
-
-
-@dataclass
 class Decision:
     pair: Pair
     type: str
@@ -270,61 +213,6 @@ class Decision:
     method: str
     reason: str
     closed: bool = False
-
-
-def _same_conversation(item: Item, other: Item) -> bool:
-    """Both derived from messages of one conversation (`reconcile.exclude_same_conversation`)."""
-    conversation = item.row.get("sourceConversationId")
-    return conversation is not None and other.row.get("sourceConversationId") == conversation
-
-
-class _Standing:
-    """The same-kind lane's statements of one user (or the shared ones) for one flush (section
-    22): each category normalised once, and each kind's statements, and each kind and
-    category's, kept in the lane's order (the most recently said first, then by id)."""
-
-    def __init__(self, items: Sequence[Item]) -> None:
-        self.items: dict[str, Item] = {}
-        self.category: dict[str, str] = {}
-        self._order: dict[tuple[str, ...], list[Item]] | None = None
-        self.add(items)
-
-    def add(self, items: Sequence[Item]) -> None:
-        for item in items:
-            if item.id not in self.items:
-                self.items[item.id] = item
-                self.category[item.id] = normalise_name(item.row.get("category") or "")
-                self._order = None
-
-    def of(self, kind: str, category: str | None = None) -> list[Item]:
-        if self._order is None:
-            def rank(c: Item) -> tuple:
-                said = c.said_at
-                return (said is None, -said.timestamp() if said else 0.0, c.id)
-
-            self._order = {}
-            for c in sorted(self.items.values(), key=rank):
-                k = c.row.get("kind") or "preference"
-                self._order.setdefault((k,), []).append(c)
-                self._order.setdefault((k, self.category[c.id]), []).append(c)
-        return self._order.get((kind,) if category is None else (kind, category), [])
-
-    def drop(self, ids: set[str]) -> None:
-        """Statements found deleted since the read."""
-        for statement_id in ids & set(self.items):
-            del self.items[statement_id], self.category[statement_id]
-            self._order = None
-
-    def linked(self, cleared: Sequence[tuple[str, str]], closed: Sequence[tuple[str, str]]) -> None:
-        """What `_write` did: the links between each cleared pair deleted (either direction),
-        then each closed supersession (earlier, later) written."""
-        for a, b in cleared:
-            for x, y in ((a, b), (b, a)):
-                if x in self.items and y in (self.items[x].row.get("closedBy") or ()):
-                    self.items[x].row["closedBy"] = [t for t in self.items[x].row["closedBy"] if t != y]
-        for earlier, later in closed:
-            if earlier in self.items and later not in (self.items[earlier].row.get("closedBy") or ()):
-                self.items[earlier].row["closedBy"] = [*(self.items[earlier].row.get("closedBy") or ()), later]
 
 
 @dataclass
@@ -358,15 +246,15 @@ class ReconcileStage:
             upstreams.append("extract")
             if config.resolve.enabled:
                 upstreams.append("resolve")  # never ahead of resolution, which decides the live entity
-        self.upstreams = tuple(upstreams) or ("distill",)
-        self.upstream = self.upstreams[0]
+        # No upstream when neither is on: the unit then runs to the conversation's last message,
+        # rather than to a stage that is off (which never moves its cursor).
+        self.upstreams = tuple(upstreams)
+        self.upstream = self.upstreams[0] if self.upstreams else None
         from neo4j_agent_memory.write.properties import classes
 
         self.classes = classes(config)
         self._repaired: set[str | None] = set()
-        self._knn: dict[str | None, dict[str, dict[str, float]]] = {}
-        self._standing: dict[tuple[bool, str | None], _Standing] = {}  # the kind lane's read, per flush
-        self._gds = False
+        self._candidates = CandidateDiscovery(self.config, self.prompt)
 
     async def begin(self, run: Any) -> None:
         """Notes, and with `"knn"` the GDS check, before anything is written."""
@@ -384,7 +272,7 @@ class ReconcileStage:
             if memory.embedder is None:
                 run.notes.append(NO_EMBEDDER_KNN)
             else:
-                self._gds = True
+                self._candidates.use_knn()
 
     # --- A unit -------------------------------------------------------------------------
 
@@ -420,7 +308,7 @@ class ReconcileStage:
             return
         self._repaired.add(scope.user_id)
         cypher = Q.for_user(scope, user=Q.RECONCILE_UNTIL_REPAIR_USER, shared=Q.RECONCILE_UNTIL_REPAIR_SHARED)
-        await run.memory._write([(cypher, {"userId": scope.params()["userId"]})])
+        await run.write_for_user(scope.user_id, [(cypher, {"userId": scope.params()["userId"]})])
 
     async def reconcile(self, run: Any, scope: Scope, news: Sequence[Item],
                         cursors: Mapping[str, Mapping[str, Any]] | None) -> None:
@@ -438,269 +326,11 @@ class ReconcileStage:
 
     async def _pairs(self, run: Any, scope: Scope, batch: Sequence[Item], position: Mapping[str, int],
                      cursors: Mapping[str, Mapping[str, Any]] | None) -> tuple[list[Pair], list[Pair]]:
-        """The pairs to decide, and those of them that carry a link this stage wrote under
-        another prompt (decided again now, so that link is cleared whatever the new answer)."""
-        memory, config = run.memory, self.config
-        user = scope.params()["userId"]
-        found: dict[str, dict[str, tuple[str, float | None]]] = {item.id: {} for item in batch}
-        # Slot lane: facts with the same subject and predicate, the most recently said; none,
-        # and no read, with `reconcile.slot_candidates` at 0.
-        facts = [item for item in batch if item.family == "fact"] if config.slot_candidates else []
-        if facts:
-            predicates = sorted({(item.row.get("predicate") or "").strip().lower() for item in facts} - {""})
-            cypher = Q.for_user(scope, user=Q.RECONCILE_SLOT_CANDIDATES_USER, shared=Q.RECONCILE_SLOT_CANDIDATES_SHARED)
-            slots = await memory._read(cypher, {"userId": user, "predicates": predicates}) if predicates else []
-            for item in facts:
-                subject, predicate = item.slot()[:2]
-                same = [row for row in slots if row["id"] != item.id
-                        and normalise_name(row["subject"] or "") == subject
-                        and normalise_name(row["predicate"] or "") == predicate]
-                same.sort(key=lambda r: (not isinstance(r["saidAt"], datetime),
-                                         -r["saidAt"].timestamp() if isinstance(r["saidAt"], datetime) else 0.0, r["id"]))
-                for row in same:
-                    found[item.id].setdefault(row["id"], ("slot", None))
-        # Similarity lanes for facts, preferences and decisions.
-        knn = await self._knn_for(run, scope) if self._gds and not scope.shared else None
-        for item in batch:
-            if item.family not in ("fact", "preference", "decision"):
-                continue
-            if knn is not None:
-                for other, similarity in sorted(knn.get(item.id, {}).items(), key=lambda kv: (-kv[1], kv[0])):
-                    found[item.id].setdefault(other, ("knn", similarity))
-            elif memory.embedder is not None:
-                vector = item.row.get("embedding")
-                if vector is None:
-                    continue
-                cypher = Q.for_user(scope, user=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER,
-                                    shared=Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED)
-                if config.exclude_same_conversation:
-                    rows = await self._other_conversations(memory, cypher, user, vector, item)
-                else:
-                    rows = await memory._read(cypher, {"userId": user, "embedding": vector, "k": config.pool,
-                                                       "fetch": config.pool * memory.config.search.fulltext_overfetch})
-                for row in rows:
-                    if family(row) == item.family and float(row["score"]) >= config.similarity_floor:
-                        found[item.id].setdefault(row["id"], ("vector", float(row["score"])))
-            else:
-                text = capped_terms(sanitise_fulltext(item.row.get("text") or item.row.get("preference") or ""), *term_limits(
-                    memory.store, Q.FULLTEXT_INDEX_OF[Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH],
-                    memory.config.search.fulltext_max_terms))
-                if not text:
-                    continue
-                fetch = config.pool * memory.config.search.fulltext_overfetch
-                for row in await memory._read(Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH,
-                                              {"userId": user, "text": text, "k": fetch, "fetch": fetch}):
-                    if family(row) == item.family:
-                        found[item.id].setdefault(row["id"], ("fulltext", None))
-        # Same-kind lane (`reconcile.kind_candidates`), after the similarity lanes: its N go to
-        # statements no other lane found and pairs not yet decided.
-        kinds = [item for item in batch if item.family == "preference"] if config.kind_candidates else []
-        if kinds:
-            standing = await self._standing_for(run, scope, kinds)
-            ranked = {item.id: self._same_kind(item, standing, position, cursors, found[item.id]) for item in kinds}
-            for item_id, others in (await self._kind_choice(run, user, ranked, standing)).items():
-                for other in others:
-                    found[item_id].setdefault(other.id, ("kind", None))
-        # Property lane: facts about the same live entity with the same property.
-        props = [item for item in batch if item.family == "property"]
-        entity_of: dict[str, list[str]] = {}
-        if props:
-            for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": [i.id for i in props]}):
-                entity_of.setdefault(row["sourceId"], []).append(row["entityId"])
-            ids = sorted({e for es in entity_of.values() for e in es})
-            query = Q.PROPERTY_FACTS_OF_ENTITIES_SHARED if scope.shared else Q.PROPERTY_FACTS_OF_ENTITIES_USER
-            facts_of = await memory._read(query, {"userId": user, "entityIds": ids}) if ids else []
-            for item in props:
-                mine = set(entity_of.get(item.id, ()))
-                for row in facts_of:
-                    if (row["entityId"] in mine and row["factId"] != item.id
-                            and normalise_name(row["predicate"] or "") == normalise_name(item.row.get("predicate") or "")):
-                        found[item.id].setdefault(row["factId"], ("property", None))
-        # What each candidate is: source, family, superseded, and (for facts) its entities.
-        candidate_ids = sorted({c for lanes in found.values() for c in lanes})
-        if not candidate_ids:
-            return [], []
-        rows = await memory._read(Q.RECONCILE_STATEMENTS, {"userId": user, "ids": candidate_ids})
-        details = {item.id: item for item in _distinct([Item(dict(row)) for row in rows])}
-        fact_ids = sorted({i.id for i in batch if i.family == "fact"}
-                          | {c for i in batch if i.family == "fact" for c, (lane, _) in found[i.id].items() if lane != "slot"})
-        about: dict[str, set[str]] = {}
-        if fact_ids:
-            for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": fact_ids}):
-                about.setdefault(row["sourceId"], set()).add(row["entityId"])
-        decided, linked = await self._decided(run, user, found)
-        pairs: list[Pair] = []
-        for item in batch:
-            kept: list[Pair] = []
-            for other, (lane, similarity) in found[item.id].items():
-                c = details.get(other)
-                if c is None or c.id == item.id or c.family != item.family:
-                    continue
-                if c.row.get("origin") == LEARN_ORIGIN:
-                    continue  # a decision learn() drew from an agent's run, not one the user stated
-                if c.row.get("superseded") and (item.id, c.id) not in linked:
-                    continue  # a pair whose own link is another prompt's is decided again
-                if item.source_id is not None and c.source_id == item.source_id:
-                    continue  # statements of one message are one reading of one turn
-                if config.exclude_same_conversation and _same_conversation(item, c):
-                    continue  # no candidate from the new statement's own conversation
-                if not self._processed(c, item, position, cursors):
-                    continue
-                if (item.id, c.id) in decided:
-                    continue
-                if item.family == "fact" and lane != "slot":
-                    same_subject = item.slot()[0] and c.slot()[0] == item.slot()[0]
-                    if not same_subject and not (about.get(item.id, set()) & about.get(c.id, set())):
-                        continue
-                kept.append(Pair(item, c, lane, similarity))
-            slot = [p for p in kept if p.lane == "slot"][:config.slot_candidates]
-            rest = sorted((p for p in kept if p.lane not in ("slot", "kind")),
-                          key=lambda p: (-(p.similarity if p.similarity is not None else 0.0), p.candidate.id))
-            # The kind lane only fills what the slot and similarity lanes leave.
-            same_kind = [p for p in kept if p.lane == "kind"][:config.kind_candidates]  # none while the value is 0
-            pairs.extend([*slot, *rest, *same_kind][:config.max_candidates])
-        return pairs, [p for p in pairs if (p.new.id, p.candidate.id) in linked]
+        return await self._candidates.pairs(run, scope, batch, position, cursors)
 
     async def _standing_for(self, run: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
-        """The user's (or the shared) preferences and instructions, read once per user per flush
-        and kept current: a statement of this batch the first read did not see is
-        read by id, and every link this stage writes or clears is applied (`_write`). A stated
-        limit: the read is a snapshot, so a statement another writer adds during the flush, and
-        that is not one this flush reconciles, is not offered to the statements reconciled in
-        this flush; the next flush offers it."""
-        key = (scope.shared, scope.params()["userId"])
-        user = {"userId": scope.params()["userId"]}
-        standing = self._standing.get(key)
-        if standing is None:
-            cypher = Q.for_user(scope, user=Q.RECONCILE_KIND_CANDIDATES_USER, shared=Q.RECONCILE_KIND_CANDIDATES_SHARED)
-            standing = self._standing[key] = _Standing(_distinct([Item(dict(r)) for r in await run.memory._read(cypher, user)]))
-        unseen = sorted({item.id for item in kinds} - set(standing.items))
-        if unseen:
-            cypher = Q.for_user(scope, user=Q.RECONCILE_KIND_CANDIDATES_OF_IDS_USER,
-                                shared=Q.RECONCILE_KIND_CANDIDATES_OF_IDS_SHARED)
-            standing.add(_distinct([Item(dict(r)) for r in await run.memory._read(cypher, {**user, "ids": unseen})]))
-        return standing
+        return await self._candidates.standing_for(run, scope, kinds)
 
-    def _same_kind(self, item: Item, standing: _Standing, position: Mapping[str, int],
-                   cursors: Mapping[str, Mapping[str, Any]] | None, found: Mapping[str, Any] = ()) -> Iterator[Item]:
-        """The same-kind lane's candidates of a new preference or instruction, best first: the
-        user's statements of the same kind (a preference's preferences, an instruction's
-        instructions; a missing kind counts as a preference) that the other lanes' filters
-        would keep (not itself, not of its message, processed, not superseded unless by this
-        very statement, not drawn by `learn`, and with `reconcile.exclude_same_conversation` not
-        of its conversation), and that no other lane found for it (`found`), whatever their
-        similarity; the same category first, then the most recently said, then by id. Never a
-        statement of another kind, so the lane never decides across kinds."""
-        kind = item.row.get("kind") or "preference"
-        category = normalise_name(item.row.get("category") or "")
-        exclude = self.config.exclude_same_conversation
-        first = standing.of(kind, category) if category else []
-        rest = (c for c in standing.of(kind) if not category or standing.category[c.id] != category)
-        for c in chain(first, rest):
-            if (c.id != item.id and c.id not in found and c.family == "preference" and c.row.get("origin") != LEARN_ORIGIN
-                    and not (item.source_id is not None and c.source_id == item.source_id)
-                    and not (c.row.get("closedBy") and item.id not in c.row["closedBy"])
-                    and not (exclude and _same_conversation(item, c))
-                    and self._processed(c, item, position, cursors)):
-                yield c
-
-    async def _kind_choice(self, run: Any, user: str | None, ranked: Mapping[str, Iterator[Item]],
-                           standing: _Standing) -> dict[str, list[Item]]:
-        """`reconcile.kind_candidates` of each new statement's ranked candidates whose pair is not
-        decided yet (by a rule, or under this prompt) and that still exist: taken in rank order,
-        the decided ones and those deleted since the flush's read (then also dropped from it) read
-        for each round and replaced by the next, until each has its number or none is left."""
-        want = self.config.kind_candidates
-        chosen: dict[str, list[Item]] = {item_id: [] for item_id in ranked}
-        pending = dict(ranked)
-        while pending:
-            asked: dict[str, tuple[int, list[Item]]] = {}
-            for item_id, others in pending.items():
-                need = want - len(chosen[item_id])
-                taken = list(islice(others, need))
-                if taken:
-                    asked[item_id] = (need, taken)
-            if not asked:
-                break
-            decided, _ = await self._decided(run, user, {item_id: [c.id for c in taken] for item_id, (_, taken) in asked.items()})
-            wanted = sorted({c.id for item_id, (_, taken) in asked.items() for c in taken if (item_id, c.id) not in decided})
-            there = {row["id"] for row in await run.memory._read(Q.RECONCILE_STATEMENTS, {"userId": user, "ids": wanted})}
-            standing.drop(set(wanted) - there)
-            again = {}
-            for item_id, (need, taken) in asked.items():
-                kept = [c for c in taken if (item_id, c.id) not in decided and c.id in there]
-                chosen[item_id] += kept
-                if len(taken) == need and len(kept) < need:  # some were decided, and more may follow
-                    again[item_id] = pending[item_id]
-            pending = again
-        return chosen
-
-    async def _other_conversations(self, memory: Any, cypher: str, user: str | None, vector: Any,
-                                   item: Item) -> list[Mapping[str, Any]]:
-        """The vector lane with `reconcile.exclude_same_conversation`: up to `pool`
-        rows of the item's family, above the floor and not of its own conversation. The query is
-        asked again with twice the rows while its own conversation's rows crowd those out, and
-        stops when it has them, when the index has no more, or when the last row is under the
-        floor (the rows come best first, so no later row can pass)."""
-        config, own = self.config, item.row.get("sourceConversationId")
-        k = config.pool
-        while True:
-            rows = await memory._read(cypher, {"userId": user, "embedding": vector, "k": k,
-                                               "fetch": k * memory.config.search.fulltext_overfetch})
-            other = [r for r in rows if own is None or r.get("conversationId") != own]
-            passing = [r for r in other if family(r) == item.family and float(r["score"]) >= config.similarity_floor]
-            if (len(passing) >= config.pool or len(rows) < k
-                    or (rows and float(rows[-1]["score"]) < config.similarity_floor)):
-                return passing[:config.pool]
-            k *= 2
-
-    def _processed(self, c: Item, item: Item, position: Mapping[str, int],
-                   cursors: Mapping[str, Mapping[str, Any]] | None) -> bool:
-        """Whether `c` counts as already processed: explicit, or behind reconcile's own cursor in its
-        conversation, or a new statement of this unit earlier in its order."""
-        if c.id in position:
-            return position[c.id] < position[item.id]
-        if cursors is None or c.source_id is None:
-            return True
-        cursor = cursors.get(c.row.get("sourceConversationId") or "")
-        index = c.row.get("sourceIndex")
-        if cursor is None or cursor["throughIndex"] is None or not isinstance(index, int):
-            return False
-        created = c.row.get("conversationCreatedAt")
-        stored = cursor["conversationCreatedAt"]
-        if (created is None) != (stored is None) or (created is not None and created != stored):
-            return False  # a cursor left by an earlier conversation with this id
-        return (index, c.source_id) <= (cursor["throughIndex"], cursor["throughId"])
-
-    async def _decided(self, run: Any, user: str | None,
-                       found: Mapping[str, Mapping[str, Any]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-        """Pairs this stage already decided by a rule, or under the same prompt; and the pairs
-        that carry only links decided under another prompt."""
-        pairs = [{"a": a, "b": b} for a, lanes in found.items() for b in sorted(lanes)]
-        if not pairs:
-            return set(), set()
-        out: set[tuple[str, str]] = set()
-        linked: set[tuple[str, str]] = set()
-        for row in await run.memory._read(Q.RECONCILE_DECIDED_BETWEEN, {"userId": user, "statementPairs": pairs}):
-            linked.add((row["a"], row["b"]))
-            if (row["method"] or "").startswith("rule:") or row["prompt"] == self.prompt:
-                out.add((row["a"], row["b"]))
-        return out, linked - out
-
-    async def _knn_for(self, run: Any, scope: Scope) -> dict[str, dict[str, float]]:
-        """One KNN job per user per flush; each statement's neighbours, both directions."""
-        user = scope.user_id
-        if user in self._knn:
-            return self._knn[user]
-        from neo4j_agent_memory.write.reconcile_knn import neighbours
-
-        bounds = run.memory.config.analytics
-        # With the conversation filter, a statement's own conversation could fill its topK, so
-        # KNN is asked KNN_OVERFETCH times as many; off, it is asked for `pool`.
-        top_k = self.config.pool * (KNN_OVERFETCH if self.config.exclude_same_conversation else 1)
-        self._knn = {user: await neighbours(run.memory.store, user, top_k, self.config.similarity_floor, KNN_SEED,
-                                            timeout=bounds.timeout_seconds, grace=bounds.grace_seconds)}
-        return self._knn[user]
 
     # --- Decisions -------------------------------------------------------------------------
 
@@ -901,14 +531,14 @@ class ReconcileStage:
             earlier, later = d.pair.ordered
             props: dict[str, Any] = {
                 "id": derived_id("reconcile", d.type, earlier.id, later.id), "probability": round(d.probability, 6),
-                "method": d.method, "reason": d.reason, "lane": d.pair.lane, "stage": self.name, "decidedAt": now,
+                "method": d.method, "reason": d.reason, "lane": d.pair.lane.name, "stage": self.name, "decidedAt": now,
             }
             if d.type == SUPERSEDED_BY:
                 props["closed"] = d.closed
             if d.method == "judge":
                 props["prompt"], props["model"] = self.prompt, run.model
-            if d.pair.similarity is not None:
-                props["similarity"] = round(d.pair.similarity, 6)
+            if d.pair.lane.similarity is not None:
+                props["similarity"] = round(d.pair.lane.similarity, 6)
             rows.setdefault((earlier.id, later.id), {"earlierId": earlier.id, "laterId": later.id, "type": d.type,
                                                      "props": props})
         chosen = list(rows.values())
@@ -922,11 +552,13 @@ class ReconcileStage:
                 ops.append((cypher, {**user, "decisions": links}))
         until = {r["earlierId"] for r in chosen} | {i for p in stale for i in (p.new.id, p.candidate.id)}
         ops.append((Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": sorted(until)}))
-        await run.memory._write(ops)
-        standing = self._standing.get((scope.shared, user["userId"]))
-        if standing is not None:  # the kind lane's read kept current
-            standing.linked([(r["earlierId"], r["laterId"]) for r in cleared],
-                            [(r["earlierId"], r["laterId"]) for r in chosen if r["type"] == SUPERSEDED_BY and r["props"]["closed"]])
+        if not await run.write_for_user(scope.user_id, ops, n=len(decisions) or len(stale)):
+            return
+        self._candidates.linked(
+            scope,
+            [(r["earlierId"], r["laterId"]) for r in cleared],
+            [(r["earlierId"], r["laterId"]) for r in chosen if r["type"] == SUPERSEDED_BY and r["props"]["closed"]],
+        )
         if stale:
             run.count("stale_cleared", len(stale))
         run.count("superseded_by", sum(1 for r in chosen if r["type"] == SUPERSEDED_BY))
@@ -962,25 +594,17 @@ def _missing(reply: Reconciled, n: int) -> list[int]:
     return [i for i in range(1, n + 1) if i not in ok]
 
 
-def _distinct(items: Sequence[Item]) -> list[Item]:
-    """The first row of each statement (a statement with several source rows keeps its first)."""
-    seen: dict[str, Item] = {}
-    for item in items:
-        seen.setdefault(item.id, item)
-    return list(seen.values())
-
-
 async def undo(memory: Memory, scope: Scope, earlier_id: str, later_id: str) -> int:
     """Delete this stage's links between two statements and recompute the earlier one's
     `validUntil` (internal, not a public verb). Returns how many links it
     deleted. The pair stays undecided until its unit is processed again (`reset_stage`)."""
-    memory._writable()
-    user = {"userId": scope.params()["userId"]}
-    pairs = [{"a": earlier_id, "b": later_id}]
-    found = await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {**user, "statementPairs": pairs})
-    if found:
-        await memory._write([
-            (Q.RECONCILE_PAIR_CLEAR, {**user, "decisions": [{"earlierId": earlier_id, "laterId": later_id}]}),
-            (Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": [earlier_id]}),
-        ])
-    return len(found)
+    async with memory._scoped_write(scope) as commit:
+        user = {"userId": scope.params()["userId"]}
+        pairs = [{"a": earlier_id, "b": later_id}]
+        found = await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {**user, "statementPairs": pairs})
+        if found:
+            await commit([
+                (Q.RECONCILE_PAIR_CLEAR, {**user, "decisions": [{"earlierId": earlier_id, "laterId": later_id}]}),
+                (Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": [earlier_id]}),
+            ])
+        return len(found)
