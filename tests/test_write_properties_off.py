@@ -35,6 +35,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, distill_reply, edge, ent, judge_reply, node, rel
 from support.recording_compatibility import translate
+from support.recording_identity import normalise_minted
 
 pytestmark = pytest.mark.w0_exit
 
@@ -117,6 +118,7 @@ async def record(backend: Any, config: MemoryConfig, monkeypatch: Any) -> dict[s
     import neo4j_agent_memory.keys as keys_module
 
     counter = iter(range(1000))
+    monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):03d}")
     store = RecordingStore(backend)
     memory = Memory(store, Names(), config, llm=llm(), clock=lambda: CLOCK)
@@ -161,6 +163,7 @@ async def test_write_stages_unchanged_with_property_resolution_off(store, tmp_pa
     if os.environ.get("NAM_RECORD_WRITE_FIXTURE") == "1":
         FIXTURE.write_text(json.dumps(recordings, indent=1, sort_keys=True) + "\n")
     expected = translate("write_stages", json.loads(FIXTURE.read_text()))
+    recordings, expected = normalise_minted(recordings), normalise_minted(expected)
     for name in CONFIGS:
         assert canonical(recordings[name]["calls"]) == canonical(with_variants(expected[name]["calls"])), (name, "calls")
         for part in ("reports", "store"):
@@ -228,6 +231,7 @@ async def test_the_default_judge_prompt_is_judge_v2(store, tmp_path, monkeypatch
         recording = await record(target, default, monkeypatch)
     expected = translate("write_stages", with_prompt(json.loads(FIXTURE.read_text())["schema_free"], "judge-v1", "judge-v2"), at=("schema_free",))
     assert '"judge-v1"' not in json.dumps(recording)
+    recording, expected = normalise_minted(recording), normalise_minted(expected)
     assert canonical(recording["calls"]) == canonical(with_variants(expected["calls"]))
     for part in ("reports", "store"):
         assert recording[part] == expected[part], part

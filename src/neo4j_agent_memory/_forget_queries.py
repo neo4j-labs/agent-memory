@@ -23,7 +23,7 @@ class ForgetStep:
             return ""
         # The transactional skill match already yields versions alongside
         # their owner. In a bounded job only the children are safe to erase
-        # until the owner's last version (and pending head) is gone.
+        # while any revision or concurrent head remains.
         if self.versions:
             return (f"OPTIONAL MATCH ({self.target})-[:EARLIER_REVISION|HAS_VERSION]->(prior) "
                     f"WHERE prior:MemoryRevision OR prior:SkillVersion "
