@@ -31,6 +31,14 @@ _DIRECT_WRITES = frozenset({
 })
 
 
+_STEPS_BY_STATEMENT = {step.statement: step for step in Q.user_forget_steps()}
+
+
+def bounded_forget_statement(statement: str, *, remaining: bool = False) -> str:
+    step = _STEPS_BY_STATEMENT[statement]
+    return step.remaining if remaining else step.bounded
+
+
 def job_lookup(user: str | None) -> list[Any]:
     return ["read", Q.FORGET_JOB, {"jobId": f"forget:{user or ''}"}]
 
@@ -84,8 +92,8 @@ def batched_user_forget(ops: list[tuple[str, dict[str, Any]]], recording: str) -
         for index, statement in enumerate(_USER_STEPS):
             nonempty = pass_index == 0 and statement in _FORGET_NONEMPTY.get(recording, set())
             for _ in range(2 if nonempty else 1):
-                out.append(["read", Q.bounded_forget_statement(statement, remaining=True), params])
-                out.append(["write_batch", [[Q.bounded_forget_statement(statement), params]]])
+                out.append(["read", bounded_forget_statement(statement, remaining=True), params])
+                out.append(["write_batch", [[bounded_forget_statement(statement), params]]])
             out.append(["write_batch", [[Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1}]]])
     out.append(["write_batch", [[Q.FORGET_JOB_DELETE, job]]])
     return out

@@ -801,6 +801,10 @@ ScopeError = "The user's whole-user forget job is pending; write again after `fo
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
 TypeError = "`ids` is a string, or holds something other than strings."
+SchemaError = "The store has no schema record. Run `setup()` before writing."
+UpgradeRequiredError = "The store uses a different schema version or draft."
+["RetentionMemory.reinstate".ignore]
+EmbeddingLengthError = "Retention updates carry no embeddings."
 
 ["RetentionMemory.release"]
 text = "Gives the given `kept` items of the user back to the retention policies; the next `flush()` with retention on decides them."
@@ -814,6 +818,10 @@ ScopeError = "The user's whole-user forget job is pending; write again after `fo
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
 TypeError = "`ids` is a string, or holds something other than strings."
+SchemaError = "The store has no schema record. Run `setup()` before writing."
+UpgradeRequiredError = "The store uses a different schema version or draft."
+["RetentionMemory.release".ignore]
+EmbeddingLengthError = "Retention updates carry no embeddings."
 
 ["RetentionMemory.clear"]
 text = "Removes every retention state but `kept` from the user's items, for example after switching retention off, when the step no longer runs and leaves its states in place."
@@ -825,6 +833,10 @@ scope = "Whose items to clear."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
+SchemaError = "The store has no schema record. Run `setup()` before writing."
+UpgradeRequiredError = "The store uses a different schema version or draft."
+["RetentionMemory.clear".ignore]
+EmbeddingLengthError = "Retention updates carry no embeddings."
 
 # --- Scope -----------------------------------------------------------------------------------
 

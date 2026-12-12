@@ -35,7 +35,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.llm import parse, with_retries
+from neo4j_agent_memory.write.llm import UserForgotten, parse, with_retries
 from neo4j_agent_memory._quote import cut, cut_at_sentence, indent_block
 from neo4j_agent_memory.write.windows import Window, WindowBuilder, WindowMessage, WindowSpec
 
@@ -373,7 +373,13 @@ class SummarizeStage:
         conversations = await memory._read(
             selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), selection.params())
         users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
-        plans = [await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}) for user in users]
+        plans = []
+        for user in users:
+            try:
+                with run.user_work(user):
+                    plans.append(await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}))
+            except UserForgotten:
+                run.drop("the user is being forgotten")
         for plan in plans:
             await self._apply(run, plan)
 

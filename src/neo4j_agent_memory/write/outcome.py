@@ -68,7 +68,7 @@ from neo4j_agent_memory.config import OUTCOME_PROMPTS
 from neo4j_agent_memory.schema.v1 import OUTCOME_CONVERSATION_PROPERTIES, OUTCOME_TRACE_PROPERTIES, OUTCOME_VERDICTS
 from neo4j_agent_memory.write.discovery import conversation_rows
 from neo4j_agent_memory.write.failures import ERROR_CHARS, give_up
-from neo4j_agent_memory.write.llm import WindowAbandoned, CallFailure, gather_calls, parse, with_retries
+from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, parse, with_retries
 from neo4j_agent_memory._quote import collapse, cut, cut_at_sentence, indent_block, quote_block, quote_line
 
 if TYPE_CHECKING:
@@ -474,11 +474,12 @@ class OutcomeStage:
 
         messages = [{"role": "system", "content": PROMPTS[self._prompt(unit)]}, {"role": "user", "content": unit.text}]
         async def ask() -> Judged:
-            return parse(Judged, await run.call(messages, Judged, user_id=unit.row.get("userId") or ""), self.name)
+            return parse(Judged, await run.call(messages, Judged), self.name)
 
         try:
-            return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
-        except WindowAbandoned:
+            with run.user_work(unit.row.get("userId") or ""):
+                return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+        except UserForgotten:
             return None
 
     def _prompt(self, unit: _Unit) -> str:

@@ -10,7 +10,7 @@ from neo4j_agent_memory.model_calls import Usage, estimate_tokens
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 
 class _Sent:

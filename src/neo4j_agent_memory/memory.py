@@ -19,7 +19,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, T
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import search as _search
-from neo4j_agent_memory._forget import ForgetJobs, _WriteIntent
+from neo4j_agent_memory._forget import ForgetJobs
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
@@ -45,6 +45,7 @@ __all__ = [
 
 
 _T = TypeVar("_T")
+_Commit = Callable[[Sequence[tuple[str, Mapping[str, Any]]]], Awaitable[None]]
 
 
 class Memory:
@@ -246,10 +247,9 @@ class Memory:
             await self._erase_user(scope)
         else:
             async with self._flush_lock():
-                if scope.conversation_id is not None:
-                    await self._refuse_forgetting(scope)
-                await self._write_scoped(scope, await self._forget_transaction_ops(scope))
-                self._clear_retrievals(scope.user_id)
+                async with self._scoped_write(scope) as commit:
+                    await commit(await self._forget_transaction_ops(scope))
+                    self._clear_retrievals(scope.user_id)
 
     def _clear_retrievals(self, user: str) -> None:
         if self._retrievals is not None:
@@ -333,10 +333,18 @@ class Memory:
         await self._prepare_write(ops)
         await self.store.write_batch(ops)
 
-    async def _write_scoped(self, scope: Scope, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
-                            intent: _WriteIntent | None = None) -> None:
-        await self._prepare_write(ops)
-        self._check_write_admitted(await self._forget.write(scope.user_id, ops, delayed=False, intent=intent))
+    @asynccontextmanager
+    async def _scoped_write(self, scope: Scope) -> AsyncIterator[_Commit]:
+        """Admit a direct operation before preparation and bind its commit to that admission."""
+        self._writable()
+        with self._forget.intent(scope.user_id) as intent:
+            await self._refuse_forgetting(scope)
+
+            async def commit(ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+                await self._prepare_write(ops)
+                self._check_write_admitted(await self._forget.write(scope.user_id, ops, delayed=False, intent=intent))
+
+            yield commit
 
     async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
         """Commit delayed user work while holding the erase job's write barrier."""

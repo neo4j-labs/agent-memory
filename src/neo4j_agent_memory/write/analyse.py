@@ -31,6 +31,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
+from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
@@ -39,7 +40,7 @@ from neo4j_agent_memory.write.discovery import FlushSelection
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 ERROR_CHARS = 200  # of one user's error in a step's report
 
@@ -150,7 +151,7 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
     per-step currentness is still decided by each selected user's own analysis record.
     With a `FlushBudget`, no step starts once a ceiling is reached: its report says so.
     """
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
     after = AfterPass()
     reports = []
@@ -254,10 +255,14 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
                 continue
-            if not await body(user, sizes[user]):
+            with run.user_work(user):
+                written = await body(user, sizes[user])
+            if not written:
                 run.drop("the user is being forgotten")
                 continue
             run.windows += 1
             run.count("users_run")
+        except UserForgotten:
+            run.drop("the user is being forgotten")
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
             run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:ERROR_CHARS])

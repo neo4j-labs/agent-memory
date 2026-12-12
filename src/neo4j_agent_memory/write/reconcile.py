@@ -598,13 +598,13 @@ async def undo(memory: Memory, scope: Scope, earlier_id: str, later_id: str) -> 
     """Delete this stage's links between two statements and recompute the earlier one's
     `validUntil` (internal, not a public verb). Returns how many links it
     deleted. The pair stays undecided until its unit is processed again (`reset_stage`)."""
-    memory._writable()
-    user = {"userId": scope.params()["userId"]}
-    pairs = [{"a": earlier_id, "b": later_id}]
-    found = await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {**user, "statementPairs": pairs})
-    if found:
-        await memory._write_scoped(scope, [
-            (Q.RECONCILE_PAIR_CLEAR, {**user, "decisions": [{"earlierId": earlier_id, "laterId": later_id}]}),
-            (Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": [earlier_id]}),
-        ])
-    return len(found)
+    async with memory._scoped_write(scope) as commit:
+        user = {"userId": scope.params()["userId"]}
+        pairs = [{"a": earlier_id, "b": later_id}]
+        found = await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {**user, "statementPairs": pairs})
+        if found:
+            await commit([
+                (Q.RECONCILE_PAIR_CLEAR, {**user, "decisions": [{"earlierId": earlier_id, "laterId": later_id}]}),
+                (Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": [earlier_id]}),
+            ])
+        return len(found)

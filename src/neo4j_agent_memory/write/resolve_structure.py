@@ -34,12 +34,13 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import normalise_name
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory._render import is_user
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 RESOLVE_STRUCTURE = "resolve_structure"
 SOURCES = ("pending", "cluster", "node_similarity")
@@ -75,7 +76,7 @@ class ResolveStructureStep:
 
     async def run(self, run: StageRun, after: analyse.AfterPass) -> None:
         from neo4j_agent_memory.write.resolve import ResolveStage
-        from neo4j_agent_memory.write.runner import StageRun as Run
+        from neo4j_agent_memory.write.stage_run import StageRun as Run
 
         memory = run.memory
         config = self.run_config(memory)
@@ -92,8 +93,9 @@ class ResolveStructureStep:
             # The judge's calls and the names' embeddings are the `resolve` stage's.
             inner = Run(memory, resolver, run.semaphore, run.selection, run.budget)
             try:
-                if not await decide_user(inner, resolver, user, after.pairs.get(user, [])):
-                    continue  # a later pair starts on the next flush; this user's record is not written
+                with inner.user_work(user):
+                    if not await decide_user(inner, resolver, user, after.pairs.get(user, [])):
+                        continue  # a later pair starts on the next flush; this user's record is not written
                 size = (await analyse.user_sizes(memory, run.selection)).get(user, 0)  # after the decisions
                 links = await memory._read(Q.USER_SAME_AS_LINKS, {"userId": user})
                 ops = [analyse.lock_op(memory, RESOLVE_STRUCTURE, user),
@@ -105,6 +107,8 @@ class ResolveStructureStep:
                     continue
                 run.windows += 1
                 run.count("users_run")
+            except UserForgotten:
+                run.drop("the user is being forgotten")
             except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
                 run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
             finally:

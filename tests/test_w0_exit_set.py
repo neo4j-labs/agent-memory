@@ -62,23 +62,9 @@ REQUIRED = RECORDINGS + RECORDING_TABLE + FULLTEXT_CROWDING + REPLAYS_AND_PLAN +
 def test_the_w0_exit_marker_selects_every_required_part(tmp_path):
     root = Path(__file__).resolve().parents[1]
     manifest = tmp_path / "collected.json"
-    collection_script = """
-import json
-import sys
-from pathlib import Path
-
-import pytest
-
-
-class CollectNodeIds:
-    def pytest_collection_finish(self, session):
-        Path(sys.argv[1]).write_text(json.dumps([item.nodeid for item in session.items]))
-
-
-raise SystemExit(pytest.main(["--collect-only", "-q", "-m", "w0_exit"], plugins=[CollectNodeIds()]))
-"""
+    collection_script = Path(__file__).with_name("support") / "collect_w0.py"
     collected = subprocess.run(
-        [sys.executable, "-c", collection_script, str(manifest)],
+        [sys.executable, str(collection_script), str(manifest)],
         cwd=root,
         capture_output=True,
         text=True,

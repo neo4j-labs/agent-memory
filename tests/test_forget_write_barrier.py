@@ -438,3 +438,61 @@ async def test_unscoped_outcome_leaves_pending_users_out_of_model_calls(store):
     assert len(calls) == 1
     assert "visible task" in calls[0][-1]["content"]
     assert "pending task" not in calls[0][-1]["content"]
+
+
+@pytest.mark.parametrize("dispatch", ["call", "metered"])
+@pytest.mark.parametrize("entry", ["direct", "unit"])
+async def test_stage_drops_a_model_request_queued_before_forget(store, dispatch, entry):
+    from neo4j_agent_memory.write import runner
+    from neo4j_agent_memory.write.probe import ProbeOutput
+    from write_fakes import ScriptedLLM
+
+    class QueuedStage(DelayedStage):
+        calls_model = True
+        structured_output = True
+        units = entry == "unit"
+        upstreams = ()
+
+        async def resolve_unit(self, run, unit, after, through):
+            await self.run(run, unit)
+
+        async def run(self, run, window):
+            messages = [{"role": "user", "content": "private input"}]
+            async with run.semaphore:
+                if dispatch == "call":
+                    request = run.call(messages, ProbeOutput)
+                else:
+                    request = run.metered(
+                        {"messages": messages},
+                        lambda: run.llm.ainvoke(messages),
+                        lambda content, reply: (content, None),
+                    )
+                queued = asyncio.create_task(request)
+                self.started.set()
+                await self.release.wait()
+            return await queued
+
+    llm = ScriptedLLM()
+    config = MemoryConfig().with_values({"flush.concurrency": 1})
+    memory = Memory(store, config=config, llm=llm)
+    await memory.setup()
+    scope = Scope("queued-user", conversation_id="queued-conversation")
+    await memory.remember(scope, [{"id": "queued-message", "role": "user", "content": "private input"}])
+    stage = QueuedStage("unexpected-write")
+
+    async def execute():
+        if entry == "unit":
+            return (await runner.flush(memory, stages=[stage])).stage(stage.name)
+        return await runner.run_stage(memory, stage, scope, ["queued-message"])
+
+    running = asyncio.create_task(execute())
+    try:
+        await asyncio.wait_for(stage.started.wait(), timeout=5)
+        await asyncio.wait_for(memory.forget(Scope(scope.user_id)), timeout=5)
+    finally:
+        stage.release.set()
+
+    report = await asyncio.wait_for(running, timeout=5)
+    assert report.windows == report.model_calls == 0
+    assert report.dropped == {"the user is being forgotten": 1}
+    assert llm.calls == []

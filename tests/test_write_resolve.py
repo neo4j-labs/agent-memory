@@ -141,7 +141,7 @@ def test_fuzzy_scores_are_difflibs():
         Judgement.model_validate_json('{"same": "yes", "confidence": 1.5}')
 
 
-async def test_empty_semantic_mapping_keeps_resolution_decisions(store, monkeypatch):
+async def test_empty_semantic_mapping_keeps_resolution_decisions(store):
     """A semantic lookup that ran but found no hits must not disable name or property merges."""
     cfg = ON.with_values({"extract.schema": "general", "extract.properties": True, "resolve.properties": True})
     memory = await make(store, cfg=cfg, embedder=Names({}))
@@ -154,22 +154,14 @@ async def test_empty_semantic_mapping_keeps_resolution_decisions(store, monkeypa
 
     identifying = Scored({"id": "b", "name": "Different"}, 1.0, "fuzzy", identifying=MERGE_IDENTIFYING)
     assert stage._can_merge(e, "maria lopez", identifying, True) is True
-    reconsidered = await stage.candidates.with_properties(run, Scope("u1"), "person", "a", [], [identifying], {"b"}, True)
-    assert reconsidered == [identifying]
+    assert stage._can_reopen(identifying, semantic_ran=True)
+    assert not stage._can_reopen(identifying, semantic_ran=False)
 
-    seen: list[bool] = []
-
-    async def capture(run: Any, scope: Scope, kind: str, entity_id: str, own: list[Any],
-                      scored: list[Scored], judged: set[str], semantic_ran: bool) -> list[Scored]:
-        seen.append(semantic_ran)
-        return scored
-
-    monkeypatch.setattr(stage.candidates, "with_properties", capture)
     # A zero vector has no cosine: the semantic step runs, but produces no score for the pair.
     e = {"id": "a", "type": "person", "name": "Maria Lopez", "aliases": [], "nameEmbedding": axis(0)}
     x = {"id": "b", "type": "person", "name": "Maria López", "aliases": [], "nameEmbedding": [0.0] * DIM}
     scored, ran = await stage.score_pair(run, Scope("u1"), e, x)
-    assert ran is True and seen == [True]
+    assert ran is True
     assert scored is not None and scored.combined == pytest.approx(0.4)
 
 

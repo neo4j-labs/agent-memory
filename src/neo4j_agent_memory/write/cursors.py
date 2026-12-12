@@ -13,7 +13,8 @@ from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowMess
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun, Unit, WindowStage
+    from neo4j_agent_memory.write.runner import Unit, WindowStage
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 SKIPPED_ERROR_CHARS = 200
 

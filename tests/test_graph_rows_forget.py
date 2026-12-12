@@ -10,6 +10,7 @@ from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write.structural import write_structure
 from test_path_embeddings import Embedder, graph
+from support.recording_forget import bounded_forget_statement
 
 ON = CONFIG.with_values({"salience.enabled": True, "path_embeddings.enabled": True,
                          "path_embeddings.method": "shortest"})
@@ -80,6 +81,6 @@ async def test_forget_with_every_value_off_on_a_store_the_graph_analytics_never_
     recording.reset()
     await off.forget(Scope("u1"))
     sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    positions = [sent.index(Q.bounded_forget_statement(statement)) for statement in Q.ANALYSIS_FORGET]
+    positions = [sent.index(bounded_forget_statement(statement)) for statement in Q.ANALYSIS_FORGET]
     assert positions == sorted(positions)
     assert await store.read("MATCH (n) WHERE n.userId = 'u1' RETURN count(n) AS n", {}) == [{"n": 0}]

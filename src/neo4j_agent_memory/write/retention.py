@@ -30,7 +30,7 @@ from neo4j_agent_memory.write import analyse
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import RetentionConfig
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 RETENTION = "retention"
 DEMOTED, ARCHIVED, KEPT = "demoted", "archived", "kept"

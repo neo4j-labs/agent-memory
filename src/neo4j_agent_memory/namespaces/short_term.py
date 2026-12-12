@@ -119,8 +119,7 @@ class ShortTermMemory:
     ) -> list[Message]:
         """Write checked messages in one batch: refused before the embedding and the write when the
         conversation or an id is another's (`_refuse_held`)."""
-        with self._m._forget.intent(scope.user_id) as intent:
-            await self._m._refuse_forgetting(scope)
+        async with self._m._scoped_write(scope) as commit:
             if not messages:
                 return []
             now = self._m._now()
@@ -148,7 +147,7 @@ class ShortTermMemory:
                 # The check again, in the write's own statement: MESSAGES_WRITE writes nothing when, while
                 # the batch was embedded, another writer took one of its ids or the conversation, and the
                 # read back then raises. That refusal comes after the embedding, which is then spent.
-                await self._m._write_scoped(scope, [(Q.MESSAGES_WRITE, params)], intent=intent)
+                await commit([(Q.MESSAGES_WRITE, params)])
                 stored = {row["id"]: row for row in await self._m._read(Q.MESSAGES_BY_ID, {**scope.params(), "ids": ids})}
             missing = [i for i in ids if i not in stored or stored[i]["conversationId"] != conversation_id]
             if missing:  # another writer took the conversation or an id since the read; MESSAGES_WRITE wrote nothing
@@ -224,15 +223,14 @@ class ShortTermMemory:
         that also rests on another message can still carry it."""
         self._m._writable()
         params: dict[str, Any] = {**scope.params(), "messageId": message_id}
-        async with self._m._flush_lock():
-            await self._m._refuse_forgetting(scope)
+        async with self._m._flush_lock(), self._m._scoped_write(scope) as commit:
             found = await self._m._read(Q.DELETE_MESSAGE_FIND, params)
             if not found:
                 return False
             row = found[0]
             params = {**params, "conversationId": row["conversationId"], "messageIndex": row["index"],
                       "conversationFound": True, **await self._drawn_summaries(scope, row)}
-            await self._m._write_scoped(scope, [(statement, params) for statement in Q.delete_message_statements(scope)])
+            await commit([(statement, params) for statement in Q.delete_message_statements(scope)])
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)

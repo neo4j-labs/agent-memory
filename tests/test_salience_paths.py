@@ -217,7 +217,7 @@ async def test_forget_removes_the_graph_analysis_results_when_sent(store):
     await seed(memory)
     await memory.flush()
     params = {**Scope("u1").params(), "conversationFound": True}  # what forget sends with them
-    await memory._write_scoped(Scope("u1"), [(cypher, params) for cypher in Q.ANALYSIS_FORGET])
+    await store.write_batch([(cypher, params) for cypher in Q.ANALYSIS_FORGET])
     assert await store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'analysis:' RETURN p.id AS id", {}) == []
 
 

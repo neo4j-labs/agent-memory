@@ -2267,11 +2267,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record. Run `setup()` before writing.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |`TypeError`
 |`ids` is a string, or holds something other than strings.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store uses a different schema version or draft.
 
 |`ValueError`
 |The scope is the shared scope.
@@ -2322,11 +2328,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record. Run `setup()` before writing.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |`TypeError`
 |`ids` is a string, or holds something other than strings.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store uses a different schema version or draft.
 
 |`ValueError`
 |The scope is the shared scope.
@@ -2372,8 +2384,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record. Run `setup()` before writing.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store uses a different schema version or draft.
 
 |`ValueError`
 |The scope is the shared scope.

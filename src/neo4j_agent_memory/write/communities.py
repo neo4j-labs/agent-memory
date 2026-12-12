@@ -44,13 +44,13 @@ from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.failures import give_up
-from neo4j_agent_memory.write.llm import CallFailure, gather_calls, with_retries
+from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, with_retries
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import CommunitiesConfig
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.write import analyse
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 COMMUNITIES = "communities"
 SUMMARIES = "community_summaries"
@@ -311,7 +311,7 @@ async def run_user_communities(memory: Memory, user_id: str, *, force: bool = Fa
     engine service; `force` skips the check of whether the user is current. Not a public
     verb; takes no flush lock."""
     from neo4j_agent_memory.write import analyse
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
     memory._writable()
     async with memory._forget.flush():
@@ -338,14 +338,15 @@ async def write_partition(memory: Memory, user_id: str, groups: Sequence[Sequenc
     """Write a given partition of one user's entities as communities (step 5.4.5), with no GDS:
     for tests of the readers on both backends. Returns the community ids, in `groups`' order."""
     memory._writable()
-    communities = [{"id": community_id(user_id, members), "size": len(members), "members": sorted(members)}
-                   for members in groups]
-    await memory._write_scoped(Scope(user_id), [
-        (Q.COMMUNITIES_PRUNE, {"userId": user_id, "keep": [c["id"] for c in communities]}),
-        (Q.COMMUNITIES_WRITE, {"userId": user_id, "communities": communities, "now": memory._now(),
-                               "algorithm": "given", "runSize": 0, "runConfig": "given", "runHash": "given"}),
-    ])
-    return [c["id"] for c in communities]
+    async with memory._scoped_write(Scope(user_id)) as commit:
+        communities = [{"id": community_id(user_id, members), "size": len(members), "members": sorted(members)}
+                       for members in groups]
+        await commit([
+            (Q.COMMUNITIES_PRUNE, {"userId": user_id, "keep": [c["id"] for c in communities]}),
+            (Q.COMMUNITIES_WRITE, {"userId": user_id, "communities": communities, "now": memory._now(),
+                                   "algorithm": "given", "runSize": 0, "runConfig": "given", "runHash": "given"}),
+        ])
+        return [c["id"] for c in communities]
 
 
 # --- The summaries step ---------------------------------------------------------------------
@@ -545,7 +546,7 @@ def _validated(run: StageRun, value: CommunitySummary) -> tuple[str, str]:
     return title, summary
 
 
-async def _summarise(run: StageRun, target: _Target) -> CommunitySummary:
+async def _summarise(run: StageRun, target: _Target) -> CommunitySummary | None:
     """One community's call, tried `flush.attempts` times. Returns the reply; the last failure is raised."""
     config = run.memory.config.communities
     messages = [{"role": "system", "content": PROMPTS[config.prompt]}, {"role": "user", "content": target.text}]
@@ -557,7 +558,11 @@ async def _summarise(run: StageRun, target: _Target) -> CommunitySummary:
     def dropped(failure: CallFailure) -> None:
         run.drop("empty" if "empty" in str(failure) else "invalid")
 
-    return await with_retries(ask, run.memory.config.flush.attempts, RETRY_BACKOFF_SECONDS, dropped)
+    try:
+        with run.user_work(target.candidate.user):
+            return await with_retries(ask, run.memory.config.flush.attempts, RETRY_BACKOFF_SECONDS, dropped)
+    except UserForgotten:
+        return None
 
 
 async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
@@ -593,7 +598,9 @@ async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
         chunk = work[start:start + batch]
         outcomes = await gather_calls(_summarise(run, target) for target in chunk)
         for target, outcome in zip(chunk, outcomes):  # written in a fixed order, whatever the timing
-            if isinstance(outcome, CallFailure):
+            if outcome is None:
+                run.drop("the user is being forgotten")
+            elif isinstance(outcome, CallFailure):
                 await _write_failure(run, target, outcome)
             else:
                 await _write_summary(run, target, outcome)

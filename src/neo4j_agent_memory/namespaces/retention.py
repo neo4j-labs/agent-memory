@@ -63,18 +63,16 @@ class RetentionMemory:
         again."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"))
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"), commit)
 
     async def release(self, scope: Scope, ids: Sequence[str]) -> int:
         """Give the given `kept` items of the scope user back to the policies; the next flush
         with the step on decides them. Returns how many were released."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        return await _retention.release(self._m, scope, _list_arg(ids, "ids"))
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.release(self._m, scope, _list_arg(ids, "ids"), commit)
 
     async def clear(self, scope: Scope) -> int:
         """Remove every state but `kept` from the scope user's items, for instance after
@@ -82,6 +80,5 @@ class RetentionMemory:
         Returns how many items were cleared."""
         from neo4j_agent_memory import retention as _retention
 
-        self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        return await _retention.clear_states(self._m, scope)
+        async with self._m._scoped_write(scope) as commit:
+            return await _retention.clear_states(self._m, scope, commit)

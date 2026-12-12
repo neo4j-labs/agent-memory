@@ -50,15 +50,12 @@ judged on each item and records a failing item there, under the same policy.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import WRITE_STAGES, any_analysis_enabled
-from neo4j_agent_memory.embedding import _embedding_name, embed_texts
 from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
-from neo4j_agent_memory.model_calls import Usage
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.cursors import (
@@ -74,26 +71,14 @@ from neo4j_agent_memory.write.cursors import (
 from neo4j_agent_memory.write.discovery import FlushSelection, _PassState, discover_scope
 from neo4j_agent_memory.write.failures import (
     ERROR_CHARS,
-    Evidence,
     Fresh,
-    GuardedEmbedder,
-    scoped,
     write_evidence,
     give_up,
     has_stored_evidence,
 )
-from neo4j_agent_memory.write.flush_budget import FlushBudget, _Sent
-from neo4j_agent_memory.write.llm import (
-    CachedOutputError,
-    ModelCallError,
-    ModelReply,
-    OutputError,
-    WindowAbandoned,
-    call_structured,
-    metered_call,
-    model_name,
-    stage_llm,
-)
+from neo4j_agent_memory.write.flush_budget import FlushBudget
+from neo4j_agent_memory.write.llm import ModelCallError, OutputError, UserForgotten, WindowAbandoned
+from neo4j_agent_memory.write.stage_run import StageRun
 from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowBuilder, WindowMessage, WindowSpec
 
 if TYPE_CHECKING:
@@ -101,10 +86,6 @@ if TYPE_CHECKING:
 
 PAGE = 1000  # pending messages read per query
 RETRY_BACKOFF_SECONDS = 0.5  # the wait before try n + 1 is this times 2 ** (n - 1)
-
-# Set by a window's task: True once an earlier window of its conversation in the same
-# round has failed, so a call not yet sent is not sent (`StageRun.call`).
-_ABANDONED: contextvars.ContextVar[Callable[[], bool] | None] = contextvars.ContextVar("abandoned", default=None)
 
 class WindowStage(Protocol):
     """What the runner needs of a stage that works in windows (distill, extract).
@@ -214,158 +195,6 @@ def _after_pass_steps(memory: Memory) -> list[Any]:
     from neo4j_agent_memory.write.analyse import after_pass_steps
 
     return after_pass_steps(memory)
-
-
-# --- What a stage may use while it runs ------------------------------------------------
-
-class StageRun:
-    """One stage's view of one flush: its model calls, embeddings and report."""
-
-    def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore,
-                 selection: FlushSelection | None = None, budget: FlushBudget | None = None) -> None:
-        self.memory = memory
-        self.stage = stage
-        self.semaphore = semaphore
-        self.selection = selection or FlushSelection()
-        self.budget = budget
-        self.model = model_name(memory, stage.model) if stage.calls_model else None
-        # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
-        self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
-        self.windows = 0
-        self.model_calls = 0
-        # What shows that the stage's model and its embedder work (ADR 0235, `write.failures`).
-        self.evidence = Evidence(stage.name, self.model, memory.config.embedding.model)
-        self.written: dict[str, int] = {}
-        self.dropped: dict[str, int] = {}
-        self.failed: list[str] = []
-        self.skipped: list[str] = []
-        self.notes: list[str] = []
-        # Conversations with a cursor of this stage that FLUSH_CONVERSATIONS did not return, with
-        # the cursor's user: checked at the end of the flush (`forget_gone`).
-        self.unmatched: dict[str, str | None] = {}
-
-    def checkpoint(self) -> bool:
-        """Whether this run's next work unit may start under the shared flush budget."""
-        return self.budget is None or self.budget.checkpoint(self)
-
-    def absorb(self, inner: StageRun) -> None:
-        """Fold a sub-run into this one: its calls, its evidence, its written counts and the notes
-        this run has not got yet (one user's resolution in `write.resolve_structure`)."""
-        self.model_calls += inner.model_calls
-        self.evidence.absorb(inner.evidence)
-        for name, n in inner.written.items():
-            self.count(name, n)
-        for reason, n in inner.dropped.items():
-            self.drop(reason, n)
-        self.notes.extend(note for note in inner.notes if note not in self.notes)
-
-    async def call(self, messages: Sequence[Mapping[str, str]], output: type[Any], *,
-                   user_id: str | None = None) -> ModelReply:
-        """One structured-output chat call, cached and ledgered under the stage's name."""
-        if self.model is None:
-            raise ConfigError(f"stage {self.stage.name} does not call a model")
-        queued = _ABANDONED.get()
-
-        def abandoned() -> bool:
-            return ((user_id is not None and self.memory._forget.interrupted(user_id))
-                    or (queued is not None and queued()))
-
-        sent = _Sent(self.budget)
-        return await self._counted(call_structured(self.memory, self.stage.name, self.model, messages, output,
-                                                   self.semaphore, abandoned, llm=self.llm, on_sent=sent,
-                                                   on_usage=self._usage if self.budget is not None and self.budget.count_tokens else None),
-                                   sent)
-
-    async def metered(self, request: Mapping[str, Any], invoke: Callable[[], Any],
-                      validate: Callable[[str | None, Any], tuple[Any, str | None]],
-                      salvage: Callable[[str | None, Any], Any] | None = None) -> ModelReply:
-        """One chat call of any request shape (`write.llm.MeteredLLM`), cached, ledgered
-        and counted as `call` is. `salvage` is `metered_call`'s (ADR 0141)."""
-        if self.model is None:
-            raise ConfigError(f"stage {self.stage.name} does not call a model")
-        sent = _Sent(self.budget)
-        return await self._counted(metered_call(self.memory, self.stage.name, self.model, request, invoke, validate,
-                                                self.semaphore, _ABANDONED.get(), salvage, on_sent=sent,
-                                                on_usage=self._usage if self.budget is not None and self.budget.count_tokens else None), sent)
-
-    def _usage(self, usage: Usage) -> None:
-        if self.budget is not None:
-            self.budget.usage(usage)
-
-    async def _counted(self, call: Any, sent: _Sent) -> ModelReply:
-        """A call is made when it got a reply, from the model or the cache, or when its request was
-        sent (`metered_call`'s one point of sending): one still waiting for its turn, abandoned or
-        refused before it went out is not one."""
-        try:
-            reply = await call
-        except OutputError as error:  # a reply came back, unreadable
-            self.model_calls += 1
-            if not isinstance(error, CachedOutputError):
-                self.evidence.answered_unreadable()  # the model replied; the reply was unreadable
-            raise
-        except BaseException:
-            self.model_calls += sent.done
-            raise
-        self.model_calls += 1
-        if reply.fresh:
-            self.evidence.answered()
-        return reply
-
-    async def embed(self, texts: Sequence[str | None]) -> list[list[float] | None]:
-        """Embeddings for the non-empty texts, None for the rest or without an embedder;
-        cached and ledgered under the stage's name. An exception the embedder raises raises
-        EmbeddingCallError, a window failure (ADR 0235); a vector of the wrong length
-        (EmbeddingLengthError) and an error raised around the call (by `memory.calls`) are
-        raised as they are, and stop the flush."""
-        memory = self.memory
-        if memory.embedder is None:
-            return [None] * len(texts)
-        wanted = [i for i, text in enumerate(texts) if text]
-        config = memory.config.embedding
-        # Named for the embedder itself: `embed_texts` would name the guard.
-        model = _embedding_name(memory.embedder, config.model, memory.calls)
-        guarded = GuardedEmbedder(memory.embedder, self.stage.name, model, config.dimensions,
-                                  timeout=config.timeout_seconds)
-        vectors = await embed_texts(
-            guarded, [texts[i] for i in wanted], config.dimensions, calls=memory.calls, model=model,
-            stage=self.stage.name, max_bytes=config.max_input_bytes,
-        )
-        self.evidence.embedded(guarded.returned)
-        out: list[list[float] | None] = [None] * len(texts)
-        for i, vector in zip(wanted, vectors):
-            out[i] = vector
-        return out
-
-    @staticmethod
-    def scope(conversation: ConversationRef) -> Scope:
-        """The scope items derived from a conversation are written in: its user, or shared."""
-        return Scope(conversation.user_id or "", workspace_id=conversation.workspace_id or None)
-
-    def count(self, name: str, n: int = 1) -> None:
-        if n:
-            self.written[name] = self.written.get(name, 0) + n
-
-    def drop(self, reason: str, n: int = 1) -> None:
-        if n:
-            self.dropped[reason] = self.dropped.get(reason, 0) + n
-
-    async def admits(self, user: str) -> bool:
-        """Check user eligibility before processing any kind of flush work."""
-        return not await self.memory._forget.blocked(user)
-
-    async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
-                             n: int = 1) -> bool:
-        """Write delayed work, recording in this report when a whole-user forget won instead."""
-        written = await self.memory._write_for_user(user_id, ops)
-        if not written:
-            self.drop("the user is being forgotten", n)
-        return written
-
-    def report(self) -> StageReport:
-        return StageReport(
-            self.stage.name, self.windows, self.model_calls, dict(self.written), dict(self.dropped),
-            tuple(self.failed), tuple(self.skipped), tuple(self.notes),
-        )
 
 
 # --- Checks made before anything is read -------------------------------------------------
@@ -605,18 +434,22 @@ async def _attempt(run: StageRun, window: Window, seq: int, failed_at: dict[str,
     key = window.conversation.id
 
     def abandoned() -> bool:
-        return failed_at.get(key, seq) < seq or run.memory._forget.interrupted(user)
+        return failed_at.get(key, seq) < seq
 
     attempts = run.memory.config.flush.attempts
     error: BaseException | None = None
-    with scoped(_ABANDONED, abandoned), run.evidence.window() as fresh:
+    with run.user_work(user, abandoned=abandoned), run.evidence.window() as fresh:
         for attempt in range(1, attempts + 1):
+            if run.memory._forget.interrupted(user):
+                return _FORGOTTEN
             if abandoned():
-                return _FORGOTTEN if run.memory._forget.interrupted(user) else _ABANDON
+                return _ABANDON
             try:
                 return _Done(await run.stage.run(run, window), fresh)
+            except UserForgotten:
+                return _FORGOTTEN
             except WindowAbandoned:
-                return _FORGOTTEN if run.memory._forget.interrupted(user) else _ABANDON
+                return _ABANDON
             except (ModelCallError, OutputError) as failure:
                 error = failure
                 if attempt < attempts:
@@ -817,8 +650,11 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         if not run.checkpoint():  # this unit, and every later one, waits for the next flush
             return worked
         try:
-            with run.evidence.window() as fresh:
+            with run.user_work(scope.user_id), run.evidence.window() as fresh:
                 done = await stage.resolve_unit(run, unit, state.position, end)
+        except UserForgotten:
+            run.drop("the user is being forgotten")
+            continue
         except (ModelCallError, OutputError) as error:
             worked = True
             await _record_failure(run, unit, state, error, failed_call, set(), pass_state)
@@ -860,13 +696,12 @@ async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
     """Delete a stage's cursors in the scope (one conversation, or all of the user's),
     so the next flush() processes those conversations from the start. Returns how
     many were deleted. For tests and operators."""
-    memory._writable()
-    await memory._refuse_forgetting(scope)
-    params = {**scope.params(), "stage": stage}
-    found = int((await memory._read(Q.CURSORS_IN_SCOPE, params))[0]["n"])
-    if found:
-        await memory._write_scoped(scope, [(Q.CURSORS_RESET, params)])
-    return found
+    async with memory._scoped_write(scope) as commit:
+        params = {**scope.params(), "stage": stage}
+        found = int((await memory._read(Q.CURSORS_IN_SCOPE, params))[0]["n"])
+        if found:
+            await commit([(Q.CURSORS_RESET, params)])
+        return found
 
 
 async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, message_ids: Sequence[str]) -> StageReport:
@@ -899,18 +734,22 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
             raise ScopeError(f"messages {missing} are not in conversation {scope.conversation_id} in this scope")
         run = StageRun(memory, chosen, asyncio.Semaphore(memory.config.flush.concurrency))
         written = True
-        with run.evidence.window() as fresh:
-            if is_unit_stage(chosen):  # resolve: the entities those messages mention, as one unit
-                await chosen.resolve_messages(run, StageRun.scope(conversation), wanted)
-            else:
-                first, last = min(where[i] for i in wanted), max(where[i] for i in wanted)
-                spec = chosen.windows
-                lead = messages[max(0, first - spec.overlap):first] if spec.overlap else []
-                window = Window(chosen.name, conversation, tuple(lead), tuple(messages[first:last + 1]), frozenset(wanted), spec)
-                output = await chosen.run(run, window)
-                ops = list(await chosen.write(run, window, output))
-                if ops:
-                    written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+        try:
+            with run.user_work(scope.user_id), run.evidence.window() as fresh:
+                if is_unit_stage(chosen):  # resolve: the entities those messages mention, as one unit
+                    await chosen.resolve_messages(run, StageRun.scope(conversation), wanted)
+                else:
+                    first, last = min(where[i] for i in wanted), max(where[i] for i in wanted)
+                    spec = chosen.windows
+                    lead = messages[max(0, first - spec.overlap):first] if spec.overlap else []
+                    window = Window(chosen.name, conversation, tuple(lead), tuple(messages[first:last + 1]), frozenset(wanted), spec)
+                    output = await chosen.run(run, window)
+                    ops = list(await chosen.write(run, window, output))
+                    if ops:
+                        written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+        except UserForgotten:
+            run.drop("the user is being forgotten", len(wanted))
+            return run.report()
         if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
             run.evidence.written(fresh, memory._now())
             await write_evidence(memory._write_metadata, [run.evidence])

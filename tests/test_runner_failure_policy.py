@@ -18,6 +18,7 @@ import pytest
 
 from neo4j_agent_memory import Scope
 from neo4j_agent_memory.model_calls import ModelCaller
+from neo4j_agent_memory.write.flush_budget import _Sent
 from neo4j_agent_memory.write import runner
 from support.failure_policy import (  # noqa: F401 - no_backoff is an autouse fixture
     CONFIG,
@@ -295,7 +296,7 @@ async def test_a_cached_reply_that_no_longer_validates_is_no_evidence():
 
     for error, answered in ((CachedOutputError("probe: not valid"), 0), (OutputError("probe: not valid"), 1)):
         with pytest.raises(OutputError):
-            await runner.StageRun._counted(run, raising(error), runner._Sent())
+            await runner.StageRun._counted(run, raising(error), _Sent())
         assert run.evidence.chat.count == answered  # the run's `answered`
 
 

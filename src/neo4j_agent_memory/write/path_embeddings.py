@@ -31,7 +31,7 @@ from neo4j_agent_memory.write.communities import build_graph, relation_types
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import PathEmbeddingsConfig
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 PATH_EMBEDDINGS = "path_embeddings"
 SHORTEST_BATCH = 100

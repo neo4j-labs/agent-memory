@@ -10,7 +10,7 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._render import is_user
@@ -24,8 +24,6 @@ if TYPE_CHECKING:
 
 
 NAME_EMBEDDING_BATCH = 100
-# The number of agreeing identifying facts that can take a candidate beyond the name rule.
-MERGE_IDENTIFYING = 2
 
 
 def _norms(names: Iterable[object], *, exclude: str = "") -> list[str]:
@@ -254,8 +252,8 @@ class CandidateScorer:
         return Candidates({i: row for i, row in candidates.items() if not is_user(row)}, exact, semantic, own_facts)
 
 
-    async def score_pair(self, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any]
-                         ) -> tuple[Scored | None, bool]:
+    async def score_pair(self, run: Any, scope: Scope, e: Mapping[str, Any], x: Mapping[str, Any],
+                         blocked: Callable[[str, str], None]) -> tuple[Scored | None, bool]:
         """The cascade's own score for one candidate `x` of the examined entity `e`
         (rows of `Q.RESOLVE_ENTITY`), as `examine` scores it: exact or alias, else the fuzzy and
         semantic scores (the semantic one from the two name embeddings, on the vector index's
@@ -280,7 +278,7 @@ class CandidateScorer:
         scored = [score_candidate(self.config, e, norm, x, exact, semantic)]
         if self.classes is not None:
             own = await self.facts(memory, scope, [e["id"]])
-            scored = await self.with_properties(run, scope, kind, e["id"], own, scored, set(), semantic is not None)
+            scored = await self.with_properties(memory, scope, kind, e["id"], own, scored, blocked)
         return (scored[0] if scored else None), semantic is not None
 
     # --- `resolve.properties`: the facts about each entity --------------------------------
@@ -304,8 +302,9 @@ class CandidateScorer:
         return [row for row in await memory._read(query, {**base, "pairs": [{"predicate": p, "value": v} for p, v in pairs]})
                 if not is_user(row)]
 
-    async def with_properties(self, run: Any, scope: Scope, kind: str, entity_id: str, own: Sequence[Mapping[str, Any]],
-                               scored: list[Scored], judged: set[str], semantic_ran: bool) -> list[Scored]:
+    async def with_properties(self, memory: Any, scope: Scope, kind: str, entity_id: str,
+                              own: Sequence[Mapping[str, Any]], scored: list[Scored],
+                              blocked: Callable[[str, str], None]) -> list[Scored]:
         """Blocked pairs left out; a unique agreement scores 1; the rest adjusted."""
         from neo4j_agent_memory.write.properties import compare, facts_by_entity, identifier
 
@@ -313,7 +312,7 @@ class CandidateScorer:
             return scored
         assert self.classes is not None  # read only with `resolve.properties`, which sets it
         config = self.config
-        rows = [*own, *await self.facts(run.memory, scope, sorted(s.id for s in scored))]
+        rows = [*own, *await self.facts(memory, scope, sorted(s.id for s in scored))]
         facts = facts_by_entity(rows)
         exact = facts_by_entity(rows, identifier)  # a unique property's values, punctuation kept
         mine = facts.get(entity_id, {})
@@ -325,12 +324,7 @@ class CandidateScorer:
                             descriptive_weight=config.descriptive_weight,
                             exact=(exact.get(entity_id, {}), exact.get(s.id, {})))
                 if c.blocked:
-                    # Once per unordered pair per flush, however often it is examined.
-                    seen = run.__dict__.setdefault("blocked_pairs", set())
-                    pair = frozenset((entity_id, s.id))
-                    if pair not in seen:
-                        seen.add(pair)
-                        run.count("blocked_by_conflict")
+                    blocked(entity_id, s.id)
                     continue
                 differ = tuple(c.unique_differs)
                 if c.unique:
@@ -340,9 +334,5 @@ class CandidateScorer:
                     combined = min(1.0, max(0.0, s.combined + c.bonus(config.identifying_weight, config.descriptive_weight)))
                     s = Scored(s.row, combined, s.method, [*s.evidence, *c.evidence], identifying=len(c.identifying),
                                unique_differs=differ, held=s.held)
-            if s.id in judged and (s.unique_differs or not (s.unique or (semantic_ran
-                                                                         and s.identifying >= MERGE_IDENTIFYING
-                                                                         and s.combined >= config.auto_merge))):
-                continue  # a judged pending pair is reconsidered only when its facts now merge it
             out.append(s)
         return out

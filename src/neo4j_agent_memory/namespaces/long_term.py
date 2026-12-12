@@ -17,7 +17,7 @@ from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
-    from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.memory import Memory, _Commit
 
 
 # Kept by the core on every entity relationship; callers cannot set them.
@@ -48,8 +48,7 @@ class LongTermMemory:
         name are separate until resolution's judge finds evidence that they are
         this one (ADR 0154)."""
         self._m._writable()
-        with self._m._forget.intent(scope.user_id) as intent:
-            await self._m._refuse_forgetting(scope)
+        async with self._m._scoped_write(scope) as commit:
             key = entity_key(scope, entity_type, name)
             text = f"{name}: {description}" if description else name
             async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
@@ -67,7 +66,7 @@ class LongTermMemory:
                 ops = [(Q.ENTITIES_WRITE, params)]
                 if any_stage_enabled(self._m.config):
                     ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
-                await self._m._write_scoped(scope, ops, intent=intent)
+                await commit(ops)
                 stored = await self._m._read(Q.ENTITY_BY_KEY, {**scope.params(), "key": key})
         if not stored:
             raise ScopeError(f"entity {key!r} was not written")
@@ -126,27 +125,27 @@ class LongTermMemory:
         """A typed edge when the type is on `long_term.allowed_relations`,
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        props = dict(properties or {})
-        reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
-        if reserved:
-            raise ValueError(f"relationship properties {reserved} are set by the core")
-        kind, predicate = relation_type(relationship_type, self._allowed)
-        for entity_id in (source_id, target_id):
-            # The write skips a merged-away end, where the edge would be invisible; say why instead.
-            merged_into = (await self._get_entity(scope, entity_id)).merged_into
-            if merged_into:
-                raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
-        await self._write_relationships(scope, [(source_id, target_id, kind, predicate, "explicit", props)])
-        rows = await self._m._read(
-            Q.RELATIONSHIP_GET,
-            {**scope.params(), "sourceId": source_id, "targetId": target_id, "type": kind, "predicate": predicate},
-        )
-        if not rows:
-            raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
-        row = rows[0]
-        extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate")}
-        return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
+        async with self._m._scoped_write(scope) as commit:
+            props = dict(properties or {})
+            reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
+            if reserved:
+                raise ValueError(f"relationship properties {reserved} are set by the core")
+            kind, predicate = relation_type(relationship_type, self._allowed)
+            for entity_id in (source_id, target_id):
+                # The write skips a merged-away end, where the edge would be invisible; say why instead.
+                merged_into = (await self._get_entity(scope, entity_id)).merged_into
+                if merged_into:
+                    raise ValueError(f"entity {entity_id} was merged into {merged_into}; relate {merged_into} instead")
+            await self._write_relationships(scope, commit, [(source_id, target_id, kind, predicate, "explicit", props)])
+            rows = await self._m._read(
+                Q.RELATIONSHIP_GET,
+                {**scope.params(), "sourceId": source_id, "targetId": target_id, "type": kind, "predicate": predicate},
+            )
+            if not rows:
+                raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
+            row = rows[0]
+            extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate")}
+            return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
 
     async def get_related_entities(
         self, scope: Scope, entity_id: str, *, relationship_type: str | None = None, depth: int = 1
@@ -181,40 +180,41 @@ class LongTermMemory:
         """Merge source into target: the target gains the source's relationships
         and names, and the source is kept as a tombstone (`mergedInto`)."""
         self._m._writable()
-        await self._m._refuse_forgetting(scope)
-        if source_id == target_id:
-            raise ValueError("cannot merge an entity into itself")
-        for entity_id in (source_id, target_id):
-            if (await self._get_entity(scope, entity_id)).merged_into:
-                raise ValueError(f"entity {entity_id} has already been merged")
-        rows = await self._m._read(
-            Q.ENTITY_RELATIONSHIPS,
-            {**scope.params(), "entityId": source_id, "relationTypes": [*self._allowed, NAMS_FALLBACK_RELATION]},
-        )
-        copies = []
-        for row in rows:
-            if row["otherId"] == target_id:
-                continue
-            ends = (target_id, row["otherId"]) if row["outgoing"] else (row["otherId"], target_id)
-            props = {k: v for k, v in row["properties"].items() if k not in _RESERVED_RELATIONSHIP_PROPERTIES}
-            props.pop("method", None)
-            copies.append((*ends, row["type"], row["predicate"], "merge", props))
-        merge = (
-            Q.ENTITY_MERGE,
-            {
-                **scope.params(),
-                "sourceId": source_id,
-                "targetId": target_id,
-                "canonicalName": canonical_name,
-                "now": self._m._now(),
-            },
-        )
-        await self._write_relationships(scope, copies, extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
-        return await self._get_entity(scope, target_id)
+        async with self._m._scoped_write(scope) as commit:
+            if source_id == target_id:
+                raise ValueError("cannot merge an entity into itself")
+            for entity_id in (source_id, target_id):
+                if (await self._get_entity(scope, entity_id)).merged_into:
+                    raise ValueError(f"entity {entity_id} has already been merged")
+            rows = await self._m._read(
+                Q.ENTITY_RELATIONSHIPS,
+                {**scope.params(), "entityId": source_id, "relationTypes": [*self._allowed, NAMS_FALLBACK_RELATION]},
+            )
+            copies = []
+            for row in rows:
+                if row["otherId"] == target_id:
+                    continue
+                ends = (target_id, row["otherId"]) if row["outgoing"] else (row["otherId"], target_id)
+                props = {k: v for k, v in row["properties"].items() if k not in _RESERVED_RELATIONSHIP_PROPERTIES}
+                props.pop("method", None)
+                copies.append((*ends, row["type"], row["predicate"], "merge", props))
+            merge = (
+                Q.ENTITY_MERGE,
+                {
+                    **scope.params(),
+                    "sourceId": source_id,
+                    "targetId": target_id,
+                    "canonicalName": canonical_name,
+                    "now": self._m._now(),
+                },
+            )
+            await self._write_relationships(scope, commit, copies, extra=[merge, (Q.ENTITY_MERGE_REPOINT, merge[1])])
+            return await self._get_entity(scope, target_id)
 
     async def _write_relationships(
         self,
         scope: Scope,
+        commit: _Commit,
         edges: Sequence[tuple[str, str, str, str | None, str, dict[str, Any]]],
         *,
         extra: Sequence[tuple[str, Mapping[str, Any]]] = (),
@@ -239,7 +239,7 @@ class LongTermMemory:
             for statement, rows in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
             if rows
         ]
-        await self._m._write_scoped(scope, [*ops, *extra])
+        await commit([*ops, *extra])
 
     async def add_fact(
         self, scope: Scope, subject: str, predicate: str, obj: str, *, statement_id: str | None = None
@@ -284,24 +284,21 @@ class LongTermMemory:
         another scope is refused before anything is written."""
         self._m._writable()
         statement_id = caller_id(statement_id, "statement_id")
-        await self._m._refuse_forgetting(scope)
-        given = {**props, "conversationId": scope.conversation_id}
+        async with self._m._scoped_write(scope) as commit:
+            given = {**props, "conversationId": scope.conversation_id}
 
-        async def send(statement: str, new_id: str) -> None:
-            with self._m._forget.intent(scope.user_id) as intent:
+            async def send(statement: str, new_id: str) -> None:
                 now = self._m._now()
                 conversation = await ensure_conversation(self._m._read, scope, now)
                 stored = {**given, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
                 statements = [{"id": new_id, "props": stored}]
-                await self._m._write_scoped(
-                    scope, [*conversation, (statement, {**scope.params(), "statements": statements})], intent=intent,
-                )
+                await commit([*conversation, (statement, {**scope.params(), "statements": statements})])
 
-        async def read_back(new_id: str) -> dict[str, Any] | None:
-            rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})
-            return rows[0] if rows else None
+            async def read_back(new_id: str) -> dict[str, Any] | None:
+                rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})
+                return rows[0] if rows else None
 
-        new_id, row = await write_once(self._io, scope, rule, statement_id, Values(given), send, read_back)
-        if row is None:
-            raise ScopeError(f"statement {new_id} was not written: the id belongs to another scope or kind")
-        return row
+            new_id, row = await write_once(self._io, scope, rule, statement_id, Values(given), send, read_back)
+            if row is None:
+                raise ScopeError(f"statement {new_id} was not written: the id belongs to another scope or kind")
+            return row

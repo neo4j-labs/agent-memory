@@ -246,3 +246,15 @@ async def test_reclaim_advances_through_bounded_pages(store, monkeypatch):
         {"after": None, "limit": 2},
         {"after": "forget:b", "limit": 2},
     ]
+
+
+async def test_conversation_forget_checks_admission_before_committing_one_batch(store):
+    await seed_messages(store, "u-conversation", 1)
+    recording = RecordingStore(store)
+    scope = Scope("u-conversation", conversation_id="u-conversation-c")
+    await Memory(recording).forget(scope)
+
+    *reads, batch = recording.calls
+    assert [call[1] for call in reads] == [Q.FORGET_JOB, Q.FORGET_CONVERSATION_FOUND, Q.META_READ, Q.FORGET_JOB]
+    assert batch[0] == "write_batch"
+    assert [query for query, _ in batch[1]] == list(Q.forget_statements(scope))

@@ -558,34 +558,16 @@ async def test_forget_removes_cursors_whatever_the_switches(store):
     await runner.flush(memory, [probe()])
     assert set(await cursors(memory)) == {"c1", "c2"}
 
-    # Every stage off: the same fixed list, and the conversation's cursors go (ADR 0100). Its one
-    # read asks whether the store holds anything of the conversation (the review of 2026-11-27); the
-    # a new Memory then reads the schema record once before its first write.
-    recording = RecordingStore(store)
-    await Memory(recording, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
-    assert [call[0] for call in recording.calls] == ["read", "read", "read", "read", "write_batch"]
-    assert recording.calls[0][1] == Q.FORGET_JOB
-    assert recording.calls[1][1] == Q.FORGET_CONVERSATION_FOUND
-    assert recording.calls[2][1] == Q.META_READ
-    assert recording.calls[3][1] == Q.FORGET_JOB
-    assert [cypher for cypher, _ in recording.calls[4][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c1")))
+    await Memory(store, config=CONFIG).forget(Scope("u1", conversation_id="c1"))
     assert set(await cursors(memory)) == {"c2"}
 
     on = CONFIG.with_values({"distill.enabled": True})
     await memory.remember(Scope("u1", conversation_id="c3"), turns(2, prefix="c3"))
     await runner.flush(memory, [probe()])
-    recording = RecordingStore(store)
-    await Memory(recording, config=on).forget(Scope("u1", conversation_id="c3"))
-    # The same list with a stage on, in one batch, after the job lookup and the same reads.
-    assert [call[0] for call in recording.calls] == ["read", "read", "read", "read", "write_batch"]
-    assert recording.calls[3][1] == Q.FORGET_JOB
-    assert [cypher for cypher, _ in recording.calls[4][1]] == list(Q.forget_statements(Scope("u1", conversation_id="c3")))
+    await Memory(store, config=on).forget(Scope("u1", conversation_id="c3"))
     assert set(await cursors(memory)) == {"c2"}
-    recording = RecordingStore(store)
-    await Memory(recording, config=on).forget(Scope("u1"))
-    assert recording.calls[0][1] == Q.META_READ
-    assert recording.calls[1] == ["write_batch", [[Q.FORGET_JOB_START, {"jobId": "forget:u1"}]]]
-    assert recording.calls[-1] == ["write_batch", [[Q.FORGET_JOB_DELETE, {"jobId": "forget:u1"}]]]
+
+    await Memory(store, config=on).forget(Scope("u1"))
     assert await cursors(memory) == {}
 
 

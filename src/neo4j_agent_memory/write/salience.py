@@ -30,7 +30,7 @@ from neo4j_agent_memory.write.communities import relation_types
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 SALIENCE = "salience"
 CHUNK = 5000  # rows per write statement

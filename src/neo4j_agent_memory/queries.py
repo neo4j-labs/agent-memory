@@ -2953,12 +2953,6 @@ def user_forget_steps() -> tuple[ForgetStep, ...]:
     )
 
 
-def bounded_forget_statement(statement: str, *, remaining: bool = False) -> str:
-    """Find the bounded form of a declared whole-user erase operation."""
-    step = _USER_FORGET_BY_STATEMENT[statement]
-    return step.remaining if remaining else step.bounded
-
-
 def forget_statements(scope: Scope) -> tuple[str, ...]:
     """What `Memory.forget(scope)` sends, in order: one fixed list per shape of scope, whatever
     the configuration (ADR 0100). A conversation's list runs in one transaction; a whole user's
@@ -3493,7 +3487,6 @@ _ANALYSIS_FORGET_STEPS = (
     _FORGET_USER_SUGGESTIONS, _FORGET_USER_NEIGHBOURHOOD, _FORGET_USER_BETWEENNESS,
 )
 ANALYSIS_FORGET = tuple(step.statement for step in _ANALYSIS_FORGET_STEPS)
-_USER_FORGET_BY_STATEMENT = {step.statement: step for step in user_forget_steps()}
 
 
 # --- Integration: the neo4j-graphrag entity resolver ------------------------------------

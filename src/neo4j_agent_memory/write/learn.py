@@ -51,9 +51,10 @@ from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import keyword_query, lookup_fetch
 from neo4j_agent_memory.write.families import Family, LearnTrace, families, families_for
-from neo4j_agent_memory.write.llm import CallFailure, gather_calls, llm_params, parse, stage_llm, with_retries
+from neo4j_agent_memory.write.llm import CallFailure, UserForgotten, gather_calls, llm_params, parse, stage_llm, with_retries
 from neo4j_agent_memory.write import runner as _runner
-from neo4j_agent_memory.write.runner import StageRun, check_stages
+from neo4j_agent_memory.write.runner import check_stages
+from neo4j_agent_memory.write.stage_run import StageRun
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import LearnConfig
@@ -1073,9 +1074,22 @@ def _distinct(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 async def learn(memory: Memory, scope: Scope) -> FlushResult:
     """See the module docstring. `Memory.learn` has run every preflight and holds the flush lock."""
-    config = memory.config.learn
-    stage = LearnStage(config)
+    stage = LearnStage(memory.config.learn)
     run = StageRun(memory, stage, asyncio.Semaphore(memory.config.flush.concurrency))
+    try:
+        with run.user_work(scope.user_id):
+            await _learn_user(run, scope)
+    except UserForgotten:
+        run.drop("the user is being forgotten")
+    result = FlushResult((run.report(),), 1, 0)
+    if result.failed:
+        raise ProcessingError(result)
+    return result
+
+
+async def _learn_user(run: StageRun, scope: Scope) -> None:
+    memory = run.memory
+    config = memory.config.learn
     assert run.model is not None
     digest = settings_digest(memory, run.model)
     params = scope.params()
@@ -1145,10 +1159,6 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
             run.notes += [f"skill {r['id']} archived: every trace it came from was forgotten" for r in forgotten]
     if config.decisions:
         await _precedent_pass(run, scope)
-    result = FlushResult((run.report(),), 1, 0)
-    if result.failed:
-        raise ProcessingError(result)
-    return result
 
 
 # --- The grounding pass ---------------------------------------------------------------------

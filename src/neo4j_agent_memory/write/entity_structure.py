@@ -24,7 +24,7 @@ from neo4j_agent_memory.write.salience import analysis_types
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import StageRun
+    from neo4j_agent_memory.write.stage_run import StageRun
 
 ENTITY_STRUCTURE = "entity_structure"
 CHUNK = 2000

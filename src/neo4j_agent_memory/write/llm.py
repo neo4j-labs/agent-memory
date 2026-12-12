@@ -136,6 +136,13 @@ class WindowAbandoned(Exception):
         super().__init__(f"{stage}: call not sent, an earlier window of its conversation failed")
 
 
+class UserForgotten(WindowAbandoned):
+    """A queued request whose user was erased before dispatch."""
+
+    def __init__(self, stage: str) -> None:
+        Exception.__init__(self, f"{stage}: call not sent, the user is being forgotten")
+
+
 @dataclass(frozen=True, slots=True)
 class ModelReply:
     content: str
@@ -379,7 +386,7 @@ class MeteredLLM:
 
     def __init__(self, run: Any, validate: Callable[[str, Any], str | None],
                  repair: Callable[[str, Any], str | None] | None = None) -> None:
-        self._run = run  # write.runner.StageRun
+        self._run = run  # write.stage_run.StageRun
         self._validate = validate
         self._repair = repair
         llm = run.llm  # the stage's LLM: memory.llm, or its mapping's entry for <stage>.model
