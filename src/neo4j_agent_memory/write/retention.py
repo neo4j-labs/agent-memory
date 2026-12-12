@@ -401,7 +401,7 @@ class RetentionStep:
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
-        if not await memory._write_for_user(user, ops):
+        if not await run.write_for_user(user, ops):
             return None
         return True
 

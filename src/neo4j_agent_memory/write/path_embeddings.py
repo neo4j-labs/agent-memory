@@ -69,10 +69,14 @@ class PathEmbeddingsStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> None:
-            written, embedded = await user_paths(run, user, self.config, config, size)
+        async def one(user: str, size: int) -> bool:
+            result = await user_paths(run, user, self.config, config, size)
+            if result is None:
+                return False
+            written, embedded = result
             run.count("paths", written)
             run.count("embedded", embedded)
+            return True
 
         await analyse.each_user(run, PATH_EMBEDDINGS, config, self.config.rerun_fraction, one)
 
@@ -143,8 +147,9 @@ def _recent(row: Mapping[str, Any]) -> tuple:
     return (stamp is None, -(stamp or 0.0), row["type"])
 
 
-async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, size: int) -> tuple[int, int]:
-    """Sample, choose, write out, embed and write one user's paths. Returns (paths, embedded)."""
+async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, size: int) -> tuple[int, int] | None:
+    """Sample, choose, write out, embed and write one user's paths. Returns (paths, embedded),
+    or None when a whole-user forget won the write race."""
     memory = run.memory
     params = {"userId": user, "relationTypes": relation_types(memory)}
     entities = await memory._read(Q.COMMUNITY_GRAPH_ENTITIES, params)
@@ -192,7 +197,8 @@ async def user_paths(run: StageRun, user: str, config: Any, fingerprint: str, si
         if rows:
             ops.append((Q.PATHS_WRITE, {"userId": user, "paths": rows, "runHash": digest, "now": memory._now()}))
     ops.append(analyse.record_op(memory, PATH_EMBEDDINGS, user, fingerprint, size, digest))
-    await memory._write_for_user(user, ops)
+    if not await memory._write_for_user(user, ops):
+        return None
     return len(rows), len(fresh)
 
 

@@ -715,6 +715,21 @@ async def test_run_stage_writes_like_flush_without_cursors(store):
         await runner.run_stage(memory, probe(), Scope("u1"), ["turn-000"])
 
 
+async def test_run_stage_after_whole_user_forget_writes_and_reports_success(store):
+    memory = await make(store)
+    scope = Scope("u1", conversation_id="c1")
+    await memory.remember(scope, turns(1, roles=("user",)))
+
+    await memory.forget(Scope("u1"))
+
+    assert memory._forgotten_during_flush == set()
+    await memory.remember(scope, turns(1, roles=("user",)))
+    report = await runner.run_stage(memory, probe(), scope, ["turn-000"])
+
+    assert report.windows == 1 and report.written == {"notes": 1} and report.dropped == {}
+    assert [row["text"] for row in await facts(memory)] == ["noted: turn message 0 about the"]
+
+
 async def test_graph_snapshot_keeps_cursors(neo4j_store, tmp_path):
     from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 

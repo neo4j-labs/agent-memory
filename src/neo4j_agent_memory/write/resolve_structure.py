@@ -101,7 +101,7 @@ class ResolveStructureStep:
                 if user in after.pairs and after.pairs_config:  # node_similarity's pairs are decided now
                     ops += [analyse.lock_op(memory, "node_similarity", user),
                             analyse.record_op(memory, "node_similarity", user, after.pairs_config, size, "decided")]
-                if not await memory._write_for_user(user, ops):
+                if not await run.write_for_user(user, ops):
                     continue
                 run.windows += 1
                 run.count("users_run")

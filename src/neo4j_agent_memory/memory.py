@@ -93,8 +93,10 @@ class Memory:
         # write, never for the flush lock or a model call, before its confirming pass.
         self._window_write: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
         # Users a whole-user forget hid during this Memory's current flush. The job may already
-        # be gone by the time a delayed model call returns; its window is still dropped.
+        # be gone by the time a delayed model call returns; its window is still dropped. The
+        # depth gives the set its flush lifetime, so a later run_stage() is not suppressed.
         self._forgotten_during_flush: set[str] = set()
+        self._flush_depth = 0
         # Writes whose MERGE has no uniqueness constraint behind it (a conversation and its
         # message indexes, a trace's step numbers, the shared Tool registry) are serialised
         # per key within this Memory (`_serial`), so concurrent calls on one Memory never
@@ -316,6 +318,8 @@ class Memory:
             # rows go too. A delayed model call holds no event and does not make forget wait.
             await self._wait_for_window_write()
         await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
+        if not self._flush_depth:
+            self._forgotten_during_flush.discard(scope.user_id)
 
     async def _reclaim_forgets(self) -> int:
         if not self._forget_jobs:
@@ -361,6 +365,17 @@ class Memory:
         if self._lock is None or self._lock[0] is not loop:
             self._lock = (loop, asyncio.Lock())
         return self._lock[1]
+
+    @asynccontextmanager
+    async def _flush_scope(self) -> AsyncIterator[None]:
+        """Own the forget markers for one flush, including a direct runner.flush() call."""
+        self._flush_depth += 1
+        try:
+            yield
+        finally:
+            self._flush_depth -= 1
+            if not self._flush_depth:
+                self._forgotten_during_flush.clear()
 
     @asynccontextmanager
     async def _serial(self, key: str) -> AsyncIterator[None]:

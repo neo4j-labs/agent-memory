@@ -430,7 +430,7 @@ class OutcomeStage:
             for unit in clear:
                 by_user.setdefault(unit.row.get("userId") or "", []).append(unit.id)
             for user, ids in by_user.items():
-                if await memory._write_for_user(user, [
+                if await run.write_for_user(user, [
                     (Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in ids
                 ]):
                     run.count("conversations_cleared", len(ids))
@@ -492,7 +492,7 @@ class OutcomeStage:
             "judgedBy": JUDGED_BY, "judgedModel": run.model, "judgedPrompt": self._prompt(unit), "judgedAt": run.memory._now(),
             **self._marker(unit),
         }
-        if not await run.memory._write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)]):
+        if not await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)]):
             return
         run.windows += 1
         run.count(f"{unit.kind}s")
@@ -517,4 +517,4 @@ class OutcomeStage:
         else:
             props = {"judgedFailures": failures, "judgedError": message[:ERROR_CHARS]}
         failed_call.add(unit.key)
-        await run.memory._write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)])
+        await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)])

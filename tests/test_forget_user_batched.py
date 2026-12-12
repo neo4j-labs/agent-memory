@@ -181,7 +181,10 @@ async def test_forget_does_not_wait_for_a_delayed_flush_and_the_window_writes_no
     await asyncio.wait_for(memory.forget(Scope("u-flush")), timeout=5)
     assert not flushing.done()
     stage.release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("distill")
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
     assert await store.read("MATCH (n) WHERE n.userId = 'u-flush' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
@@ -295,7 +298,10 @@ async def test_forget_wins_a_delayed_salience_after_pass(store, monkeypatch):
     await asyncio.wait_for(memory.forget(Scope("u-salience")), timeout=5)
     assert not flushing.done()
     release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("salience")
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": 1}
     await assert_no_delayed_user_write(store, "u-salience", "salience")
 
 
@@ -329,7 +335,10 @@ async def test_forget_wins_a_delayed_community_write(store, monkeypatch):
     await asyncio.wait_for(memory.forget(Scope("u-community")), timeout=5)
     assert not flushing.done()
     release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("communities")
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": 1}
     await assert_no_delayed_user_write(store, "u-community", "communities")
 
 
@@ -355,7 +364,10 @@ async def test_forget_wins_a_delayed_resolve_structure_write(store, monkeypatch)
     await asyncio.wait_for(memory.forget(Scope("u-structure")), timeout=5)
     assert not flushing.done()
     release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("resolve_structure")
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": 1}
     await assert_no_delayed_user_write(store, "u-structure", "resolve_structure")
 
 
@@ -384,7 +396,10 @@ async def test_forget_wins_a_delayed_outcome_write(store, monkeypatch):
     await asyncio.wait_for(memory.forget(Scope("u-outcome")), timeout=5)
     assert not flushing.done()
     release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("outcome")
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
     assert await store.read("MATCH (n) WHERE n.userId = 'u-outcome' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
@@ -412,5 +427,8 @@ async def test_forget_wins_a_delayed_summarize_write(store, monkeypatch):
     await asyncio.wait_for(memory.forget(Scope("u-summarize")), timeout=5)
     assert not flushing.done()
     release.set()
-    await flushing
+    result = await flushing
+    report = result.stage("summarize")
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
     assert await store.read("MATCH (n) WHERE n.userId = 'u-summarize' RETURN count(n) AS n", {}) == [{"n": 0}]

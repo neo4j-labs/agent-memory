@@ -240,8 +240,9 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
 
 
 async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Any) -> None:
-    """Run `body(user, size)` for every user that is not current, in `userId` order. One
-    user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
+    """Run `body(user, size)` for every user that is not current, in `userId` order. The body
+    returns whether its work was written; False records a forget-winning drop, not a user run.
+    One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
     sizes = await user_sizes(memory, run.selection)
@@ -253,7 +254,9 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
                 continue
-            await body(user, sizes[user])
+            if not await body(user, sizes[user]):
+                run.drop("the user is being forgotten")
+                continue
             run.windows += 1
             run.count("users_run")
         except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on

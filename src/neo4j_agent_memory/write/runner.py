@@ -337,6 +337,14 @@ class StageRun:
         if n:
             self.dropped[reason] = self.dropped.get(reason, 0) + n
 
+    async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
+                             n: int = 1) -> bool:
+        """Write delayed work, recording in this report when a whole-user forget won instead."""
+        written = await self.memory._write_for_user(user_id, ops)
+        if not written:
+            self.drop("the user is being forgotten", n)
+        return written
+
     def report(self) -> StageReport:
         return StageReport(
             self.stage.name, self.windows, self.model_calls, dict(self.written), dict(self.dropped),
@@ -396,6 +404,12 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     pending in `scope` (the whole store when it is None). Raises ProcessingError, after
     finishing what it can, when a window failed or the scope holds messages without an
     index. `Memory.flush()` holds the flush lock."""
+    async with memory._flush_scope():
+        return await _flush(memory, stages, scope)
+
+
+async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
+                 scope: Scope | None = None) -> FlushResult:
     if scope is not None and not isinstance(scope, Scope):
         raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
     budget = FlushBudget(memory)  # the deadline runs from the start of the call
@@ -406,7 +420,6 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     if not stages and not after:
         return FlushResult((), 0, 0)
     memory._writable()
-    memory._forgotten_during_flush.clear()
     check_stages(memory, [*stages, *after])
     if after:
         from neo4j_agent_memory.write import analyse  # imported only when one of its steps is on
@@ -742,8 +755,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                             failures=0, last_error=None)
             cursor = _cursor_op(memory, stage, moved)
             scope = StageRun.scope(window.conversation)
-            if not await memory._write_for_user(scope.user_id, [*ops, cursor.op]):
-                run.drop("the user is being forgotten", len(window.target_ids))
+            if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids)):
                 continue
             worked = True
             pass_state.cursor_written(stage.name, cursor)
@@ -878,8 +890,8 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         if done is False:
             continue  # nothing to do in this conversation: no cursor write, no work
         worked = True
-        run.windows += 1
         if done is True:
+            run.windows += 1
             continue  # work done; the cursor stays where it is
         if done is not None:
             position = (done[0], done[1])
@@ -889,8 +901,9 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         else:
             moved = replace(state, position=end, through_count=through, failures=0, last_error=None)
         cursor = _cursor_op(memory, stage, moved)
-        if not await memory._write_for_user(scope.user_id, [cursor.op]):
+        if not await run.write_for_user(scope.user_id, [cursor.op]):
             continue
+        run.windows += 1
         pass_state.cursor_written(stage.name, cursor)
         run.evidence.written(fresh, cursor.at)
     return worked
@@ -919,7 +932,7 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
         failed_call.add(window.conversation.id)
     cursor = _cursor_op(memory, stage, moved)
     scope = StageRun.scope(window.conversation)
-    if await memory._write_for_user(scope.user_id, [cursor.op]):
+    if await run.write_for_user(scope.user_id, [cursor.op]):
         pass_state.cursor_written(stage.name, cursor)
     return moved
 
@@ -976,6 +989,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     if missing:
         raise ScopeError(f"messages {missing} are not in conversation {scope.conversation_id} in this scope")
     run = StageRun(memory, chosen, asyncio.Semaphore(memory.config.flush.concurrency))
+    written = True
     with run.evidence.window() as fresh:
         if is_unit_stage(chosen):  # resolve: the entities those messages mention, as one unit
             await chosen.resolve_messages(run, StageRun.scope(conversation), wanted)
@@ -987,9 +1001,9 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
             output = await chosen.run(run, window)
             ops = list(await chosen.write(run, window, output))
             if ops:
-                await memory._write_for_user(scope.user_id, ops)
-    if fresh.any:  # evidence that the model (or the embedder) works, recorded as flush() records it
+                written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+    if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
         run.evidence.written(fresh, memory._now())
         await write_evidence(memory._write, [run.evidence])
-    run.windows = 1
+    run.windows = int(written)
     return run.report()
