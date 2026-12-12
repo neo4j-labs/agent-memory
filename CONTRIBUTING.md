@@ -54,6 +54,10 @@ export NAM_TEST_NEO4J_DATABASE=neo4j
 
 Tests use scripted models and closed local model endpoints. Do not add a test that requires a paid model, a real provider key or a hosted workspace.
 
+### W0 regression selection
+
+Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q -m w0_exit` on Relate. For both engines, use the disposable Neo4j setup above and set `NAM_TEST_REQUIRE_NEO4J=1`.
+
 ## Python contribution rules
 
 - Keep Neo4j and Relate behavior aligned. Use their common Cypher subset and route scope-filtered statements through `src/neo4j_agent_memory/_scope_filter.py`.
@@ -65,6 +69,10 @@ Tests use scripted models and closed local model endpoints. Do not add a test th
 - Add focused tests for the behavior changed, on both engines for store-level behavior.
 
 The LangChain and Pydantic AI adapters are separate distributions with their own `pyproject.toml`, `uv.lock` and tests. They depend on the core through the protocols in `neo4j_agent_memory.api`; do not make them depend on a concrete store.
+
+## Architecture decisions
+
+Use [DESIGN.md](DESIGN.md) for the current architecture and the [ADR vault](docs/adr/README.md) for the reasoning behind it. Include a numbered ADR when a change introduces or revises a lasting design decision. The vault guide covers metadata, relationship links and read-only Relate queries.
 
 ## Documentation
 

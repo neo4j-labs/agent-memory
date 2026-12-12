@@ -76,8 +76,7 @@ It knows which texts came from its own code and which from outside; the library,
 
 == Erasure and its limits
 
-`forget()` deletes a user, a conversation or the shared memory, and `delete_message()` one message, in one transaction each.
-After `forget()` of a user, nothing with that user's id is left in the store.
+By default `forget()` hides a user or the shared partition from library reads before erasing its data in bounded transactions. `neo4j_agent_memory.engine.reclaim()` resumes interrupted jobs. A conversation forget or `delete_message()` uses one transaction.
 
 Erasure is narrower than it may look in three ways:
 
@@ -85,7 +84,7 @@ Erasure is narrower than it may look in three ways:
 * *Copies.* The library cannot reach snapshots, backups, a call cache on disk, or what model providers keep.
 * *The engine's storage.* Deleted data can remain for a time in free space of a Relate file and in Neo4j's transaction logs.
 
-Forgetting a large user in a large database is also one long transaction, which a server with tight transaction limits can refuse.
+Coordinate other processes that write to the same store while erasure runs. Raw database access can still see rows that a pending job has yet to delete.
 xref:explanation/forgetting-and-retention.adoc[] explains how forgetting differs from retention, and xref:how-to/forget-and-delete.adoc[] lists what remains.
 
 == What a hosted or multi-tenant deployment must add
@@ -95,7 +94,7 @@ A deployment that serves many people, especially people who are customers of dif
 * *Identity.* Authentication of the caller, and a mapping from the authenticated identity to the scope, done by your code before every call.
 * *Isolation between tenants.* A store per tenant: a database, or a file. Users of one tenant can share a database; tenants should not.
 * *Database access control.* A database user per tenant's database, with no more privileges than the application needs, and a separate one for schema changes.
-* *Limits.* The library sets no timeout or spending limit on model calls, no limit on the size of stored text, and no budget on the context by default; quotas per user or tenant are the application's.
+* *Limits.* The application owns per-user and per-tenant quotas. Flush ceilings and call timeouts are opt-in. Context has a configurable token budget. Provider spending limits and limits on stored text size remain application concerns. See xref:how-to/timeouts-and-limits.adoc[].
 * *Treatment of stored text.* Cleaning text from outside sources before storing it, presenting memory to the model as data, and choosing which tools an agent gets.
 * *Operations.* Protection of store files and snapshots, logs that keep memory text out, and an erasure process that covers copies.
 

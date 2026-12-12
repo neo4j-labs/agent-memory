@@ -94,7 +94,7 @@ The library treats an Aura instance like any other Neo4j server: it has no Aura-
 
 include::partial$not-run/aura.adoc[]
 
-Server limits, such as how much memory one transaction may use, are set by Aura and can differ from a self-managed server's; they matter for the large single transactions xref:how-to/forget-and-delete.adoc[] describes.
+Server limits, such as how much memory one transaction may use, are set by Aura and can differ from a self-managed server's; they matter for conversation deletion and other large transactions. See xref:how-to/forget-and-delete.adoc[].
 
 [#needs-gds]
 == Know what needs Graph Data Science

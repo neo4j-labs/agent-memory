@@ -4,7 +4,7 @@ Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stor
 
 This branch holds the 1.0 rewrite of `neo4j-agent-memory`, the new implementation that will replace the 0.8 package in `neo4j-labs/agent-memory` at 1.0. The 0.8 API (`MemoryClient` and its bundled integrations) is different and is not carried over, and the 0.8 MCP server and CLI are not part of this core: they are to move to separate packages built on it.
 
-**Status.** In development, with no release. Built: the deterministic core (no models), which passes the compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), a black-box test suite for agent memory libraries) on Neo4j 2026.x and on embedded Relate; the model-driven stages, the extra context sections, procedural memory, retention and the graph-analytics features, each behind a configuration switch that is off by default (none of them is on in the library's own defaults, `MemoryConfig`); and the integration surfaces: a synchronous facade, a trace decorator, memory tools, neo4j-graphrag classes and two framework adapters. The schema is version 2, a draft that may still change before the release. "Not on this branch yet", below, says what this branch does not include.
+**Status.** Python 1.0 is in development and unreleased. W0 Foundations is complete on this branch. The [Workbench core milestone](https://github.com/neo4j-labs/agent-memory/milestone/2) tracks the next work. Built: the deterministic core (no models), which passes the compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), a black-box test suite for agent memory libraries) on Neo4j 2026.x and on embedded Relate; the model-driven stages, the extra context sections, procedural memory, retention and the graph-analytics features, each behind a configuration switch that is off by default (none of them is on in the library's own defaults, `MemoryConfig`); and the integration surfaces, including a synchronous facade, a trace decorator, memory tools, neo4j-graphrag classes and two framework adapters. The schema is version 2, a draft that may still change before the release. "Not on this branch yet", below, says what this branch does not include.
 
 ## Install
 
@@ -98,7 +98,7 @@ Every read and write takes a `Scope(user_id, conversation_id=None, workspace_id=
 
 ### The write path and the read path
 
-`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, so a second call changes nothing. A user scope processes that user's conversations and after-pass analyses; a conversation scope processes only that existing conversation and merely reports its per-user analyses; a shared scope (`Scope("")`) processes shared memory; and an omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending or a configured flush ceiling defers more work. Calling it again resumes from the recorded progress. A user scope processes that user's conversations and after-pass analyses; a conversation scope processes only that existing conversation and merely reports its per-user analyses; a shared scope (`Scope("")`) processes shared memory; and an omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
@@ -191,13 +191,13 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 |---|---|---|
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 2) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
-| `flush(scope=None)` | `FlushResult` | Runs every enabled write stage until nothing is pending in the selected user, conversation or shared scope; `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
 | `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
 | `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
-| `forget(scope)` | `None` | Deletes a conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory. |
+| `forget(scope)` | `None` | Deletes conversation-owned data in one transaction. A scope without a conversation erases the user or shared partition through a bounded, resumable job by default. |
 | `close()` | `None` | Closes the store. |
 
 The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
@@ -295,7 +295,7 @@ assert config.distill.enabled
 assert config.to_dict()["context.statements"] is True  # every value under its dotted name
 ```
 
-The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; reaching a configured ceiling finishes and writes the work in flight, then returns a deferred result. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
+The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; the flush checks ceilings before starting further work. An admitted round or batch can pass a ceiling. If work is deferred, call `flush()` again with the same scope. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
 
 ## Usage
 
@@ -422,7 +422,7 @@ asyncio.run(main())
 
 `SyncMemory` runs one event loop on a daemon thread and exposes every verb and namespace method synchronously, with the same parameters and results. Closing it, or leaving its `with` block, closes the memory.
 
-`neo4j_agent_memory.tools` defines eight framework-neutral tools: `memory_remember`, `memory_search`, `memory_context` and `memory_recall_traces` by default (`MEMORY_TOOLS`; `default_tools(memory)`, the list the tool builders and both adapters use when given none, leaves out the last over a memory with no embedder, and named anyway it reports itself unavailable), and four trace tools on request (`memory_start_trace`, `memory_add_step`, `memory_record_tool_call`, `memory_complete_trace`). Each is a name, a description and a JSON Schema (`TOOL_SPECS`). The results of `memory_search` and `memory_recall_traces` always carry `unavailable`, the legs that could not run, empty when every leg ran. The caller binds the scope; no tool argument names a user or a conversation. A model's mistake comes back as `{"error": "..."}`.
+`neo4j_agent_memory.tools` defines eight framework-neutral tools: `memory_remember`, `memory_search`, `memory_context` and `memory_recall_traces` by default (`MEMORY_TOOLS`; `default_tools(memory)`, the list the tool builders and both adapters use when given none, leaves out the last over a memory with no embedder, and an explicitly included trace tool can still return fulltext matches and report the skipped vector leg), and four trace tools on request (`memory_start_trace`, `memory_add_step`, `memory_record_tool_call`, `memory_complete_trace`). Each is a name, a description and a JSON Schema (`TOOL_SPECS`). The results of `memory_search` and `memory_recall_traces` always carry `unavailable`, the legs that could not run, empty when every leg ran. The caller binds the scope; no tool argument names a user or a conversation. A model's mistake comes back as `{"error": "..."}`.
 
 <!-- readme-test -->
 ```python
@@ -537,14 +537,16 @@ with SyncMemory(Memory(RelateStore("./memory.rl"), read_only=True)) as reader:  
         print("refused:", error)
 ```
 
-`forget(Scope(user, conversation))` deletes the conversation and everything recorded in it: its messages, traces, statements and summaries, and whatever any stage derived from it, whether that stage is on now or not. Entities and their relationships are user-level and stay, with their mention counts corrected. `forget(Scope(user))` deletes all of the user's memory. `short_term.delete_message` deletes one message and what was derived only from it; it does not erase the text, which an entity's description or another item may still carry.
+`forget(Scope(user, conversation))` deletes the conversation and everything recorded in it: its messages, traces, statements and summaries, and whatever any stage derived from it, whether that stage is on now or not. Entities and their relationships are user-level and stay, with their mention counts corrected. `forget(Scope(user))` hides the user's memory from library reads, then erases it in batches. `engine.reclaim(memory)` resumes an interrupted job. Coordinate other processes that write to the same store during erasure. `short_term.delete_message` deletes one message and what was derived only from it; it does not erase the text, which an entity's description or another item may still carry.
 
 ## Where to read more
 
 | Document | What it holds |
 |---|---|
 | `docs/modules/` (built from `docs/`; how to build and write it: `docs/README.md`) | The public developer documentation of 1.0, an Antora site organised as tutorials, how-to guides, reference and explanation, with live Cypher blocks over a sample graph. Built locally and in CI only; not published. |
-| `conformance/` | How to run the compliance kit against the core. |
+| [Architecture](DESIGN.md) | The current rewrite design and its boundaries. |
+| [Architecture decisions](docs/adr/README.md) | Numbered records and the Relate vault workflow. |
+| [Conformance](conformance/README.md) | How to run the compliance kit against the core. |
 
 ## Not on this branch yet
 
@@ -559,11 +561,11 @@ make install   # uv sync --extra relate --extra tck
 make test      # embedded Relate only; the Neo4j half skips
 ```
 
-Run W0's exit test with the `w0_exit` marker:
+Run the W0 Foundations regression selection with the `w0_exit` marker:
 
 ```bash
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -m w0_exit      # Relate half
-NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... uv run pytest -m w0_exit   # both engines; wipes that database
+NAM_TEST_NEO4J_URI=bolt://localhost:7687 NAM_TEST_NEO4J_PASSWORD=... NAM_TEST_REQUIRE_NEO4J=1 uv run pytest -m w0_exit   # both engines; wipes that database
 ```
 
 Passing means the Relate run passes and the second run passes both engine halves with nothing skipped on Neo4j.

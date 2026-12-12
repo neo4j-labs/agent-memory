@@ -87,7 +87,7 @@ In the sample graph, which no model wrote, Alice's facts name her in their text 
 
 *Writes do more work.*
 A write keeps several things consistent: it numbers messages, updates the one node per entity rather than adding a copy, checks before writing that what it writes to belongs to the right user, and reads back what it wrote to confirm it landed there.
-Deleting a conversation or a user removes what belongs to it in one transaction of many statements, and its cost grows with what is linked (xref:explanation/forgetting-and-retention.adoc[]).
+Conversation deletion uses one transaction. Whole-user deletion hides the user through the library and erases the graph in resumable batches by default. Total work grows with what is linked (xref:explanation/forgetting-and-retention.adoc[]).
 
 *There is a database to run.*
 Embedded Relate is a single file with no server; Neo4j is a server or a hosted service.

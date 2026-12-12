@@ -1481,7 +1481,7 @@ text = "The names of the memory tools to offer over a memory, checked. `memory_t
 returns = "The names, in order: with `include` `None`, the default list for this memory; otherwise `include` as written."
 ["tools.default_tools".params]
 memory = "The memory the tools will run over, synchronous or asynchronous. Its `embedder` attribute is read: `None` says it has no embedder; an object without the attribute is treated as having one."
-include = "`None`: `MEMORY_TOOLS`, less `memory_recall_traces`, which needs an embedder, when the memory's `embedder` is `None`. A sequence of tool names, `MEMORY_TOOLS` itself included, is taken as written."
+include = "`None`: `MEMORY_TOOLS`, omitting `memory_recall_traces` when the memory's `embedder` is `None`. If selected explicitly, the trace tool can still return keyword matches. A sequence of tool names, `MEMORY_TOOLS` itself included, is taken as written."
 ["tools.default_tools".raises]
 ValueError = "`include` is empty, is a string, names a tool twice or names no tool."
 TypeError = "The memory lacks the call one of the chosen tools makes, such as `recall_traces` on an implementation of an older protocol."

@@ -36,7 +36,7 @@ What some calls *read* to get there depends on every user in the database, becau
 | For a user, only that user's conversations (or traces) are read, through the user's index. With the shared scope, every user's are read.
 
 | `forget()`, `short_term.delete_message()`
-| One transaction. For a user, the user's nodes are found through the user's index. With the shared scope, most of its statements read every node of their label.
+| Conversation and message deletion use one transaction. Forgetting a user or the shared partition uses bounded batches by default. User predicates use available indexes. Shared items can require scanning a label.
 
 | `flush()`, once a write stage is on
 | With no scope, every message in the store is read on each pass and every user's pending work is processed. A user, conversation, or shared scope bounds discovery, processing, and the unindexed count to that selection.

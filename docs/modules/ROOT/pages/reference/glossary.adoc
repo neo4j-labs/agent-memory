@@ -84,7 +84,7 @@ Written with `long_term.add_fact()`, or by the distill stage.
 A <<glossary-leg,leg>> of `context()` that adds no candidates of its own: it reorders the candidates of the legs before it by a score an <<glossary-after-pass-step,after-pass step>> wrote. It needs `context.fusion` set to `rrf`.
 
 [[glossary-flush]]flush (`Memory.flush()`)::
-The call that runs every enabled <<glossary-write-stage,write stage>>, and the after-pass steps, until nothing is <<glossary-pending,pending>> in the selected scope, or in the whole store with `None`.
+The call that runs enabled <<glossary-write-stage,write stages>> and after-pass steps in a scope, or across the whole store with `None`. It finishes when there is no eligible work left or a configured ceiling defers more work.
 It returns a `FlushResult`, with one `StageReport` per enabled stage, and raises `ProcessingError` after doing what it can when some work failed.
 With every stage off, the default, it does nothing.
 `remember()` never processes what it stores; processing happens in `flush()` or through the explicit `neo4j_agent_memory.engine` entries, never in the background.
@@ -112,7 +112,7 @@ One result of a search: its kind, the item's id, the item, and one score per <<g
 [[glossary-kind]]kind::
 What a search looks for: `message`, `fact`, `preference`, `entity` or `trace`.
 `search()` searches the first four by default.
-A trace is found only by its task's embedding, so without an embedder a search for `trace` finds nothing and reports its legs as skipped.
+Trace search matches the task by fulltext and, with an embedder, vector similarity. The result reports which legs ran.
 `get_precedents()` returns hits of a sixth kind, `decision`.
 Elsewhere "kind" also names the kinds of memory (short-term, long-term, reasoning, procedural) and the value of some properties, such as a preference's `kind`.
 
