@@ -701,13 +701,13 @@ def _alias_of(entity: str, alias: str | None) -> Mapping[str, Any]:
 
 _STORE_DUMPS = frozenset({"default", "reasoning", "key_scope", "write_stages"})
 
-# ADR 0241: the schema record of a store setup() makes is at version 2, draft 2. ADR 0250: each alias
+# ADR 0241: the schema record of a store setup() makes is at version 2, draft 3. ADR 0250: each alias
 # holds its id and its entity's userId, so its ALIAS_OF relationship is dumped with the alias's id.
 RECORDING_CHANGED: tuple[Changed, ...] = (
     Changed("0241", _STORE_DUMPS - {"write_stages"}, _schema_record("fixed-embedder", schemaVersion=1),
-            _schema_record("fixed-embedder", schemaDraft=2, schemaVersion=2)),
+            _schema_record("fixed-embedder", schemaDraft=3, schemaVersion=2)),
     Changed("0241", frozenset({"write_stages"}), _schema_record("test-embedder", schemaVersion=1),
-            _schema_record("test-embedder", schemaDraft=2, schemaVersion=2)),
+            _schema_record("test-embedder", schemaDraft=3, schemaVersion=2)),
     *(Changed("0250", stored, _alias(entity, norm), _alias(entity, norm, id=alias, userId=_ALIAS_USER))
       for (entity, norm), alias, stored in _ALIASES),
     *(Changed("0250", stored, _alias_of(entity, None), _alias_of(entity, alias))

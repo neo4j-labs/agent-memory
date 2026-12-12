@@ -91,9 +91,11 @@ async def test_no_embedder_reports_the_vector_legs_and_still_uses_fulltext(store
     assert found.sections and found.sections[0].lines[0].kind == "procedure"
 
 
-def test_the_namespace_filter_is_inside_the_skill_vector_index_query():
+def test_skill_recall_filters_after_the_index():
     inside = Q.RECALL_SKILL_VECTOR_PAGED.split("SEARCH sk IN (", 1)[1].split(")", 1)[0]
-    assert "WHERE sk.namespace IS NULL" in inside and "status" not in inside
+    assert "WHERE" not in inside
+    for statement in (Q.RECALL_SKILL_VECTOR_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED):
+        assert "namespace" not in statement and "sk.userId" in statement and "sk.status" in statement
 
 
 def test_slots_reserve_one_item_per_kind_then_the_best():
@@ -132,7 +134,7 @@ async def test_a_precedent_slot_recalls_decisions(store):
 
 # --- The vector skill leg is crowded by the fulltext legs' rule (ADR 0258), on both engines ---------
 #
-# `idx_skill_embedding` filters on `namespace` only, so the user and status filters run after it and
+# The user and status filters run after the vector index and
 # other users' skills can fill its page. The leg's statement returns the page size with its rows, so
 # it reads deeper by itself, ten times at each step, up to the deepest multiple of the pool within
 # `search.MAX_SKILL_FETCH` rows, and a leg still short there is reported `crowded`, as a fulltext leg
@@ -239,11 +241,14 @@ async def test_the_paged_vector_skill_statement_returns_what_the_two_it_replaced
     memory = await crowded_skills(store, 150)
     await store.write("MATCH (sk:Skill) WHERE sk.id IN ['sk-0003', 'sk-0007'] SET sk.status = 'draft'", {})
     await store.write("MATCH (sk:Skill {id: 'sk-0004'}) SET sk.userId = null", {})
-    old = old_statement(Q.RECALL_SKILL_VECTOR_PAGED)
+    # Run the original pair on the current index. All these skills lack a namespace.
+    retired = " WHERE sk.namespace IS NULL"
+    old = old_statement(Q.RECALL_SKILL_VECTOR_PAGED).replace(retired, "")
+    page = RECALL_SKILL_VECTOR_PAGE.replace(retired, "")
     for user in ("alice", "other-5", "other-3", None):
         for k, fetch in ((10, 100), (10, 1000), (3, 30), (10, 151), (5, 7)):
             params = {"userId": user, "embedding": axis(0), "k": k, "fetch": fetch}
             before = await store.read(old, bound(old, params))
-            (count,) = await store.read(RECALL_SKILL_VECTOR_PAGE, bound(RECALL_SKILL_VECTOR_PAGE, params))
+            (count,) = await store.read(page, bound(page, params))
             (after,) = await store.read(Q.RECALL_SKILL_VECTOR_PAGED, bound(Q.RECALL_SKILL_VECTOR_PAGED, params))
             assert after["rows"] == before and after["pageSize"] == count["n"], (user, k, fetch)

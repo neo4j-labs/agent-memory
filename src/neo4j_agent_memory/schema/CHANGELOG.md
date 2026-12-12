@@ -119,3 +119,13 @@ The keys' own indexes removed scans too (Relate: `COMMUNITY_SUMMARY_FAILURE`, `C
 **Cost to NAMS.** No Go change is required. The added index builds over existing trace tasks during setup or migration; NAMS reads and writes the same labels and properties as before.
 
 Added 2026-12-10 without a version or draft change: pending whole-user forget jobs are `PipelineMeta {id: 'forget:<userId>', workspaceId: ''}` (`'forget:'` for the shared scope), with `nextStatement` recording the next statement of the user-forget list to run. The job is written before bounded deletion starts, hides the user from the public API while it exists, and is deleted after a confirming pass deletes nothing. It uses the existing `(id, workspaceId)` uniqueness constraint; no label, index, constraint or DDL statement is added. Cost to NAMS: nothing; its Go code neither reads nor writes these job nodes.
+
+### Draft 3 — Retire skill namespaces
+
+The library no longer accepts a namespace on a scope (ADR 0213). Migration removes
+`Skill.namespace` in batches and logs each affected skill's id, user and former
+namespace. It rebuilds `idx_skill_embedding` without a filterable property.
+
+**Cost to NAMS.** Allow time to rebuild the vector index. Stop writing the property
+and review the warnings. Published skills are eligible for recall in every
+conversation of their owner. The user and publication filters still apply.

@@ -40,8 +40,8 @@ def test_scope_is_immutable_and_hashable():
     assert {scope: 1}[Scope("u1", conversation_id="c1", workspace_id="w1")] == 1
 
 
-def test_a_namespace_is_refused_until_a_query_filters_on_it():
-    with pytest.raises(ValueError, match="namespace is not enforced"):
+def test_scope_has_no_namespace():
+    with pytest.raises(TypeError, match="namespace"):
         Scope("u1", namespace="travel")
 
 
@@ -51,7 +51,7 @@ def test_scope_requires_a_string_user(kwargs):
         Scope(**kwargs)
 
 
-@pytest.mark.parametrize("field", ["conversation_id", "workspace_id", "namespace"])
+@pytest.mark.parametrize("field", ["conversation_id", "workspace_id"])
 def test_scope_refuses_empty_optional_ids(field):
     with pytest.raises(ValueError):
         Scope("u1", **{field: ""})

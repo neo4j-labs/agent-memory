@@ -27,7 +27,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
-from neo4j_agent_memory.schema.shared import BACKFILL_BATCH
+from neo4j_agent_memory.schema.shared import BACKFILL_BATCH, SchemaKind
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 if TYPE_CHECKING:  # config imports schema.v1, so a runtime import here would be circular
@@ -47,8 +47,7 @@ META_WORKSPACE = ""
 
 # Every vector index the core knows, with the filterable properties it needs.
 EXPECTED_VECTOR_FILTERS: dict[str, tuple[str, ...]] = {
-    **v1.SCOPE_FILTERS,
-    **{name: filters for name, _, _, filters in v1.CORE_VECTOR_INDEX_SPECS},
+    obj.name: obj.filters for obj in current.SCHEMA_OBJECTS if obj.kind == SchemaKind.VECTOR
 }
 _NAMS_INDEX_NAMES = frozenset(o.name for o in v1.NAMS_NODE_OBJECTS)
 
@@ -249,7 +248,7 @@ class _StoreState:
         )
 
     def stale_vector_indexes(self) -> list[str]:
-        """Known vector indexes that lack the filterable properties version 1 declares."""
+        """Known vector indexes that lack the filterable properties the current version declares."""
         return sorted(
             name
             for name, (filters, _) in self.vector_indexes.items()

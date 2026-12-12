@@ -30,11 +30,6 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |`+None+`
 |Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store.
 
-|[[api-scope-namespace]]`namespace`
-|`+str \| None+`
-|`+None+`
-|Reserved. Any value but `None` is refused.
-
 |===
 
 .Errors `Scope` raises
@@ -46,7 +41,7 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |`user_id` is not a string.
 
 |`ValueError`
-|`conversation_id` or `workspace_id` is given and is not a non-empty string, or `namespace` is not `None`.
+|`conversation_id` or `workspace_id` is given and is not a non-empty string.
 
 |===
 
