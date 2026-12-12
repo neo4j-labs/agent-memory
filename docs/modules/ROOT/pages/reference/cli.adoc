@@ -334,6 +334,8 @@ The runnable Bolt commands below use the Aura environment in <<_environment_vari
 | `--no-auto-preferences` | `false` | Disable automatic preference detection.
 | `--no-parent-death-check` | `false` | Disable the POSIX stdio watchdog that cancels the server after its direct parent exits and the process is reparented to PID 0/1. HTTP transports are unaffected.
 | `--parent-death-poll-interval` | `5.0` | Seconds between stdio parent-process checks. Must be finite and greater than 0. Windows does not use the watchdog.
+| `--allow-origin` | `disabled` | Trusted browser CORS origin; repeat for multiple origins. CORS is disabled by default. `*` is an explicit development-only wildcard and logs a warning. HTTP transports only.
+| `--stateless` | `false` | Use stateless HTTP without MCP session tracking. HTTP transports only; useful for clients that cannot retain session state.
 | `--llm` | `unset` | LLM provider string (e.g. 'openai/gpt-4o-mini', 'anthropic/claude-3-5-sonnet-latest', 'ollama/llama3.2'). Resolved via neo4j_agent_memory.llm.from_provider. Environment: `NAM_LLM`.
 | `--llm-api-key` | `unset` | API key for the LLM provider (overrides provider-default env var). Environment: `NAM_LLM_API_KEY`.
 | `--llm-api-base` | `unset` | Base URL for the LLM provider (e.g. for vLLM, Ollama, or an internal endpoint). Passed through to the adapter constructor.
