@@ -895,6 +895,20 @@ def mcp() -> None:
     help="Seconds between parent-process checks; must be greater than 0 (default: 5.0).",
 )
 @click.option(
+    "--allow-origin",
+    multiple=True,
+    help=(
+        "Trusted browser CORS origin; repeat for multiple origins. "
+        "CORS is disabled by default. Use '*' only for development."
+    ),
+)
+@click.option(
+    "--stateless",
+    is_flag=True,
+    default=False,
+    help="Use stateless HTTP without MCP session tracking.",
+)
+@click.option(
     "--llm",
     envvar="NAM_LLM",
     default=None,
@@ -974,6 +988,8 @@ def mcp_serve(
     no_auto_preferences: bool,
     no_parent_death_check: bool,
     parent_death_poll_interval: float,
+    allow_origin: tuple[str, ...],
+    stateless: bool,
     llm: str | None,
     llm_api_key: str | None,
     llm_api_base: str | None,
@@ -1076,6 +1092,8 @@ def mcp_serve(
             auto_preferences=not no_auto_preferences,
             parent_death_check=not no_parent_death_check,
             parent_death_poll_interval=parent_death_poll_interval,
+            allow_origins=list(allow_origin) if allow_origin else None,
+            stateless_http=stateless,
             llm=llm,
             llm_api_key=llm_api_key,
             llm_api_base=llm_api_base,

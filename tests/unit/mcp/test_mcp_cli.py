@@ -84,6 +84,11 @@ class TestMCPServeOptions:
         assert "--no-parent-death-check" in result.output
         assert "--parent-death-poll-interval" in result.output
 
+    def test_http_browser_options_in_help(self, runner):
+        result = runner.invoke(cli, ["mcp", "serve", "--help"])
+        assert "--allow-origin" in result.output
+        assert "--stateless" in result.output
+
     @pytest.mark.parametrize("interval", ["0", "-1"])
     def test_parent_death_interval_must_be_positive(self, runner, interval):
         result = runner.invoke(
@@ -151,6 +156,34 @@ class TestMCPServeExecution:
         assert result.exit_code == 0
         assert mock_run_server.call_args.kwargs["parent_death_check"] is False
         assert mock_run_server.call_args.kwargs["parent_death_poll_interval"] == 1.5
+
+    @patch("neo4j_agent_memory.cli.main.asyncio")
+    @patch("neo4j_agent_memory.mcp.server.run_server", new_callable=AsyncMock)
+    def test_serve_passes_http_browser_options(self, mock_run_server, mock_asyncio, runner):
+        mock_asyncio.run = lambda _coro: None
+
+        result = runner.invoke(
+            cli,
+            [
+                "mcp",
+                "serve",
+                "--password",
+                "pw",
+                "--transport",
+                "http",
+                "--allow-origin",
+                "https://app.example.com",
+                "--allow-origin",
+                "https://admin.example.com",
+                "--stateless",
+            ],
+        )
+        assert result.exit_code == 0
+        assert mock_run_server.call_args.kwargs["allow_origins"] == [
+            "https://app.example.com",
+            "https://admin.example.com",
+        ]
+        assert mock_run_server.call_args.kwargs["stateless_http"] is True
 
 
 class TestDeprecatedSSETransport:

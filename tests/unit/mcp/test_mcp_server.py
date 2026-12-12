@@ -368,6 +368,7 @@ class TestRunServerTransportDispatch:
 
         fake_server = MagicMock()
         fake_server.run_async = AsyncMock()
+        fake_server.run_http = AsyncMock()
 
         class _FakeSettings:
             def __init__(self, **kwargs: object) -> None:
@@ -392,12 +393,13 @@ class TestRunServerTransportDispatch:
             port=8123,
         )
 
-        kwargs = fake_server.run_async.await_args.kwargs
-        assert kwargs["transport"] == expected
         if expected == "http":
+            kwargs = fake_server.run_http.await_args.kwargs
             assert kwargs["host"] == "127.0.0.1"
             assert kwargs["port"] == 8123
         else:
+            kwargs = fake_server.run_async.await_args.kwargs
+            assert kwargs["transport"] == expected
             # The host owns stderr on stdio; FastMCP's banner is noise there.
             assert kwargs["show_banner"] is False
 
@@ -426,6 +428,67 @@ class TestRunServerTransportDispatch:
                 neo4j_user="neo4j",
                 neo4j_password="test-password",
                 transport="websocket",
+            )
+
+
+class TestRunServerHttpOptions:
+    """HTTP-only options are forwarded without affecting stdio."""
+
+    async def test_forwards_cors_and_stateless_options(self, monkeypatch):
+        import neo4j_agent_memory as nam
+        import neo4j_agent_memory.config.settings as settings_mod
+        import neo4j_agent_memory.mcp.server as server_mod
+
+        fake_server = MagicMock()
+        fake_server.run_http = AsyncMock()
+
+        class _FakeSettings:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        class _FakeNeo4jConfig:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        monkeypatch.setattr(nam, "MemorySettings", _FakeSettings)
+        monkeypatch.setattr(settings_mod, "Neo4jConfig", _FakeNeo4jConfig)
+        monkeypatch.setattr(
+            server_mod, "create_mcp_server", lambda _settings, *_a, **_k: fake_server
+        )
+
+        await server_mod.run_server(
+            neo4j_uri="bolt://localhost:7687",
+            neo4j_user="neo4j",
+            neo4j_password="test-password",
+            transport="http",
+            allow_origins=["https://app.example.com"],
+            stateless_http=True,
+        )
+
+        assert fake_server.run_http.await_args.kwargs == {
+            "host": "127.0.0.1",
+            "port": 8080,
+            "allow_origins": ["https://app.example.com"],
+            "stateless_http": True,
+        }
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"allow_origins": ["https://app.example.com"]},
+            {"stateless_http": True},
+        ],
+    )
+    async def test_rejects_http_options_on_stdio(self, kwargs):
+        import neo4j_agent_memory.mcp.server as server_mod
+
+        with pytest.raises(ValueError, match="require an HTTP transport"):
+            await server_mod.run_server(
+                neo4j_uri="bolt://localhost:7687",
+                neo4j_user="neo4j",
+                neo4j_password="test-password",
+                transport="stdio",
+                **kwargs,
             )
 
 
@@ -482,11 +545,40 @@ class TestPreconnectedServerTransports:
             "port": 9000,
         }
 
+    async def test_run_http_forwards_cors_and_stateless_options(self, server):
+        server._mcp.run_async = AsyncMock()
+        await server.run_http(
+            allow_origins=["https://app.example.com"],
+            stateless_http=True,
+        )
+        kwargs = server._mcp.run_async.await_args.kwargs
+        assert kwargs["allowed_origins"] == ["https://app.example.com"]
+        assert kwargs["stateless_http"] is True
+        assert len(kwargs["middleware"]) == 1
+
+    async def test_run_http_wildcard_warns_as_development_only(self, server, caplog):
+        import logging
+
+        server._mcp.run_async = AsyncMock()
+        with caplog.at_level(logging.WARNING, logger="neo4j_agent_memory.mcp.server"):
+            await server.run_http(allow_origins=["*"])
+        assert "development" in caplog.text
+
     async def test_run_sse_serves_streamable_http(self, server):
         server._mcp.run_async = AsyncMock()
         await server.run_sse(port=9001)
         assert server._mcp.run_async.await_args.kwargs["transport"] == "http"
         assert server._mcp.run_async.await_args.kwargs["port"] == 9001
+
+    async def test_run_sse_forwards_http_options(self, server):
+        server._mcp.run_async = AsyncMock()
+        await server.run_sse(
+            allow_origins=["https://app.example.com"],
+            stateless_http=True,
+        )
+        kwargs = server._mcp.run_async.await_args.kwargs
+        assert kwargs["allowed_origins"] == ["https://app.example.com"]
+        assert kwargs["stateless_http"] is True
 
 
 class TestArgparseLifecycleOptions:
@@ -514,6 +606,30 @@ class TestArgparseLifecycleOptions:
         assert run_server.call_args.kwargs["parent_death_check"] is False
         assert run_server.call_args.kwargs["parent_death_poll_interval"] == 1.5
 
+    def test_forwards_http_browser_options(self, monkeypatch):
+        import sys
+
+        import neo4j_agent_memory.mcp.server as server_mod
+
+        run_server = AsyncMock()
+        monkeypatch.setattr(server_mod, "run_server", run_server)
+        monkeypatch.setattr(server_mod.asyncio, "run", lambda coro: coro.close())
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "mcp-server",
+                "--transport",
+                "http",
+                "--allow-origin",
+                "https://app.example.com",
+                "--stateless",
+            ],
+        )
+        server_mod.main()
+        assert run_server.call_args.kwargs["allow_origins"] == ["https://app.example.com"]
+        assert run_server.call_args.kwargs["stateless_http"] is True
+
     @pytest.mark.parametrize("interval", ["0", "-1", "nan", "inf"])
     def test_rejects_invalid_parent_death_interval(self, monkeypatch, interval):
         import sys
@@ -527,3 +643,59 @@ class TestArgparseLifecycleOptions:
         )
         with pytest.raises(SystemExit):
             server_mod.main()
+
+
+class TestCorsHttpBehavior:
+    """Exercise CORS through FastMCP's actual ASGI application."""
+
+    async def test_preflight_uses_the_explicit_allowlist(self):
+        import httpx
+        from fastmcp import FastMCP
+
+        from neo4j_agent_memory.mcp.server import _build_cors_middleware
+
+        allowed = "https://app.example.com"
+        app = FastMCP("cors-test").http_app(
+            path="/mcp",
+            transport="http",
+            middleware=_build_cors_middleware([allowed]),
+            allowed_origins=[allowed],
+        )
+        from starlette.responses import JSONResponse
+
+        async def health(_request):
+            return JSONResponse({"ok": True})
+
+        app.add_route("/health", health)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            response = await client.options(
+                "/mcp",
+                headers={
+                    "Origin": allowed,
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            actual = await client.get("/health", headers={"Origin": allowed})
+            rejected = await client.options(
+                "/mcp",
+                headers={
+                    "Origin": "https://untrusted.example.com",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == allowed
+        # Expose headers belong to the actual response, not the preflight.
+        assert "mcp-session-id" in actual.headers["access-control-expose-headers"].lower()
+        assert rejected.status_code in (400, 403)
+        assert "access-control-allow-origin" not in rejected.headers
+
+    def test_cors_is_disabled_without_an_allowlist(self):
+        from neo4j_agent_memory.mcp.server import _build_cors_middleware
+
+        assert _build_cors_middleware(None) == []
+        assert _build_cors_middleware([]) == []

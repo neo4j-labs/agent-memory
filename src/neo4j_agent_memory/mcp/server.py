@@ -40,6 +40,37 @@ TRANSPORTS = ("stdio", "http", "streamable-http", "sse")
 DEPRECATED_TRANSPORTS = {"sse"}
 
 
+def _build_cors_middleware(allow_origins: list[str] | None) -> list[Any]:
+    """Build CORS middleware only for an explicit browser-origin allowlist.
+
+    Args:
+        allow_origins: Trusted browser origins. ``None`` or an empty list leaves
+            CORS disabled. ``*`` is an explicit development-only wildcard.
+
+    Returns:
+        Starlette middleware configuration for FastMCP, or an empty list.
+    """
+    if not allow_origins:
+        return []
+
+    from starlette.middleware import Middleware
+    from starlette.middleware.cors import CORSMiddleware
+
+    if "*" in allow_origins:
+        logger.warning(
+            "CORS wildcard enabled for development; use a trusted origin allowlist in production"
+        )
+    return [
+        Middleware(
+            CORSMiddleware,  # ty: ignore[invalid-argument-type]  # Starlette's middleware factory generic rejects its own class signature
+            allow_origins=allow_origins,
+            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_headers=["*"],
+            expose_headers=["Mcp-Session-Id"],
+        )
+    ]
+
+
 def normalize_transport(transport: str) -> str:
     """Map a requested transport name onto what FastMCP 4 should actually run.
 
@@ -290,16 +321,40 @@ try:
             else:
                 await self._mcp.run_async(transport="stdio", show_banner=False)
 
-        async def run_http(self, host: str = "127.0.0.1", port: int = 8080) -> None:
+        async def run_http(
+            self,
+            host: str = "127.0.0.1",
+            port: int = 8080,
+            *,
+            allow_origins: list[str] | None = None,
+            stateless_http: bool = False,
+        ) -> None:
             """Run the MCP server using Streamable HTTP transport.
 
             Args:
                 host: Host to bind to.
                 port: Port to listen on.
+                allow_origins: Trusted browser origins for CORS. ``None`` disables
+                    CORS; ``*`` is an explicit development-only wildcard.
+                stateless_http: Use stateless HTTP without MCP session tracking.
             """
-            await self._mcp.run_async(transport="http", host=host, port=port)
+            kwargs: dict[str, Any] = {"transport": "http", "host": host, "port": port}
+            if allow_origins is not None:
+                kwargs["middleware"] = _build_cors_middleware(allow_origins)
+                # FastMCP's request guard is separate from CORS response headers.
+                kwargs["allowed_origins"] = allow_origins
+            if stateless_http:
+                kwargs["stateless_http"] = True
+            await self._mcp.run_async(**kwargs)
 
-        async def run_sse(self, host: str = "127.0.0.1", port: int = 8080) -> None:
+        async def run_sse(
+            self,
+            host: str = "127.0.0.1",
+            port: int = 8080,
+            *,
+            allow_origins: list[str] | None = None,
+            stateless_http: bool = False,
+        ) -> None:
             """Run the MCP server over HTTP. Deprecated alias for :meth:`run_http`.
 
             The MCP spec replaced the HTTP+SSE transport with Streamable HTTP, so
@@ -309,9 +364,16 @@ try:
             Args:
                 host: Host to bind to.
                 port: Port to listen on.
+                allow_origins: Trusted browser origins for CORS.
+                stateless_http: Use stateless HTTP without MCP session tracking.
             """
             normalize_transport("sse")
-            await self.run_http(host=host, port=port)
+            await self.run_http(
+                host=host,
+                port=port,
+                allow_origins=allow_origins,
+                stateless_http=stateless_http,
+            )
 
     async def run_server(
         neo4j_uri: str,
@@ -336,6 +398,8 @@ try:
         nams_endpoint: str | None = None,
         parent_death_check: bool = True,
         parent_death_poll_interval: float = 5.0,
+        allow_origins: list[str] | None = None,
+        stateless_http: bool = False,
     ) -> None:
         """Run the MCP server with Neo4j connection.
 
@@ -370,7 +434,15 @@ try:
                 on HTTP transports.
             parent_death_poll_interval: Seconds between parent checks. Must be
                 finite and greater than 0.
+            allow_origins: Trusted browser origins for CORS on HTTP transports.
+                ``None`` disables CORS; ``*`` is an explicit development-only
+                wildcard.
+            stateless_http: Use stateless HTTP without MCP session tracking.
         """
+        resolved_transport = normalize_transport(transport)
+        if resolved_transport != "http" and (allow_origins is not None or stateless_http):
+            raise ValueError("CORS and stateless HTTP options require an HTTP transport")
+
         from pydantic import SecretStr
 
         from neo4j_agent_memory import MemorySettings, NamsConfig
@@ -430,9 +502,13 @@ try:
             auto_preferences=auto_preferences,
         )
 
-        resolved_transport = normalize_transport(transport)
         if resolved_transport == "http":
-            await server.run_async(transport="http", host=host, port=port)  # ty: ignore[possibly-missing-attribute]  # run_async exists on FastMCP; ty unifies with the ImportError-fallback stubs
+            await server.run_http(  # type: ignore[attr-defined]  # create_mcp_server returns the wrapper with run_http; mypy includes the ImportError fallback
+                host=host,
+                port=port,
+                allow_origins=allow_origins,
+                stateless_http=stateless_http,
+            )
         elif parent_death_check:
             from neo4j_agent_memory.mcp._lifecycle import run_with_watchdog
 
@@ -571,6 +647,18 @@ def main() -> None:
         default=5.0,
         help="Seconds between parent-process checks; must be greater than 0 (default: 5.0)",
     )
+    parser.add_argument(
+        "--allow-origin",
+        action="append",
+        dest="allow_origins",
+        help="Trusted browser CORS origin; repeat for multiple origins. CORS is disabled by default",
+    )
+    parser.add_argument(
+        "--stateless",
+        action="store_true",
+        default=False,
+        help="Use stateless HTTP without MCP session tracking",
+    )
 
     args = parser.parse_args()
 
@@ -590,6 +678,8 @@ def main() -> None:
             auto_preferences=not args.no_auto_preferences,
             parent_death_check=not args.no_parent_death_check,
             parent_death_poll_interval=args.parent_death_poll_interval,
+            allow_origins=args.allow_origins,
+            stateless_http=args.stateless,
         )
     )
 

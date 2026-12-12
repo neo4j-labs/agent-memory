@@ -492,6 +492,14 @@ orphaning, Windows does not use this watchdog, and HTTP transports never use it.
 Stdio EOF remains the primary lifecycle signal; wrappers such as `uvx` can change
 the observed parent relationship.
 
+CORS is disabled by default on HTTP. Browser clients need an explicit trusted
+origin allowlist, for example `--allow-origin https://app.example.com` (repeat the
+flag for multiple origins). The server exposes `Mcp-Session-Id` to allowed browser
+JavaScript and passes the same allowlist to FastMCP's request-origin guard. Using
+`--allow-origin '*'` is a development-only choice and logs a warning. Add
+`--stateless` for clients that cannot retain MCP session state; it is not required
+for every browser client. These options are rejected on stdio.
+
 Export the Aura credentials from xref:tutorials/first-agent-memory.adoc#_step_2_set_up_neo4j[the Aura connection setup] before starting either transport. The server process connects to Aura through the `bolt` backend; its transport determines how the MCP host reaches that process.
 
 [source,bash]

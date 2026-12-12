@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Browser-friendly MCP HTTP configuration.** `--allow-origin` enables CORS for
+  an explicit, repeatable browser-origin allowlist and exposes
+  `Mcp-Session-Id`; CORS remains disabled by default. `--stateless` enables
+  stateless HTTP for clients that cannot retain MCP session state. Both options
+  are available through the Click and standalone argparse entry points and the
+  programmatic HTTP/SSE server methods.
 - **Session distillation** (`client.distillation`, `memory/distillation.py`).
   After a conversation is stored, `distill_session()` reads the user's
   messages and writes what they state as long-term memory, each item linked
