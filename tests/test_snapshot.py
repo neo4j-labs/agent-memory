@@ -107,7 +107,7 @@ async def test_a_round_trip_keeps_counts_and_search_results(backend, tmp_path, c
     finally:
         if backend == "relate":
             await memory.close()
-    assert info.nodes + 1 == before_shape["nodes"]  # the schema record is not exported
+    assert info.nodes + 2 == before_shape["nodes"]  # schema and origin live in the header
     assert before_shape["relationships"] == info.relationships > 0
     assert any(t == "RELATED_TO" for t, _ in before_shape["by_type"]) and any(l == ("Fact", "Statement") for l, _ in before_shape["by_labels"])
     before_hits, _ = before_search
@@ -123,9 +123,11 @@ async def test_a_round_trip_keeps_counts_and_search_results(backend, tmp_path, c
     restored = Memory(target, embedder=VocabEmbedder(), config=config)
     try:
         await restored.setup()
-        assert (await shape(target))["nodes"] == 1  # only the schema record
+        assert (await shape(target))["nodes"] == 2  # only the schema and origin records
         again = await restore_graph(target, tmp_path / "snap.jsonl")
         assert again == info
+        await restored.setup()
+        assert restored.origin == memory.origin == json.loads((tmp_path / "snap.jsonl").read_text().splitlines()[0])["origin"]
         assert await shape(target) == before_shape
         assert await dump(target) == before_dump  # every label, property and relationship, unchanged
         assert await searches(restored) == before_search
@@ -166,7 +168,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     await snapshot_graph(store, path)
     header, *rest = path.read_text().splitlines()
     meta = json.loads(header)["meta"]
-    assert meta == {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+    assert meta == {"schemaVersion": 2, "schemaDraft": 5, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
     if draft == "absent":
         del meta["schemaDraft"]
     else:
@@ -175,7 +177,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     target = await RelateStore.open(tmp_path / "target.rl")
     try:
         await Memory(target, config=config).setup()
-        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 2\)"):
+        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 5\)"):
             await restore_graph(target, path)
     finally:
         await target.close()
@@ -221,7 +223,7 @@ async def test_a_snapshot_file_with_an_unknown_label_is_refused_before_anything_
     await store.write("MATCH (n) WHERE NOT n:PipelineMeta DETACH DELETE n", {})
     with pytest.raises(SnapshotError, match="Person.*nothing was restored"):
         await restore_graph(store, tmp_path / "bad.jsonl")
-    assert (await shape(store))["nodes"] == 1  # only the schema record
+    assert (await shape(store))["nodes"] == 2  # only the schema and origin records
 
 
 async def test_parallel_relationships_without_an_id_survive_a_round_trip(store, config, tmp_path):
@@ -369,3 +371,17 @@ async def test_a_failed_relate_copy_leaves_no_partial_file(tmp_path, config, mon
     with pytest.raises(OSError, match="disk full"):
         await snapshot_relate(tmp_path / "live.rl", tmp_path / "snap.rl")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["live.rl"]
+
+
+async def test_restore_of_a_header_without_origin_keeps_the_target_origin(store, config, tmp_path):
+    memory = Memory(store, config=config)
+    await memory.setup()
+    original = memory.origin
+    path = tmp_path / "empty.jsonl"
+    await snapshot_graph(store, path)
+    header = json.loads(path.read_text())
+    assert header.pop("origin") == original
+    path.write_text(json.dumps(header) + "\n")
+    await restore_graph(store, path)
+    await memory.setup()
+    assert memory.origin == original

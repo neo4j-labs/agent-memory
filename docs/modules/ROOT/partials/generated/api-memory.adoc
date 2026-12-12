@@ -102,6 +102,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+GraphStore+`
 |The store given to the constructor.
 
+|[[api-memory-origin]]`origin`
+|`+str \| None+`
+|The store origin after `setup()`, or `None` before it.
+
 |[[api-memory-embedder]]`embedder`
 |`+Any+`
 |The embedder given to the constructor, or `None`.

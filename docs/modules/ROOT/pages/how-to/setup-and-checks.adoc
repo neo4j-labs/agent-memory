@@ -37,6 +37,7 @@ include::example$setup-and-checks/setup_store.out[]
 * *Indexes*: fulltext indexes on message, statement, entity and skill text for keyword search; range indexes on the user ids, conversation ids and times the queries look up; vector indexes for embeddings, each sized to `embedding.dimensions` (xref:how-to/choose-embedding-dimensions.adoc[]). The two `LOOKUP` indexes belong to the database, not to the library.
 * *Constraints*: uniqueness of each label's key: entity keys, the ids of every other label the library writes, tool names, and the library's records in `PipelineMeta` nodes, the schema record among them. Each brings its own index, which the queries that look a node up by its id use.
 * *The schema record*: one `PipelineMeta` node with id `schema`, holding the schema version and its draft, the embedding model (none unless configured) and the dimensions.
+* *The store record* holds a random origin on a second `PipelineMeta` node with id `store`. After setup, `memory.origin` identifies this store across calls and restarts.
 
 Every statement is written so that running it twice changes nothing.
 On Neo4j, indexes are built in the background, and `setup()` waits until every index is online before it writes the schema record; it raises `SchemaError` if an index fails, or if they are not all online after 300 seconds.

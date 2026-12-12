@@ -352,7 +352,7 @@ class ReasoningMemory:
             one = {**user, "id": decision_id}
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
-                (Q.DECISION_RECORD, {**one, "now": now, "props": props}),
+                (Q.DECISION_RECORD, {**keys.mint(), **one, "now": now, "props": props}),
                 (Q.DECISION_UNLINK_OWN, one),
                 (Q.DECISION_UNLINK_FOLLOWERS, one),
             ]
@@ -386,7 +386,7 @@ class ReasoningMemory:
                 raise missing from None
             if found is None:
                 raise missing
-            params = {**scope.params(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
+            params = {**scope.params(), **keys.mint(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
             await commit([(Q.DECISION_OUTCOME_SET, params)])
             return (await self._decisions(scope, [decision_id]))[0]
 

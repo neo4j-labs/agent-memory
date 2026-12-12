@@ -45,7 +45,7 @@ from neo4j_agent_memory._quote import collapse
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.context import _contains_run, _entity_names, _words, clip, compact
 from neo4j_agent_memory.errors import ProcessingError
-from neo4j_agent_memory.keys import derived_id, normalise_name
+from neo4j_agent_memory.keys import derived_id, normalise_name, mint
 from neo4j_agent_memory.models import FlushResult
 from neo4j_agent_memory.schema.v1 import LEARN_ORIGIN
 from neo4j_agent_memory.scope import Scope
@@ -929,7 +929,7 @@ async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str,
         "retiredAt": None if result.usable else now, "retiredReason": None if result.usable else "empty",
     }
     ops: list[tuple[str, dict[str, Any]]] = [
-        (Q.SKILL_WRITE, {**params, "now": now, "skills": [{"id": sid, "leaderTraceId": family.leader.id, "props": props}]}),
+        (Q.SKILL_WRITE, {**params, "now": now, "skills": [{**mint(), "id": sid, "leaderTraceId": family.leader.id, "props": props}]}),
     ]
     if old:  # this version id may have been written before, from another reply
         ops += [(cypher, {**params, "skillId": sid, "versionId": vid}) for cypher in
@@ -974,7 +974,7 @@ async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str,
         rules = []
         for rule, vector in zip(result.rules, done.rule_embeddings):
             said = min((r.created_at for r in rule.sources if r.created_at is not None), default=None)
-            rules.append({"id": rule.id, "text": rule.text, "category": rule.topic, "saidAt": said, "embedding": vector})
+            rules.append({**mint(), "id": rule.id, "text": rule.text, "category": rule.topic, "saidAt": said, "embedding": vector})
         ops.append((Q.RULES_WRITE, {**params, "now": now, "rules": rules}))
         links: dict[str, list[dict[str, Any]]] = {}
         for rule in result.rules:
@@ -1023,7 +1023,7 @@ async def _decision_ops(run: StageRun, done: Distilled, scope: Scope) -> list[tu
         run.count("pruned_decisions", len(stale))
     if not decisions:
         return ops
-    rows = [{"id": d.id, "props": {
+    rows = [{**mint(), "id": d.id, "props": {
         "conversationId": d.trace.conversation_id, "text": d.text, "chosen": d.chosen, "alternatives": d.alternatives,
         "reason": d.reason, "outcome": d.outcome, "status": "decided", "saidAt": d.source.created_at,
         "origin": LEARN_ORIGIN, "traceId": d.trace.id, "embedding": d.embedding}} for d in decisions]

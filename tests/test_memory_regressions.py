@@ -307,7 +307,7 @@ async def test_excerpts_share_keeps_room_for_the_excerpts(store):
 # --- What forget(user) leaves (the tests review's major: nodes with no userId) ---------------
 
 
-async def test_forget_of_a_user_leaves_only_the_schema_record_and_tools(store):
+async def test_forget_of_a_user_leaves_only_the_schema_origin_and_tools(store):
     memory = await make(store)
     user, conversation = Scope("u1"), Scope("u1", conversation_id="c1")
     await memory.remember(conversation, [{"role": "user", "content": "Ana lives in Lisbon"}])
@@ -329,7 +329,8 @@ async def test_forget_of_a_user_leaves_only_the_schema_record_and_tools(store):
         {"e": ana.id})
     await memory.forget(user)
     left = await store.read("MATCH (n) RETURN labels(n) AS labels, coalesce(n.id, n.toolName) AS id ORDER BY id", {})
-    assert sorted((sorted(row["labels"]), row["id"]) for row in left) == [(["PipelineMeta"], "schema"), (["Tool"], "lookup")]
+    assert sorted((sorted(row["labels"]), row["id"]) for row in left) == [
+        (["PipelineMeta"], "schema"), (["PipelineMeta"], "store"), (["Tool"], "lookup")]
 
 
 # --- Configuration values the surface review found unvalidated (minor, cheap) -----------------

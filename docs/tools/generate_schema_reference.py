@@ -44,7 +44,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Sequence
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import queries as Q, revisions
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.schema import CURRENT_VERSION, v1
 from neo4j_agent_memory.schema import v2 as current
@@ -74,12 +74,13 @@ _RESTORE = ("snapshot_nodes_write", "snapshot_relationships_write", "SNAPSHOT_CU
 
 
 def schema_labels() -> tuple[str, ...]:
-    return (*v1.NAMS_LABELS, *v1.CORE_LABELS, v1.RULE_LABEL, v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL)
+    return (*v1.NAMS_LABELS, *v1.CORE_LABELS, v1.RULE_LABEL, v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL,
+            current.MEMORY_REVISION_LABEL)
 
 
 def schema_relationship_types() -> tuple[str, ...]:
     types = (*v1.NAMS_RELATIONSHIP_TYPES, *v1.CORE_RELATIONSHIP_TYPES, v1.IN_COMMUNITY, v1.STRUCT_SIMILAR, v1.THROUGH,
-             v1.SUGGESTED_RELATION, *ENTITY_RELATIONS)
+             v1.SUGGESTED_RELATION, current.EARLIER_REVISION, *ENTITY_RELATIONS)
     return tuple(dict.fromkeys(types))
 
 
@@ -149,6 +150,8 @@ def query_strings() -> dict[str, str]:
     for name, value in vars(Q).items():
         if not name.startswith("__") and name not in _RESTORE:
             visit(name, value)
+    for kind in revisions._CONTENT:
+        visit(f"branch_{kind}", revisions._write_revision(kind, replace=False, retiring=False))
     for scope in (Scope("u"), Scope("u", conversation_id="c"), Scope(""), Scope("", conversation_id="c")):
         visit("forget_statements", Q.forget_statements(scope))
         visit("delete_message_statements", Q.delete_message_statements(scope))
@@ -211,6 +214,8 @@ def scan(text: str) -> tuple[list[tuple[str, frozenset[str] | str, str]], list[t
                 if var:
                     rel_vars[var] = kind
             for var, names, mapping in _NODE.findall(body):
+                if keyword == "CREATE" and names:
+                    items.extend(("label", frozenset(), label) for label in _labels(names))
                 owner = _labels(names) or frozenset(labels.get(var, ()))
                 for key in _keys(mapping):
                     items.append(("node", owner, key))

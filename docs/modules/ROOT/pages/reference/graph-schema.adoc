@@ -15,7 +15,7 @@ The project's tests compare them with stores that the library has written on emb
 
 * *Written* says when the library writes a node or relationship of that kind.
 Most kinds are written only by a feature that is off by default; the value that turns it on is named, and xref:reference/configuration.adoc[] describes it.
-With the default configuration the library writes pass:a,q[{schema-default-labels}] (a `Statement` is always also a `Fact`, a `Preference` or a `Decision`; `PipelineMeta` is the schema record), and the relationships between them.
+With the default configuration the library writes pass:a,q[{schema-default-labels}] (a `Statement` is always also a `Fact`, a `Preference` or a `Decision`; `PipelineMeta` holds the schema and store origin records), and the relationships between them.
 * *Present* says when a property is there.
 _always_ means on every node or relationship of that kind that the library writes.
 A property whose value would be `null` is not stored at all, so a missing property and a `null` one read the same in Cypher.

@@ -38,7 +38,7 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "modules" / "ROOT" / "examples" 
 # The first time the library itself records (createdAt, saidAt, ...); each later one is a second on.
 CLOCK = datetime(2026, 4, 9, 12, 0, tzinfo=timezone.utc)
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\b[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\b")
 _STABLE = uuid.UUID("0a6e4c55-7d1b-4f0e-9a9c-5d6f3b2e1c00")
 
 
@@ -49,7 +49,8 @@ def stable_ids(rows: list[dict]) -> dict[str, str]:
     def visit(value) -> None:
         if isinstance(value, str):
             for found in _RANDOM_ID.findall(value):
-                mapping.setdefault(found, str(uuid.uuid5(_STABLE, f"sample-graph/{len(mapping)}")))
+                stable = uuid.uuid5(_STABLE, f"sample-graph/{len(mapping)}")
+                mapping.setdefault(found, stable.hex if len(found) == 32 else str(stable))
         elif isinstance(value, (list, tuple)):
             for item in value:
                 visit(item)

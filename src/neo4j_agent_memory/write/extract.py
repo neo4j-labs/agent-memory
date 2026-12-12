@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import conversation_key, derived_id, entity_key, normalise_name, relation_type
+from neo4j_agent_memory.keys import conversation_key, derived_id, entity_key, normalise_name, relation_type, mint
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.write.linking import Attribution, about_links, attribute, tokens
 from neo4j_agent_memory.write.llm import parse
@@ -370,7 +370,7 @@ class ExtractStage:
                 texts.append(None)
         vectors = await run.embed(texts)
         rows = [
-            {"key": k.key, "id": k.id, "name": k.candidate.name, "normName": normalise_name(k.candidate.name),
+            {**mint(), "key": k.key, "id": k.id, "name": k.candidate.name, "normName": normalise_name(k.candidate.name),
              "type": k.candidate.type, "description": k.candidate.description, "embedding": vector}
             for k, vector in zip(keyed, vectors)
         ]
@@ -528,7 +528,7 @@ class ExtractStage:
         vectors = await run.embed([f["props"]["text"] for f in fresh])
         for f, vector in zip(fresh, vectors):
             f["props"]["embedding"] = vector  # a stored fact keeps its own: `SET s += props` would drop it on null
-        ops.append((Q.FACTS_WRITE, {**scope.params(), "statements": [{"id": f["id"], "props": f["props"]} for f in unique]}))
+        ops.append((Q.FACTS_WRITE, {**scope.params(), "statements": [{**mint(), "id": f["id"], "props": f["props"]} for f in unique]}))
         ops.append((Q.STATEMENT_SOURCES_WRITE, {"links": [{"statementId": f["id"], "messageId": f["messageId"]} for f in unique]}))
         about = [{"statementId": f["id"], "entityId": f["entityId"]} for f in unique if f["entityId"] is not None]
         if about:

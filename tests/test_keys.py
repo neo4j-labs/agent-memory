@@ -111,3 +111,15 @@ def test_key_parts_tell_a_qualifier_from_a_conversation_part():
     assert key_parts(qualified_key(base, "email+date", "a|b%c")) == (base, None, ("email+date=a|b%c",))
     with pytest.raises(ValueError):
         conversation_key(base, "")
+
+
+def test_public_identity_values_are_random_and_independent_of_internal_ids(monkeypatch):
+    from neo4j_agent_memory import keys
+
+    monkeypatch.setattr(keys, "new_id", lambda: "caller-id")
+    for generate, prefix in ((keys.new_identifier, ""), (keys.new_origin, "store:"), (keys.new_rev, "")):
+        a, b = generate(), generate()
+        assert a != b and a.startswith(prefix)
+        value = a.removeprefix(prefix)
+        parsed = uuid.UUID(value)
+        assert parsed.version == 4 and value == (parsed.hex if generate is keys.new_rev else str(parsed))

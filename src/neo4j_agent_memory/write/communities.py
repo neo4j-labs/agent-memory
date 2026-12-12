@@ -39,7 +39,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import cut, quote_block
 from neo4j_agent_memory._render import Statement, dated, end_name, entity_head, is_user, newest, relation_label, said_order
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
-from neo4j_agent_memory.keys import derived_id
+from neo4j_agent_memory.keys import derived_id, mint
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
@@ -268,7 +268,7 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
         return
     groups = await partition(memory, edges) if edges else {}
     kept = sorted(sorted(nodes[i] for i in members) for members in groups.values() if len(members) >= config.min_size)
-    communities = [{"id": community_id(user, members), "size": len(members), "members": members} for members in kept]
+    communities = [{**mint(), "id": community_id(user, members), "size": len(members), "members": members} for members in kept]
     ops: list[tuple[str, Mapping[str, Any]]] = []
     if existing:
         ops.append((Q.COMMUNITIES_PRUNE, {"userId": user, "keep": [c["id"] for c in communities]}))
@@ -339,7 +339,7 @@ async def write_partition(memory: Memory, user_id: str, groups: Sequence[Sequenc
     for tests of the readers on both backends. Returns the community ids, in `groups`' order."""
     memory._writable()
     async with memory._scoped_write(Scope(user_id)) as commit:
-        communities = [{"id": community_id(user_id, members), "size": len(members), "members": sorted(members)}
+        communities = [{**mint(), "id": community_id(user_id, members), "size": len(members), "members": sorted(members)}
                        for members in groups]
         await commit([
             (Q.COMMUNITIES_PRUNE, {"userId": user_id, "keep": [c["id"] for c in communities]}),
@@ -614,7 +614,7 @@ async def _write_summary(run: StageRun, target: _Target, outcome: CommunitySumma
     memory = run.memory
     title, summary = _validated(run, outcome)
     written = await run.write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_WRITE, {
-        **_params(target), "title": title, "summary": summary, "inputHash": target.input_hash,
+        **mint(), **_params(target), "title": title, "summary": summary, "inputHash": target.input_hash,
         "prompt": memory.config.communities.prompt, "model": run.model, "now": memory._now()})])
     if written:
         run.windows += 1
@@ -633,7 +633,7 @@ async def _write_failure(run: StageRun, target: _Target, outcome: CallFailure) -
     _, skip = give_up(verdict, target.candidate.failures, memory.config.flush.max_failures)
     if skip:
         if await run.write_for_user(target.candidate.user, [(Q.COMMUNITY_SUMMARY_GIVE_UP, {
-                **params, "inputHash": target.input_hash, "error": message[:SUMMARY_ERROR_CHARS]})]):
+                **mint(), **params, "inputHash": target.input_hash, "error": message[:SUMMARY_ERROR_CHARS]})]):
             run.skipped.append(line)
     else:
         await run.write_for_user(

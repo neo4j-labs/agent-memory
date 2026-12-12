@@ -680,7 +680,7 @@ def test_a_row_missing_a_column_raises_instead_of_defaulting():
 
     from neo4j_agent_memory.models import Fact
 
-    row = {"id": "f", "subject": "s", "predicate": "p", "object": "o", "text": "t",
+    row = {"id": "f", "identifier": None, "rev": None, "subject": "s", "predicate": "p", "object": "o", "text": "t",
            "saidAt": datetime(2026, 1, 1, tzinfo=timezone.utc), "userId": "u", "conversationId": None}
     assert Fact.from_row(row).conversation_id is None  # a null column is fine
     del row["conversationId"]

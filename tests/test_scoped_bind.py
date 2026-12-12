@@ -148,7 +148,9 @@ def _shared(conversation: str | None):
 
 
 async def _run(store, config, params_of) -> dict:
-    results, failures = await run_all(store, config, params_of)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(neo4j_agent_memory.keys, "new_origin", lambda: "store:comparison")
+        results, failures = await run_all(store, config, params_of)
     nodes = await store.read("MATCH (n) RETURN labels(n) AS labels, properties(n) AS props", {})
     for node in nodes:
         node["props"].pop("embedding", None)

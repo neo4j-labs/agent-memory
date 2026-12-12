@@ -193,6 +193,7 @@ async def _explicit_api(memory) -> None:
     await memory.reasoning.complete_trace(work, trace.id, outcome="Not booked", success=False)
     first = await memory.reasoning.record_decision(work, chosen="Porto", alternatives=["Lisbon"],
                                                    entities=[porto.id], trace_id=trace.id)
+    await memory.reasoning.set_decision_outcome(work, first.id, "Booked")
     await memory.reasoning.record_decision(work, chosen="Train", based_on=[step.id], precedent=first.id)
 
 

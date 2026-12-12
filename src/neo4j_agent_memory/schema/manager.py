@@ -287,6 +287,7 @@ async def setup(
         for statement in current.fresh_store_statements(config.embedding.dimensions):
             await store.write(statement, {})
         await _await_indexes(store, index_timeout)
+        await current.create_origin(store)
         await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
         _SET_UP.add(store)

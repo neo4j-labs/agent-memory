@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 2,
+  "schemaDraft": 5,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -305,6 +305,41 @@
       "extends": null,
       "properties": [
         {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -500,18 +535,25 @@
     },
     {
       "name": "PipelineMeta",
-      "about": "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
-      "written": "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.",
+      "about": "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered.",
+      "written": "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending.",
       "writtenByLibrary": true,
       "writtenByDefault": true,
       "extends": null,
       "properties": [
         {
+          "name": "origin",
+          "type": "STRING",
+          "present": "on the store record",
+          "always": false,
+          "about": "The unique store origin, preserved on graph restore."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Which record: `schema`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`."
+          "about": "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`."
         },
         {
           "name": "workspaceId",
@@ -1068,6 +1110,41 @@
       "extends": null,
       "properties": [
         {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -1204,6 +1281,41 @@
       "extends": null,
       "properties": [
         {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -1311,6 +1423,41 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -1454,6 +1601,20 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -1718,6 +1879,41 @@
       "extends": null,
       "properties": [
         {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -1944,6 +2140,13 @@
       "extends": "Statement",
       "properties": [
         {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "after setting an outcome",
+          "always": false,
+          "about": "When the outcome was last set."
+        },
+        {
           "name": "chosen",
           "type": "STRING",
           "present": "always",
@@ -2047,6 +2250,41 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "while several revisions are current",
+          "always": false,
+          "about": "An opaque id shared by the concurrent heads of this memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The current opaque revision id."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when a revision was replaced",
+          "always": false,
+          "about": "The ids of the revisions this revision replaces."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id, a random UUID kept through edits."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "The time of the content write that created this revision."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -2259,6 +2497,247 @@
           "present": "always",
           "always": true,
           "about": "When it was last written."
+        }
+      ]
+    },
+    {
+      "name": "MemoryRevision",
+      "about": "A statement's earlier content or an additional current revision of a memory.",
+      "written": "When a statement changes, or when a concurrent revision is received.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The snapshot key, made from the identifier and revision id."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The public identifier of the memory."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "This revision's id, unique within the memory."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "when the revision has parents",
+          "always": false,
+          "about": "The revisions this one replaces."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when known",
+          "always": false,
+          "about": "When the revision was written."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The kind of memory, such as `Fact` or `Decision`."
+        },
+        {
+          "name": "head",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "True if this is an additional current revision."
+        },
+        {
+          "name": "conflictId",
+          "type": "STRING",
+          "present": "on a concurrent head",
+          "always": false,
+          "about": "The same opaque conflict id as on the memory."
+        },
+        {
+          "name": "saidAt",
+          "type": "ZONED DATETIME",
+          "present": "when known for a statement",
+          "always": false,
+          "about": "When the statement was made."
+        },
+        {
+          "name": "subject",
+          "type": "STRING",
+          "present": "on a fact",
+          "always": false,
+          "about": "The fact's subject."
+        },
+        {
+          "name": "predicate",
+          "type": "STRING",
+          "present": "on a fact",
+          "always": false,
+          "about": "The fact's predicate."
+        },
+        {
+          "name": "object",
+          "type": "STRING",
+          "present": "on a fact",
+          "always": false,
+          "about": "The fact's object."
+        },
+        {
+          "name": "text",
+          "type": "STRING",
+          "present": "on a statement",
+          "always": false,
+          "about": "The text of the revision."
+        },
+        {
+          "name": "denial",
+          "type": "BOOLEAN",
+          "present": "when recorded on a fact",
+          "always": false,
+          "about": "Whether the speaker denied the fact."
+        },
+        {
+          "name": "eventDate",
+          "type": "STRING",
+          "present": "when known on a fact",
+          "always": false,
+          "about": "The date the fact concerns."
+        },
+        {
+          "name": "preference",
+          "type": "STRING",
+          "present": "on a preference",
+          "always": false,
+          "about": "The user's stated preference or instruction."
+        },
+        {
+          "name": "category",
+          "type": "STRING",
+          "present": "on a preference or rule",
+          "always": false,
+          "about": "Its category."
+        },
+        {
+          "name": "context",
+          "type": "STRING",
+          "present": "when given on a preference",
+          "always": false,
+          "about": "Where the preference applies."
+        },
+        {
+          "name": "preferenceKind",
+          "type": "STRING",
+          "present": "on a preference",
+          "always": false,
+          "about": "Whether this was a preference or an instruction."
+        },
+        {
+          "name": "chosen",
+          "type": "STRING",
+          "present": "on a decision",
+          "always": false,
+          "about": "The chosen alternative."
+        },
+        {
+          "name": "alternatives",
+          "type": "LIST<STRING>",
+          "present": "on a decision",
+          "always": false,
+          "about": "Other choices considered."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "when given on a decision",
+          "always": false,
+          "about": "Why it was chosen."
+        },
+        {
+          "name": "outcome",
+          "type": "STRING",
+          "present": "when given on a decision",
+          "always": false,
+          "about": "The outcome recorded in this revision."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "on a decision",
+          "always": false,
+          "about": "The decision's state."
+        },
+        {
+          "name": "effectiveDate",
+          "type": "STRING",
+          "present": "when known on a decision",
+          "always": false,
+          "about": "When the decision takes effect."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "on a named item",
+          "always": false,
+          "about": "The entity, community or skill name."
+        },
+        {
+          "name": "type",
+          "type": "STRING",
+          "present": "on an entity",
+          "always": false,
+          "about": "The type of entity."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "when given on an entity or skill",
+          "always": false,
+          "about": "The description."
+        },
+        {
+          "name": "canonicalName",
+          "type": "STRING",
+          "present": "when given on an entity",
+          "always": false,
+          "about": "The canonical name."
+        },
+        {
+          "name": "aliases",
+          "type": "LIST<STRING>",
+          "present": "when given on an entity",
+          "always": false,
+          "about": "Other names for the same entity."
+        },
+        {
+          "name": "content",
+          "type": "STRING",
+          "present": "on an observation or reflection",
+          "always": false,
+          "about": "The summary text."
+        },
+        {
+          "name": "summary",
+          "type": "STRING",
+          "present": "when given on a community",
+          "always": false,
+          "about": "The community summary."
+        },
+        {
+          "name": "skillMd",
+          "type": "STRING",
+          "present": "on a skill",
+          "always": false,
+          "about": "The procedure as Markdown."
         }
       ]
     }
@@ -3850,6 +4329,65 @@
           "about": "When it was written."
         }
       ]
+    },
+    {
+      "name": "EARLIER_REVISION",
+      "about": "A memory points to each stored earlier revision and each additional current revision.",
+      "written": "When the memory gains a `MemoryRevision`.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Community"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        },
+        {
+          "from": [
+            "Entity"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        },
+        {
+          "from": [
+            "Observation"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        },
+        {
+          "from": [
+            "Reflection"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        },
+        {
+          "from": [
+            "Skill"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        },
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "MemoryRevision"
+          ]
+        }
+      ],
+      "properties": []
     }
   ],
   "indexes": [
@@ -4832,6 +5370,70 @@
       "on": "Alias",
       "properties": [
         "id"
+      ]
+    },
+    {
+      "name": "statement_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "entity_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "observation_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Observation",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "reflection_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "community_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Community",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "skill_identifier",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Skill",
+      "properties": [
+        "identifier"
+      ]
+    },
+    {
+      "name": "memoryrevision_identifier_rev",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "MemoryRevision",
+      "properties": [
+        "identifier",
+        "rev"
       ]
     }
   ],

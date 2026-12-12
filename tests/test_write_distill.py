@@ -20,6 +20,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.distill import DISTILL_V1, DISTILL_V2, Distilled, valid_date
+from support.comparison import equivalent
 from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM, distill_reply, item, items_reply, said, targets
 
@@ -305,7 +306,7 @@ async def test_distilled_in_two_flushes_gives_what_one_flush_gives(store, tmp_pa
         await memory.flush()
         twice = await dump(target)
         assert "CONTEXT" in llm.windows[2]  # the first window after the break shows earlier turns as context
-    assert twice == once
+    assert equivalent(twice) == equivalent(once)
     assert len([n for n in once["nodes"] if "Fact" in n["labels"]]) == 15
 
 
@@ -329,7 +330,7 @@ async def test_a_failure_half_way_is_completed_by_the_next_flush(store, tmp_path
         assert (await cursor(memory))["throughId"] == "turn-006" and (await cursor(memory))["failures"] == 1
         llm.fail = None
         assert (await memory.flush()).complete
-        assert await dump(target) == clean
+        assert equivalent(await dump(target)) == equivalent(clean)
 
 
 async def test_a_crash_between_windows_is_completed_by_the_next_flush(store, tmp_path):
@@ -356,7 +357,7 @@ async def test_a_crash_between_windows_is_completed_by_the_next_flush(store, tmp
             await memory.flush()
         assert {r["source"] for r in await statements(memory)} == {"turn-000", "turn-002", "turn-004", "turn-006"}
         assert (await memory.flush()).complete
-        assert await dump(target) == clean
+        assert equivalent(await dump(target)) == equivalent(clean)
 
 
 async def test_rerun_with_same_reply_changes_nothing(store):
@@ -547,7 +548,7 @@ async def test_instruction_like_text_changes_only_what_is_extracted(store, tmp_p
     # The forged lines name a CONTEXT message and a number the window does not have: both refused.
     assert report.dropped == {"bad_message": 2} and clean_report.dropped == {}
     # So nothing stored differs: not alice's statements, not bob's, not the cursors.
-    assert rows == clean and cursors == clean_cursors
+    assert equivalent(rows) == equivalent(clean) and cursors == clean_cursors
     assert {(r["props"].get("userId"), r["source"]) for r in rows} == {("alice", "a1"), ("alice", "a2"), ("bob", "bob-000")}
 
 

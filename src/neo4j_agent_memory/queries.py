@@ -24,7 +24,8 @@ over-fetches.
 
 from __future__ import annotations
 
-from neo4j_agent_memory._forget_queries import ForgetStep
+from neo4j_agent_memory import _identity as identity
+from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
 from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.scope import Scope
@@ -121,9 +122,13 @@ _MESSAGE_ROW_FIELDS = (*_props("m", "id", "conversationId", "userId", "role", "c
 _MESSAGE_ROW = _returns(_MESSAGE_ROW_FIELDS)
 
 
-def _entity_fields(v: str) -> Fields:
+def _entity_content(v: str) -> Fields:
     return _props(v, "id", "name", "type", "description", "canonicalName", "aliases", "key", "userId", "createdAt",
                   "updatedAt", "mergedInto")
+
+
+def _entity_fields(v: str) -> Fields:
+    return (*_entity_content(v), *_props(v, "identifier", "rev"))
 
 
 def _entity_row(v: str) -> str:
@@ -132,9 +137,10 @@ def _entity_row(v: str) -> str:
 
 _ENTITY_ROW = _entity_row("e")
 
-_STATEMENT_FIELDS = (("id", "s.id"), ("labels", "labels(s)"),
+_STATEMENT_CONTENT = (("id", "s.id"), ("labels", "labels(s)"),
                      *_props("s", "userId", "conversationId", "text", "subject", "predicate", "object", "category",
                              "preference", "context", "kind", "saidAt"))
+_STATEMENT_FIELDS = (*_STATEMENT_CONTENT, *_props("s", "identifier", "rev"))
 _STATEMENT_ROW = _returns(_STATEMENT_FIELDS)
 
 _CONVERSATION_ROW = (
@@ -291,7 +297,7 @@ _DELETE_SCOPE_MESSAGES = ForgetStep(
 DELETE_SCOPE_MESSAGES = _DELETE_SCOPE_MESSAGES.statement
 _DELETE_SCOPE_STATEMENTS = ForgetStep(
     f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')}",
-    "s", "DETACH DELETE s", scoped_match=True,
+    "s", "DETACH DELETE s", scoped_match=True, revisions=True,
 )
 DELETE_SCOPE_STATEMENTS = _DELETE_SCOPE_STATEMENTS.statement
 # Forgetting a user removes every alias of one of the user's entities, whatever the alias's own
@@ -312,7 +318,7 @@ _DELETE_USER_ALIASES = ForgetStep(
 DELETE_USER_ALIASES = _DELETE_USER_ALIASES.statement
 _DELETE_SCOPE_ENTITIES = ForgetStep(
     f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')}",
-    "e", "DETACH DELETE e", scoped_match=True,
+    "e", "DETACH DELETE e", scoped_match=True, revisions=True,
 )
 DELETE_SCOPE_ENTITIES = _DELETE_SCOPE_ENTITIES.statement
 _DELETE_SCOPE_CONVERSATIONS = ForgetStep(
@@ -352,6 +358,7 @@ ENTITIES_WRITE = scoped(
     f"WITH e, row WHERE {_in_user('e')} "
     f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
     "WITH row, coalesce(t, e) AS live "
+    f"{identity.entity('live', extract=False)}"
     "SET live.updatedAt = $now, live.description = coalesce(row.description, live.description), "
     "live.embedding = CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding "
     "ELSE row.embedding END, "
@@ -444,10 +451,13 @@ RELATED_ENTITIES = scoped(
 ENTITY_MERGE = scoped(
     "MATCH (s:Entity {id: $sourceId}), (t:Entity {id: $targetId}) "
     f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    "SET s.mergedInto = t.id, s.mergedAt = $now, t.updatedAt = $now, "
-    "t.canonicalName = coalesce($canonicalName, t.canonicalName), "
-    "t.aliases = reduce(acc = [], a IN coalesce(t.aliases, []) + [s.name] + coalesce(s.aliases, []) | "
-    "CASE WHEN a = t.name OR a IN acc THEN acc ELSE acc + a END)"
+    "WITH s, t, coalesce($canonicalName, t.canonicalName) AS canonical, "
+    "reduce(acc = [], a IN coalesce(t.aliases, []) + [s.name] + coalesce(s.aliases, []) | "
+    "CASE WHEN a = t.name OR a IN acc THEN acc ELSE acc + a END) AS aliases "
+    + identity.update("t", "Entity", changed=identity.differs("t.canonicalName", "canonical") + " OR "
+                      + identity.differs("t.aliases", "aliases"))
+    + "SET s.mergedInto = t.id, s.mergedAt = $now, t.updatedAt = $now, "
+    "t.canonicalName = canonical, t.aliases = aliases"
 )
 
 # Run after ENTITY_MERGE: entities merged into the source earlier now point at
@@ -472,8 +482,9 @@ def _statement_write(label: str, *, create_only: bool) -> str:
     (with it)."""
     merge = f"UNWIND $statements AS row MERGE (s:Statement {{id: row.id}}) ON CREATE SET s:{label}, s.userId = $userId"
     if create_only:
-        return merge + ", s += row.props"
-    return scoped(merge + f" WITH s, row WHERE s:{label} AND {_in_user('s')} SET s += row.props")
+        return merge + ", s.identifier = row.identifier, s.rev = row.rev, s.revAt = row.props.saidAt, s += row.props"
+    return scoped(merge + f" WITH s, row WHERE s:{label} AND {_in_user('s')} "
+                  + identity.update("s", label, row=True, at="row.props.saidAt") + "SET s += row.props")
 
 
 FACTS_WRITE = _statement_write("Fact", create_only=False)
@@ -754,7 +765,7 @@ STATEMENT_FULLTEXT_PAGED = scoped(_fulltext_paged(
 # as the statement legs.
 _DECISION_FIELDS = (
     *_props("s", "id", "text", "chosen", "alternatives", "saidAt", "reason", "outcome", "status", "conversationId",
-            "userId", "traceId", "origin"),
+            "userId", "traceId", "origin", "identifier", "rev"),
     ("links", "COLLECT { MATCH (s)-[r]->(x) WHERE type(r) IN ['GROUNDED_IN', 'EXTRACTED_FROM', 'GOVERNED_BY', "
               "'HAS_PRECEDENT'] RETURN {type: type(r), targetId: x.id, method: r.method, score: r.score, "
               "targetText: x.text, createdAt: x.createdAt} }"),
@@ -844,7 +855,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL)
+                   v1.ENTITY_PATH_LABEL, "MemoryRevision")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -1096,10 +1107,7 @@ EVIDENCE_READ = (
 # stage; one without was stored explicitly (add_fact, add_preference).
 
 # Decisions are statements like facts and preferences, of the same shape as FACTS_WRITE.
-DECISIONS_WRITE = scoped(
-    "UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Decision, s.userId = $userId "
-    f"WITH s, row WHERE s:Decision AND {_in_user('s')} SET s += row.props"
-)
+DECISIONS_WRITE = _statement_write("Decision", create_only=False)
 
 # The statements derived from these messages.
 # Not sent by the stages: distillation and extraction always send the *_EXCEPT_PROPERTIES
@@ -1122,7 +1130,7 @@ STATEMENTS_OF_MESSAGES = (
 # *_EXCEPT_PROPERTIES variants below instead of these two.
 DISTILLED_STATEMENTS_PRUNE = (
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
-    "WHERE NOT s.id IN $keep DETACH DELETE s"
+    "WHERE NOT s.id IN $keep " + delete_with_revisions("s")
 )
 
 # $links rows: {statementId, messageId}.
@@ -1180,6 +1188,7 @@ ENTITIES_EXTRACT_WRITE = scoped(
     "e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now, "
     f"e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}' "  # ADR 0084: created by the extract stage
     f"WITH e, row WHERE {_in_user('e')} "
+    f"{identity.entity('e', extract=True)}"
     "SET e.updatedAt = $now, e.description = coalesce(e.description, row.description), "
     "e.embedding = CASE WHEN row.embedding IS NULL THEN e.embedding ELSE row.embedding END, "
     "e.aliases = CASE WHEN row.name = e.name OR row.name IN coalesce(e.aliases, []) THEN e.aliases "
@@ -1256,7 +1265,7 @@ RESOLVE_WORK = (
     f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) AND x.mergedInto IS NULL "
     "WITH x, min(m.index) AS first "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
 )
 
 # ADR 0154, read only while `extract.key_scope = "conversation"`: RESOLVE_WORK over
@@ -1267,18 +1276,18 @@ RESOLVE_WORK_EXTRACTED = (
     f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) AND x.mergedInto IS NULL "
     "WITH x, min(m.index) AS first "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
 )
 
 # One entity as it is now, its name embedding included.
 RESOLVE_ENTITY = scoped(
     f"MATCH (x:Entity {{id: $entityId}}) WHERE {_in_user('x')} "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, x.nameEmbedding AS nameEmbedding, "
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, x.nameEmbedding AS nameEmbedding, "
     "x.embedding IS NOT NULL AS embedded"
 )
 
 RESOLVE_ENTITIES_BY_IDS = scoped(
-    f"MATCH (x:Entity) WHERE x.id IN $entityIds AND {_in_user('x')} RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+    f"MATCH (x:Entity) WHERE x.id IN $entityIds AND {_in_user('x')} RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS} ORDER BY id"
 )
 
 # Each entity's origin marker (ADR 0084), for the survivor of a merge (ADR 0082).
@@ -1289,7 +1298,7 @@ RESOLVE_ORIGINS = scoped(
 
 # The entities merged into this one.
 RESOLVE_TOMBSTONES = scoped(
-    f"MATCH (x:Entity) WHERE x.mergedInto = $entityId AND {_in_user('x')} RETURN {_entity_row('x')} ORDER BY id"
+    f"MATCH (x:Entity) WHERE x.mergedInto = $entityId AND {_in_user('x')} RETURN {_returns(_entity_content('x'))} ORDER BY id"
 )
 
 _CANDIDATE = "toLower(x.type) = $entityType AND x.mergedInto IS NULL AND x.id <> $entityId"
@@ -1298,13 +1307,13 @@ _CANDIDATE = "toLower(x.type) = $entityType AND x.mergedInto IS NULL AND x.id <>
 RESOLVE_ALIAS_CANDIDATES = scoped(
     "MATCH (a:Alias {norm: $norm})-[:ALIAS_OF]->(x:Entity) "
     f"WHERE {_in_user('x')} AND {_CANDIDATE} "
-    f"RETURN DISTINCT {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+    f"RETURN DISTINCT {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS} ORDER BY id"
 )
 
 # An entity whose normName is the entity's own or one of its aliases, normalised.
 RESOLVE_NORM_CANDIDATES = scoped(
     f"MATCH (x:Entity) WHERE x.normName IN $norms AND {_in_user('x')} AND {_CANDIDATE} "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS} ORDER BY id"
 )
 
 # The entity fulltext index, filtered after it as ENTITY_FULLTEXT_SEARCH is.
@@ -1312,7 +1321,7 @@ RESOLVE_FULLTEXT_CANDIDATES = scoped(
     "CYPHER 25 MATCH (x:Entity) "
     "SEARCH x IN (FULLTEXT INDEX idx_entity_fulltext FOR $text LIMIT $fetch) SCORE AS score "
     f"WHERE {_in_user('x')} AND {_CANDIDATE} "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, score ORDER BY score DESC, id LIMIT $k"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, score ORDER BY score DESC, id LIMIT $k"
 )
 
 # The name-embedding index filters on userId (schema version 1); the rest runs after it.
@@ -1320,7 +1329,7 @@ _ENTITY_NAME_VECTOR_SEARCH = (
     "CYPHER 25 MATCH (x:Entity) "
     "SEARCH x IN (VECTOR INDEX idx_entity_name_embedding FOR $embedding WHERE {where} LIMIT $fetch) SCORE AS score "
     "WHERE " + _CANDIDATE + " "
-    "RETURN " + _entity_row("x") + ", " + _RESOLVE_FIELDS + ", score ORDER BY score DESC, id LIMIT $k"
+    "RETURN " + _returns(_entity_content("x")) + ", " + _RESOLVE_FIELDS + ", score ORDER BY score DESC, id LIMIT $k"
 )
 ENTITY_NAME_VECTOR_SEARCH_USER = _ENTITY_NAME_VECTOR_SEARCH.format(where="x.userId = $userId")
 ENTITY_NAME_VECTOR_SEARCH_SHARED = _ENTITY_NAME_VECTOR_SEARCH.format(where="x.userId IS NULL")
@@ -1366,6 +1375,7 @@ RESOLVE_ALIASES_WRITE = scoped(
 # A merge gives the survivor the tombstone's description when it has none.
 RESOLVE_TARGET_DESCRIPTION = scoped(
     f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND t.description IS NULL "
+    f"{identity.update('t', 'Entity', changed='$description IS NOT NULL')}"
     "SET t.description = $description, t.embedding = coalesce($embedding, t.embedding), t.updatedAt = $now"
 )
 
@@ -1415,7 +1425,9 @@ ENTITY_SOURCE_COUNTS = scoped(
 
 # Undoing a merge (write.resolve.unmerge), in one batch.
 UNMERGE_TARGET_ALIASES = scoped(
-    f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} SET t.aliases = $aliases, t.updatedAt = $now"
+    f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} "
+    + identity.update("t", "Entity", changed=identity.differs("t.aliases", "$aliases"))
+    + "SET t.aliases = $aliases, t.updatedAt = $now"
 )
 DELETE_UNMERGED_ALIASES = scoped(
     f"MATCH (a:Alias)-[:ALIAS_OF]->(t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND a.norm IN $norms "
@@ -1441,7 +1453,7 @@ ENTITY_UNMERGE = scoped(
 # merged into (`mergedInto`, one hop: merges re-point tombstones).
 
 # The statement row with the time fields `Fact` and `_STATEMENT_ROW` leave out.
-_CONTEXT_STATEMENT_FIELDS = (*_STATEMENT_FIELDS, *_props("s", "eventDate", "effectiveDate", "denial", "messageIndex"))
+_CONTEXT_STATEMENT_FIELDS = (*_STATEMENT_CONTENT, *_props("s", "eventDate", "effectiveDate", "denial", "messageIndex"))
 _CONTEXT_STATEMENT_ROW = _returns(_CONTEXT_STATEMENT_FIELDS)
 
 # Every statement kind, with no filter after the index; over-fetched and cut as every vector leg is
@@ -1561,7 +1573,7 @@ STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES = (
 )
 DISTILLED_STATEMENTS_PRUNE_EXCEPT_PROPERTIES = (
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
-    f"WHERE NOT s.id IN $keep AND NOT coalesce({_PROPERTY_FACT}, false) DETACH DELETE s"
+    f"WHERE NOT s.id IN $keep AND NOT coalesce({_PROPERTY_FACT}, false) " + delete_with_revisions("s")
 )
 
 # The property facts derived from these messages, and a window's earlier ones it no longer keeps.
@@ -1571,7 +1583,7 @@ PROPERTY_FACTS_OF_MESSAGES = (
 )
 PROPERTY_FACTS_PRUNE = (
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
-    f"WHERE {_PROPERTY_FACT} AND NOT s.id IN $keep DETACH DELETE s"
+    f"WHERE {_PROPERTY_FACT} AND NOT s.id IN $keep " + delete_with_revisions("s")
 )
 
 
@@ -1603,7 +1615,7 @@ def _resolve_property_candidates(where: str) -> str:
         "MATCH (s)-[:ABOUT]->(y:Entity) "
         "WITH DISTINCT coalesce(y.mergedInto, y.id) AS xid "
         f"MATCH (x:Entity {{id: xid}}) WHERE {_in_user('x')} AND {_CANDIDATE} "
-        f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY id"
+        f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS} ORDER BY id"
     )
 
 
@@ -1620,7 +1632,7 @@ RESOLVE_PROPERTY_WORK = (
     "MATCH (s)-[:ABOUT]->(y:Entity) "
     "WITH coalesce(y.mergedInto, y.id) AS xid, min(m.index) AS first "
     "MATCH (x:Entity {id: xid}) WHERE x.mergedInto IS NULL "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
 )
 
 # --- Write path: a unit stage with no upstream ------------------------------------------
@@ -1823,12 +1835,13 @@ OBSERVATION_WRITE = (
     "MERGE (o:Observation {id: row.id}) "
     "ON CREATE SET o.conversationId = c.id, o.createdAt = $now "
     "WITH c, o, row WHERE o.conversationId = c.id "
+    f"{identity.update('o', 'Observation', row=True)}"
     "SET o += row.props "
     "MERGE (c)-[:HAS_OBSERVATION]->(o)"
 )
 
 OBSERVATIONS_DELETE = (
-    "MATCH (o:Observation) WHERE o.id IN $observationIds AND o.conversationId = $conversationId DETACH DELETE o"
+    "MATCH (o:Observation) WHERE o.id IN $observationIds AND o.conversationId = $conversationId " + delete_with_revisions("o")
 )
 
 _SUMMARY_FIELDS = (
@@ -1854,6 +1867,7 @@ REFLECTION_WRITE = (
     "MERGE (r:Reflection {id: $reflectionId}) "
     "ON CREATE SET r.conversationId = c.id, r.createdAt = $now "
     "WITH c, r WHERE r.conversationId = c.id "
+    f"{identity.update('r', 'Reflection', changed='false')}"
     "SET r += $props, r.supersededById = null "
     "MERGE (c)-[:HAS_REFLECTION]->(r)"
 )
@@ -1897,7 +1911,8 @@ OUTLINE_USER_SUMMARIES = (
 # A user-level reflection, rewritten in place. One that has a conversation matches no row.
 USER_REFLECTION_WRITE = (
     "MERGE (r:Reflection {id: $reflectionId}) ON CREATE SET r.createdAt = $now "
-    "WITH r WHERE r.conversationId IS NULL SET r += $props"
+    "WITH r WHERE r.conversationId IS NULL "
+    f"{identity.update('r', 'Reflection')}SET r += $props"
 )
 USER_REFLECTION_GROUNDING_CLEAR = (
     "MATCH (r:Reflection {id: $reflectionId})-[g:GROUNDED_IN]->() WHERE r.conversationId IS NULL DELETE g"
@@ -1916,7 +1931,7 @@ USER_REFLECTION_GROUNDED_IN_OBSERVATIONS = (
     "MERGE (r)-[:GROUNDED_IN]->(t)"
 )
 USER_REFLECTIONS_DELETE = (
-    "MATCH (r:Reflection) WHERE r.id IN $reflectionIds AND r.conversationId IS NULL DETACH DELETE r"
+    "MATCH (r:Reflection) WHERE r.id IN $reflectionIds AND r.conversationId IS NULL " + delete_with_revisions("r")
 )
 
 # forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
@@ -1924,12 +1939,12 @@ USER_REFLECTIONS_DELETE = (
 # also the user-level reflections.
 _DELETE_SCOPE_SUMMARIES = ForgetStep(
     _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x",
-    "x", "DETACH DELETE x", scoped_match=True,
+    "x", "DETACH DELETE x", scoped_match=True, revisions=True,
 )
 DELETE_SCOPE_SUMMARIES = _DELETE_SCOPE_SUMMARIES.statement
 _DELETE_SCOPE_USER_REFLECTIONS = ForgetStep(
     "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId",
-    "r", "DETACH DELETE r",
+    "r", "DETACH DELETE r", revisions=True,
 )
 DELETE_SCOPE_USER_REFLECTIONS = _DELETE_SCOPE_USER_REFLECTIONS.statement
 
@@ -1988,11 +2003,12 @@ COMMUNITY_RELATIONS = (
 )
 # One user's new partition, in one batch: the communities no longer found go, with their edges;
 # each community is merged by its id (which names its members) and linked from its live members.
-COMMUNITIES_PRUNE = "MATCH (c:Community) WHERE c.userId = $userId AND NOT c.id IN $keep DETACH DELETE c"
+COMMUNITIES_PRUNE = "MATCH (c:Community) WHERE c.userId = $userId AND NOT c.id IN $keep " + delete_with_revisions("c")
 COMMUNITIES_WRITE = (
     "UNWIND $communities AS row "
     "MERGE (c:Community {id: row.id}) ON CREATE SET c.userId = $userId, c.createdAt = $now "
     "WITH c, row WHERE c.userId = $userId "
+    f"{identity.update('c', 'Community', row=True, changed='false')}"
     "SET c.size = row.size, c.algorithm = $algorithm, c.runSize = $runSize, c.runConfig = $runConfig, "
     "c.runHash = $runHash, c.updatedAt = $now "
     "WITH c, row UNWIND row.members AS memberId "
@@ -2001,16 +2017,17 @@ COMMUNITIES_WRITE = (
 )
 # A run whose edge list is unchanged: only the size it was computed at moves.
 COMMUNITY_RUN_TOUCH = "MATCH (c:Community) WHERE c.userId = $userId SET c.runSize = $runSize, c.updatedAt = $now"
-DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId DETACH DELETE c"
+DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId " + delete_with_revisions("c")
 # forget(): a whole user's communities; a conversation's forgetting drops the user's summaries.
 _DELETE_SCOPE_COMMUNITIES = ForgetStep(
     f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')}",
-    "c", "DETACH DELETE c", scoped_match=True,
+    "c", "DETACH DELETE c", scoped_match=True, revisions=True,
 )
 DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
     f"MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND {_in_user('c')} "
-    "REMOVE c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
+    "OPTIONAL MATCH (c)-[:EARLIER_REVISION]->(prior:MemoryRevision) DETACH DELETE prior "
+    "REMOVE c.conflictId, c.name, c.summary, c.summaryInputHash, c.summaryPrompt, c.summaryModel, c.summarizedAt, "
     "c.summaryFailures, c.summaryError"
 )
 
@@ -2043,7 +2060,10 @@ COMMUNITY_MEMBERS = (
 )
 _COMMUNITY_OF_USER = "MATCH (c:Community {id: $communityId}) WHERE c.userId = $userId "
 COMMUNITY_SUMMARY_WRITE = (
-    _COMMUNITY_OF_USER + "SET c.name = $title, c.summary = $summary, c.summaryInputHash = $inputHash, "
+    _COMMUNITY_OF_USER
+    + identity.update("c", "Community", changed=identity.differs("c.name", "$title") + " OR "
+                      + identity.differs("c.summary", "$summary"))
+    + "SET c.name = $title, c.summary = $summary, c.summaryInputHash = $inputHash, "
     "c.summaryPrompt = $prompt, c.summaryModel = $model, c.summarizedAt = $now REMOVE c.summaryFailures, c.summaryError"
 )
 COMMUNITY_SUMMARY_FAILURE = (
@@ -2051,7 +2071,9 @@ COMMUNITY_SUMMARY_FAILURE = (
 )
 # Given up on for this input: the hash is set, so the same input is not tried again; no summary.
 COMMUNITY_SUMMARY_GIVE_UP = (
-    _COMMUNITY_OF_USER + "SET c.summaryInputHash = $inputHash, c.summaryError = $error "
+    _COMMUNITY_OF_USER
+    + identity.update("c", "Community", changed="c.name IS NOT NULL OR c.summary IS NOT NULL", at="c.updatedAt")
+    + "SET c.summaryInputHash = $inputHash, c.summaryError = $error "
     "REMOVE c.name, c.summary, c.summaryFailures"
 )
 
@@ -2663,12 +2685,13 @@ SKILL_WRITE = scoped(
     f"ON CREATE SET sk.origin = {_LEARN_ORIGIN}, sk.userId = $userId, sk.workspaceId = $workspaceId, "
     "sk.createdAt = $now, sk.leaderTraceId = row.leaderTraceId "
     f"WITH sk, row WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
-    "SET sk += row.props, sk.updatedAt = $now"
+    + identity.update("sk", "Skill", row=True, changed=identity.differs("sk.latestVersionId", "row.props.latestVersionId"))
+    + "SET sk += row.props, sk.updatedAt = $now"
 )
 SKILL_VERSION_WRITE = scoped(
     f"MATCH (sk:Skill {{id: $skillId}}) WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
     "MERGE (sv:SkillVersion {id: $versionId}) ON CREATE SET sv.skillId = sk.id "
-    "WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version MERGE (sk)-[:HAS_VERSION]->(sv)"
+    "WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version, sv.rev = sk.rev, sv.parentRevs = sk.parentRevs MERGE (sk)-[:HAS_VERSION]->(sv)"
 )
 # Before a version of a learned skill is written: what an earlier write of the same version
 # id left (its id comes from the digest and the members, so a cache miss with another reply
@@ -2715,7 +2738,9 @@ RULES_WRITE = scoped(
     "UNWIND $rules AS row MERGE (s:Statement {id: row.id}) "
     f"ON CREATE SET s:{v1.RULE_LABEL}, s.userId = $userId, s.text = row.text, s.category = row.category, "
     "s.saidAt = row.saidAt, s.createdAt = $now "
-    f"WITH s, row WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} SET s.embedding = row.embedding, s.updatedAt = $now"
+    f"WITH s, row WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} "
+    f"{identity.update('s', 'Rule', row=True, changed='false')}"
+    "SET s.embedding = row.embedding, s.updatedAt = $now"
 )
 SKILL_RULES_WRITE = (
     "UNWIND $ruleIds AS ruleId MATCH (sv:SkillVersion {id: $versionId}), (s:Statement {id: ruleId}) "
@@ -2755,7 +2780,7 @@ LEARNED_DECISIONS_OF_TRACES = scoped(
 )
 LEARNED_DECISIONS_PRUNE = scoped(
     f"MATCH (s:Statement) WHERE s:Decision AND s.origin = {_LEARN_ORIGIN} AND s.traceId IN $traceIds "
-    f"AND {_in_user('s')} AND NOT s.id IN $keep DETACH DELETE s"
+    f"AND {_in_user('s')} AND NOT s.id IN $keep " + delete_with_revisions("s")
 )
 # Before a re-distilled family's decisions are written again. A decision id is reused when
 # the new reply puts another decision at the same ordinal, so what the old one rested on,
@@ -2862,7 +2887,7 @@ _DELETE_SCOPE_SKILLS = ForgetStep(
     f"MATCH (sk:Skill) WHERE {_FORGET_SKILL} "
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
     "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
-    "n", "DETACH DELETE n", scoped_match=True,
+    "n", "DETACH DELETE n", scoped_match=True, revisions=True, versions=True,
 )
 DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
 
@@ -2898,13 +2923,20 @@ def _forget_mention_counts(tombstones: str) -> str:
 FORGET_MENTION_COUNTS_USER = scoped(_forget_mention_counts("t.userId = $userId"))
 FORGET_MENTION_COUNTS_SHARED = scoped(_forget_mention_counts("t.userId IS NULL"))
 
+# A retained statement may contain the erased source in its history even
+# though another source still supports the searchable head.
+_CUT_HISTORY = (
+    "WITH DISTINCT s OPTIONAL MATCH (s)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+    "DETACH DELETE prior REMOVE s.conflictId WITH DISTINCT s "
+)
+
 # Before the conversation's messages, steps and calls go (all carry its conversationId): a
 # verbatim rule grounded in one of them and in nothing outside the conversation was copied
-# only from what is forgotten. A rule grounded nowhere, or also elsewhere, is not touched.
+# only from what is forgotten. All statements losing a source lose earlier revisions too.
 FORGET_CONVERSATION_RULES = scoped(
-    f"MATCH (s:Statement)-[:GROUNDED_IN]->(x) WHERE $conversationId IS NOT NULL AND {_in_user('s')} "
-    f"AND s:{v1.RULE_LABEL} AND x.conversationId = $conversationId "
-    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:GROUNDED_IN]->(y) "
+    f"MATCH (s:Statement)-[:GROUNDED_IN|EXTRACTED_FROM]->(x) WHERE $conversationId IS NOT NULL AND {_in_user('s')} "
+    "AND x.conversationId = $conversationId "
+    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
     "WHERE y.conversationId IS NULL OR y.conversationId <> $conversationId } "
     "DETACH DELETE s"
 )
@@ -2915,7 +2947,7 @@ FORGET_DRAWN_USER_REFLECTIONS = scoped(
     f"MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND {_in_user('c')} AND c.id = $conversationId "
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) "
     "WHERE r.conversationId IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId "
-    "WITH DISTINCT r DETACH DELETE r"
+    "WITH DISTINCT r " + delete_with_revisions("r")
 )
 
 
@@ -3084,12 +3116,14 @@ _RECORDABLE = "d:Decision AND {user} AND d.origin IS NULL AND NOT EXISTS {{ MATC
 _RECORDABLE_D = _RECORDABLE.format(user=_in_user("d"))
 DECISION_RECORD = scoped(
     "MERGE (d:Statement {id: $id}) ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
-    f"WITH d WHERE {_RECORDABLE_D} SET d += $props"
+    f"WITH d WHERE {_RECORDABLE_D} {identity.update('d', 'Decision')}SET d += $props"
 )
 # set_decision_outcome: the outcome alone, of a decision the scope recorded. (`WITH d` before the
 # guard: with the guard on the MATCH, Relate plans a label scan.)
 DECISION_OUTCOME_SET = scoped(
-    f"MATCH (d:Statement {{id: $id}}) WITH d WHERE {_RECORDABLE_D} SET d.outcome = $outcome, d.updatedAt = $now"
+    f"MATCH (d:Statement {{id: $id}}) WITH d WHERE {_RECORDABLE_D} "
+    + identity.update("d", "Decision", changed=identity.differs("d.outcome", "$outcome"))
+    + "SET d.outcome = $outcome, d.updatedAt = $now"
 )
 DECISION_UNLINK_OWN = scoped(
     f"MATCH (d:Statement {{id: $id}})-[r]->() WHERE {_RECORDABLE_D} "
@@ -3119,7 +3153,7 @@ DECISIONS_BY_ID = scoped(
     f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} "
     "RETURN s.id AS id, s.text AS text, s.chosen AS chosen, s.alternatives AS alternatives, s.saidAt AS saidAt, "
     "s.reason AS reason, s.outcome AS outcome, s.status AS status, s.conversationId AS conversationId, "
-    "s.userId AS userId, s.traceId AS traceId, s.origin AS origin ORDER BY id"
+    "s.userId AS userId, s.traceId AS traceId, s.origin AS origin, s.identifier AS identifier, s.rev AS rev ORDER BY id"
 )
 # Their precedents and rules, as flat rows joined in Python (Decision.from_row).
 DECISION_LINKS = scoped(
@@ -3494,7 +3528,7 @@ ANALYSIS_FORGET = tuple(step.statement for step in _ANALYSIS_FORGET_STEPS)
 # The scope user's live entities, for MemoryEntityResolver.run() with no ids. Read by nothing else.
 RESOLVE_USER_ENTITIES = scoped(
     f"MATCH (x:Entity) WHERE {_in_user('x')} AND x.mergedInto IS NULL "
-    f"RETURN {_entity_row('x')}, {_RESOLVE_FIELDS} ORDER BY createdAt, id"
+    f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS} ORDER BY createdAt, id"
 )
 
 
@@ -3559,30 +3593,30 @@ DELETE_MESSAGE_MENTION_COUNTS_SHARED = scoped(_delete_message_mention_counts("t.
 
 # 3. A verbatim rule grounded in the message and in nothing else (ADR 0103).
 DELETE_MESSAGE_RULES = scoped(
-    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} "
-    f"AND {_in_user('m')} "
-    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:GROUNDED_IN]->(y) WHERE y.id IS NULL OR y.id <> $messageId } "
+    f"MATCH (s:Statement)-[:GROUNDED_IN]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
+    + _CUT_HISTORY + f"WHERE s:{v1.RULE_LABEL} AND NOT EXISTS {{ MATCH (s)-[:GROUNDED_IN]->(y) "
+    "WHERE y.id IS NULL OR y.id <> $messageId } "
     "DETACH DELETE s"
 )
 # 4. A statement a write stage drew from the message and from no other (distilled statements and
 # property facts; a statement stored explicitly, recorded or learned has no EXTRACTED_FROM edge).
 DELETE_MESSAGE_STATEMENTS = scoped(
     f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m:Message {{id: $messageId}}) WHERE {_in_user('s')} AND {_in_user('m')} "
-    "WITH DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } "
+    + _CUT_HISTORY + "WHERE NOT EXISTS { MATCH (s)-[:EXTRACTED_FROM]->(y:Message) WHERE y.id <> $messageId } "
     "DETACH DELETE s"
 )
 # 5. The summaries drawn only from the message, by the lists worked out from the reads above.
 DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
     "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "
-    "DETACH DELETE r"
+    + delete_with_revisions("r")
 )
 DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_REFLECTION]->(r:Reflection) WHERE {_in_user('c')} "
-    "AND r.id IN $drawnReflections DETACH DELETE r"
+    "AND r.id IN $drawnReflections " + delete_with_revisions("r")
 )
 DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
-    "AND o.id IN $drawnObservations DETACH DELETE o"
+    "AND o.id IN $drawnObservations " + delete_with_revisions("o")
 )
 # 6. The ids leave the source lists of the summaries that stay.
 DELETE_MESSAGE_SUMMARY_SOURCES = scoped(

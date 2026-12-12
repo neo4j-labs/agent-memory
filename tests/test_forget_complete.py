@@ -41,7 +41,7 @@ class Recorder:
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 5, "embeddingModel": None, "embeddingDimensions": 8}]
         raise AssertionError(f"forget() read: {cypher}")
 
     async def write(self, cypher: str, params: Mapping[str, Any]) -> None:

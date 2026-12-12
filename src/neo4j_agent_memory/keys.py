@@ -43,6 +43,26 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
+def new_identifier() -> str:
+    """Public memory identity, independent of caller IDs and derived keys."""
+    return str(uuid.uuid4())
+
+
+def new_rev() -> str:
+    """Opaque revision identifier. Revisions are ordered by their parents."""
+    return uuid.uuid4().hex
+
+
+def new_origin() -> str:
+    """The persistent store identity."""
+    return "store:" + str(uuid.uuid4())
+
+
+def mint() -> dict[str, str]:
+    """Candidates for a write. Cypher keeps the existing values on replay."""
+    return {"identifier": new_identifier(), "rev": new_rev()}
+
+
 def strip_leading_article(name: str) -> str:
     trimmed = name.strip()
     lower = trimmed.lower()
