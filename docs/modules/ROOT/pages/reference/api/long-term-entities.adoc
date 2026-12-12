@@ -77,6 +77,10 @@ async def get_entity_by_name(name: str) -> Entity | None: ...
 | `name` | Entity name to search for (checks name, canonical_name, aliases)
 |===
 
+This exact lookup is also the fallback used by `get_context()` and MCP
+`memory_get_entity` when semantic search finds nothing. Facts and preferences
+linked to the entity with `ABOUT` can then be included in the returned context.
+
 === search_entities
 
 Semantic search with entity-type and similarity-threshold controls.

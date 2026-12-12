@@ -713,6 +713,24 @@ MERGE (p)-[r:ABOUT]->(e)
 RETURN r
 """
 
+LINK_FACT_TO_ENTITY = """
+MATCH (f:Fact {id: $fact_id})
+MATCH (e:Entity {id: $entity_id})
+MERGE (f)-[r:ABOUT]->(e)
+ON CREATE SET r.role = $role
+RETURN r
+"""
+
+GET_ENTITY_STATEMENTS = """
+MATCH (e:Entity)
+WHERE e.id IN $entity_ids
+OPTIONAL MATCH (f:Fact)-[:ABOUT]->(e)
+OPTIONAL MATCH (p:Preference)-[:ABOUT]->(e)
+RETURN e.id AS entity_id,
+       collect(DISTINCT f) AS facts,
+       collect(DISTINCT p) AS preferences
+"""
+
 # =============================================================================
 # REASONING MEMORY QUERIES
 # =============================================================================

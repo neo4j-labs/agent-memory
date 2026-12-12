@@ -224,6 +224,10 @@ def _register_core_tools(mcp: FastMCP) -> None:
         preference: str,
         context: str | None = None,
         confidence: float = 1.0,
+        subject: str | None = None,
+        object_value: str | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> str:
         """Record a user preference for personalization.
 
@@ -235,6 +239,10 @@ def _register_core_tools(mcp: FastMCP) -> None:
             preference: The preference text (e.g., 'Prefers dark mode').
             context: Optional context about when/why the preference was expressed.
             confidence: Confidence score 0.0-1.0 (default: 1.0).
+            subject: Optional entity name the preference is about.
+            object_value: Optional second entity name referenced by the preference.
+            subject_type: Type for ``subject`` (default: ``PERSON``).
+            object_type: Type for ``object_value`` (default: ``OBJECT``).
         """
         integration = get_integration(ctx)
         result = await integration.add_preference(
@@ -242,6 +250,10 @@ def _register_core_tools(mcp: FastMCP) -> None:
             preference=preference,
             context=context,
             confidence=confidence,
+            subject=subject,
+            object_value=object_value,
+            subject_type=subject_type,
+            object_type=object_type,
         )
         return json.dumps(result, default=str)
 
@@ -255,6 +267,8 @@ def _register_core_tools(mcp: FastMCP) -> None:
         valid_from: str | None = None,
         valid_until: str | None = None,
         metadata: dict[str, Any] | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> str:
         """Store a subject-predicate-object fact triple.
 
@@ -269,6 +283,8 @@ def _register_core_tools(mcp: FastMCP) -> None:
             valid_from: ISO date string for when this fact becomes valid.
             valid_until: ISO date string for when this fact expires.
             metadata: Additional metadata (e.g., scope, stack_tags, temporality).
+            subject_type: Type for the subject entity (default: ``PERSON``).
+            object_type: Type for the object entity (default: ``OBJECT``).
         """
         integration = get_integration(ctx)
         result = await integration.add_fact(
@@ -279,6 +295,8 @@ def _register_core_tools(mcp: FastMCP) -> None:
             valid_from=valid_from,
             valid_until=valid_until,
             metadata=metadata,
+            subject_type=subject_type,
+            object_type=object_type,
         )
         return json.dumps(result, default=str)
 
@@ -421,6 +439,19 @@ def _register_extended_tools(mcp: FastMCP) -> None:
             )
 
             if not entities:
+                # Vector search cannot find entities written without an
+                # embedding. Use the public exact-name lookup on either backend.
+                candidate = await client.long_term.get_entity_by_name(name)
+                if candidate is not None:
+                    candidate_type = (
+                        candidate.type.value
+                        if hasattr(candidate.type, "value")
+                        else str(candidate.type)
+                    )
+                    if entity_type is None or candidate_type == entity_type:
+                        entities = [candidate]
+
+            if not entities:
                 return json.dumps({"found": False, "name": name})
 
             entity = entities[0]
@@ -441,6 +472,22 @@ def _register_extended_tools(mcp: FastMCP) -> None:
             if include_neighbors:
                 neighbors = await _get_entity_neighbors(client, str(entity.id), max_hops)
                 result["neighbors"] = neighbors
+
+            # Include directly linked facts/preferences through the portable
+            # read-only query accessor (supported on both Bolt and NAMS).
+            from neo4j_agent_memory.graph import queries
+
+            rows = await client.query.cypher(
+                queries.GET_ENTITY_STATEMENTS,
+                {"entity_ids": [str(entity.id)]},
+            )
+            if rows:
+                facts = [dict(node) for node in rows[0].get("facts", []) if node]
+                preferences = [dict(node) for node in rows[0].get("preferences", []) if node]
+                if facts:
+                    result["facts"] = facts
+                if preferences:
+                    result["preferences"] = preferences
 
             return json.dumps(result, default=str)
 

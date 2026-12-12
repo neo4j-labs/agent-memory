@@ -490,6 +490,10 @@ class MemoryIntegration:
         context: str | None = None,
         confidence: float = 1.0,
         metadata: dict[str, Any] | None = None,
+        subject: str | None = None,
+        object_value: str | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> dict[str, Any]:
         """Record a user preference.
 
@@ -499,6 +503,10 @@ class MemoryIntegration:
             context: Optional context about when/why this preference was expressed.
             confidence: Confidence score (0.0-1.0).
             metadata: Additional metadata.
+            subject: Optional entity name the preference is about.
+            object_value: Optional second entity name referenced by the preference.
+            subject_type: Type for ``subject`` (default: ``PERSON``).
+            object_type: Type for ``object_value`` (default: ``OBJECT``).
 
         Returns:
             Dict with stored preference info.
@@ -511,6 +519,10 @@ class MemoryIntegration:
                 confidence=confidence,
                 metadata=metadata,
                 generate_embedding=True,
+                subject=subject,
+                object_value=object_value,
+                subject_type=subject_type,
+                object_type=object_type,
             )
             return {
                 "stored": True,
@@ -532,6 +544,8 @@ class MemoryIntegration:
         valid_from: str | None = None,
         valid_until: str | None = None,
         metadata: dict[str, Any] | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> dict[str, Any]:
         """Store a subject-predicate-object fact triple.
 
@@ -543,6 +557,8 @@ class MemoryIntegration:
             valid_from: ISO date string for temporal validity start.
             valid_until: ISO date string for temporal validity end.
             metadata: Additional metadata.
+            subject_type: Type for the subject entity (default: ``PERSON``).
+            object_type: Type for the object entity (default: ``OBJECT``).
 
         Returns:
             Dict with stored fact info.
@@ -567,6 +583,8 @@ class MemoryIntegration:
                 valid_until=vu,
                 generate_embedding=True,
                 metadata=metadata,
+                subject_type=subject_type,
+                object_type=object_type,
             )
             return {
                 "stored": True,

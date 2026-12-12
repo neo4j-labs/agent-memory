@@ -586,3 +586,27 @@ class TestMCPServerIntegration:
             templates = await client.list_resource_templates()
             assert len(resources) == 3  # entities, preferences, graph/stats
             assert len(templates) == 1  # context/{session_id}
+
+    @pytest.mark.asyncio
+    async def test_preference_is_retrievable_through_entity_lookup(self, memory_client):
+        """Issue #77: MCP write → integration → storage → exact-name read."""
+        server = _create_server_with_client(memory_client, profile="extended")
+        async with Client(server) as client:
+            await client.call_tool(
+                "memory_add_preference",
+                {
+                    "category": "beverage",
+                    "preference": "Daniel likes tea",
+                    "subject": "Daniel",
+                    "object_value": "tea",
+                },
+            )
+            result = await client.call_tool(
+                "memory_get_entity",
+                {"name": "Daniel", "include_neighbors": False},
+            )
+
+        data = json.loads(result.content[0].text)
+        assert data["found"] is True
+        assert data["entity"]["name"] == "Daniel"
+        assert data["preferences"][0]["preference"] == "Daniel likes tea"

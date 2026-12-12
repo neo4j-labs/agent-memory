@@ -273,6 +273,10 @@ class LongTermProtocol(Protocol):
         metadata: dict[str, Any] | None = None,
         user_identifier: str | None = None,
         applies_to: list[Any] | None = None,
+        subject: str | None = None,
+        object_value: str | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> Preference:
         """Record a user preference under a category, with optional context, confidence, and metadata."""
         ...
@@ -288,6 +292,8 @@ class LongTermProtocol(Protocol):
         valid_until: datetime | None = None,
         generate_embedding: bool = True,
         metadata: dict[str, Any] | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> Fact:
         """Record a subject-predicate-object fact."""
         ...

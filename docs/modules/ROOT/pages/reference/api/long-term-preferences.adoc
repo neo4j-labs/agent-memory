@@ -28,6 +28,10 @@ async def add_preference(
     metadata: dict[str, Any] | None=None,
     user_identifier: str | None=None,
     applies_to: list[Any] | None=None,
+    subject: str | None=None,
+    object_value: str | None=None,
+    subject_type: str="PERSON",
+    object_type: str="OBJECT",
 ) -> Preference: ...
 ----
 
@@ -42,6 +46,10 @@ async def add_preference(
 | `metadata` | Optional metadata
 | `user_identifier` | When provided, writes a `(:User)-[:HAS_PREFERENCE]->(:Preference)` edge linking the preference to the user's :User node. Multi-tenant deployments should pass this on every call.
 | `applies_to` | Optional list of xref:reference/api/reasoning-models.adoc#_entityref[EntityRef] describing the entities this preference scopes to. Each ref is materialized as a `(:Preference)-[:APPLIES_TO]->(:Entity)` edge so `get_preferences_for(user, applies_to=...)` queries can find scoped preferences efficiently.
+| `subject` | Optional entity name the preference is about, linked with `ABOUT` through normal entity resolution.
+| `object_value` | Optional second entity name referenced by the preference.
+| `subject_type` | Type for `subject` (default: `PERSON`).
+| `object_type` | Type for `object_value` (default: `OBJECT`).
 |===
 
 anchor:_get_preferences[]
@@ -147,6 +155,8 @@ async def add_fact(
     valid_until: datetime | None=None,
     generate_embedding: bool=True,
     metadata: dict[str, Any] | None=None,
+    subject_type: str="PERSON",
+    object_type: str="OBJECT",
 ) -> Fact: ...
 ----
 
@@ -161,6 +171,8 @@ async def add_fact(
 | `valid_until` | End of validity
 | `generate_embedding` | Whether to generate embedding
 | `metadata` | Optional metadata
+| `subject_type` | Type for the subject entity (default: `PERSON`).
+| `object_type` | Type for the object entity (default: `OBJECT`). Both are linked to the fact with `ABOUT` through normal entity resolution.
 |===
 
 anchor:_get_facts[]

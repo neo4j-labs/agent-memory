@@ -949,6 +949,80 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         remaining = remaining_rows[0]["count"] if remaining_rows else 0
         return {"embedded": embedded, "failed": failed, "remaining": remaining}
 
+    async def _create_statement_entity(
+        self,
+        name: str,
+        entity_type: str,
+        *,
+        generate_embedding: bool,
+    ) -> Entity:
+        """Use the public entity write path for a fact/preference reference."""
+        entity, _ = await self.add_entity(
+            name,
+            entity_type,
+            generate_embedding=generate_embedding,
+            # Statement linking must not trigger background enrichment as a
+            # side effect of recording a fact or preference.
+            enrich=False,
+        )
+        return entity
+
+    async def _link_fact_entities(
+        self,
+        fact_id: UUID,
+        *,
+        subject: str,
+        object_value: str,
+        subject_type: str,
+        object_type: str,
+        generate_embedding: bool,
+    ) -> None:
+        """Link a fact's subject and object to schema-maintained entities."""
+        references = (
+            (subject, subject_type, "subject"),
+            (object_value, object_type, "object"),
+        )
+        for name, entity_type, role in references:
+            if not name.strip():
+                continue
+            entity = await self._create_statement_entity(
+                name,
+                entity_type,
+                generate_embedding=generate_embedding,
+            )
+            await self._client.execute_write(
+                queries.LINK_FACT_TO_ENTITY,
+                {"fact_id": str(fact_id), "entity_id": str(entity.id), "role": role},
+            )
+
+    async def _link_preference_entities(
+        self,
+        preference_id: UUID,
+        *,
+        subject: str | None,
+        object_value: str | None,
+        subject_type: str,
+        object_type: str,
+        generate_embedding: bool,
+    ) -> None:
+        """Link explicitly supplied preference references with ``ABOUT`` edges."""
+        references = (
+            (subject, subject_type),
+            (object_value, object_type),
+        )
+        for name, entity_type in references:
+            if name is None or not name.strip():
+                continue
+            entity = await self._create_statement_entity(
+                name,
+                entity_type,
+                generate_embedding=generate_embedding,
+            )
+            await self._client.execute_write(
+                queries.LINK_PREFERENCE_TO_ENTITY,
+                {"preference_id": str(preference_id), "entity_id": str(entity.id)},
+            )
+
     async def add_preference(
         self,
         category: str,
@@ -960,6 +1034,10 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         metadata: dict[str, Any] | None = None,
         user_identifier: str | None = None,
         applies_to: list[Any] | None = None,
+        subject: str | None = None,
+        object_value: str | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> Preference:
         """
         Add a user preference with deduplication.
@@ -984,6 +1062,11 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                 as a ``(:Preference)-[:APPLIES_TO]->(:Entity)`` edge so
                 ``get_preferences_for(user, applies_to=...)`` queries can
                 find scoped preferences efficiently.
+            subject: Optional entity name the preference is about. Linked with
+                ``ABOUT`` through the normal entity-resolution path.
+            object_value: Optional second entity name referenced by the preference.
+            subject_type: Type for ``subject`` when supplied (default: ``PERSON``).
+            object_type: Type for ``object_value`` when supplied (default: ``OBJECT``).
 
         Returns:
             The created or existing preference
@@ -1022,6 +1105,14 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                     if applies_to:
                         for ref in applies_to:
                             await self._link_preference_to_entity(str(existing.id), ref)
+                    await self._link_preference_entities(
+                        existing.id,
+                        subject=subject,
+                        object_value=object_value,
+                        subject_type=subject_type,
+                        object_type=object_type,
+                        generate_embedding=generate_embedding,
+                    )
                     return existing
             except Exception:
                 pass  # Vector index may not exist yet
@@ -1065,6 +1156,14 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         if applies_to:
             for ref in applies_to:
                 await self._link_preference_to_entity(str(pref.id), ref)
+        await self._link_preference_entities(
+            pref.id,
+            subject=subject,
+            object_value=object_value,
+            subject_type=subject_type,
+            object_type=object_type,
+            generate_embedding=generate_embedding,
+        )
 
         return pref
 
@@ -1224,6 +1323,8 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
         valid_until: datetime | None = None,
         generate_embedding: bool = True,
         metadata: dict[str, Any] | None = None,
+        subject_type: str = "PERSON",
+        object_type: str = "OBJECT",
     ) -> Fact:
         """
         Add a declarative fact with deduplication.
@@ -1241,6 +1342,9 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
             valid_until: End of validity
             generate_embedding: Whether to generate embedding
             metadata: Optional metadata
+            subject_type: Type for the subject entity (default: ``PERSON``).
+            object_type: Type for the object entity (default: ``OBJECT``).
+                Override these defaults for other kinds of triples.
 
         Returns:
             The created or existing fact
@@ -1276,6 +1380,14 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                     )
                     existing = self._parse_fact(existing_data)
                     existing.metadata["deduplicated"] = True
+                    await self._link_fact_entities(
+                        existing.id,
+                        subject=subject,
+                        object_value=obj,
+                        subject_type=subject_type,
+                        object_type=object_type,
+                        generate_embedding=generate_embedding,
+                    )
                     return existing
             except Exception:
                 pass  # Vector index may not exist yet; proceed with creation
@@ -1309,6 +1421,14 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
             },
         )
 
+        await self._link_fact_entities(
+            fact.id,
+            subject=subject,
+            object_value=obj,
+            subject_type=subject_type,
+            object_type=object_type,
+            generate_embedding=generate_embedding,
+        )
         return fact
 
     async def add_relationship(
@@ -1670,6 +1790,24 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
 
         return related
 
+    async def _get_entity_statements(
+        self,
+        entity_ids: list[UUID],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Return facts and preferences linked to the supplied entities by ABOUT."""
+        if not entity_ids:
+            return [], []
+        rows = await self._client.execute_read(
+            queries.GET_ENTITY_STATEMENTS,
+            {"entity_ids": [str(entity_id) for entity_id in entity_ids]},
+        )
+        facts: list[dict[str, Any]] = []
+        preferences: list[dict[str, Any]] = []
+        for row in rows:
+            facts.extend(dict(node) for node in row.get("facts", []) if node)
+            preferences.extend(dict(node) for node in row.get("preferences", []) if node)
+        return facts, preferences
+
     async def get_context(self, query: str, **kwargs: Any) -> str:
         """
         Get long-term context for LLM prompts.
@@ -1700,9 +1838,17 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                         line += f" (context: {pref.context})"
                     parts.append(line)
 
-        # Get relevant entities
+        # Get relevant entities and the statements linked to them.
+        linked_facts: list[dict[str, Any]] = []
+        linked_preferences: list[dict[str, Any]] = []
         if include_entities:
             entities = await self.search_entities(query, limit=max_items)
+            if not entities:
+                # Semantic search cannot see an entity with no embedding. An
+                # exact name lookup keeps direct fact/preference writes useful.
+                candidate = await self.get_entity_by_name(query)
+                if candidate is not None:
+                    entities = [candidate]
             if entities:
                 parts.append("\n### Relevant Entities")
                 for entity in entities:
@@ -1711,6 +1857,21 @@ class LongTermMemory(BaseMemory[Entity], LongTermProtocol):
                     if entity.description:
                         line += f": {entity.description}"
                     parts.append(line)
+                linked_facts, linked_preferences = await self._get_entity_statements(
+                    [entity.id for entity in entities]
+                )
+
+        if linked_facts:
+            parts.append("\n### Facts About Relevant Entities")
+            for fact in linked_facts:
+                parts.append(
+                    f"- {fact.get('subject')} {fact.get('predicate')} {fact.get('object')}"
+                )
+
+        if linked_preferences:
+            parts.append("\n### Preferences About Relevant Entities")
+            for preference in linked_preferences:
+                parts.append(f"- [{preference.get('category')}] {preference.get('preference')}")
 
         return "\n".join(parts)
 
