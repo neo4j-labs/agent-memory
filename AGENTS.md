@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository. Source code and tests are
 
 This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and root `examples/` tree are not part of this implementation. Do not reintroduce them or cite their documentation.
 
-Read `README.md` for the current API and behavior and `docs/README.md` before changing documentation.
+W0 Foundations is complete through PRs #449 and #465. W1 Workbench core is the next milestone. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
 
 ## Layout
 
@@ -17,6 +17,7 @@ Read `README.md` for the current API and behavior and `docs/README.md` before ch
 | `integrations/langchain/`, `integrations/pydantic-ai/` | Separate adapter distributions, each with its own tests and `uv.lock` |
 | `conformance/` | Agent-memory compliance-kit adapter and configuration |
 | `docs/` | Antora documentation source, executable examples and site tooling |
+| `docs/adr/` | Architecture decision records stored as a Relate Markdown vault |
 | `typescript/` | Existing TypeScript client for the hosted Neo4j Agent Memory Service (NAMS), developed and released independently |
 | `.github/scripts/run_suite.sh` | Canonical CI test runner |
 
@@ -52,6 +53,29 @@ For Neo4j runs, set `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J
 - **Schema.** The executable version 2 draft is `src/neo4j_agent_memory/schema/v2.py`; record schema changes in `src/neo4j_agent_memory/schema/CHANGELOG.md`.
 - **Stored text is data.** Quote memory-derived text inserted into prompts or context with `src/neo4j_agent_memory/_quote.py`. Tests use the existing scripted models and must not make paid model calls.
 - **Errors and resources.** Preserve the documented error types and ownership rules: a store closes only the driver it created, and `Memory.close()` closes its store.
+
+## Architecture decisions
+
+Read the relevant [ADRs](docs/adr/README.md) before changing a public contract, storage or isolation rule, schema, backend behavior, or cross-cutting design. Source and tests establish current behavior. Check an ADR's availability before using it as a statement about the current branch.
+
+Use the tracked Markdown as the vault's source. Query it read-only from the repository root:
+
+```bash
+relate query --database docs/adr --snapshot-format markdown --read-only \
+  --param 'id="0236"' 'MATCH (a:ADR {name: $id}) RETURN a.title, a.status, a.body'
+```
+
+For a new decision, use the next unused four-digit ID after the reserved range in the vault guide. Create `docs/adr/ADR/<id>.md` with the required metadata, context, decision, consequences, and evidence links. Record alternatives when they explain a trade-off. Add `REFINES`, `SUPERSEDES`, or `DEPENDS_ON` links to existing records when applicable. Keep each ID stable. If a decision changes, add a new record and update the old record's status as appropriate. Record proposals as proposals and keep implementation status current as work lands.
+
+Edit the Markdown directly and verify it with a read-only query. Keep Relate's generated index, log, locks, and database state out of Git. Routine implementation details do not require an ADR.
+
+<!-- OPENWIKI:START -->
+
+## OpenWiki
+
+The generated `openwiki/` evidence index is optional just-in-time context. Treat source code and tests as authoritative and use the narrowest quiet validation that proves the change. Preserve complete failure output. Update the source or docs and let the scheduled workflow regenerate OpenWiki.
+
+<!-- OPENWIKI:END -->
 
 ## Documentation
 

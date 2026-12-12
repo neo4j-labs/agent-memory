@@ -178,7 +178,7 @@ include::example$langchain/tools.py[tags=loop]
 include::example$langchain/tools.out[]
 ----
 
-By default you get `memory_remember`, `memory_search`, `memory_context` and, when the memory has an embedder, `memory_recall_traces`: the memory here has none, so the model is offered three; `include=` names the tools you want, including the four trace tools, and a named `memory_recall_traces` over a memory with no embedder returns an `unavailable` entry.
+By default you get `memory_remember`, `memory_search`, `memory_context` and, when the memory has an embedder, `memory_recall_traces`: the memory here has none, so the model is offered three; `include=` names the tools you want, including the four trace tools, and a named `memory_recall_traces` can still return fulltext matches and report the missing vector leg in `unavailable`.
 Over a memory that lacks `recall_traces` itself, `memory_tools()` raises `TypeError`, naming the missing call: leave the tool out of `include`. `include` is checked as the core checks it, so a tool named twice is refused.
 Each tool returns its result as JSON text, and a mistake the model can correct as `{"error": ...}`; invoked with a tool call, as here, it returns a `ToolMessage` holding that text.
 `memory_remember` writes into the scope's conversation, so bind the tools to a scope that names one; the reads run over all the user's conversations unless you pass `read="conversation"`.

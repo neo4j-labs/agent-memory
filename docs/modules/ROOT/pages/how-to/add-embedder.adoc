@@ -61,7 +61,7 @@ include::example$add-embedder/search.out[]
 
 * *On every write*: the content of each message, an entity's name and description, the text of each fact, preference and decision, and the task of each trace. A write stage that is on embeds what it writes, too.
 * *In search and context*: `search()`, `context()` and the `search_*` calls run a vector leg for messages, facts, preferences and entities. Without an embedder the leg is reported as skipped.
-* *For traces*: `get_similar_traces()` and `recall_traces()` find traces only by the vector of their task; with no embedder they find nothing.
+* *For traces*: `get_similar_traces()` and `recall_traces()` use keyword matching on the task. With an embedder they also use its vector.
 * *In the write stages*: resolve compares entity names by meaning, and reconcile finds earlier statements by meaning; without an embedder they fall back on words.
 
 The embedder is given at most the first `embedding.max_input_bytes` bytes of each text (8,000 by default), which keeps it under the input limit of OpenAI's embedding models; what is stored and searched by words is the whole text.

@@ -15,7 +15,7 @@ This guide says what it bounds, how to turn each bound on, and what to do about 
 * *Passes*: one `flush()` makes at most `flush.max_passes` passes over the stages (10 by default).
 * *Items the outcome stage judges*: at most `outcome.max_items` per `flush()` (1,000 by default); the rest wait for the next one.
 * *Text sent to the embedder*: the first `embedding.max_input_bytes` bytes of each text (8,000 by default).
-* *One `flush()`*: at most `flush.max_model_calls` chat calls sent, `flush.max_input_tokens` input tokens, and `flush.deadline_seconds` seconds from its start. Each is off (`None`) by default; when one is reached, the flush stops between two windows, units, batches or after-pass steps, the work in flight finishes and is written, and `FlushResult.deferred` is true.
+* *One `flush()`*: `flush.max_model_calls` counts fresh chat requests sent, `flush.max_input_tokens` counts input tokens, and `flush.deadline_seconds` tracks elapsed time. Each is off (`None`) by default. The flush checks ceilings between work units. An admitted round or batch can exceed a ceiling. If the flush defers further work, `FlushResult.deferred` is true.
 * *A chat call*: `flush.call_timeout_seconds` seconds, each try of a window separately (off by default). A call that runs past it is a timeout: the window is tried again, and the timeout never counts towards `flush.max_failures`.
 * *An embedding call*: `embedding.timeout_seconds` seconds (off by default). Inside `flush()` it fails only its stage's window; from `remember()`, `search()` and `context()` it raises `TimeoutError`.
 * *Graph Data Science calls*, made only by optional analytics features, which have their own timeouts, `analytics.timeout_seconds` and `analytics.query_timeout_seconds`; see xref:how-to/graph-legs.adoc[].
@@ -81,8 +81,7 @@ An embedder with only a blocking `embed_query` runs on a worker thread: the time
 [NOTE]
 .Known limit
 ====
-Without `flush.deadline_seconds`, a `flush()` runs until nothing is pending in its scope, over every user's messages when unscoped.
-Turning a stage on over a store that holds many messages makes the next `flush()` process all of them in the selected scope.
+A flush without ceilings can process a large backlog when a stage is first enabled. An unscoped flush covers every user and the shared partition.
 ====
 
 Set `flush.deadline_seconds` instead of wrapping the call in `asyncio.timeout()`. When the deadline passes, no further window, unit, batch or after-pass step starts; the work in flight finishes and is written, and the result comes back with `deferred` true. Call `flush()` again until it is not:
@@ -92,8 +91,8 @@ Set `flush.deadline_seconds` instead of wrapping the call in `asyncio.timeout()`
 include::example$timeouts-and-limits/limits.py[tags=deadline]
 ----
 
-At most one more round (`flush.batch_windows` windows, each up to `flush.attempts` tries) can run past the deadline: a ceiling is checked between rounds, not within one.
-In the same `Memory`, `forget()` and `delete_message()` wait until the `flush()` stops.
+An admitted round, batch, or analysis can run past the deadline.
+On the same `Memory`, conversation forget and `delete_message()` wait for the flush lock. The default whole-user forget job can run while a flush is active.
 `flush.max_model_calls` and `flush.max_input_tokens` stop a flush the same way; see the `flush` section of xref:reference/configuration.adoc[].
 
 == Know how retries add up

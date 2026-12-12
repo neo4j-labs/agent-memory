@@ -1,0 +1,31 @@
+schema: https://neo4j.com/docs/ontology-graph-spec/1.1.0/schema.json
+id: agent-memory-adr-vault
+version: "1"
+nodes:
+  decision:
+    label: ADR
+    properties:
+      name: { type: STRING, key: true }
+      title: { type: STRING }
+      status: { type: STRING }
+      area: { type: STRING }
+      availability: { type: STRING }
+      body: { type: STRING }
+  guide:
+    label: Vault
+    properties:
+      name: { type: STRING, key: true }
+      body: { type: STRING }
+relationships:
+  refines:
+    type: REFINES
+    from: { node: decision }
+    to: { node: decision }
+  supersedes:
+    type: SUPERSEDES
+    from: { node: decision }
+    to: { node: decision }
+  depends_on:
+    type: DEPENDS_ON
+    from: { node: decision }
+    to: { node: decision }

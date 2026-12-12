@@ -18,7 +18,7 @@ include::example$record-traces-decisions/trace.py[tags=start]
 ----
 
 The scope must name a conversation.
-With an embedder, the task is embedded, which is what lets `get_similar_traces()` and `recall_traces()` find the trace later; a trace written with no embedder has no vector and is never found by them.
+`get_similar_traces()` and `recall_traces()` can find the trace by its task's words. If an embedder is supplied when recording the task, the task also has a vector for similarity search.
 
 == Record steps and tool calls
 
@@ -82,7 +82,7 @@ include::example$record-traces-decisions/replay.out[]
 `IdConflictError` is a `ScopeError`, so code that catches `ScopeError` catches it too.
 An id another user holds raises `ScopeError` itself, and writes nothing either.
 `complete_trace()` with `completed_at` returns a trace already completed with the same outcome, success and time as it is, and raises `IdConflictError` for one completed with other values; without `completed_at` it completes the trace again, as before.
-The completion is written only when the trace is not completed, or completed with these values, so of two programs completing one trace at the same moment exactly one wins and the other gets `IdConflictError`.
+If two programs try to finish a trace with different values and explicit completion times, the first write wins and the other receives `IdConflictError`. A retry with identical values returns the stored completion.
 A trace id belongs to the user, not to one conversation: the same id given in another of the user's conversations is a conflict too.
 The rule holds when two programs write the same new id at the same moment: a trace, step, tool call, fact or preference is written only if its id is new, so one program's values are stored and the other gets `IdConflictError`, or, with the same values, the stored record.
 

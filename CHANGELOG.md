@@ -15,6 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [README.md](README.md) for the new API, installation instructions, default
   behavior and current limitations.
 
+### Added
+
+- **1.0 Foundations:** Scope `flush()` to a user, conversation or the shared
+  partition. Use `neo4j_agent_memory.engine` for direct stage runs, resets,
+  and individual analyses.
+- Configure flush ceilings for elapsed time, fresh chat calls and input
+  tokens, and separate timeouts for chat and embedding calls.
+- Hide whole partitions during bounded erasure and resume interrupted
+  forget jobs with `engine.reclaim()`.
+- Add trace fulltext retrieval with leg reports and expose fulltext crowding
+  and term cuts.
+
+### Fixed
+
+- Tighten caller-ID replay, scope ownership and all-or-nothing write
+  refusals. Align ranking and leg reporting across Neo4j and Relate.
+
 ## [0.8.0] - 2026-10-22
 
 ### Changed

@@ -1,8 +1,8 @@
 # neo4j-agent-memory-langchain
 
-A second framework adapter of neo4j-agent-memory 1.0 (in development): LangChain's chat history, retriever and tools over any object that satisfies `neo4j_agent_memory.api.SyncMemoryAPI`. It is its own distribution, not part of the core's wheel, and it uses nothing of the core beyond `neo4j_agent_memory.api`, `.scope` and `.tools`, so it runs unchanged over the core's `SyncMemory` on embedded Relate or Neo4j, and over any other implementation of the protocol. "Against the protocol only" holds for what the adapter calls on a memory, not for what it imports: the tool specifications, `call_tool_sync` and `render_hit` come from the core's `neo4j_agent_memory.tools`, so the core must be installed even when the memory is another implementation, and the tool texts follow the core's release. The protocol is ADR 0109.
+A second framework adapter of neo4j-agent-memory 1.0 (in development): LangChain's chat history, retriever and tools over any object that satisfies `neo4j_agent_memory.api.SyncMemoryAPI`. It is its own distribution, not part of the core's wheel, and it uses nothing of the core beyond `neo4j_agent_memory.api`, `.scope` and `.tools`, so it runs unchanged over the core's `SyncMemory` on embedded Relate or Neo4j, and over any other implementation of the protocol. "Against the protocol only" holds for what the adapter calls on a memory, not for what it imports: the tool specifications, `call_tool_sync` and `render_hit` come from the core's `neo4j_agent_memory.tools`, so the core must be installed even when the memory is another implementation, and the tool texts follow the core's release. See [ADR 0109](../../docs/adr/ADR/0109.md) for the protocol boundary.
 
-**The reference adapter is the Pydantic AI one** (`integrations/pydantic-ai/`, `neo4j-agent-memory-pydantic-ai`; ADR 0128). This adapter stays as a second one. Its chat history is built for `RunnableWithMessageHistory`, which `langchain-core` (1.8.5, seen on 2026-11-27) has deprecated in favour of LangGraph's persistence; it still works there, and a LangGraph checkpointer or store over the protocol is not built.
+**The reference adapter is the Pydantic AI one** (`integrations/pydantic-ai/`, `neo4j-agent-memory-pydantic-ai`; [ADR 0128](../../docs/adr/ADR/0128.md)). This adapter stays as a second one. Its chat history is built for `RunnableWithMessageHistory`, which `langchain-core` (1.8.5, seen on 2026-11-27) has deprecated in favour of LangGraph's persistence; it still works there, and a LangGraph checkpointer or store over the protocol is not built.
 
 ```python
 from neo4j_agent_memory import Memory, Scope
@@ -33,6 +33,4 @@ uv sync
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:47687 NAM_TEST_NEO4J_PASSWORD=... NAM_TEST_REQUIRE_NEO4J=1 uv run pytest
 ```
 
-The Neo4j database the tests point at is wiped, schema included, before each test.
-
-Seen on 2026-11-27: `langchain-core` 1.8.5 marks `RunnableWithMessageHistory`, the usual consumer of a `BaseChatMessageHistory`, as deprecated in favour of LangGraph's persistence. The chat history still works there (the tests use it and pass); a LangGraph checkpointer or store over the protocol is not built.
+From the repository root, `make test-langchain` runs the Relate adapter suite and its documentation examples as in CI. The Neo4j database the tests point at is wiped, schema included, before each test.

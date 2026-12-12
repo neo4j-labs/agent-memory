@@ -46,7 +46,7 @@ The diagram shows the same order, and how much of a token budget each section ma
 image::context-sections.svg["Diagram of the eleven context sections in render order with each one's default ceiling as a share of the token budget, from 10 to 30 percent; the excerpts, the only section on by default, take whatever remains."]
 
 Every section but the excerpts is off by default, and each is turned on by its own value in the `context` section of the configuration.
-Several read what only a processing step writes (summaries, communities, contradictions), and render nothing until that step has run; others, such as Instructions, Statements and Entities, also show what your code stored explicitly; Traces finds past runs through their embeddings, so it needs an embedding model.
+Several read what only a processing step writes (summaries, communities, contradictions), and render nothing until that step has run; others, such as Instructions, Statements and Entities, also show what your code stored explicitly; Traces finds past runs by keyword and adds vector matches when an embedder is configured.
 xref:reference/context-sections.adoc[] lists what each needs.
 
 The order runs from the general to the particular: how to read, what always applies, what has been learned, then specific evidence, with the raw messages last.

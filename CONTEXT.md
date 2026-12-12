@@ -19,10 +19,16 @@ The partition supplied to memory operations. `user_id` isolates a user's memory;
 _Avoid_: treating a workspace property alone as a security boundary.
 
 **Remember, flush, search and context**:
-`remember()` explicitly stores messages and does not invoke an LLM. `flush()` performs enabled, resumable write stages. `search()` fuses fulltext and optional vector legs and reports unavailable legs. `context()` renders enabled sections within a token budget. Do not describe `remember()` as implicitly performing extraction.
+`remember()` explicitly stores messages and does not invoke an LLM. `flush(scope=None)` performs enabled, resumable write stages for the whole store or an explicit scope. A configured ceiling can defer work until the next call. `search()` fuses fulltext and optional vector legs and reports unavailable legs. `context()` renders enabled sections within a token budget. Do not describe `remember()` as implicitly performing extraction.
 
 **Write stage**:
 One resumable model-driven processing step, such as distill, extract, resolve, reconcile, summarize or outcome. Stages record progress and are disabled by default. Explicit namespace writes remain available without a model.
+
+**Forget job**:
+A record that hides a user or shared partition from library reads while whole-partition deletion runs in bounded transactions. `engine.reclaim()` finishes interrupted jobs. Conversation deletion is transactional.
+
+**Architecture decision record (ADR)**:
+A numbered decision with its context, consequences and evidence, tracked as a Markdown note in the [Relate vault](docs/adr/README.md). The record distinguishes a decision from its availability in the current build.
 
 **NAMS**:
 The hosted Neo4j Agent Memory Service (`memory.neo4jlabs.com`, REST `/v1`). It ships continuously and has no SDK-style product version. The existing TypeScript package is a NAMS client. Running the Python 1.0 core inside NAMS is planned, not current behavior.
@@ -43,5 +49,7 @@ The Antora component under `docs/`, built locally and in CI but not yet publishe
 ## Branch and release language
 
 Python 1.0 is **in development and unreleased**. Installation instructions must name the `v1.0-graphrag-gds` branch until it merges. PyPI's `neo4j-agent-memory` 0.8 package is a different API; do not present it as this implementation. The schema remains a draft and may change before release.
+
+W0 Foundations is complete. W1 Workbench core, W2 Curation and W3 Local sync track upcoming work. [DESIGN.md](DESIGN.md) describes what exists today.
 
 Historical 0.8 entries in `CHANGELOG.md` describe earlier releases, not the current architecture. Root contributor and agent guides should describe the 1.0 layout above.

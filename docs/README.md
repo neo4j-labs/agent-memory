@@ -2,7 +2,7 @@
 
 This folder holds **the public developer documentation** of neo4j-agent-memory 1.0: an Antora component, `antora.yml` and `modules/ROOT/`, with its build (`antora-playbook.yml`, `package.json`, `extensions/`, `ui/`, `tools/`). This guide is about it.
 
-This guide is for people and agents writing the site. It is not published either. The decisions behind the site are ADRs 0163 to 0174; the decision records are not on this branch yet.
+This guide is for people and agents writing the site. The [ADR vault](adr/README.md) records the [Antora](adr/ADR/0163.md), [executable examples](adr/ADR/0169.md), and [generated reference](adr/ADR/0170.md) decisions. The vault and this guide live outside Antora's component content.
 
 ## Build and read the site
 

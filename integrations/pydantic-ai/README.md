@@ -1,6 +1,6 @@
 # neo4j-agent-memory-pydantic-ai
 
-The reference framework adapter of neo4j-agent-memory 1.0 (in development; ADR 0128): Pydantic AI history, memory tools, the memory context for each run, and a run's tool calls as a reasoning trace, over any object that satisfies the async `neo4j_agent_memory.api.MemoryAPI`. It is its own distribution, not part of the core's wheel, and it uses nothing of the core beyond `neo4j_agent_memory.api`, `.scope` and `.tools`, so it runs unchanged over the core's `Memory` on embedded Relate or Neo4j, and over any other implementation of the protocol. It depends on `pydantic-ai-slim` (the framework without model providers' SDKs); install the provider extra you use, such as `pydantic-ai-slim[openai]`.
+The reference framework adapter of neo4j-agent-memory 1.0 (in development; [ADR 0128](../../docs/adr/ADR/0128.md)): Pydantic AI history, memory tools, the memory context for each run, and a run's tool calls as a reasoning trace, over any object that satisfies the async `neo4j_agent_memory.api.MemoryAPI`. It is its own distribution, not part of the core's wheel, and it uses nothing of the core beyond `neo4j_agent_memory.api`, `.scope` and `.tools`, so it runs unchanged over the core's `Memory` on embedded Relate or Neo4j, and over any other implementation of the protocol. It depends on `pydantic-ai-slim` (the framework without model providers' SDKs); install the provider extra you use, such as `pydantic-ai-slim[openai]`.
 
 ```python
 from pydantic_ai import Agent
@@ -38,4 +38,4 @@ uv sync
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:47687 NAM_TEST_NEO4J_PASSWORD=... NAM_TEST_REQUIRE_NEO4J=1 uv run pytest
 ```
 
-The Neo4j database the tests point at is wiped, schema included, before each test.
+From the repository root, `make test-pydantic-ai` runs the Relate adapter suite and its documentation examples as in CI. The Neo4j database the tests point at is wiped, schema included, before each test.

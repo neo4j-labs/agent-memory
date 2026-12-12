@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository. `AGENTS.md` contains the shared agent rules; `README.md` and the source are the authority for current behavior.
+Guidance for Claude Code in this repository. `AGENTS.md` contains the shared agent rules, including how to find and record decisions in the Relate ADR vault. See [DESIGN.md](DESIGN.md) for the architecture and [README.md](README.md) for the API.
 
 ## What this branch contains
 
@@ -16,6 +16,7 @@ The independent TypeScript NAMS client still lives in `typescript/`; it is not a
 make help
 make install                 # Python 3.13, root environment with relate + tck
 make test                    # all root tests, embedded Relate only
+# Use pytest -m w0_exit for the W0 regression selection.
 make test-library            # CI runner: library relate
 make test-tck                # CI runner: compliance kit relate
 make test-langchain          # CI runner: adapter + adapter-backed docs examples
@@ -63,7 +64,7 @@ Important modules:
 
 Every operation takes a `Scope`. `user_id` is the isolation partition; `conversation_id` scopes conversational writes and message reads; `workspace_id` is stored metadata rather than a database-isolation mechanism; `namespace` is reserved and must be `None`.
 
-`remember()` stores messages without calling an LLM. `flush()` runs only enabled write stages and is resumable. `search()` fuses fulltext and, when configured, vector legs. `context()` assembles enabled sections within a token budget. Processing stages, extra context sections, procedural memory, retention and graph analytics are off by default.
+`remember()` stores messages without calling an LLM. `flush(scope=None)` runs enabled write stages in the selected scope and resumes from their cursors. Configured ceilings defer additional work. Whole-user `forget()` hides the partition while the default batched job erases it. `search()` fuses fulltext and, when configured, vector legs. `context()` assembles enabled sections within a token budget. Processing stages, extra context sections, procedural memory, retention and graph analytics are off by default.
 
 ## Change rules
 

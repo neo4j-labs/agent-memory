@@ -14,6 +14,8 @@ uv sync --extra relate --extra tck
 uv run --extra relate --extra tck python -m pytest -c conformance/pytest.ini --nam-backend=relate
 ```
 
+For the same Relate invocation and skip checks as CI, run `make test-tck` from the repository root.
+
 The store is a fresh file in pytest's temporary directory. The summary line reports whether `neo4j`, `graphdatascience` or `neo4j_graphrag.llm` were imported during the run, and the run fails if any was.
 
 ## Neo4j 2026.x
@@ -22,7 +24,7 @@ The store is a fresh file in pytest's temporary directory. The summary line repo
 uv run --extra relate --extra tck python -m pytest -c conformance/pytest.ini --nam-backend=neo4j
 ```
 
-The server is read from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, with defaults for a local test container (`bolt://127.0.0.1:17687`, user `neo4j`, database `neo4j`). The password comes from `NAM_TEST_NEO4J_PASSWORD`; its default, `not-a-real-password`, is a placeholder that no database accepts. **The database is wiped, schema included, at the start of the run**, because the kit needs a store sized for 1536 dimensions. Point it only at a database dedicated to tests.
+The server is read from `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J_PASSWORD` and `NAM_TEST_NEO4J_DATABASE`, with defaults for a local test container (`bolt://127.0.0.1:17687`, user `neo4j`, database `neo4j`). The password comes from `NAM_TEST_NEO4J_PASSWORD`; its default, `not-a-real-password`, is a placeholder that no database accepts. **The database is wiped, schema included, at the start of the run**, because the kit needs a store sized for 1536 dimensions. Point it only at a database dedicated to tests. For the CI invocation, run `.github/scripts/run_suite.sh tck neo4j` from the repository root.
 
 ## Options
 

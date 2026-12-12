@@ -102,3 +102,11 @@ docs/modules/ROOT/pages/agent-memory-info.adoc
 
 # Optional editable diagram export toolchain
 docs/diagrams/node_modules/
+
+# Relate ADR vault runtime state and generated views
+/docs/adr/.relate/
+/docs/adr/.relate.lock
+/docs/adr/.relate.writer
+/docs/adr/index.md
+/docs/adr/log.md
+/docs/adr/ADR/index.md
