@@ -467,6 +467,42 @@ async def test_forget_wins_a_delayed_community_write(store, monkeypatch):
     await assert_no_delayed_user_write(store, "u-community", "communities")
 
 
+async def test_forget_wins_a_delayed_direct_run_user_communities(store, monkeypatch):
+    from neo4j_agent_memory.write import communities
+
+    memory = Memory(store)
+    await memory.setup()
+    await store.write(
+        "CREATE (:Entity {id: 'e1', userId: 'u-direct-community', name: 'One', normName: 'one', type: 'person'}), "
+        "(:Entity {id: 'e2', userId: 'u-direct-community', name: 'Two', normName: 'two', type: 'person'})", {})
+    started, release = asyncio.Event(), asyncio.Event()
+
+    def graph(entities, *args):
+        return [row["id"] for row in entities], [[0.0, 1.0, 1.0]]
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return {0: [0, 1]}
+
+    async def no_gds(*args):
+        return None
+
+    monkeypatch.setattr(communities, "require_gds", no_gds)
+    monkeypatch.setattr(communities, "build_graph", graph)
+    monkeypatch.setattr(communities, "partition", delayed)
+    running = asyncio.create_task(communities.run_user_communities(memory, "u-direct-community", force=True))
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-direct-community")), timeout=5)
+    assert not running.done()
+    release.set()
+    report = await running
+
+    assert report.windows == 0 and "users_run" not in report.written
+    assert report.dropped == {"the user is being forgotten": 1}
+    await assert_no_delayed_user_write(store, "u-direct-community", "communities")
+
+
 async def test_forget_wins_a_delayed_resolve_structure_write(store, monkeypatch):
     from neo4j_agent_memory.write import resolve_structure, runner
 

@@ -42,6 +42,7 @@ from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
+from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.failures import give_up
 from neo4j_agent_memory.write.llm import CallFailure, gather_calls, with_retries
 
@@ -313,22 +314,24 @@ async def run_user_communities(memory: Memory, user_id: str, *, force: bool = Fa
     from neo4j_agent_memory.write.runner import StageRun
 
     memory._writable()
-    await require_gds(memory)
-    run = StageRun(memory, CommunitiesStep(), asyncio.Semaphore(1))
-    sizes = {row["userId"]: row for row in await memory._read(Q.COMMUNITY_USER_SIZES,
-                                                               {"relationTypes": relation_types(memory)})}
-    existing = [row for row in await memory._read(Q.COMMUNITY_RUNS, {}) if row["userId"] == user_id]
-    fingerprint = run_config(memory)
-    row = sizes.get(user_id)
-    size = _size(row) if row else 0
-    state = existing[0] if existing else None
-    current = (state is not None and state["runConfig"] == fingerprint and isinstance(state["runSize"], int)
-               and abs(size - state["runSize"]) < max(1, memory.config.communities.rerun_fraction * state["runSize"]))
-    if force or not current:
-        await _run_user(run, user_id, size, existing, analyse.AfterPass(), fingerprint)
-    else:
-        run.count("users_current")
-    return run.report()
+    async with memory._flush_scope():
+        await memory._refuse_forgetting(Scope(user_id))
+        await require_gds(memory)
+        run = StageRun(memory, CommunitiesStep(), asyncio.Semaphore(1))
+        sizes = {row["userId"]: row for row in await memory._read(Q.COMMUNITY_USER_SIZES,
+                                                                   {"relationTypes": relation_types(memory)})}
+        existing = [row for row in await memory._read(Q.COMMUNITY_RUNS, {}) if row["userId"] == user_id]
+        fingerprint = run_config(memory)
+        row = sizes.get(user_id)
+        size = _size(row) if row else 0
+        state = existing[0] if existing else None
+        current = (state is not None and state["runConfig"] == fingerprint and isinstance(state["runSize"], int)
+                   and abs(size - state["runSize"]) < max(1, memory.config.communities.rerun_fraction * state["runSize"]))
+        if force or not current:
+            await _run_user(run, user_id, size, existing, analyse.AfterPass(), fingerprint)
+        else:
+            run.count("users_current")
+        return run.report()
 
 
 async def write_partition(memory: Memory, user_id: str, groups: Sequence[Sequence[str]]) -> list[str]:
