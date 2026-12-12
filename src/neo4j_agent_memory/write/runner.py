@@ -253,6 +253,8 @@ class StageRun:
         self.evidence.absorb(inner.evidence)
         for name, n in inner.written.items():
             self.count(name, n)
+        for reason, n in inner.dropped.items():
+            self.drop(reason, n)
         self.notes.extend(note for note in inner.notes if note not in self.notes)
 
     async def call(self, messages: Sequence[Mapping[str, str]], output: type[Any]) -> ModelReply:
@@ -831,42 +833,43 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     context and unlisted messages between them in-range context, in the conversation's
     own order. Writes what flush() would, with the same ids; reads and writes no cursor
     and never changes `extractionStatus`. A failure raises; the caller retries."""
-    chosen = _stage(memory, stage)
-    if is_item_stage(chosen):
-        raise ConfigError(f"the {chosen.name} stage judges traces and conversations, not given messages: flush() runs it")
-    memory._writable()
-    await memory._refuse_forgetting(scope)
-    check_stages(memory, [chosen])
-    if scope.conversation_id is None:
-        raise ScopeError("run_stage needs a Scope with a conversation_id")
-    wanted = list(dict.fromkeys(message_ids))
-    if not wanted:
-        raise ValueError("run_stage needs at least one message id")
-    rows = await memory._read(Q.STAGE_CONVERSATION, scope.params())
-    if not rows:
-        raise ScopeError(f"no conversation {scope.conversation_id} in this scope")
-    conversation = ConversationRef.from_row(rows[0])
-    messages = [WindowMessage.from_row(row) for row in await memory._read(Q.CONVERSATION_MESSAGES, scope.params())]
-    where = {message.id: i for i, message in enumerate(messages)}
-    missing = [i for i in wanted if i not in where]
-    if missing:
-        raise ScopeError(f"messages {missing} are not in conversation {scope.conversation_id} in this scope")
-    run = StageRun(memory, chosen, asyncio.Semaphore(memory.config.flush.concurrency))
-    written = True
-    with run.evidence.window() as fresh:
-        if is_unit_stage(chosen):  # resolve: the entities those messages mention, as one unit
-            await chosen.resolve_messages(run, StageRun.scope(conversation), wanted)
-        else:
-            first, last = min(where[i] for i in wanted), max(where[i] for i in wanted)
-            spec = chosen.windows
-            lead = messages[max(0, first - spec.overlap):first] if spec.overlap else []
-            window = Window(chosen.name, conversation, tuple(lead), tuple(messages[first:last + 1]), frozenset(wanted), spec)
-            output = await chosen.run(run, window)
-            ops = list(await chosen.write(run, window, output))
-            if ops:
-                written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
-    if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
-        run.evidence.written(fresh, memory._now())
-        await write_evidence(memory._write, [run.evidence])
-    run.windows = int(written)
-    return run.report()
+    async with memory._flush_scope():
+        chosen = _stage(memory, stage)
+        if is_item_stage(chosen):
+            raise ConfigError(f"the {chosen.name} stage judges traces and conversations, not given messages: flush() runs it")
+        memory._writable()
+        await memory._refuse_forgetting(scope)
+        check_stages(memory, [chosen])
+        if scope.conversation_id is None:
+            raise ScopeError("run_stage needs a Scope with a conversation_id")
+        wanted = list(dict.fromkeys(message_ids))
+        if not wanted:
+            raise ValueError("run_stage needs at least one message id")
+        rows = await memory._read(Q.STAGE_CONVERSATION, scope.params())
+        if not rows:
+            raise ScopeError(f"no conversation {scope.conversation_id} in this scope")
+        conversation = ConversationRef.from_row(rows[0])
+        messages = [WindowMessage.from_row(row) for row in await memory._read(Q.CONVERSATION_MESSAGES, scope.params())]
+        where = {message.id: i for i, message in enumerate(messages)}
+        missing = [i for i in wanted if i not in where]
+        if missing:
+            raise ScopeError(f"messages {missing} are not in conversation {scope.conversation_id} in this scope")
+        run = StageRun(memory, chosen, asyncio.Semaphore(memory.config.flush.concurrency))
+        written = True
+        with run.evidence.window() as fresh:
+            if is_unit_stage(chosen):  # resolve: the entities those messages mention, as one unit
+                await chosen.resolve_messages(run, StageRun.scope(conversation), wanted)
+            else:
+                first, last = min(where[i] for i in wanted), max(where[i] for i in wanted)
+                spec = chosen.windows
+                lead = messages[max(0, first - spec.overlap):first] if spec.overlap else []
+                window = Window(chosen.name, conversation, tuple(lead), tuple(messages[first:last + 1]), frozenset(wanted), spec)
+                output = await chosen.run(run, window)
+                ops = list(await chosen.write(run, window, output))
+                if ops:
+                    written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+        if fresh.any and written:  # evidence that the model (or the embedder) works, recorded as flush() records it
+            run.evidence.written(fresh, memory._now())
+            await write_evidence(memory._write, [run.evidence])
+        run.windows = int(written)
+        return run.report()
