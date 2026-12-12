@@ -13,7 +13,7 @@ The steps are in xref:how-to/security-hardening.adoc[].
 Five parties meet in a memory, and each is trusted to a different degree.
 
 *The application* is trusted completely.
-It creates the `Memory`, chooses the store and its credentials, picks the models, and passes the scope of every call.
+It creates the `Memory`, chooses the store and its credentials, picks the models, and supplies the scope or session for each call.
 The library does what the application asks, for whichever user the application names.
 
 *The model* is not trusted with the scope.
