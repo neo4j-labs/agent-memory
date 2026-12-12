@@ -4,6 +4,7 @@ called."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from neo4j_agent_memory.write.resolve import (
     JUDGE_V2,
     MERGE_IDENTIFYING,
     NOTHING_EXTRACTED,
+    Action,
     Judgement,
     ResolveStage,
     _work_order,
@@ -382,6 +384,89 @@ async def test_without_embedder_fuzzy_never_auto_merges(store):
     (edge,) = await same_as(memory)
     assert edge["props"]["status"] == "pending" and edge["props"]["method"] == "fuzzy"
     assert round(edge["props"]["confidence"], 3) == 0.947
+
+
+async def test_pending_forget_drops_name_embeddings_without_counting_them(store):
+    memory = await make(store, embedder=Names({"Name": axis(0)}))
+    stage = ResolveStage(memory)
+    run = runner.StageRun(memory, stage, asyncio.Semaphore(1))
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u-embeddings"})
+
+    made = await stage._name_embeddings(run, Scope("u-embeddings"), [{"id": "e", "name": "Name"}])
+
+    assert made == {} and run.report().written == {}
+    assert run.report().dropped == {"the user is being forgotten": 1}
+
+
+async def test_forget_drops_a_resolve_review_without_a_successful_action(store, monkeypatch):
+    memory = await make(store, llm=ScriptedLLM(naming(("Jon Smith", "person"), ("John Smith", "person"))))
+    await say(memory, "u-review", "c1", "John Smith called.")
+    await say(memory, "u-review", "c2", "Jon Smith wrote.")
+    started, release = asyncio.Event(), asyncio.Event()
+    original_decide = ResolveStage._decide
+    original_act = ResolveStage._act_on
+    actions = []
+
+    async def delayed(self, *args, **kwargs):
+        started.set()
+        await release.wait()
+        return await original_decide(self, *args, **kwargs)
+
+    async def capture(self, *args, **kwargs):
+        acted = await original_act(self, *args, **kwargs)
+        actions.append(acted)
+        return acted
+
+    monkeypatch.setattr(ResolveStage, "_decide", delayed)
+    monkeypatch.setattr(ResolveStage, "_act_on", capture)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-review")), timeout=5)
+    release.set()
+    result = await flushing
+
+    assert [a.action for a in actions] == [Action.OPEN]
+    assert result.stage("resolve").written == {}
+    assert result.stage("resolve").dropped["the user is being forgotten"] >= 1
+    assert await same_as(memory) == []
+
+
+@pytest.mark.parametrize("verdict", ["yes", "no"])
+async def test_forget_drops_a_resolve_judgement_without_an_outcome(store, monkeypatch, verdict):
+    llm = ScriptedLLM(naming(("Jon Smith", "person"), ("John Smith", "person")),
+                      by_format={"Judgement": judge_reply(verdict, 1.0)})
+    memory = await make(store, cfg=JUDGE, llm=llm)
+    await say(memory, "u-judge", "c1", "John Smith called.")
+    await say(memory, "u-judge", "c2", "Jon Smith wrote.")
+    started, release = asyncio.Event(), asyncio.Event()
+    original_ask = ResolveStage._ask
+    original_judge = ResolveStage._judge
+    outcomes = []
+
+    async def delayed(self, run, messages):
+        answer = await original_ask(self, run, messages)
+        started.set()
+        await release.wait()
+        return answer
+
+    async def capture(self, *args, **kwargs):
+        outcome = await original_judge(self, *args, **kwargs)
+        outcomes.append(outcome)
+        return outcome
+
+    monkeypatch.setattr(ResolveStage, "_ask", delayed)
+    monkeypatch.setattr(ResolveStage, "_judge", capture)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-judge")), timeout=5)
+    release.set()
+    result = await flushing
+
+    assert outcomes == [None]
+    assert not {"reviews", "rejections", "merges"} & result.stage("resolve").written.keys()
+    assert result.stage("resolve").dropped["the user is being forgotten"] >= 1
+    assert await same_as(memory) == []
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-judge' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
 # --- The candidate lookup is cut to what the entity index accepts -------------------------------------

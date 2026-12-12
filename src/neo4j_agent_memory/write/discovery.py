@@ -11,7 +11,7 @@ from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import CursorWrite
+    from neo4j_agent_memory.write.cursors import CursorWrite
 
 
 @dataclass(frozen=True, slots=True)
