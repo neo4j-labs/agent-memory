@@ -49,7 +49,10 @@ A store is one database or one file, and two stores share nothing the library ca
 `Scope.workspace_id` does not provide it: it is a label written on some nodes for other tools, and no query filters on it.
 
 An embedded library cannot authenticate anyone: it sees only the arguments of a call.
-With the scope an argument of every call, rather than a property of a connection or a session, the choice of user is in your code at each read and write, where it can be reviewed.
+Your application chooses the user at each call or binds a xref:reference/scope.adoc[session] to an authenticated principal.
+Session calls reject attempts to supply a different identity or scope.
+The application must check permissions and the store origin before creating the session.
+The library validates the context's fields but does not yet enforce grants or verify the origin.
 
 == Stored text is data, not instructions
 

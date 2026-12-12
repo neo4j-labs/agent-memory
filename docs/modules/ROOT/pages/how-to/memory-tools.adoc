@@ -63,6 +63,15 @@ include::example$memory-tools/bind.py[tags=bind]
 include::example$memory-tools/bind.out[]
 ----
 
+If the memory supports sessions, pass a xref:reference/scope.adoc[`SessionContext`] in place of the scope to `call_tool()`, `call_tool_sync()` or `memory_tools()`.
+Your program supplies the identity. The tool schemas stay the same.
+Here the application has already authorised the call and uses its own name for the store.
+
+[source,python]
+----
+include::example$memory-tools/bind.py[tags=session]
+----
+
 `read` decides how two of the reading tools, `memory_search` and `memory_context`, use the scope:
 
 * `read="user"`, the default, reads the user's memory across all their conversations, so the model finds the $6,200 budget Alice gave in another conversation;

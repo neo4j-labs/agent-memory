@@ -22,10 +22,12 @@ import inspect
 import threading
 from typing import Any, Awaitable, Callable, Mapping, Sequence, TypeVar
 
+from neo4j_agent_memory.api import _session
 from neo4j_agent_memory.errors import StoreError
+from neo4j_agent_memory.scope import SessionContext
 from neo4j_agent_memory.search import DEFAULT_KINDS
 
-__all__ = ["SyncMemory"]
+__all__ = ["SyncMemory", "SyncMemorySession"]
 
 T = TypeVar("T")
 
@@ -94,6 +96,9 @@ class SyncMemory:
                 setattr(self, name, _SyncNamespace(target, self))
 
     # --- The top-level verbs, with Memory's signatures ----------------------------------
+
+    def session(self, context: SessionContext) -> SyncMemorySession:
+        return SyncMemorySession(self._call(_session, self._memory, context), self)
 
     def setup(self) -> Any:
         return self._call(self._memory.setup)
@@ -250,3 +255,13 @@ class _SyncNamespace:
 
     def __repr__(self) -> str:
         return f"<sync {type(self.__dict__['_target']).__name__}>"
+
+
+class SyncMemorySession(_SyncNamespace):
+    """A delegated view that shares its owner's loop and lifecycle."""
+
+    def __init__(self, session: Any, facade: SyncMemory) -> None:
+        super().__init__(session, facade)
+        for name in _NAMESPACES:
+            setattr(self, name, _SyncNamespace(getattr(session, name), facade))
+        self._user_reads = _SyncNamespace(session._user_reads, facade)

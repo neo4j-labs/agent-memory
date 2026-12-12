@@ -12,7 +12,7 @@ What the public API is (the line this script draws, in `inventory()`):
 - the namespaces: each attribute of `Memory` that its constructor sets to an object of a class
   of `neo4j_agent_memory.namespaces` (`short_term`, `long_term`, `reasoning`, `retention`),
   and that class's methods without a leading underscore;
-- `Scope`;
+- `Scope` and the three value types that bind a session;
 - the result types: the classes `neo4j_agent_memory` exports from `neo4j_agent_memory.models`,
   and `SchemaStatus`; their fields, properties and methods, except `from_row`, which builds a
   result from a stored row for the library's own queries;
@@ -350,10 +350,12 @@ def inventory() -> dict[str, list[Entry]]:
                                            getattr(cls, name), kind, f"{name}()", access=f"memory.{attribute}"))
         pages["namespaces"].append(namespace)
 
-    # scope
-    scope = Entry("Scope", "class", "scope", anchor("scope"), nam.Scope, title="Scope", access="Scope")
-    _add_dataclass_members(scope, nam.Scope, "scope")
-    pages["scope"].append(scope)
+    # scope and sessions
+    for cls in (nam.Scope, nam.Principal, nam.Grant, nam.SessionContext):
+        name = cls.__name__
+        entry = Entry(name, "class", "scope", anchor(name), cls, title=name, access=name)
+        _add_dataclass_members(entry, cls, "scope")
+        pages["scope"].append(entry)
 
     # results: what the package exports from models, in the order models defines them, and SchemaStatus.
     exported = set(nam.__all__)
@@ -602,11 +604,9 @@ class Renderer:
             out += self.error_head(entry, note)
         elif entry.page == "namespaces":
             out += [f"Class `{cls.__name__}`, reached as `{entry.access}`.", ""]
-        elif dataclasses.is_dataclass(cls) and entry.page != "scope":
+        elif dataclasses.is_dataclass(cls):
             frozen = cls.__dataclass_params__.frozen  # type: ignore[attr-defined]
             out += [f"`{cls.__name__}`, from `{_import_path(entry)}`: a {'frozen ' if frozen else ''}dataclass.", ""]
-        elif entry.page == "scope":
-            out += ["`Scope`, from `neo4j_agent_memory`: a frozen dataclass.", ""]
         else:
             out += [f"`{cls.__name__}`, from `{_import_path(entry)}`.", ""]
         out += [self.text(entry.key, note), ""]

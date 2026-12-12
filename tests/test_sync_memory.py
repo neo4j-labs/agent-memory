@@ -442,3 +442,20 @@ def test_asyncio_run_per_call_is_what_the_facade_avoids(tmp_path):
     if failed is None:
         pytest.skip("this driver release tolerated asyncio.run per call here; the facade's test above still runs")
     assert "loop" in str(failed).lower() or isinstance(failed, RuntimeError)
+
+
+def test_session_uses_the_facades_loop_and_lifetime(sync):
+    from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.sync import SyncMemorySession
+
+    session = sync.session(SessionContext("c1", "u1", "", "store:example", Principal("u1", "human")))
+    assert isinstance(session, SyncMemorySession)
+    assert not hasattr(session, "close") and not hasattr(session, "setup")
+    [stored] = session.remember([{"role": "user", "content": "Lisbon"}])
+    assert session.short_term.get_conversation().messages[0].id == stored.id
+    assert session.search("Lisbon").hits[0].id == stored.id
+    with pytest.raises(ValueError, match="scope"):
+        session.forget(scope=Scope("u1"))
+    sync.close()
+    with pytest.raises(StoreError):
+        session.forget()

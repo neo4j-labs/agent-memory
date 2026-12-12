@@ -384,3 +384,38 @@ print(sorted(m for m in ("neo4j", "neo4j_graphrag.llm", "graphdatascience") if m
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True,
                          env={"PYDANTIC_AI_NO_BANNER": "1", "PATH": "/usr/bin:/bin"})
     assert out.stdout.strip().splitlines()[-1] == "[]"
+
+
+async def test_session_save_and_load_use_the_same_message_ids_as_scope(memory):
+    from neo4j_agent_memory import Principal, SessionContext
+
+    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    messages = [ModelRequest([UserPromptPart(BUDGET)], run_id="trip")]
+    assert await save_messages(memory, ctx, messages) == 1
+    [first] = (await memory.short_term.get_conversation(S)).messages
+    assert await save_messages(memory, S, messages) == 1
+    [again] = (await memory.short_term.get_conversation(S)).messages
+    assert first.id == again.id
+    assert (await load_history(memory, ctx, limit=1))[0].parts[0].content == BUDGET
+    with pytest.raises(TypeError, match="session"):
+        await save_messages(AsyncStandIn(), ctx, messages)
+    with pytest.raises(TypeError, match="session"):
+        MemoryCapability(AsyncStandIn(), ctx)
+
+
+async def test_session_from_deps_reads_user_context_and_traces_the_run(memory):
+    from neo4j_agent_memory import Principal, SessionContext
+
+    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    await memory.remember(Scope("u1", "other"), [{"role": "user", "content": BUDGET}])
+    model, sent = calls([
+        ModelResponse([ToolCallPart("memory_remember", {"note": "Travel by train."}, tool_call_id="r1")]),
+        ModelResponse([TextPart("done")]),
+    ])
+    agent = Agent(model, capabilities=[MemoryCapability(memory, lambda deps: deps, strict=True)])
+    await agent.run("What is my budget?", deps=ctx)
+    assert any("6,200" in text for _, text in received(sent[0][0]))
+    assert any(m.content == "Travel by train." for m in (await memory.short_term.get_conversation(S)).messages)
+    [trace] = await memory.reasoning.list_traces(S)
+    full = await memory.reasoning.get_trace_with_steps(S, trace.id)
+    assert full.steps[0].tool_calls[0].tool_name == "memory_remember"

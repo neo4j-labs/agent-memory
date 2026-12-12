@@ -185,6 +185,8 @@ CONVERSATION_ENSURE = (
     "ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.createdAt = $now, c.updatedAt = $now"
 )
 
+SESSION_CONVERSATION_ENSURE = CONVERSATION_ENSURE + ", c.sessionId = $conversationId"
+
 # Whether the scope's conversation exists, and its user (null for a shared one), found by its id.
 # Not scoped, as the `*_HELD` reads below: the caller compares the user with the scope's
 # (`ConversationOwner`), so a conversation of another scope is told from one that is free.

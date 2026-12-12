@@ -34,11 +34,11 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
-from neo4j_agent_memory.api import MemoryAPI, SyncMemoryAPI, _require_async, _require_sync
+from neo4j_agent_memory.api import MemoryAPI, SyncMemoryAPI, _bind, _require_async, _require_sync
 from neo4j_agent_memory.context import clip
 from neo4j_agent_memory.errors import AgentMemoryError
 from neo4j_agent_memory.models import Context, LegReport, SearchResult
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, SessionContext
 
 __all__ = [
     "MEMORY_TOOLS",
@@ -69,9 +69,9 @@ _WRITES = frozenset({"memory_remember", *REASONING_TOOLS})
 _READS = ("user", "conversation")
 
 
-# A planner turns the model's checked arguments, the bound scope, the scope reads use and the
+# A planner turns the model's checked arguments, the scope arguments and the
 # token budget into the memory call's arguments, its keyword arguments and the result renderer.
-_Planner = Callable[[Mapping[str, Any], Scope, Scope, Any],
+_Planner = Callable[[Mapping[str, Any], tuple[Scope, ...], Any],
                     tuple[tuple[Any, ...], Mapping[str, Any], Callable[[Any], dict[str, Any]]]]
 
 
@@ -109,8 +109,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         {"note": {"type": "string", "description": "The statement to store."}},
         ["note"],
         call=("remember",),
-        plan=lambda a, scope, reads, budget: (
-            (scope, [_note(a["note"])]), {}, lambda stored: {"stored": True, "id": stored[0].id}),
+        plan=lambda a, scope, budget: (
+            (*scope, [_note(a["note"])]), {}, lambda stored: {"stored": True, "id": stored[0].id}),
     ),
     _tool(
         "memory_search",
@@ -127,8 +127,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         },
         ["query"],
         call=("search",),
-        plan=lambda a, scope, reads, budget: (
-            (a["query"], reads), {"k": a.get("limit", _SEARCH_DEFAULT_LIMIT)}, _render_search),
+        plan=lambda a, scope, budget: (
+            (a["query"], *scope), {"k": a.get("limit", _SEARCH_DEFAULT_LIMIT)}, _render_search),
     ),
     _tool(
         "memory_context",
@@ -137,8 +137,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         {"question": {"type": "string", "description": "The question to gather memory for."}},
         ["question"],
         call=("context",),
-        plan=lambda a, scope, reads, budget: (
-            (a["question"], reads, budget), {}, lambda ctx: {"context": ctx.text, "tokens": ctx.tokens}),
+        plan=lambda a, scope, budget: (
+            (a["question"], *scope, budget), {}, lambda ctx: {"context": ctx.text, "tokens": ctx.tokens}),
     ),
     # The name and its place in the default set are fixed by ADR 0243. The parameters, the
     # description and the result's keys live here, in _RECALL_DEFAULT_LIMIT and in
@@ -157,8 +157,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         },
         ["task"],
         call=("recall_traces",),
-        plan=lambda a, scope, reads, budget: (
-            (a["task"], reads), {"k": a.get("limit", _RECALL_DEFAULT_LIMIT)}, _render_runs),
+        plan=lambda a, scope, budget: (
+            (a["task"], *scope), {"k": a.get("limit", _RECALL_DEFAULT_LIMIT)}, _render_runs),
         needs_embedder=True,
     ),
     _tool(
@@ -168,8 +168,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         {"task": {"type": "string", "description": "The task, in one sentence."}},
         ["task"],
         call=("reasoning", "start_trace"),
-        plan=lambda a, scope, reads, budget: (
-            (scope, a["task"]), {}, lambda trace: {"trace_id": trace.id}),
+        plan=lambda a, scope, budget: (
+            (*scope, a["task"]), {}, lambda trace: {"trace_id": trace.id}),
     ),
     _tool(
         "memory_add_step",
@@ -183,8 +183,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         },
         ["trace_id"],
         call=("reasoning", "add_step"),
-        plan=lambda a, scope, reads, budget: (
-            (scope, a["trace_id"]),
+        plan=lambda a, scope, budget: (
+            (*scope, a["trace_id"]),
             {"thought": a.get("thought"), "action": a.get("action"), "observation": a.get("observation")},
             lambda step: {"step_id": step.id, "step_number": step.step_number}),
     ),
@@ -204,8 +204,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         },
         ["step_id", "tool_name"],
         call=("reasoning", "record_tool_call"),
-        plan=lambda a, scope, reads, budget: (
-            (scope, a["step_id"], a["tool_name"], dict(a.get("arguments") or {})),
+        plan=lambda a, scope, budget: (
+            (*scope, a["step_id"], a["tool_name"], dict(a.get("arguments") or {})),
             {"result": a.get("result"), "status": a.get("status", "success")},
             lambda call: {"tool_call_id": call.id}),
     ),
@@ -219,8 +219,8 @@ _TOOLS: Mapping[str, _Tool] = MappingProxyType({tool.spec["name"]: tool for tool
         },
         ["trace_id"],
         call=("reasoning", "complete_trace"),
-        plan=lambda a, scope, reads, budget: (
-            (scope, a["trace_id"]), {"outcome": a.get("outcome"), "success": a.get("success")},
+        plan=lambda a, scope, budget: (
+            (*scope, a["trace_id"]), {"outcome": a.get("outcome"), "success": a.get("success")},
             lambda trace: {"trace_id": trace.id, "completed": True}),
     ),
 )})
@@ -316,19 +316,19 @@ def _check_name(name: str) -> None:
         raise ValueError(f"no memory tool named {name!r}; the tools are {list(_TOOLS)}")
 
 
-def _check_program(name: str, scope: Scope, read: str) -> None:
+def _check_program(name: str, scope: Scope | SessionContext, read: str) -> None:
     """The program's mistakes, raised: they are not the model's to fix."""
     _check_name(name)
     _check_binding(name, scope, read)
 
 
-def _check_binding(name: str, scope: Scope, read: str) -> None:
+def _check_binding(name: str, scope: Scope | SessionContext, read: str) -> None:
     """The scope and `read` a known tool is bound with."""
-    if not isinstance(scope, Scope):
-        raise TypeError(f"scope must be a neo4j_agent_memory.Scope, got {type(scope).__name__}")
+    if not isinstance(scope, (Scope, SessionContext)):
+        raise TypeError(f"scope must be a neo4j_agent_memory.Scope or SessionContext, got {type(scope).__name__}")
     if read not in _READS:
         raise ValueError(f"read must be one of {list(_READS)}, got {read!r}")
-    if name in _WRITES and scope.conversation_id is None:
+    if name in _WRITES and isinstance(scope, Scope) and scope.conversation_id is None:
         raise ValueError(f"{name} writes into a conversation: bind a Scope with a conversation_id")
 
 
@@ -375,10 +375,9 @@ def _check_value(name: str, key: str, prop: Mapping[str, Any], value: Any) -> No
         raise AssertionError(f"unknown schema type {kind!r}")
 
 
-def _plan(name: str, arguments: Any, scope: Scope, read: str, token_budget: int | None) -> _Plan:
+def _plan(name: str, arguments: Any, scope: tuple[Scope, ...], token_budget: int | None) -> _Plan:
     a = _validate(name, arguments)
-    reads = Scope(scope.user_id, workspace_id=scope.workspace_id) if read == "user" else scope
-    args, kwargs, render = _TOOLS[name].plan(a, scope, reads, token_budget)
+    args, kwargs, render = _TOOLS[name].plan(a, scope, token_budget)
     return _Plan(_TOOLS[name].call, args, kwargs, render)
 
 
@@ -411,7 +410,7 @@ def _error(error: BaseException) -> dict[str, Any]:
 
 
 async def call_tool(
-    memory: Any, scope: Scope, name: str, arguments: Mapping[str, Any], *,
+    memory: Any, scope: Scope | SessionContext, name: str, arguments: Mapping[str, Any], *,
     read: str = "user", token_budget: int | None = None,
 ) -> dict[str, Any]:
     """Run one memory tool over an async memory (`MemoryAPI`) and return its result,
@@ -419,15 +418,16 @@ async def call_tool(
     _require_async(memory, "call_tool")
     _check_program(name, scope, read)
     _require_calls(memory, [name], "call_tool")
+    target, scope_args = _bind(memory, scope, user_read=read == "user" and name not in _WRITES)
     try:
-        plan = _plan(name, arguments, scope, read, token_budget)
-        return plan.render(await _target(memory, plan.path)(*plan.args, **plan.kwargs))
+        plan = _plan(name, arguments, scope_args, token_budget)
+        return plan.render(await _target(target, plan.path)(*plan.args, **plan.kwargs))
     except (AgentMemoryError, ValueError, TypeError) as error:
         return _error(error)
 
 
 def call_tool_sync(
-    memory: Any, scope: Scope, name: str, arguments: Mapping[str, Any], *,
+    memory: Any, scope: Scope | SessionContext, name: str, arguments: Mapping[str, Any], *,
     read: str = "user", token_budget: int | None = None,
 ) -> dict[str, Any]:
     """Run one memory tool over a synchronous memory (`SyncMemoryAPI`, such as
@@ -435,9 +435,10 @@ def call_tool_sync(
     _require_sync(memory, "call_tool_sync")
     _check_program(name, scope, read)
     _require_calls(memory, [name], "call_tool_sync")
+    target, scope_args = _bind(memory, scope, user_read=read == "user" and name not in _WRITES)
     try:
-        plan = _plan(name, arguments, scope, read, token_budget)
-        return plan.render(_target(memory, plan.path)(*plan.args, **plan.kwargs))
+        plan = _plan(name, arguments, scope_args, token_budget)
+        return plan.render(_target(target, plan.path)(*plan.args, **plan.kwargs))
     except (AgentMemoryError, ValueError, TypeError) as error:
         return _error(error)
 
@@ -476,7 +477,7 @@ def _choose(memory: Any, include: Sequence[str] | None, who: str) -> list[str]:
 
 
 def memory_tools(
-    memory: SyncMemoryAPI, scope: Scope, *, include: Sequence[str] | None = None,
+    memory: SyncMemoryAPI, scope: Scope | SessionContext, *, include: Sequence[str] | None = None,
     read: str = "user", token_budget: int | None = None,
 ) -> list[Any]:
     """The included memory tools as neo4j-graphrag `Tool` objects over a synchronous
@@ -485,6 +486,7 @@ def memory_tools(
     default list for this memory: `MEMORY_TOOLS`, less `memory_recall_traces` over a memory
     with no embedder. A sequence, `MEMORY_TOOLS` itself included, is taken as written."""
     _require_sync(memory, "memory_tools")
+    _bind(memory, scope)
     names = _choose(memory, include, "memory_tools")
     for name in names:
         _check_binding(name, scope, read)
