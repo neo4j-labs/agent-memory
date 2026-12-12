@@ -363,8 +363,9 @@ class ResolveStage:
             batch = rows[start:start + NAME_EMBEDDING_BATCH]
             vectors = await run.embed([row["name"] for row in batch])
             written = [{"id": row["id"], "nameEmbedding": v} for row, v in zip(batch, vectors) if v is not None]
-            if written and await run.memory._write_for_user(
-                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})]):
+            if written and await run.write_for_user(
+                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})],
+                    n=len(written)):
                 run.count("name_embeddings", len(written))
                 out.update({row["id"]: row["nameEmbedding"] for row in written})
         return out
@@ -497,8 +498,9 @@ class ResolveStage:
         config = self.config
         held = best.combined >= config.auto_merge  # scored for a merge; merged only if can_merge
         if held and self._can_merge(e, norm, best, semantic):
-            await self._merge(run, scope, e, best, reviewed_by="resolver")
-            return Acted(Action.MERGE)
+            if await self._merge(run, scope, e, best, reviewed_by="resolver"):
+                return Acted(Action.MERGE)
+            return Acted(Action.OPEN)
         if best.combined >= config.review or best.held:  # a held pair goes to the judge whatever its score
             if config.judge:
                 if not judge:
@@ -509,7 +511,8 @@ class ResolveStage:
                     run.count("same_name_pairs")
                 return Acted(Action.JUDGE, await self._judge(run, scope, e, best, kind, earlier=earlier))
             if best.id not in pending:  # an open review edge is left as it is
-                await self._decide(run, scope, e["id"], best.id, "pending", best)
+                if not await self._decide(run, scope, e["id"], best.id, "pending", best):
+                    return Acted(Action.OPEN)
                 run.count("reviews")
                 if held:
                     run.count("held_for_review")
@@ -610,9 +613,9 @@ class ResolveStage:
 
     async def _decide(self, run: Any, scope: Scope, from_id: str, to_id: str, status: str, best: Scored, *,
                       method: str | None = None, evidence: list[dict[str, Any]] | None = None,
-                      reviewed_by: str | None = None) -> None:
-        """A review edge or a rejection: one write, nothing else changes."""
-        await run.memory._write_for_user(scope.user_id, self._same_as(
+                      reviewed_by: str | None = None) -> bool:
+        """A review edge or a rejection: one write, nothing else changes. False when forget won."""
+        return await run.write_for_user(scope.user_id, self._same_as(
             run, scope, from_id, to_id, status, best, method=method, evidence=evidence, reviewed_by=reviewed_by))
 
     def _same_as(self, run: Any, scope: Scope, from_id: str, to_id: str, status: str, best: Scored, *,
@@ -632,16 +635,16 @@ class ResolveStage:
         return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, params)]
 
     async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str,
-                     method: str | None = None, evidence: list[dict[str, Any]] | None = None) -> None:
-        """A merge, in one write. The survivor is chosen by `survivor` (ADR 0082). A candidate
-        removed since it was scored is not merged. Every relationship of the merged-away entity is
-        read and copied in that one write, so its size grows with that entity's degree: it is not
-        paged, since a merge half written would leave the two entities neither apart nor merged."""
+                     method: str | None = None, evidence: list[dict[str, Any]] | None = None) -> bool:
+        """A merge, in one write; False when its candidate is gone or a whole-user forget won.
+        The survivor is chosen by `survivor` (ADR 0082). Every relationship of the merged-away
+        entity is read and copied in that one write, so its size grows with that entity's degree:
+        it is not paged, since a merge half written would leave the two entities neither apart nor merged."""
         memory = run.memory
         params = scope.params()
         found = await memory._read(Q.RESOLVE_ENTITY, {**params, "entityId": best.id})
         if not found:
-            return
+            return False
         first, second = dict(e), dict(found[0])
         origins = {row["id"]: row["origin"] for row in await memory._read(
             Q.RESOLVE_ORIGINS, {**params, "entityIds": sorted({first["id"], second["id"]})})}
@@ -675,7 +678,6 @@ class ResolveStage:
         if norms:
             rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
             ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
-            run.count("aliases", len(norms))
         ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
                              reviewed_by=reviewed_by, merged=True)
         if not target["description"] and source["description"]:
@@ -687,11 +689,14 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        if await memory._write_for_user(scope.user_id, ops):
-            run.count("merges")
+        if not await run.write_for_user(scope.user_id, ops):
+            return False
+        run.count("merges")
+        run.count("aliases", len(norms))
+        return True
 
     async def _judge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, kind: str, *,
-                     earlier: Any = None) -> JudgeOutcome:
+                     earlier: Any = None) -> JudgeOutcome | None:
         """A model decides a pair in the review band. Returns what it did. A held same-name pair
         (ADR 0154) is asked with the same-name prompt; its judge item records each entity's
         source-message count by id, and the verdicts already on its edge (`earlier`, the stored
@@ -715,19 +720,22 @@ class ResolveStage:
                 run.count("same_name_reopened")
         evidence = [*before, *best.evidence, item]
         sure = verdict.confidence >= config.judge_threshold
+        outcome: JudgeOutcome | None
         if verdict.same == "yes" and sure:
-            await self._merge(run, scope, e, best, reviewed_by="judge", method="llm", evidence=evidence)
-            outcome = JudgeOutcome.MERGED
+            written = await self._merge(run, scope, e, best, reviewed_by="judge", method="llm", evidence=evidence)
+            outcome = JudgeOutcome.MERGED if written else None
         elif verdict.same == "no" and sure:
-            await self._decide(run, scope, e["id"], best.id, "rejected", best, method="llm", evidence=evidence,
-                               reviewed_by="judge")
-            run.count("rejections")
-            outcome = JudgeOutcome.REJECTED
+            written = await self._decide(run, scope, e["id"], best.id, "rejected", best, method="llm", evidence=evidence,
+                                         reviewed_by="judge")
+            outcome = JudgeOutcome.REJECTED if written else None
+            if written:
+                run.count("rejections")
         else:
-            await self._decide(run, scope, e["id"], best.id, "pending", best, evidence=evidence)
-            run.count("reviews")
-            outcome = JudgeOutcome.PENDING
-        if best.held:
+            written = await self._decide(run, scope, e["id"], best.id, "pending", best, evidence=evidence)
+            outcome = JudgeOutcome.PENDING if written else None
+            if written:
+                run.count("reviews")
+        if best.held and outcome is not None:
             run.count(f"same_name_{outcome}")
         return outcome
 

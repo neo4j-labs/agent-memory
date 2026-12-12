@@ -89,9 +89,10 @@ class Memory:
         # (`_flush_lock`): an asyncio.Lock is bound to the loop that first waits on it, and a
         # Memory may be used from more than one asyncio.run.
         self._lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
-        # Set while no delayed flush write is in flight. Whole-user forget waits for the current
-        # write, never for the flush lock or a model call, before its confirming pass.
-        self._window_write: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+        # Set while no delayed flush write is in flight. Whole-user forget waits for every current
+        # write, never for the flush lock or a model call, before its confirming pass. The count is
+        # per event loop: one writer finishing must not release the barrier while another is blocked.
+        self._window_write: tuple[asyncio.AbstractEventLoop, asyncio.Event, int] | None = None
         # Users a whole-user forget hid during this Memory's current flush. The job may already
         # be gone by the time a delayed model call returns; its window is still dropped. The
         # depth gives the set its flush lifetime, so a later run_stage() is not suppressed.
@@ -189,7 +190,8 @@ class Memory:
             await _learn.require_gds(self)
         await self._refuse_forgetting(scope)
         async with self._flush_lock():
-            return await _learn.learn(self, scope)
+            async with self._flush_scope():
+                return await _learn.learn(self, scope)
 
     async def recall_procedures(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
         """The learned skills and verbatim rules that fit `task` (DESIGN.md 8.3): matched on
@@ -287,39 +289,43 @@ class Memory:
         await _schema.require_schema_record(self.store)
         await self.store.write_batch([(Q.FORGET_JOB_START, job)])
         self._forgotten_during_flush.add(scope.user_id)
-        if self._retrievals is not None:
-            self._retrievals.pop(scope.user_id, None)
-        statements = Q.forget_statements(scope)
-        params: dict[str, Any] = {
-            **scope.params(), "conversationFound": True, "batchNodes": self.config.forget.batch_nodes,
-        }
-        passes = 0
-        while True:
-            start = 0
-            if passes == 0:
-                rows = await self.store.read(Q.FORGET_JOB, job)
-                start = int(rows[0]["nextStatement"]) if rows else 0
-            changed = False
-            for index in range(start, len(statements)):
-                statement = statements[index]
-                remaining = Q.bounded_forget_statement(statement, remaining=True)
-                bounded = Q.bounded_forget_statement(statement)
-                while True:
-                    found = bool((await self.store.read(remaining, params))[0]["n"])
-                    changed = changed or found
-                    await self.store.write_batch([(bounded, params)])
-                    if not found:
-                        break
-                await self.store.write_batch([(Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1})])
-            passes += 1
-            if passes >= 2 and not changed:
-                break
-            # Let the flush window write that is in flight finish, then confirm that its user's
-            # rows go too. A delayed model call holds no event and does not make forget wait.
-            await self._wait_for_window_write()
-        await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
-        if not self._flush_depth:
-            self._forgotten_during_flush.discard(scope.user_id)
+        try:
+            if self._retrievals is not None:
+                self._retrievals.pop(scope.user_id, None)
+            statements = Q.forget_statements(scope)
+            params: dict[str, Any] = {
+                **scope.params(), "conversationFound": True, "batchNodes": self.config.forget.batch_nodes,
+            }
+            passes = 0
+            while True:
+                start = 0
+                if passes == 0:
+                    rows = await self.store.read(Q.FORGET_JOB, job)
+                    start = int(rows[0]["nextStatement"]) if rows else 0
+                changed = False
+                for index in range(start, len(statements)):
+                    statement = statements[index]
+                    remaining = Q.bounded_forget_statement(statement, remaining=True)
+                    bounded = Q.bounded_forget_statement(statement)
+                    while True:
+                        found = bool((await self.store.read(remaining, params))[0]["n"])
+                        changed = changed or found
+                        await self.store.write_batch([(bounded, params)])
+                        if not found:
+                            break
+                    await self.store.write_batch([(Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1})])
+                passes += 1
+                if passes >= 2 and not changed:
+                    break
+                # Let every delayed write that is in flight finish, then confirm that its user's
+                # rows go too. A delayed model call holds no barrier and does not make forget wait.
+                await self._wait_for_window_write()
+            await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
+        finally:
+            # Without an active flush there is no later owner of this marker. The pending job
+            # remains the source of truth after a failure, and reclaim() retries it.
+            if not self._flush_depth:
+                self._forgotten_during_flush.discard(scope.user_id)
 
     async def _reclaim_forgets(self) -> int:
         if not self._forget_jobs:
@@ -334,17 +340,25 @@ class Memory:
         if self._window_write is None or self._window_write[0] is not loop:
             event = asyncio.Event()
             event.set()
-            self._window_write = (loop, event)
+            self._window_write = (loop, event, 0)
         return self._window_write[1]
 
     @asynccontextmanager
     async def _writing_window(self) -> AsyncIterator[None]:
+        loop = asyncio.get_running_loop()
         event = self._window_write_event()
+        assert self._window_write is not None
+        _, _, count = self._window_write
+        self._window_write = (loop, event, count + 1)
         event.clear()
         try:
             yield
         finally:
-            event.set()
+            assert self._window_write is not None and self._window_write[0] is loop
+            _, _, count = self._window_write
+            self._window_write = (loop, event, count - 1)
+            if count == 1:
+                event.set()
 
     async def _wait_for_window_write(self) -> None:
         await self._window_write_event().wait()

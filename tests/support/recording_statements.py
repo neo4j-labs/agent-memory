@@ -487,6 +487,8 @@ RECORDING_BEFORE: tuple[Before, ...] = (
            frozenset({"outcome_v1"}), _outcome_forget_job),
     Before("flush-write-barrier", Q.OBSERVATION_WRITE, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off"}), _summarize_forget_job),
+    *(Before("flush-write-barrier", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
+      for recorded in (Q.SKILL_WRITE, Q.SKILLS_ARCHIVE, Q.PRECEDENTS_WRITE)),
     *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
       for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
                        Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),

@@ -1126,7 +1126,11 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
             for reason, n in sorted(outcome.result.dropped.items()):
                 run.drop(reason, n)
             now = memory._now()
-            await memory._write(await _family_ops(run, outcome, scope, p.digest, now))
+            before = dict(run.written)
+            ops = await _family_ops(run, outcome, scope, p.digest, now)
+            if not await run.write_for_user(scope.user_id, ops):
+                run.written = before  # constructing the operations must not count a write forget dropped
+                continue
             run.windows += 1
             if p.skill:
                 distilled.add(p.skill["id"])
@@ -1134,10 +1138,11 @@ async def learn(memory: Memory, scope: Scope) -> FlushResult:
         await _grounding_pass(run, scope, [p for p in plans if p.skill and p.skill["id"] not in distilled], plans)
     forgotten = [row for row in untaken if row.get("status") == "published"]
     if forgotten:
-        await memory._write([(Q.SKILLS_ARCHIVE, {**params, "now": memory._now(),
-                                                 "skills": [{"id": r["id"], "reason": "sources_forgotten"} for r in forgotten]})])
-        run.count("archived", len(forgotten))
-        run.notes += [f"skill {r['id']} archived: every trace it came from was forgotten" for r in forgotten]
+        ops = [(Q.SKILLS_ARCHIVE, {**params, "now": memory._now(),
+                                  "skills": [{"id": r["id"], "reason": "sources_forgotten"} for r in forgotten]})]
+        if await run.write_for_user(scope.user_id, ops, n=len(forgotten)):
+            run.count("archived", len(forgotten))
+            run.notes += [f"skill {r['id']} archived: every trace it came from was forgotten" for r in forgotten]
     if config.decisions:
         await _precedent_pass(run, scope)
     result = FlushResult((run.report(),), 1, 0)
@@ -1208,10 +1213,10 @@ async def _grounding_pass(run: StageRun, scope: Scope, plans: Sequence[Plan], ev
             reason = "later_runs_failed"
         if reason is not None:
             ops.append((Q.SKILLS_ARCHIVE, {**params, "now": now, "skills": [{"id": skill["id"], "reason": reason}]}))
-            run.count("retired")
-            run.notes.append(f"skill {skill['id']} retired: {reason}")
         if ops:  # a second learn() with nothing new writes nothing
-            await memory._write(ops)
+            if await run.write_for_user(scope.user_id, ops) and reason is not None:
+                run.count("retired")
+                run.notes.append(f"skill {skill['id']} retired: {reason}")
 
 
 def _later_run_owners(plans: Sequence[Plan], config: Any) -> dict[str, str]:
@@ -1281,6 +1286,6 @@ async def _precedent_pass(run: StageRun, scope: Scope) -> None:
                 break  # the best earlier one of another trace decides
         rows.append({"id": decision["id"], "precedentId": precedent, "score": score})
         linked += precedent is not None
-    if rows:
-        await memory._write([(Q.PRECEDENTS_WRITE, {**params, "now": memory._now(), "rows": rows})])
-    run.count("precedents", linked)
+    if rows and await run.write_for_user(scope.user_id, [(Q.PRECEDENTS_WRITE, {**params, "now": memory._now(), "rows": rows})],
+                                         n=linked):
+        run.count("precedents", linked)

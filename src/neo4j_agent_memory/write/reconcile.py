@@ -556,7 +556,8 @@ class ReconcileStage:
                 ops.append((cypher, {**user, "decisions": links}))
         until = {r["earlierId"] for r in chosen} | {i for p in stale for i in (p.new.id, p.candidate.id)}
         ops.append((Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": sorted(until)}))
-        await run.memory._write(ops)
+        if not await run.write_for_user(scope.user_id, ops, n=len(decisions) or len(stale)):
+            return
         self._candidates.linked(
             scope,
             [(r["earlierId"], r["laterId"]) for r in cleared],

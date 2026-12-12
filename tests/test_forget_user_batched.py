@@ -188,6 +188,60 @@ async def test_forget_does_not_wait_for_a_delayed_flush_and_the_window_writes_no
     assert await store.read("MATCH (n) WHERE n.userId = 'u-flush' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
+async def test_forget_waits_for_every_overlapping_delayed_write(store):
+    """One writer finishing must not open the barrier while another writer is still blocked."""
+    from neo4j_agent_memory.write import analyse
+
+    user = "u-concurrent"
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class BlockingStore(BatchStore):
+        async def write_batch(self, ops):
+            if any(params.get("id") == "late-b" for _, params in ops):
+                started.set()
+                await release.wait()
+            await super().write_batch(ops)
+
+    memory = Memory(BlockingStore(store))
+    await memory.setup()
+    record = analyse.record_id("salience", user)
+    late = asyncio.create_task(memory._write_for_user(user, [
+        analyse.lock_op(memory, "salience", user),
+        analyse.record_op(memory, "salience", user, "{}", 1, "late"),
+        ("CREATE (:Statement {id: $id, userId: $userId, text: 'late'})", {"id": "late-b", "userId": user}),
+    ]))
+    await started.wait()
+    # A finishes while B remains in its store transaction. A's completion must not release forget.
+    assert await memory._write_for_user(user, [
+        ("CREATE (:Statement {id: $id, userId: $userId, text: 'first'})", {"id": "first-a", "userId": user}),
+    ])
+    forgetting = asyncio.create_task(memory.forget(Scope(user)))
+    await asyncio.sleep(0.05)
+    assert not forgetting.done()
+    release.set()
+    await asyncio.wait_for(forgetting, timeout=5)
+    await late
+
+    assert await store.read("MATCH (n) WHERE n.userId = $userId RETURN count(n) AS n", {"userId": user}) == [{"n": 0}]
+    assert await store.read(Q.ANALYSIS_RECORD, {"step": "salience", "recordId": record}) == []
+
+
+async def test_failed_forget_outside_flush_leaves_only_the_pending_job(store):
+    await seed_messages(store, "u-failed", 2)
+    memory = Memory(BatchStore(store, fail_after=1), config=MemoryConfig().with_values({"forget.batch_nodes": 1}))
+
+    with pytest.raises(RuntimeError, match="crash after"):
+        await memory.forget(Scope("u-failed"))
+
+    assert memory._forgotten_during_flush == set()
+    assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-failed"})
+    with pytest.raises(ScopeError, match="being forgotten"):
+        await memory.remember(Scope("u-failed", conversation_id="u-failed-c"), [{"role": "user", "content": "no"}])
+    assert await engine.reclaim(memory) == 1
+    assert memory._forgotten_during_flush == set()
+    await memory.remember(Scope("u-failed", conversation_id="u-failed-c"), [{"role": "user", "content": "yes"}])
+
+
 @pytest.mark.parametrize(
     ("values", "expected"),
     [

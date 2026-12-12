@@ -190,6 +190,33 @@ async def test_rule_denial_supersedes(store):
     assert report(result).written == {"superseded_by": 1, "closed": 1}
 
 
+async def test_forget_drops_a_delayed_reconcile_decision_without_counting_it(store, monkeypatch):
+    model = llm({"I eat meat": [EATS], "I do not eat meat": [NOT_EATS]})
+    memory = await make(store, model)
+    await say(memory, "u-forget", "c", "I eat meat", "I do not eat meat")
+    started, release = asyncio.Event(), asyncio.Event()
+    original = ReconcileStage._decide
+
+    async def delayed(self, run, pairs):
+        decisions = await original(self, run, pairs)
+        if decisions:
+            started.set()
+            await release.wait()
+        return decisions
+
+    monkeypatch.setattr(ReconcileStage, "_decide", delayed)
+    flushing = asyncio.create_task(memory.flush())
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-forget")), timeout=5)
+    release.set()
+    result = await flushing
+
+    assert report(result).written == {}
+    assert report(result).dropped["the user is being forgotten"] >= 1
+    assert await links(store) == []
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-forget' RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
 async def test_property_rules_by_class(store):
     """An identifying property that changed supersedes; a lasting one contradicts; a date and its
     prefix agree; a unique property may hold several values; a descriptive one is judged.

@@ -4,6 +4,7 @@ On both backends. Every model is a scripted fake; no real model is called."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 from conftest import DIM, axis
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, FlushResult, Memory, MemoryConfig, ProcessingError, ReadOnlyError, Scope
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
+from neo4j_agent_memory.write import learn as learn_module
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.families import Family, LearnTrace, by_signature, families
 from neo4j_agent_memory.write.learn import (
@@ -258,6 +260,32 @@ async def test_a_second_learn_makes_no_call_and_writes_nothing(store):
     assert len(llm.calls) == 1 and result.stage("learn").model_calls == 0
     assert not [c for c in recording.calls if c[0] != "read"]
     assert await dump(store) == before
+
+
+async def test_forget_drops_a_delayed_learn_write_without_counting_it(store, monkeypatch):
+    memory = await make(store, ON)
+    await record(memory, "u-forget", "c0", "Change booking", BOOKING)
+    started, release = asyncio.Event(), asyncio.Event()
+    original = learn_module._attempt
+
+    async def delayed(*args):
+        distilled = await original(*args)
+        started.set()
+        await release.wait()
+        return distilled
+
+    monkeypatch.setattr(learn_module, "_attempt", delayed)
+    learning = asyncio.create_task(memory.learn(Scope("u-forget")))
+    await started.wait()
+    await asyncio.wait_for(memory.forget(Scope("u-forget")), timeout=5)
+    release.set()
+    result = await learning
+
+    report = result.stage("learn")
+    assert report.windows == 0 and report.written == {}
+    assert report.dropped == {"the user is being forgotten": 1}
+    assert await skills(memory) == []
+    assert await store.read("MATCH (n) WHERE n.userId = 'u-forget' RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
 async def test_a_new_model_or_enough_new_traces_distil_again(store):
