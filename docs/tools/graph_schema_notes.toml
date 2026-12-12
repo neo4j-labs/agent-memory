@@ -375,7 +375,6 @@ retiredAt = { type = "ZONED DATETIME", present = "once archived", about = "When 
 retiredReason = { type = "STRING", present = "once archived", about = "Why." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was first written." }
 updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
-namespace = { type = "STRING", present = "never: reserved", about = "Not written today; the skill vector index can filter on it." }
 
 [label.SkillVersion]
 about = "One version of a skill."

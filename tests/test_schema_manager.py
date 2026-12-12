@@ -138,7 +138,7 @@ async def test_the_status_reports_the_recorded_model_when_none_is_configured(sto
 
 
 async def test_setup_refuses_leftover_vector_indexes_of_another_size(store, config):
-    await store.write(v1.scoped_vector_index_statements(DIM * 2)[-1], {})  # idx_skill_embedding, wrong size
+    await store.write(v2.SKILL_VECTOR.statement(DIM * 2), {})  # idx_skill_embedding, wrong size
     with pytest.raises(EmbeddingMismatchError, match="idx_skill_embedding"):
         await setup(store, config)
     assert await record(store) is None

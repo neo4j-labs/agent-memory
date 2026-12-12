@@ -1317,11 +1317,6 @@ Written: By `learn()` while `learn.enabled` is on.
 |always
 |When it was last written.
 
-|`namespace`
-|STRING
-|never: reserved
-|Not written today; the skill vector index can filter on it.
-
 |===
 
 [#schema-label-skillversion]
@@ -3113,7 +3108,7 @@ Two live entities of one user that link prediction suggests are related, from th
 |`idx_skill_embedding`
 |`Skill`
 |`embedding`
-|`namespace`
+|
 |1536
 |cosine
 

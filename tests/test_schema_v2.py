@@ -61,7 +61,7 @@ def test_version_2_is_version_1_with_each_keys_index_replaced_and_seven_indexes_
 
 
 def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
-    statements = v2.upgrade_from_v1_statements()
+    statements = v2.upgrade_from_v1_statements(DIM)
     assert statements[:2] == (
         "DROP INDEX idx_conversation_id IF EXISTS",
         "CREATE CONSTRAINT conversation_id IF NOT EXISTS FOR (c:Conversation) REQUIRE c.id IS UNIQUE",
@@ -72,7 +72,7 @@ def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
         "CREATE FULLTEXT INDEX idx_reasoningtrace_task_fulltext IF NOT EXISTS FOR (rt:ReasoningTrace) ON EACH [rt.task]",
     )
     drops = [s.split()[2] for s in statements if s.startswith("DROP INDEX")]
-    assert set(drops) == REPLACED and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
+    assert set(drops) == REPLACED | {"idx_skill_embedding"} and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
     assert [m.source for m in MIGRATIONS] == [0, 1] and MIGRATIONS[-1].target == 2
 
 
@@ -372,7 +372,7 @@ async def test_a_store_at_draft_5_is_current_and_left_as_it_is(store, config):
     assert await schema_snapshot(store) == before
 
 
-@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (1, "draft 1"), (3, "draft 3")])
+@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (1, "draft 1"), (2, "draft 2"), (4, "draft 4")])
 async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, config, draft, found):
     """ADR 0241: a store recorded at version 2 with another draft, older, newer or none, is refused by
     setup() (read-only or not) and migrate(), naming a rebuild, and nothing is changed."""
@@ -516,3 +516,31 @@ async def test_migration_assigns_each_memory_an_identity_in_batches(store, confi
     assert origin.startswith("store:")
     assert (await migrate(store, config)).action == "current"
     assert await v2.read_origin(store) == origin
+
+
+async def test_migration_retires_skill_namespaces_in_batches(store, config, caplog, monkeypatch):
+    await make_version_1_store(store)
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 1)
+    await store.write(
+        "CREATE (:Skill {id:'personal', userId:'alice', namespace:'private', status:'published', "
+        "name:'Itinerary', description:'Check travel dates', publishedVersionId:'v1'}), "
+        "(:Skill {id:'draft', userId:'alice', namespace:'work', status:'draft', name:'Itinerary'}), "
+        "(:SkillVersion {id:'v1'})-[:HAS_STEP]->(:SkillStep {id:'step', position:1, name:'Confirm dates'})", {})
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding", "namespace")
+
+    await migrate(store, config)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)
+    assert not await store.read("MATCH (s:Skill) WHERE s.namespace IS NOT NULL RETURN s.id", {})
+    assert sorted(m for m in caplog.messages if "Skill.namespace" in m) == [
+        "Retired Skill.namespace for id='draft' userId='alice' namespace='work'",
+        "Retired Skill.namespace for id='personal' userId='alice' namespace='private'",
+    ]
+    memory = Memory(store, config=config)
+    own = await memory.recall_procedures("Itinerary", Scope("alice", "another"))
+    assert own.sections[0].lines[0].sources == ("personal", "v1")
+    assert not (await memory.recall_procedures("Itinerary", Scope("bob"))).sections
+
+
+async def test_fresh_skill_vector_index_has_no_namespace_filter(store, config):
+    await setup(store, config)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)

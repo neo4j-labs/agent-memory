@@ -1583,13 +1583,6 @@
           "present": "always",
           "always": true,
           "about": "When it was last written."
-        },
-        {
-          "name": "namespace",
-          "type": "STRING",
-          "present": "never: reserved",
-          "always": false,
-          "about": "Not written today; the skill vector index can filter on it."
         }
       ]
     },
@@ -5020,9 +5013,7 @@
       "properties": [
         "embedding"
       ],
-      "filters": [
-        "namespace"
-      ],
+      "filters": [],
       "options": {
         "vector.dimensions": 1536,
         "vector.similarity_function": "cosine"

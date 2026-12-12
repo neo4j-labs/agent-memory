@@ -154,10 +154,10 @@ INTERNAL_KINDS: dict[str, _Kind] = {
         vector_index="idx_statement_embedding",
     ),
     # `recall_procedures`: skills, with
-    # the namespace filter inside the index and the user and status filters after it, and
+    # the user and status filters after the index, and
     # the verbatim rules and the decisions, through the statement legs with their label. The decision
     # legs return each Decision whole (`reasoning.get_precedents`, ADR 0256). The skill kind's
-    # `max_fetch` is both legs' depth: the index filters on `namespace` only, so many users holding
+    # `max_fetch` is both legs' depth: many users holding
     # similar skills can fill either page.
     "skill": _Kind(lambda scope: Q.RECALL_SKILL_VECTOR_PAGED, Q.RECALL_SKILL_FULLTEXT_PAGED, dict,
                    item="dict", vector_index="idx_skill_embedding", post_filter=True,
