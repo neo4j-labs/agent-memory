@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Entity-linking feedback for facts and preferences (#90).** Direct writes
+  return transient `linking_results`, and the integration/MCP responses expose
+  them as `linked_entities` with resolved entity IDs and per-reference outcomes.
+  Omitted preference references report `not_requested`; operational failures
+  report `linking_failed`. These outcomes are not persisted in node metadata.
 - **Session distillation** (`client.distillation`, `memory/distillation.py`).
   After a conversation is stored, `distill_session()` reads the user's
   messages and writes what they state as long-term memory, each item linked

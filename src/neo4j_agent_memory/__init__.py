@@ -220,6 +220,7 @@ except ImportError:
 
 from neo4j_agent_memory.memory.long_term import (
     Entity,
+    EntityLinkResult,
     EntityType,
     Fact,
     LongTermMemory,
@@ -298,6 +299,7 @@ __all__ = [
     "SessionInfo",
     # Models - Long-term
     "Entity",
+    "EntityLinkResult",
     "Preference",
     "Fact",
     "Relationship",

@@ -175,6 +175,26 @@ async def add_fact(
 | `object_type` | Type for the object entity (default: `OBJECT`). Both are linked to the fact with `ABOUT` through normal entity resolution.
 |===
 
+=== Entity-linking outcomes
+
+The `Fact` or `Preference` returned by `add_fact` / `add_preference` has a
+transient `linking_results` mapping keyed by `subject` and `object`. Each
+`EntityLinkResult` contains the resolved `name` and `entity_id`, a `linked`
+boolean, and an optional `reason`.
+
+A successful link has `linked=True` and no reason. An omitted preference
+reference has `linked=False` and `reason="not_requested"`; this is not a failed
+resolution. If entity creation/resolution or the relationship write fails, the
+statement remains stored, the failure is logged, and the result has
+`linked=False` and `reason="linking_failed"`. Valid non-empty references are
+created or resolved, so a mere name miss is not reported as a failure.
+
+`linking_results` is excluded from Pydantic model serialization and is never
+written into the node's JSON `metadata`. It describes the current write only;
+retrieving a statement later does not reconstruct this transient field.
+`MemoryIntegration` and the MCP write tools serialize the mapping as
+`linked_entities`, with `entity_id` renamed to the string-valued `id` field.
+
 anchor:_get_facts[]
 
 === get_facts_about

@@ -592,7 +592,7 @@ class TestMCPServerIntegration:
         """Issue #77: MCP write → integration → storage → exact-name read."""
         server = _create_server_with_client(memory_client, profile="extended")
         async with Client(server) as client:
-            await client.call_tool(
+            write_result = await client.call_tool(
                 "memory_add_preference",
                 {
                     "category": "beverage",
@@ -606,7 +606,41 @@ class TestMCPServerIntegration:
                 {"name": "Daniel", "include_neighbors": False},
             )
 
+        write_data = json.loads(write_result.content[0].text)
+        assert write_data["stored"] is True
+        assert write_data["linked_entities"]["subject"]["name"] == "Daniel"
+        assert write_data["linked_entities"]["subject"]["linked"] is True
+        assert write_data["linked_entities"]["subject"]["id"]
+        assert write_data["linked_entities"]["object"]["name"] == "tea"
+        assert write_data["linked_entities"]["object"]["linked"] is True
+
         data = json.loads(result.content[0].text)
         assert data["found"] is True
         assert data["entity"]["name"] == "Daniel"
         assert data["preferences"][0]["preference"] == "Daniel likes tea"
+
+    @pytest.mark.asyncio
+    async def test_fact_response_reports_linked_entities(self, memory_client):
+        """Issue #90: MCP callers receive resolved ids and per-role outcomes."""
+        server = _create_server_with_client(memory_client, profile="core")
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "memory_add_fact",
+                {
+                    "subject": "Acme",
+                    "predicate": "employs",
+                    "object_value": "Daniel",
+                    "subject_type": "ORGANIZATION",
+                    "object_type": "PERSON",
+                },
+            )
+
+        data = json.loads(result.content[0].text)
+        assert data["stored"] is True
+        assert set(data["linked_entities"]) == {"subject", "object"}
+        for role, name in (("subject", "Acme"), ("object", "Daniel")):
+            link = data["linked_entities"][role]
+            assert link["name"] == name
+            assert link["id"]
+            assert link["linked"] is True
+            assert link["reason"] is None

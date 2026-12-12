@@ -6,6 +6,7 @@ from neo4j_agent_memory.memory.long_term import (
     DeduplicationStats,
     DuplicateCandidate,
     Entity,
+    EntityLinkResult,
     EntityType,
     Fact,
     LongTermMemory,
@@ -36,6 +37,7 @@ __all__ = [
     # Long-term
     "LongTermMemory",
     "Entity",
+    "EntityLinkResult",
     "EntityType",
     "Preference",
     "Fact",
