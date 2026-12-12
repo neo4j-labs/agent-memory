@@ -14,7 +14,7 @@ from neo4j_agent_memory.models import Conversation, Message, SearchResult, encod
 from neo4j_agent_memory.namespaces._args import _aware, _conversation
 from neo4j_agent_memory.namespaces._conversations import ConversationOwner
 from neo4j_agent_memory.namespaces._ids import id_text
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -135,6 +135,8 @@ class ShortTermMemory:
                     create["createdAt"] = now
                 rows.append({"id": message.id or keys.new_id(), "offset": offset, "props": props, "createProps": create})
             ids = [row["id"] for row in rows]
+            if isinstance(scope, _SessionScope):
+                session_id = scope._session.session_id
             params = {**scope.params(), "sessionId": session_id, "now": now, "messages": rows, "ids": ids}
             lock = f"conversation:{conversation_id}"  # one writer of its indexes at a time
             async with self._m._serial(lock):  # the refusal, before the embedding and the write

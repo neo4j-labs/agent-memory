@@ -20,8 +20,8 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import ConfigDict, model_validator
 
-from neo4j_agent_memory.api import SyncMemoryAPI
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.api import SyncMemoryAPI, _bind
+from neo4j_agent_memory.scope import Scope, SessionContext
 from neo4j_agent_memory.tools import TOOL_SPECS, call_tool_sync, default_tools, render_hit
 
 __all__ = ["MemoryChatMessageHistory", "MemoryRetriever", "memory_tools"]
@@ -50,17 +50,18 @@ class MemoryChatMessageHistory(BaseChatMessageHistory):
     stored (they could not be read back as tool messages); `clear()` forgets the
     conversation and everything recorded in it, not only its messages."""
 
-    def __init__(self, memory: SyncMemoryAPI, scope: Scope, *, window: int | None = None) -> None:
+    def __init__(self, memory: SyncMemoryAPI, scope: Scope | SessionContext, *, window: int | None = None) -> None:
         _check(memory, "MemoryChatMessageHistory")
-        if scope.conversation_id is None:
+        if isinstance(scope, Scope) and scope.conversation_id is None:
             raise ValueError("MemoryChatMessageHistory needs a Scope with a conversation_id")
         if window is not None and (not isinstance(window, int) or isinstance(window, bool) or window < 1):
             raise ValueError(f"window must be a positive integer or None, got {window!r}")
         self.memory, self.scope, self.window = memory, scope, window
+        self._target, self._scope_args = _bind(memory, scope)
 
     @property
     def messages(self) -> list[BaseMessage]:  # type: ignore[override]
-        conversation = self.memory.short_term.get_conversation(self.scope, limit=self.window)
+        conversation = self._target.short_term.get_conversation(*self._scope_args, limit=self.window)
         if conversation is None:
             return []
         return [_FROM_ROLE[m.role](content=m.content, id=m.id) for m in conversation.messages if m.role in _FROM_ROLE]
@@ -76,10 +77,10 @@ class MemoryChatMessageHistory(BaseChatMessageHistory):
             if text:
                 rows.append({"role": _TO_ROLE[message.type], "content": text})
         if rows:
-            self.memory.remember(self.scope, rows)
+            self._target.remember(*self._scope_args, rows)
 
     def clear(self) -> None:
-        self.memory.forget(self.scope)
+        self._target.forget(*self._scope_args)
 
 
 class MemoryRetriever(BaseRetriever):
@@ -88,7 +89,7 @@ class MemoryRetriever(BaseRetriever):
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     memory: Any
-    scope: Scope
+    scope: Scope | SessionContext
     mode: Literal["context", "search"] = "context"
     k: int = 5
     token_budget: int | None = None
@@ -96,20 +97,22 @@ class MemoryRetriever(BaseRetriever):
     @model_validator(mode="after")
     def _synchronous(self) -> MemoryRetriever:
         _check(self.memory, "MemoryRetriever")
+        _bind(self.memory, self.scope)
         return self
 
     def _get_relevant_documents(self, query: str, *, run_manager: CallbackManagerForRetrieverRun) -> list[Document]:
+        target, args = _bind(self.memory, self.scope)
         if self.mode == "search":
-            result = self.memory.search(query, self.scope, k=self.k)
+            result = target.search(query, *args, k=self.k)
             return [Document(id=hit.id, page_content=render_hit(hit), metadata={"kind": hit.kind, "legs": list(hit.legs)})
                     for hit in result.hits]
-        ctx = self.memory.context(query, self.scope, self.token_budget)
+        ctx = target.context(query, *args, self.token_budget)
         return [Document(page_content=line.text,
                          metadata={"section": section.name, "kind": line.kind, "sources": list(line.sources)})
                 for section in ctx.sections for line in section.lines]
 
 
-def _runner(memory: Any, scope: Scope, name: str, read: str, token_budget: int | None) -> Any:
+def _runner(memory: Any, scope: Scope | SessionContext, name: str, read: str, token_budget: int | None) -> Any:
     def run(**arguments: Any) -> str:
         result = call_tool_sync(memory, scope, name, arguments, read=read, token_budget=token_budget)
         return json.dumps(result, ensure_ascii=False)
@@ -117,13 +120,14 @@ def _runner(memory: Any, scope: Scope, name: str, read: str, token_budget: int |
     return run
 
 
-def memory_tools(memory: SyncMemoryAPI, scope: Scope, *, include: Sequence[str] | None = None,
+def memory_tools(memory: SyncMemoryAPI, scope: Scope | SessionContext, *, include: Sequence[str] | None = None,
                  read: str = "user", token_budget: int | None = None) -> list[BaseTool]:
     """The memory tools (`neo4j_agent_memory.tools`) as LangChain tools over a bound scope.
     Each returns its result as JSON text; a model's mistake comes back as `{"error": ...}`.
     `include=None` is the core's default list for this memory; the names are checked by the
     core's `default_tools`, which refuses a tool the memory cannot serve."""
     _check(memory, "memory_tools")
+    _bind(memory, scope)
     return [
         StructuredTool(
             name=name,

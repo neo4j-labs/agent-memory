@@ -49,7 +49,7 @@ Characters of each hit's text that `memory_search` returns at most, and of each 
 ----
 async def call_tool(
     memory: Any,
-    scope: Scope,
+    scope: Scope | SessionContext,
     name: str,
     arguments: Mapping[str, Any],
     *,
@@ -77,9 +77,9 @@ A coroutine: call it with `await`.
 |An asynchronous memory: a `Memory`, or another object with the same coroutines.
 
 |`+scope+`
-|`+Scope+`
+|`+Scope \| SessionContext+`
 |required
-|Whose memory the tool works on.
+|The `Scope` or `SessionContext` your program binds.
 
 |`+name+`
 |`+str+`
@@ -111,7 +111,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |`TypeError`
-|`memory` is not an asynchronous memory, or lacks the call the tool makes (such as `recall_traces`), or `scope` is not a `Scope`.
+|`memory` is not an asynchronous memory, or lacks the call the tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method.
 
 |`ValueError`
 |Your program's mistake, not the model's: no tool has that name, `read` is not `user` or `conversation`, or a write tool is called with a scope that has no `conversation_id`. Errors the model can correct come back as a result instead.
@@ -128,7 +128,7 @@ A coroutine: call it with `await`.
 ----
 def call_tool_sync(
     memory: Any,
-    scope: Scope,
+    scope: Scope | SessionContext,
     name: str,
     arguments: Mapping[str, Any],
     *,
@@ -154,9 +154,9 @@ Runs one memory tool over a synchronous memory, such as the one `neo4j_agent_mem
 |A synchronous memory, whose methods return results rather than coroutines.
 
 |`+scope+`
-|`+Scope+`
+|`+Scope \| SessionContext+`
 |required
-|Whose memory the tool works on.
+|The `Scope` or `SessionContext` your program binds.
 
 |`+name+`
 |`+str+`
@@ -188,7 +188,7 @@ Runs one memory tool over a synchronous memory, such as the one `neo4j_agent_mem
 |Error |When
 
 |`TypeError`
-|`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`.
+|`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method.
 
 |`ValueError`
 |As `call_tool()`.
@@ -255,7 +255,7 @@ The names of the memory tools to offer over a memory, checked. `memory_tools()` 
 ----
 def memory_tools(
     memory: SyncMemoryAPI,
-    scope: Scope,
+    scope: Scope | SessionContext,
     *,
     include: Sequence[str] | None = None,
     read: str = 'user',
@@ -280,9 +280,9 @@ The chosen memory tools as neo4j-graphrag `Tool` objects over a synchronous memo
 |A synchronous memory, such as the one `neo4j_agent_memory.sync.SyncMemory` gives.
 
 |`+scope+`
-|`+Scope+`
+|`+Scope \| SessionContext+`
 |required
-|Whose memory the tools work on.
+|The `Scope` or `SessionContext` your program binds.
 
 |`+include+` (keyword only)
 |`+Sequence[str] \| None+`
@@ -309,7 +309,7 @@ The chosen memory tools as neo4j-graphrag `Tool` objects over a synchronous memo
 |Error |When
 
 |`TypeError`
-|`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`.
+|`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method.
 
 |`ValueError`
 |`include` is empty, is a string, names a tool twice or names no tool; `read` is not `user` or `conversation`; or a write tool is included with a scope that has no `conversation_id`.

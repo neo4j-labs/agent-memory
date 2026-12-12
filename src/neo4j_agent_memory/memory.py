@@ -28,7 +28,8 @@ from neo4j_agent_memory.model_calls import ModelCaller
 from neo4j_agent_memory.models import Context, FlushResult, Message, SearchResult
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, SessionContext
+from neo4j_agent_memory.session import MemorySession
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 # The namespace classes live in `neo4j_agent_memory.namespaces`, one module per namespace; they,
@@ -109,6 +110,12 @@ class Memory:
         self.long_term = LongTermMemory(self)
         self.reasoning = ReasoningMemory(self)
         self.retention = RetentionMemory(self)  # ADR 0114; imports nothing until it is used
+
+    def session(self, context: SessionContext) -> MemorySession:
+        """Bind scoped calls to the identity and conversation supplied by the application."""
+        if not isinstance(context, SessionContext):
+            raise TypeError("context must be a SessionContext")
+        return MemorySession(self, context)
 
     async def setup(self) -> SchemaStatus:
         """Create the schema on an empty store, or verify it (schema.setup)."""

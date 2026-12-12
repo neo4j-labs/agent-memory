@@ -173,3 +173,27 @@ def test_what_it_imports():
 
 def test_size():
     assert len(SOURCE.read_text().splitlines()) < 150
+
+
+def test_session_history_retrieval_and_tools(memory):
+    from neo4j_agent_memory import Principal, SessionContext
+
+    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    history = MemoryChatMessageHistory(memory, ctx)
+    history.add_messages([HumanMessage(BUDGET)])
+    assert [message.content for message in history.messages] == [BUDGET]
+    for mode in ("search", "context"):
+        [document] = MemoryRetriever(memory=memory, scope=ctx, mode=mode).invoke("budget")
+        assert "6,200" in document.page_content
+    memory.remember(Scope("u1", "other"), [{"role": "user", "content": "The train is late."}])
+    remember, search, _ = memory_tools(memory, ctx)
+    assert json.loads(remember.invoke({"note": "Book a room."}))["stored"]
+    assert json.loads(search.invoke({"query": "train"}))["results"]
+    assert len(history.messages) == 2
+    history.clear()
+    assert history.messages == []
+    assert memory.short_term.get_conversation(Scope("u1", "other")) is not None
+    with pytest.raises(TypeError, match="session"):
+        MemoryChatMessageHistory(SyncStandIn(), ctx)
+    with pytest.raises(TypeError, match="session"):
+        memory_tools(SyncStandIn(), ctx)

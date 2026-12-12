@@ -43,7 +43,7 @@ from datetime import datetime
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 from neo4j_agent_memory.models import Context, Conversation, Message, SearchResult, Step, ToolCall, ToolCallStatus, Trace
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, SessionContext
 
 __all__ = [
     "MemoryAPI",
@@ -243,3 +243,25 @@ def _require_async(obj: Any, who: str) -> None:
             f"{who} needs an asynchronous memory, such as neo4j_agent_memory.Memory; "
             "for a SyncMemory, use the synchronous form"
         )
+
+
+def _session(memory: Any, context: SessionContext) -> Any:
+    """Keep sessions optional on protocol implementations. Never fall back to a raw scope."""
+    bind = getattr(memory, "session", None)
+    if not callable(bind):
+        raise TypeError("a SessionContext requires a memory with a session() method")
+    return bind(context)
+
+
+def _bind(memory: Any, scope: Scope | SessionContext, *, user_read: bool = False) -> tuple[Any, tuple[Scope, ...]]:
+    """The target and positional scope arguments for tools and both adapters.
+
+    Protocol calls keep their Scope. On the delegated path, reads across conversations
+    still go through the session and the target accepts no scope argument.
+    """
+    if isinstance(scope, SessionContext):
+        session = _session(memory, scope)
+        return (session._user_reads if user_read else session), ()
+    if user_read:
+        scope = Scope(scope.user_id, workspace_id=scope.workspace_id)
+    return memory, (scope,)

@@ -80,3 +80,164 @@ The scope as query parameters, under the property names the graph stores: `userI
 
 // end::Scope.params[]
 // end::Scope[]
+
+// tag::Principal[]
+// tag::Principal.head[]
+[#api-principal]
+== `Principal`
+
+`Principal`, from `neo4j_agent_memory`: a frozen dataclass.
+
+The person or program your application authenticated.
+
+.Fields of `Principal`
+[cols="2,3,2,6",options="header"]
+|===
+|Field |Type |Default |Meaning
+
+|[[api-principal-id]]`id`
+|`+str+`
+|required
+|A non-empty identifier supplied by the application.
+
+|[[api-principal-kind]]`kind`
+|`+Literal[human, agent, system]+`
+|required
+|One of `human`, `agent` and `system`.
+
+|===
+
+.Errors `Principal` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A field has the wrong type.
+
+|`ValueError`
+|An empty id or an unknown kind.
+
+|===
+
+// end::Principal.head[]
+// end::Principal[]
+
+// tag::Grant[]
+// tag::Grant.head[]
+[#api-grant]
+== `Grant`
+
+`Grant`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A permission issued by the application. The session carries grants but does not enforce them yet.
+
+.Fields of `Grant`
+[cols="2,3,2,6",options="header"]
+|===
+|Field |Type |Default |Meaning
+
+|[[api-grant-space]]`space`
+|`+str+`
+|required
+|A non-empty space key or pattern.
+
+|[[api-grant-permission]]`permission`
+|`+Literal[read, write, forget, share]+`
+|required
+|One of `read`, `write`, `forget` and `share`.
+
+|[[api-grant-part]]`part`
+|`+str \| None+`
+|`+None+`
+|An optional non-empty string naming the part of the space to which the grant applies.
+
+|===
+
+.Errors `Grant` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A field has the wrong type.
+
+|`ValueError`
+|An empty string or an unknown permission.
+
+|===
+
+// end::Grant.head[]
+// end::Grant[]
+
+// tag::SessionContext[]
+// tag::SessionContext.head[]
+[#api-sessioncontext]
+== `SessionContext`
+
+`SessionContext`, from `neo4j_agent_memory`: a frozen dataclass.
+
+The identity and conversation your application binds with `memory.session()`. The application supplies the principal and decides who may act for the user.
+
+.Fields of `SessionContext`
+[cols="2,3,2,6",options="header"]
+|===
+|Field |Type |Default |Meaning
+
+|[[api-sessioncontext-session-id]]`session_id`
+|`+str+`
+|required
+|The non-empty conversation id.
+
+|[[api-sessioncontext-user-id]]`user_id`
+|`+str+`
+|required
+|The end user. The empty string selects shared memory.
+
+|[[api-sessioncontext-agent-id]]`agent_id`
+|`+str+`
+|required
+|The agent, or an empty string for no agent. Must match the principal's id for an agent principal.
+
+|[[api-sessioncontext-origin]]`origin`
+|`+str+`
+|required
+|A non-empty name for the store. The application must ensure it names the right store.
+
+|[[api-sessioncontext-principal]]`principal`
+|`+Principal+`
+|required
+|The person or program acting for the user.
+
+|[[api-sessioncontext-grants]]`grants`
+|`+tuple[Grant, ...]+`
+|`+()+`
+|The principal's grants. A tuple or list is copied to a tuple, keeping the first occurrence of each grant.
+
+|[[api-sessioncontext-team-id]]`team_id`
+|`+str \| None+`
+|`+None+`
+|An optional non-empty team id. Carried on the context only.
+
+|[[api-sessioncontext-consent]]`consent`
+|`+Literal[explicit, implicit, terms, none] \| None+`
+|`+None+`
+|An optional declaration of consent. Kept on this context only.
+
+|===
+
+.Errors `SessionContext` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|A field has the wrong type, including a non-grant in `grants`.
+
+|`ValueError`
+|A required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent.
+
+|===
+
+// end::SessionContext.head[]
+// end::SessionContext[]
