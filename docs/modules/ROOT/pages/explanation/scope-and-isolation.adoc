@@ -22,7 +22,9 @@ include::partial$known-limits/workspace-isolates-nothing.adoc[]
 By default, each call uses the scope's user. Each record also has a space key, including when agents are off.
 A scoped `flush()` reads only the selected user's, conversation's, or shared pending messages; an unscoped `flush()`, once a write stage is on, reads every user's pending messages.
 A write that would touch another user's memory, such as adding a message to a conversation another user owns, raises `ScopeError` before anything is written: a batch of messages in which one id belongs to another conversation stores none of them.
-Every write that names a conversation follows one rule: messages, traces, facts, preferences and decisions create the conversation when it does not exist yet, and refuse one that belongs to another user.
+Messages, traces, facts, preferences and decisions create the conversation when they write to it for the first time and refuse a conversation that belongs to another user.
+An agent or team statement written through a session without user write access normally leaves the personal conversation unset.
+A decision linked to a trace uses that trace's conversation and requires full read access to the user's space.
 An id you give to a trace, step, tool call or statement that another user already holds is refused the same way.
 By default, entities are keyed by user, so the "Bob" in Alice's memory and the "Bob" in Bob's own are two nodes, and forgetting one user removes nothing of another's.
 
@@ -79,6 +81,7 @@ The protocol draft places an agent below a user. Here an agent can learn across 
 Another difference from sections 5.1 to 5.3 is that promotion moves a memory to the wider space.
 Its revisions and heads belong to the memory as a whole. A reader never decides which revision wins by comparing two spaces.
 
+[#isolation-table]
 === Who can read what
 
 The table uses five program scopes. A session with the corresponding grants has the same access.
@@ -93,7 +96,8 @@ The table uses five program scopes. A session with the corresponding grants has 
 |===
 |Item |A |B |C |D |E
 |User u's personal statements |Yes |Yes |No |No |No
-|User u's runs with any agent |Yes |Yes |Counts only |Yes |No
+|User u's runs with agent a |Yes |Yes |Numbers only |Yes |No
+|User u's other runs |Yes |Yes |No |Yes |No
 |Agent a's unbound memory |Yes |No |Yes |Yes |No
 |Agent a's memory bound to u |Yes |No |No |Yes |No
 |Agent a's memory bound to another user |No |No |No |Yes |No
@@ -105,6 +109,9 @@ The table uses five program scopes. A session with the corresponding grants has 
 
 For A and B, use `team_id="t"` to name the team. A session reads the teams its grants name, regardless of its write team.
 An agent's wide session can also hold a team read grant. A program's `Scope.agent()` carries no team.
+None of the standard user, agent or workspace grants permits direct team writes.
+Add `grants_team_writer("t")` to write to team t, and supply both the end user and the team id on the session.
+Workbench members and administrators can erase xref:how-to/forget-and-delete.adoc#team-memory[one team memory at a time].
 Wide scopes cannot write through the direct memory methods.
 
 include::partial$level-read-costs.adoc[]
@@ -115,8 +122,8 @@ include::partial$session-grants.adoc[]
 
 Some memory belongs to a conversation and some to the user (xref:explanation/memory-model.adoc[]), and the conversation in a scope narrows only the first:
 
-* messages and traces are read from the scope's conversation when it names one, and from all the user's conversations when it does not;
-* facts, preferences, decisions and entities are read across conversations within the spaces the caller can read.
+* A conversation narrows message search. With agents on, it also narrows trace search. With agents off, trace search covers the user's conversations.
+* Facts, preferences, decisions and entities are read across conversations within the spaces the caller can read.
 
 One call that reads conversation-level memory ignores the conversation in the scope: `short_term.list_sessions()` lists all the user's conversations. `reasoning.get_tool_stats()`, like `reasoning.list_traces()`, narrows to the scope's conversation when it names one.
 

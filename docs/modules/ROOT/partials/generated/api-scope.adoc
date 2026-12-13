@@ -8,7 +8,7 @@
 
 `Scope`, from `neo4j_agent_memory`: a frozen dataclass.
 
-Whose memory a call is about: a user, and optionally one of the user's conversations. Every call that reads or writes memory takes one, and every query the library sends filters on it.
+The user and optional conversation for a call. With agents enabled, a program can also name an agent or team, or use a wide scope to read across users. A session binds the scope and uses the grants supplied by the application.
 
 .Fields of `Scope`
 [cols="2,3,2,6",options="header"]
@@ -18,7 +18,7 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |[[api-scope-user-id]]`user_id`
 |`+str+`
 |required
-|The user. The empty string `''` is the shared scope: items stored in it have no user, and only a shared scope reads them.
+|The end user. With agents off, `Scope("")` selects the shared partition. With agents on, it reads only shared workspace memory. Wide scopes also have an empty user id.
 
 |[[api-scope-conversation-id]]`conversation_id`
 |`+str \| None+`
@@ -33,12 +33,12 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |[[api-scope-agent-id]]`agent_id`
 |`+str \| None+`
 |`+None+`
-|The agent acting for this user. A non-empty string or `None`. Requires `agents.enabled`.
+|The agent serving a user. Requires `agents.enabled`. Select Unassigned across users with `Scope.agent("")`.
 
 |[[api-scope-team-id]]`team_id`
 |`+str \| None+`
 |`+None+`
-|The team for direct team writes and for reads through a program scope. A non-empty string or `None`. Requires `agents.enabled`.
+|The team for direct writes and for reads through a program scope. A team write requires `agents.enabled`, a team and an end user. Session reads depend on team grants.
 
 |===
 
@@ -48,10 +48,10 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |Error |When
 
 |`TypeError`
-|`user_id` is not a string.
+|`user_id`, `agent_id` or `team_id` is supplied with the wrong type.
 
 |`ValueError`
-|`conversation_id` or `workspace_id` is given and is not a non-empty string.
+|A supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent("")` for a wide read of Unassigned.
 
 |===
 
@@ -120,7 +120,7 @@ Creates the wide scope of a workbench member. It reads runs across users and exc
 @property shared -> bool
 ----
 
-`True` for the shared scope, whose `user_id` is `''`.
+`True` for an empty user id outside a wide scope. Both `Scope.agent(id)` and `Scope.workspace()` return `False` for this property.
 
 // end::Scope.shared[]
 
@@ -133,7 +133,7 @@ Creates the wide scope of a workbench member. It reads runs across users and exc
 def Scope.params() -> dict[str, Any]
 ----
 
-The scope as query parameters, under the property names the graph stores: `userId` (`None` for the shared scope), `conversationId` and `workspaceId`. Useful for your own Cypher queries.
+Returns `userId` (or `None` for an empty user), `conversationId` and `workspaceId`, plus `agentId`, `teamId` and `wide` when set. The parameters alone do not enforce grants in custom queries.
 
 *Returns* `+dict[str, Any]+`. A new dictionary.
 
@@ -246,12 +246,12 @@ The identity and conversation your application binds with `memory.session()`. Th
 |[[api-sessioncontext-session-id]]`session_id`
 |`+str+`
 |required
-|The non-empty conversation id.
+|The non-empty session id. It identifies the conversation for user calls. A wide read of run text across users can span conversations.
 
 |[[api-sessioncontext-user-id]]`user_id`
 |`+str+`
 |required
-|The end user. The empty string selects shared memory.
+|The end user. With agents off an empty string selects the shared partition. With agents on an empty string means there is no end user. Grants control access, including wide reads across users.
 
 |[[api-sessioncontext-agent-id]]`agent_id`
 |`+str+`

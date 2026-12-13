@@ -633,7 +633,7 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 |`mergedInto`
 |STRING
 |on a merged entity
-|The id of the entity it was merged into. A node with this set is a tombstone, not a live entity.
+|The id of the entity it was merged into. A merged-away entity has this property and points at its survivor.
 
 |`mergedAt`
 |ZONED DATETIME

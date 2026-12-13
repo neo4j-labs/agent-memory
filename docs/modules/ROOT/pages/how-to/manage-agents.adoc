@@ -3,9 +3,12 @@
 
 include::partial$unreleased.adoc[]
 
-Use a trusted workspace scope or a session with permission to share workspace memory.
 Set `agents.enabled` to `True` when configuring the memory.
 Agents are off by default.
+Use `Scope.workspace()` in a trusted program, or give a session the xref:reference/scope.adoc#grant-sets[workbench member grants].
+Registration, updates, listing, reassignment and retirement need `share` on `org:`.
+Reading a single agent with `agents.get()` or its success criteria with `agents.criteria()` needs a read of the agent and a wide read of `user:*` covering at least numbers.
+An agent serving just one user lacks that wide read, even for its own criteria.
 
 == Register the agent and revise the criteria
 
@@ -21,6 +24,7 @@ include::example$workbench/manage_agents.py[tags=agent]
 
 A program may name the editor with `by`.
 A session records its principal and refuses a `by` argument.
+The `agent_id` argument on these methods selects the record to manage. It leaves the session's acting identity unchanged.
 
 == Assign runs and retire the id
 
@@ -44,4 +48,6 @@ include::example$workbench/manage_agents.out[]
 A deleted agent keeps its id, criteria and private memory.
 Its runs keep the former agent id in the graph.
 Use `agents.list(include_deleted=True)` through a workspace session to include retired agents.
+To erase the agent's private memory, a trusted program can separately call `forget(Scope.agent("planner"))`.
+The registry entry and its criteria remain until a xref:how-to/forget-and-delete.adoc#wipe[workspace wipe] with `keep_workbench=False`.
 See xref:explanation/memory-model.adoc[] for what moves with a run and xref:how-to/record-runs.adoc[] for recording one.

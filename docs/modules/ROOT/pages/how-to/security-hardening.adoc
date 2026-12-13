@@ -9,10 +9,13 @@ xref:explanation/security-model.adoc[] explains what the library protects and wh
 
 == Bind the scope in your code
 
-The scope decides whose memory a call reads, writes or deletes, and the library trusts it: it is a filter, not a check of who is asking.
+The library trusts a scope supplied by the program holding the store.
+When acting for a user, bind a xref:reference/scope.adoc[session] to the authenticated principal and supply only the grants the task needs.
+For example, `grants_user_agent` allows an agent to serve one user without exposing the agent's criteria or ontology revisions.
+Keep the wider workbench grants for reviewers and administrators.
 
 * Build every scope from the user your application has authenticated: a session, a verified token. Never from a model's output, a tool argument, a request body or anything the end user typed.
-* Refuse a missing user. `Scope("")` is valid: it is the shared partition, which every caller can read, write and forget, so a fallback such as `Scope(user.id or "")` silently puts every anonymous request in one place.
+* Refuse a missing user. With agents off, a fallback such as `Scope(user.id or "")` silently puts every anonymous request in one shared partition. With agents on, the empty scope reads workspace memory.
 * Generate conversation ids, and do not take them from requests: they are one name space for the whole database.
 
 [source,python]
@@ -172,12 +175,13 @@ include::partial$known-limits/no-timeouts.adoc[]
 * Set a spending limit with your provider, on the key the memory uses.
 * Keep write stages off until you need them, and turn one on knowing that the next unscoped `flush()` processes every user's backlog; pass a scope to process only the selected user or conversation. Every stage is off by default.
 
-== Erase completely
+== Check what remains after erasure
 
-`forget()` deletes a conversation or a user, and `short_term.delete_message()` one message, for good.
-Neither removes everything that can carry a deleted text: xref:how-to/forget-and-delete.adoc#_know_what_remains[] lists what stays, such as entity descriptions built from a deleted message, until the whole user is forgotten.
+`forget()` deletes a conversation or a user. `short_term.delete_message()` deletes one message.
+Review xref:how-to/forget-and-delete.adoc#_know_what_remains[what remains], including shared text with other sources and local erasure records that retain user ids.
 
-* For a user's erasure request, forget the user, not only the conversations.
+* For a user's erasure request, have the trusted program call `forget(Scope(user_id))`. Omit both agent and team ids. A session's `forget()` covers only its conversation.
+* For xref:how-to/snapshot-restore.adoc#recovery[graph recovery], retain current deletion records from the same store. An old snapshot alone cannot know about later erasures.
 * Delete the copies the library cannot reach: snapshots, backups, the call cache's folder, and what your model providers keep under their own policies.
 * Expect deleted data to stay for a time in the engine's own storage: free space in a Relate file, Neo4j's transaction logs.
 

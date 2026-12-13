@@ -312,7 +312,7 @@ async def test_a_decision_on_a_trace_takes_the_traces_conversation(store):
 
 async def chain(store: Any, memory: Memory) -> None:
     """Grace merged into Anna, and Anna merged into Ada: a chain of two, as no call of the library
-    makes it (merges re-point earlier tombstones), written directly."""
+    makes it (merges re-point earlier merged-away entities), written directly."""
     for name in ("Grace", "Anna", "Ada"):
         await memory.long_term.add_entity(ALICE, name, "person")
     ids = {e["name"]: e["id"] for e in await store.read("MATCH (e:Entity) RETURN e.name AS name, e.id AS id", {})}
@@ -326,7 +326,7 @@ async def test_add_entity_refuses_a_merge_chain_before_writing(store):
     before = await dump(store)
     memory.store.calls.clear()
     embedded = list(memory.embedder.texts)
-    with pytest.raises(AgentMemoryError, match="itself merged into .*the update would reach a tombstone"):
+    with pytest.raises(AgentMemoryError, match="itself merged into .*the update would reach a merged-away entity"):
         await memory.long_term.add_entity(ALICE, "Grace", "person", description="changed")
     assert writes(memory) == [] and memory.embedder.texts == embedded  # refused before the embedding too
     assert await dump(store) == before

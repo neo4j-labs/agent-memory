@@ -12,9 +12,21 @@ There are two kinds:
 
 * A *leg* is one more ranked list of candidates for a `context()` call, fused with the others; a *feature leg* finds nothing new and reorders what the other legs found by a score.
 Legs run during the call.
-* An *after-pass step* is work that `flush()` does after the write stages: it computes something from each user's graph, such as communities or a centrality score, and writes it back for a leg to read later.
+* An *after-pass step* runs after the write stages of `flush()`. It computes communities, a centrality score or another graph feature and writes the result back for a leg to read later.
 
 All of them work on the `message` and `statement` candidates of `context()`; `search()` never runs them.
+
+== Choose the graph
+
+The examples use the default configuration with agents off.
+In this mode each user has a separate graph.
+The shared partition has no per-user analysis, so `memory.context("Lisbon", Scope(""))` skips the legs that need one.
+
+With agents enabled, the graph steps analyse workspace entities together.
+Salience and structural embeddings also analyse each agent's statements separately.
+A user scope on `flush()` narrows the messages to process, but these graph steps still run across spaces.
+An `org:`-only scope such as `Scope("")` and a wide session without an end user can retrieve workspace graph results.
+The caller's xref:explanation/scope-and-isolation.adoc#isolation-table[read permissions] still limit which items can appear in context.
 
 == What runs where
 
@@ -206,6 +218,8 @@ include::example$graph-legs/without_gds.out[]
 
 == What they cost
 
+These estimates describe the examples with agents off.
+
 * *The spreading leg* adds a few reads to each `context()` call. An entity linked to more than `context.spread_max_links` items (500) is treated as a hub and spreads nothing.
 * *The PageRank leg* projects the user's statements, entities and messages into Graph Data Science, ranks them and drops the projection, at every `context()` call that passes its gate. Each of its statements is bounded by `analytics.query_timeout_seconds` (10 seconds); a call that times out skips the leg and says so.
 * *The feature legs* and the legs that read a step's output add one or two reads each to a `context()` call.
@@ -214,7 +228,6 @@ include::example$graph-legs/without_gds.out[]
 == Pitfalls and known limits
 
 * *The message legs need links from messages to entities.* The legs that start from entities find messages only through `MENTIONS` links, which only the extract write stage writes, with an LLM. A memory written explicitly, like the sample store, gives these legs statements (through `ABOUT` links, such as a decision recorded with `entities`) and no messages.
-* *The shared scope is not analysed.* The steps compute per user, and for `Scope("")` the legs that read their output are skipped, with a reason that says so.
 * *A feature leg needs reciprocal rank fusion.* Set `context.fusion` to `rrf` with it, or building the configuration raises `ConfigError`.
 
 include::partial$known-limits/search-crowding.adoc[]

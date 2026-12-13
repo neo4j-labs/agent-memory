@@ -1,0 +1,3 @@
+run = ["distill_skills.py", "review_pairs.py"]
+models = ["models_openai.py", "models_ollama.py"]
+stand_in = "workbench"

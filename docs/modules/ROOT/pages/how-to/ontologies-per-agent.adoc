@@ -3,8 +3,30 @@
 
 include::partial$unreleased.adoc[]
 
-Enable `agents.enabled` and `extract.enabled` and supply an LLM.
-Use a trusted workspace scope or a session with share permission on `org:` to manage ontologies.
+Pin an agent to a tested schema while letting the rest of the workspace use the latest revision.
+Set `agents.enabled` to `True`.
+Manage ontologies with a trusted workspace scope or a session with share permission on `org:`.
+To use the chosen schema during extraction, also enable `extract.enabled` and supply an LLM.
+
+== Pin and upgrade a planner
+
+Save the following as `assign_ontology.py` and run it with Python.
+It creates a temporary Relate store and registers a rail schema with one node type, `Station`.
+The second revision adds `Route`.
+You can run this example without a model.
+
+[source,python]
+----
+include::example$workbench/assign_ontology.py[]
+----
+
+The workspace sees the latest revision as soon as it is created.
+In the planner's scope, `latest_revision` stays at the assigned revision until the second call to `assign()`.
+
+[source,text]
+----
+include::example$workbench/assign_ontology.out[]
+----
 
 == Register and revise a schema
 

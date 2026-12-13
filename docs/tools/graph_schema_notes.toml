@@ -138,7 +138,7 @@ createdAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was last written." }
 origin = { type = "STRING", present = "on entities the extract stage created", about = "`extract`. An entity without it was stored explicitly; storing it with `add_entity()` while a write stage is on clears it." }
 mentionCount = { type = "INTEGER", present = "while `extract.enabled` is on", about = "The distinct messages that mention it or an entity merged into it." }
-mergedInto = { type = "STRING", present = "on a merged entity", about = "The id of the entity it was merged into. A node with this set is a tombstone, not a live entity." }
+mergedInto = { type = "STRING", present = "on a merged entity", about = "The id of the entity it was merged into. A merged-away entity has this property and points at its survivor." }
 mergedAt = { type = "ZONED DATETIME", present = "on a merged entity", about = "When it was merged." }
 nameEmbedding = { type = "LIST<FLOAT>", present = "while `resolve.enabled` is on, with an embedder", about = "The embedding of the name alone, used to find duplicates." }
 salience = { type = "FLOAT", present = "while `salience.enabled` is on", about = "The salience step's score, on live entities." }

@@ -18,7 +18,8 @@ _Also called_: framework adapter.
 In the <<glossary-conformance-kit,conformance kit>> the word means something else: the class that maps the kit's calls onto an implementation, for this library `neo4j_agent_memory.tck_adapter.MemoryAdapter`.
 
 [[glossary-after-pass-step]]after-pass step::
-A piece of graph analysis that `flush()` runs for each user after the write stages, such as finding communities, scoring salience or computing retention states.
+A computation that `flush()` runs after the write stages, such as finding communities, scoring salience or computing retention states.
+By default each user has a separate graph. With agents enabled, graph analyses cover xref:how-to/graph-legs.adoc#_choose_the_graph[workspace entities and agent statements].
 Each is off by default and turned on by its own configuration value; several need Graph Data Science.
 Not to be confused with a <<glossary-step,step>> of a trace.
 _Also called_: analysis step.
@@ -26,14 +27,16 @@ Write stages and after-pass steps together are the *processing steps* that `flus
 
 [[glossary-agent]]agent::
 The program that uses the memory, usually a loop around a language model that calls tools.
-The library has no identity for an agent: what an agent did is recorded as <<glossary-trace,traces>> in a <<glossary-conversation,conversation>> of a <<glossary-user,user>>.
+With agents off, several agents serving one user share that user's memory.
+With agents on, a xref:how-to/manage-agents.adoc[registered agent] has an id, success criteria and a space for its memory.
 
 [[glossary-alias]]alias (`Alias`, `Entity.aliases`)::
 Another name of an <<glossary-entity,entity>>: a different surface form written for it, or the name of an entity merged into it.
 Entity resolution also writes each one as an `Alias` node.
 
 [[glossary-community]]community (`Community`)::
-A group of one user's entities that are closely connected in the graph, found by an after-pass step while `communities.enabled` is on, and optionally summarised by a language model while `communities.summaries` is on.
+A group of closely connected entities in a user's graph or, with agents enabled, the workspace graph.
+An after-pass step finds these groups when `communities.enabled` is on. A language model describes them when `communities.summaries` is on.
 
 [[glossary-conformance-kit]]conformance kit (`neo4j-agent-memory-tck`)::
 A suite of pytest tests, separate from the library, that any agent memory implementation can be run against, grouped in tiers; it is installed by the library's `tck` extra (xref:how-to/conformance-kit.adoc[]).
@@ -44,11 +47,12 @@ The text the library assembles for an agent to put in a prompt, from what search
 A `Context` also holds its sections, their lines with the ids of the stored items behind each line, its estimated tokens and a report of every leg it ran.
 
 [[glossary-conversation]]conversation (`Conversation`, `Scope.conversation_id`)::
-A sequence of messages and agent runs under one `conversation_id`, owned by one user.
+A sequence of messages and reasoning traces under one `conversation_id`, owned by one user.
 It is created the first time a scope with that id is written to; writing messages or starting a trace needs a scope with a conversation.
 A conversation id that belongs to another user is refused with `ScopeError`.
 _Also called_: session.
-The code keeps a separate `session_id`, an optional lookup key recorded on the conversation, and `list_sessions()` lists conversations.
+The conversation can have a separate `session_id` for lookup.
+A bound <<glossary-session,session>> uses its `session_id` as the conversation id.
 
 [#d]
 == D–F
@@ -69,7 +73,8 @@ The default is 1536.
 
 [[glossary-entity]]entity (`Entity`)::
 A person, place, organisation or other thing a user's memory is about.
-There is one entity per user, type and normalised name, identified by its `key`.
+By default, the entity `key` depends on the user, type and normalised name.
+With agents enabled, new entities belong to the workspace and keep each contributor's descriptions separately.
 Written with `long_term.add_entity()`, or by the extract stage.
 
 [[glossary-excerpt]]excerpt::
@@ -90,8 +95,9 @@ With every stage off, the default, it does nothing.
 `remember()` never processes what it stores; processing happens in `flush()` or through the explicit `neo4j_agent_memory.engine` entries, never in the background.
 
 [[glossary-forget]]forget (`Memory.forget()`)::
-Deleting memory at the caller's request: one conversation and everything recorded in it, or, with no conversation in the scope, all of the user's memory.
-`short_term.delete_message()` deletes one message and what was derived only from it.
+Deleting a conversation, a user's memory or, with agents enabled, an agent's private memory.
+`short_term.delete_message()` deletes one message. `forget_memory()` deletes a specific memory or revision.
+See xref:how-to/forget-and-delete.adoc[] for how shared memories and deletion records are handled.
 
 [#g]
 == G–L
@@ -118,7 +124,7 @@ Elsewhere "kind" also names the kinds of memory (short-term, long-term, reasonin
 
 [[glossary-learn]]learn (`Memory.learn()`)::
 The call that turns a user's completed traces into <<glossary-skill,skills>>, and, when switched on, policy rules and decisions, with a language model.
-Off by default (`learn.enabled`).
+Off by default (`learn.enabled`). With agents on, use xref:how-to/distill-skills.adoc[skill distillation] instead.
 
 [[glossary-leg]]leg (`LegReport.leg`)::
 One way of finding candidates for a search: the `fulltext` leg, through a fulltext index, and the `vector` leg, through a vector index, which runs only with an embedder.
@@ -141,7 +147,8 @@ One turn of a conversation, with a role (`user`, `assistant`, `system` or `tool`
 Stored with `remember()` or `short_term.add_messages()`.
 
 [[glossary-namespace]]namespace::
-One of the groups of methods on `Memory`: `short_term` (conversations and messages), `long_term` (entities, relationships, facts and preferences), `reasoning` (traces, steps, tool calls and decisions) and `retention` (what retention archived or demoted, and its undo); xref:reference/namespaces.adoc[] lists their methods.
+A group of methods on `Memory`, such as `short_term` for conversations and messages or `runs` for agent runs.
+See xref:reference/namespaces.adoc[] for the default and workbench namespaces.
 
 [[glossary-observation]]observation (`Observation`)::
 A summary of a stretch of a conversation's messages, written by the summarize stage.
@@ -165,8 +172,8 @@ The write stage that compares a user's statements and links a statement replaced
 Off by default (`reconcile.enabled`).
 
 [[glossary-reflection]]reflection (`Reflection`)::
-A summary of summaries: of a conversation's observations, or, at user level, of a period or a theme that recurs across conversations.
-Written by the summarize stage.
+A summary of a conversation's observations, a period or a theme that recurs across conversations, written by the summarize stage.
+With agents enabled, period and recurring reflections belong to the agent's space. A reflection supported by a single user's sources stays bound to that user.
 
 [[glossary-relate]]Relate (`RelateStore`)::
 An embedded graph database: it runs inside the Python process and keeps the graph in one file, with no server.
@@ -183,6 +190,10 @@ Search can leave archived items out (`search.exclude_archived`, off by default).
 Off by default (`retention.enabled`).
 Deleting memory is <<glossary-forget,forget>>, not retention.
 
+[[glossary-run]]run (`Run`)::
+One <<glossary-conversation,conversation>> in the workbench, including its messages and any reasoning traces.
+A run may be assigned to one agent or left Unassigned. See xref:how-to/record-runs.adoc[].
+
 [[glossary-sample-graph]]sample graph::
 The store that the trip-planning example of these pages writes: the memory of an assistant helping Alice plan a trip to Lisbon and her partner Bob book a day trip, with one fact in the <<glossary-shared-scope,shared scope>>.
 The live Cypher blocks of these pages run their queries on it, in the browser.
@@ -195,12 +206,17 @@ While version 2 is in development the store also records the draft of it that it
 xref:reference/schema-changelog.adoc[] lists the versions.
 
 [[glossary-scope]]scope (`Scope`)::
-Whose memory a read or write is about, given on the calls that read or write memory: a `user_id`, and optionally a `conversation_id` and a `workspace_id`.
-Every call that takes a scope filters on its user. `flush()` may instead take `None` to process every user's pending messages; the `Tool` nodes are shared by every user; and a fulltext index's word statistics cover every user's text (xref:explanation/scope-and-isolation.adoc[]).
+The selection of memory a trusted program passes to a call. It names a user and optionally a conversation.
+With agents enabled, it can also select an agent and a team, or request a wide read with `Scope.agent()` or `Scope.workspace()`.
+See xref:reference/scope.adoc[].
 
 [[glossary-section]]section (`ContextSection`)::
 A named part of a <<glossary-context,context>>, such as `excerpts`, the messages search found, or `timeline`, a user's turns across conversations.
 Every section but `excerpts` is off by default.
+
+[[glossary-session]]session (`MemorySession`)::
+The result of `memory.session()`, which binds calls to the identity, conversation and grants the application supplies in a `SessionContext`.
+See xref:explanation/scope-and-isolation.adoc#session-permissions[session permissions].
 
 [[glossary-setup]]setup (`Memory.setup()`, `setup()`)::
 The call that creates the schema on an empty store, or checks a store already at the library's schema version.
@@ -208,13 +224,18 @@ It returns a `SchemaStatus`.
 `migrate()` is the call that moves a store from an older schema.
 
 [[glossary-shared-scope]]shared scope::
-A scope whose `user_id` is the empty string, `Scope("")`.
-Items written with it belong to no user and are stored with no `userId` property.
-Only a read in the shared scope finds them: a user's scope never does, and the shared scope reads nothing of any user's.
+The scope `Scope("")`.
+By default, it reads and writes a separate partition for items without a user.
+With agents enabled, it reads workspace memory only and cannot be used with `forget()`.
 
 [[glossary-skill]]skill (`Skill`)::
-A procedure an agent can follow, learned by `learn()` from the agent's completed traces, with versions, steps and components.
-Found again with `recall_procedures()`.
+A versioned procedure an agent can follow.
+With agents off, `learn()` derives skills from a user's completed traces.
+With agents on, an agent's draft skill needs xref:how-to/distill-skills.adoc[publication] before recall can return it.
+
+[[glossary-space]]space::
+The unit of access for memory. Its key names the user, agent, team or workspace that holds an item.
+Read access to an agent's space can be further limited by the user binding of an individual item.
 
 [[glossary-statement]]statement (`Statement`)::
 The common label of facts, preferences, decisions and policy rules.
@@ -238,7 +259,8 @@ Search can leave superseded facts and preferences out (`search.exclude_supersede
 == T–Z
 
 [[glossary-tenant]]tenant::
-A customer or group of users that an application keeps apart from the others, for example in a database of its own; the library itself knows only users (xref:explanation/scope-and-isolation.adoc[]).
+A customer or group of users that an application keeps apart from the others, for example in a database of its own.
+See xref:explanation/scope-and-isolation.adoc[].
 
 [[glossary-tombstone]]tombstone (`Tombstone`)::
 A record that a memory or revision was forgotten. It holds its public identifier and deletion metadata, including the local space, without the memory's content. See xref:how-to/forget-and-delete.adoc[].
@@ -252,22 +274,23 @@ One call of a tool by an agent, made in a step: the tool's name, its arguments a
 Written with `reasoning.record_tool_call()`; each call is linked to a shared `Tool` node for its tool.
 
 [[glossary-trace]]trace (`Trace`, `ReasoningTrace`)::
-A record of one run of an agent on one task, in a conversation: its steps, their tool calls, and its outcome.
+A record of an agent's steps, tool calls and outcome on one task.
+One workbench <<glossary-run,run>> can hold several traces.
 Started with `reasoning.start_trace()` and finished with `complete_trace()`.
 The Python object is `Trace`; the stored label is `ReasoningTrace`.
-_Also called_: agent run, reasoning trace.
+_Also called_: reasoning trace.
 
 [[glossary-user]]user (`Scope.user_id`)::
 The person whose memory it is, named by a string the caller chooses.
-Every item belongs to one user or is shared; a read sees only the scope's user's items.
-The library does not authenticate users: the caller is trusted to pass the right `user_id`.
+The application authenticates the user and supplies the correct `user_id`.
+When agents are enabled, a user can also see shared items in the spaces they can read.
 
 [[glossary-window]]window::
 The messages a write stage sends to the language model in one call: a run of a conversation's pending messages, with a few earlier ones for context.
 
-[[glossary-workspace]]workspace (`Scope.workspace_id`)::
-An optional label written on conversations, entities, traces and skills.
-It isolates nothing: separate workspaces are separate databases, chosen by the store.
+[[glossary-workspace]]workspace::
+One store. With agents enabled, the key `org:` identifies workspace memory and `Scope.workspace()` gives a trusted program a wide read.
+The optional `workspace_id` is metadata. Use separate databases to isolate workspaces.
 
 [[glossary-write-stage]]write stage (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`)::
 One kind of processing that `flush()` runs over stored messages, traces or conversations, writing what it derives.

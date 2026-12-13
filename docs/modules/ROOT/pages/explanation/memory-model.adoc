@@ -57,7 +57,10 @@ xref:reference/namespaces.adoc[] lists every method of each namespace.
 
 == What belongs to a conversation and what belongs to a user
 
-Every item of memory belongs to one user, or to the shared scope (xref:explanation/scope-and-isolation.adoc[]); the registry of tool names below is the one exception.
+By default, memory belongs to one user or to the shared scope.
+With agents enabled, a statement can also belong to an agent or team and new entities belong to the workspace.
+See xref:explanation/scope-and-isolation.adoc#isolation-table[which spaces each caller can read].
+The examples below use the default configuration.
 Some also belong to one conversation:
 
 * *Conversation-level*: messages and traces live in a conversation, and so do a trace's steps and tool calls.
@@ -67,7 +70,9 @@ A fact or preference written in a conversation's scope remembers that conversati
 An entity your code stores records no conversation at all.
 * *Shared by every user of the database*: the registry of tool names that tool calls point to.
 
-The practical consequence: narrowing a search to a conversation narrows the messages and traces it returns, not the facts, preferences and entities, which are always searched across the user's conversations.
+A conversation narrows message search.
+Trace search covers the user's conversations by default and respects the conversation when agents are enabled.
+Facts, preferences and entities remain searchable across conversations in readable spaces.
 
 The diagram shows each kind of node, who it belongs to, the namespace whose methods write it, and the links that only an optional processing step writes:
 
@@ -147,10 +152,12 @@ Statements and entities you write explicitly are stored, searchable with `search
 == Agents and their runs
 
 With `agents.enabled`, a conversation is also a run.
+Agents are off by default.
 A run can have several traces and one agent.
 Runs with no agent form the Unassigned group.
 A workspace member can move runs to an active agent.
 Agent memories supported only by those runs follow them.
+The previous agent's space gets a withdrawal record for each moved memory.
 If another run still supports a memory, it stays with the previous agent.
 
 The agent record, an agent principal and the part after `agent:` in its space key use the same id.
@@ -182,7 +189,9 @@ A domain fact can still name a person.
 A personal fact misclassified as a domain fact the same way in two users' conversations becomes readable by all users of that agent.
 
 Observations and conversation reflections keep the user id in the agent's space.
-Period and recurring summaries across users stay with the agent and have no user id.
+Period and recurring reflections built from just one user's conversations stay bound to that user.
+When several users contribute, the reflection stays with the agent and has no user id.
+If an erasure leaves only one user's evidence, the binding returns.
 Sharing extracted entities and relations, releasing corroborated facts and sharing these summaries depart from the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol] section 5.2 rule that derived data should stay within its narrowest source.
 The safeguards differ.
 Entities are intentionally shared within this workspace, so use separate databases for callers who cannot share them.
@@ -192,11 +201,13 @@ The summaries stay within one agent.
 === Skill publication
 
 A requested skill starts as a draft in its owning agent's space.
-Only workbench members can inspect its text in `skills.get()` and `skills.list()`.
-Other readers of that space get ids and counts.
+To inspect its text in `skills.get()` and `skills.list()`, a reviewer needs read access to that space and a wide read of users' runs.
+Other readers of that space see ids, counts and status.
+Drafts stay out of general lookup, search, context and recall.
 Publication enables recall, and choosing the workspace audience moves the same current version to `org:`.
 Withdrawing that publication records the space it left and returns it to its agent.
 This single current version differs from the separate copies described in sections 5.1 through 5.3 of the protocol.
+The library tracks the sources of each version separately during xref:explanation/forgetting-and-retention.adoc#shared-erasure[erasure].
 See xref:how-to/distill-skills.adoc[].
 
 == Related

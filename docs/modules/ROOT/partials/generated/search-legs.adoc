@@ -147,7 +147,7 @@ a|`context.entity_leg` = `False` +
 |`context()` only, with the Outline section on
 
 |Searches
-|The user's turns behind the observations the Outline section ranked best, in that order. It runs only for a query judged broad, and is not reported otherwise.
+|Readable turns behind the observations the Outline section ranked best, in that order. It runs only for a query judged broad, and is not reported otherwise.
 
 |Needs
 |Observations, which the summarize write stage writes with an LLM.
@@ -239,7 +239,7 @@ a|`context.spread_leg` = `False` +
 |`context()` only
 
 |Searches
-|Personalized PageRank from the seed entities over a projection of the user's statements, entities and messages, made for the call and dropped after it. Gated as the `spread` leg is, by `context.expansion_min_entities` and `context.expansion_from_hits`.
+|Personalized PageRank from the seed entities over a projection of the caller’s readable statements, entities and messages, made for the call and dropped after it. Gated as the `spread` leg is, by `context.expansion_min_entities` and `context.expansion_from_hits`.
 
 |Needs
 |Neo4j with the Graph Data Science plugin. On a store without it, `context()` raises `ConfigError` before it reads anything; the leg is never skipped for that reason. Each statement is bounded by `analytics.query_timeout_seconds`.

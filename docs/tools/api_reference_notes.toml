@@ -20,7 +20,7 @@
 # --- Memory ----------------------------------------------------------------------------------
 
 [Memory]
-text = "The memory of an agent, over one graph store. Every read and write goes through it, and the calls that select memory take a `Scope` that says whose memory it is about; `flush()` may instead select the whole store with `None`."
+text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]
 review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
 ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
@@ -58,7 +58,7 @@ ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `ll
 
 ["Memory.session"]
 text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions]."
-returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope` and `session_id` from those calls."
+returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope`, `session_id` and `by`. An explicit `agent_id` on a workbench method selects the target agent and leaves the acting principal unchanged."
 ["Memory.session".params]
 context = "The `SessionContext` supplied by your application."
 ["Memory.session".raises]
@@ -77,11 +77,11 @@ EmbeddingMismatchError = "`embedding.dimensions` differs from the store's vector
 
 ["Memory.remember"]
 text = "Stores messages in the scope's conversation, in order, in one write, and creates the conversation on first use. Nothing is extracted or summarised; that is the work of `flush()`, when a write stage is on."
-scope = "The messages go to the scope's conversation, owned by its user (or by no user, for the shared scope). `workspace_id` is written on a new conversation."
+scope = "The conversation belongs to the user or, with agents off, to the shared partition. New conversations record `workspace_id`. With agents on, a conversation is also a run. A session needs write permission on the user space."
 returns = "The stored messages, in the order given, each with its id and its place in the conversation (`index`)."
 ["Memory.remember".params]
 scope = "Whose conversation the messages go to."
-messages = "A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored."
+messages = "A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `after_step_id`, `token_count`, `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored."
 ["Memory.remember".raises]
 NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -98,7 +98,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["Memory.flush"]
 text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
-scope = "`None` selects the whole store. A `Scope` selects one user, one conversation, or the shared items (`user_id` `''`). A conversation must exist and belong to the scope's user. Per-user after-pass steps do not run for a conversation scope: each returns a no-work report with a note directing the caller to flush at user scope."
+scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements."
 needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
 returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach."
 ["Memory.flush".params]
@@ -183,7 +183,7 @@ TypeError = "`identifier` must be a string."
 
 ["Memory.search"]
 text = "Searches the memory for items that match a query: each kind is searched by a fulltext leg and, with an embedder, a vector leg, and the legs' hits are merged rank by rank."
-scope = "Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items."
+scope = "A conversation limits message search and, with agents on, trace search. Facts, preferences and entities span conversations. With agents enabled, each requested kind needs a readable space. A wide read of run text across users can span conversations. See xref:reference/scope.adoc[scope and session grants]."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The hits, kind by kind in the order of `kinds`, at most `k` of each kind, and a report for every leg, saying whether it ran."
 ["Memory.search".params]
@@ -201,7 +201,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["Memory.context"]
 text = "Assembles the memory relevant to a query into named sections of text, ready to put in a prompt. With the default configuration it is one section, `excerpts`: the messages `search()` finds, whole, oldest first. Calls no model beyond the embedder."
-scope = "As `search()`: messages in the scope's conversation when it has one, otherwise in all the user's conversations; every other section reads the user's items."
+scope = "Each section uses the caller’s readable spaces, including follow-up reads and evidence ids. A workspace session with run access across users reads authorized conversations independently of its own session id. With agents enabled, conflicts appear as `ContextLine.conflict_id` metadata."
 needs = "Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science."
 returns = "The rendered text, its sections with the ids of the items behind each line, a report for every search leg it ran, and the estimated tokens."
 ["Memory.context".params]
@@ -217,9 +217,9 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["Memory.learn"]
 text = "Distils reusable skills, and optionally policy rules, from the scope's completed reasoning traces, with one model call per family of similar tasks that needs one. `flush()` does not run it."
-scope = "Reads the traces of the scope's user (or of the shared scope) across all their conversations."
-needs = "xref:reference/configuration.adoc#config-learn[`learn.enabled`], off by default: while it is off, `learn()` returns an empty result without touching the store. An `llm`. With `learn.grouping` set to `gds`, an embedder and Graph Data Science."
-returns = "One report, for the stage named `learn`."
+scope = "Pass a user or shared scope without a conversation. Sessions always bind a conversation. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead."
+needs = "With agents disabled, a valid writable call returns an empty result unless xref:reference/configuration.adoc#config-learn[`learn.enabled`] is on. Learning requires an LLM. The `gds` grouping also needs an embedder and Graph Data Science."
+returns = "An empty result when disabled, otherwise a report for the `learn` stage."
 ["Memory.learn".params]
 scope = "Whose traces to learn from."
 ["Memory.learn".raises]
@@ -239,8 +239,8 @@ ModelCallError = "a failed model call is caught inside learn() (`write.llm.gathe
 
 ["Memory.recall_procedures"]
 text = "Recalls the learned skills and policy rules that fit a task, each cut to a character budget, as a context with one section, `procedures`. Calls no model beyond the embedder."
-scope = "Reads the skills and rules of the scope's user (or of the shared scope); the conversation is not used."
-needs = "Something `learn()` wrote: with nothing learned, the result is empty. An embedder for the vector legs; the fulltext legs run without one."
+scope = "Reads accessible skills and rules across conversations. With agents enabled, recall excludes drafts and withdrawn skills. A session can read publications only in its readable spaces."
+needs = "Skills or rules from `learn()` with agents off, or accessible publications from xref:how-to/distill-skills.adoc[skill jobs] with agents on. An embedder adds vector matches to fulltext search."
 returns = "A context with one section, `procedures`, or no section when nothing fits."
 ["Memory.recall_procedures".params]
 task = "The task to find procedures for."
@@ -255,8 +255,8 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.recall_traces"]
-text = "Recalls the scope user's past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder."
-scope = "Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation."
+text = "Recalls the accessible past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder."
+scope = "With agents off, reads traces across conversations. With agents on a conversation limits trace retrieval unless a wide grant permits run text across users. A numbers-only grant cannot read traces."
 needs = "Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs."
 returns = "A context with one section, `traces`, or no section when nothing is found. Failed traces are added as warnings, up to `context.traces_warnings`, and not counted in `k`."
 ["Memory.recall_traces".params]
@@ -272,9 +272,9 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.forget"]
-text = "Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now."
-scope = "With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope deletes shared data only when agents are off. With agents enabled, a program can forget an agent’s private memory with `Scope.agent(id)`. The agent’s runs become Unassigned."
-returns = "When it finishes, the scope's items are deleted. Tool names, which are shared by every user, are kept."
+text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
+scope = "A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope(\"\")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories."
+returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation."
 ["Memory.forget".params]
 reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `error`."
 by = "The requester id, if known. A session uses its own principal."
@@ -333,7 +333,7 @@ scope = "As `remember()`."
 returns = "The stored messages, in the order given."
 ["ShortTermMemory.add_messages".params]
 scope = "Whose conversation the messages go to."
-messages = "Mappings with `role` and `content`, and optionally `metadata`, `created_at` and `id`, as for `remember()`."
+messages = "Mappings with `role` and `content`, and optionally `after_step_id`, `token_count`, `metadata`, `created_at` and `id`, as for `remember()`."
 session_id = "A lookup key recorded on the conversation, if it has none yet."
 ["ShortTermMemory.add_messages".raises]
 NotFoundError = "A message names a step outside this conversation."
@@ -351,7 +351,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ShortTermMemory.get_conversation"]
 text = "Reads the scope's conversation with its messages, in the order they were said."
-scope = "Only a conversation of the scope's user is returned."
+scope = "Reads the selected conversation only when the caller can read its messages."
 returns = "The conversation with its messages, or `None` when the user has no conversation with that id."
 ["ShortTermMemory.get_conversation".params]
 scope = "The conversation to read."
@@ -363,7 +363,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ShortTermMemory.list_sessions"]
 text = "Lists the user's conversations, the most recently created first, with their message counts and without their messages."
-scope = "Lists every conversation of the scope's user; a `conversation_id` in the scope is ignored."
+scope = "Lists accessible conversations independently of the selected conversation. A numbers-only grant does not permit reading messages."
 returns = "Up to `limit` conversations, each with an empty `messages`."
 ["ShortTermMemory.list_sessions".params]
 scope = "Whose conversations to list."
@@ -375,7 +375,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ShortTermMemory.search_messages"]
 text = "Searches messages: `search()` with the one kind `message`."
-scope = "Messages in the scope's conversation when it has one, otherwise in all the user's conversations."
+scope = "Reads messages in the selected conversation, or across authorized conversations when no conversation filter applies. With agents enabled a session needs a read that includes run text."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The message hits and a report for each leg."
 ["ShortTermMemory.search_messages".params]
@@ -391,7 +391,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["ShortTermMemory.delete_message"]
 text = "Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it."
-scope = "Only a message of the scope's user is deleted, and, when the scope has a `conversation_id`, only one in that conversation."
+scope = "Deletes one message of the selected user and, when specified, conversation. A session needs a read covering run text and forget permission on the user space."
 returns = "`True` when the message existed in the scope and is deleted; `False`, with nothing written, otherwise."
 ["ShortTermMemory.delete_message".params]
 reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `error`."
@@ -411,7 +411,7 @@ EmbeddingLengthError = "the length check runs on every write's parameters, and t
 
 ["ShortTermMemory.clear_session"]
 text = "Deletes the scope's conversation and everything recorded in it: `forget()` for a scope with a conversation."
-scope = "As `forget()` with a `conversation_id`."
+scope = "As `forget()` with a conversation. A session needs a read covering run text and forget permission on the user space."
 ["ShortTermMemory.clear_session".params]
 scope = "The conversation to delete."
 ["ShortTermMemory.clear_session".raises]
@@ -427,18 +427,18 @@ QuotaError = "This call uses the common write admission but cannot write a charg
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
 [LongTermMemory]
-text = "Entities, the relationships between them, facts and preferences. Everything here belongs to the scope's user, not to one conversation."
+text = "Entities, relationships, facts and preferences across conversations. With agents on, the caller’s readable spaces determine which items are visible."
 
 ["LongTermMemory.add_entity"]
-text = "Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias; a new description replaces the old one."
-scope = "The entity belongs to the scope's user; a `conversation_id` is not recorded on it."
+text = "Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, each agent can contribute a description."
+scope = "With agents off, writes to the selected partition. With agents on, contributes to a workspace entity. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`. The chosen description can come from another agent."
 needs = "Nothing. With an embedder, the entity's name and description are embedded."
 returns = "The stored entity. When the entity was merged into another, the entity it was merged into."
 ["LongTermMemory.add_entity".params]
 by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
 scope = "Whose entity it is."
 name = "The entity's name."
-entity_type = "Its type, such as `person` or `location`, stored as first given; entities of the same user match on the type whatever its case (the key uses the lower-case form), and a match keeps the type already stored."
+entity_type = "The type, such as `person` or `location`. The key uses the lower-case form. An existing entity keeps the spelling first stored."
 description = "A short description. `None`: the stored description, if any, is kept."
 ["LongTermMemory.add_entity".raises]
 TypeError = "The writer id `by` must be a string when supplied."
@@ -457,19 +457,19 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.get_entity"]
 text = "Reads one entity by id, live or merged."
-scope = "Only an entity of the scope's user is returned."
+scope = "Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants."
 returns = "The entity. A merged entity has `merged_into` set."
 ["LongTermMemory.get_entity".params]
 scope = "Whose entity it is."
 entity_id = "The entity's id."
 ["LongTermMemory.get_entity".raises]
-NotFoundError = "The scope's user has no entity with that id. (`get_entity_by_name()` returns `None` instead.)"
+NotFoundError = "No entity with that id is visible. `get_entity_by_name()` returns `None` for a missing match."
 ["LongTermMemory.get_entity".ignore]
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["LongTermMemory.get_entity_by_name"]
 text = "Finds the live entity whose name, or one of whose aliases, is exactly this text, case included: `lisbon` does not find `Lisbon`."
-scope = "Only an entity of the scope's user is returned."
+scope = "Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants."
 returns = "The entity, the one whose own name matches first, or `None`."
 ["LongTermMemory.get_entity_by_name".params]
 scope = "Whose entity it is."
@@ -479,7 +479,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.search_entities"]
 text = "Searches entities: `search()` with the one kind `entity`."
-scope = "The user's entities."
+scope = "Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The entity hits and a report for each leg."
 ["LongTermMemory.search_entities".params]
@@ -494,7 +494,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["LongTermMemory.add_relationship"]
 text = "Stores a relationship from one entity to another. A type listed in `long_term.allowed_relations` becomes the relationship's type in the graph; any other is stored as `RELATED_TO`, with the name given in lower case in its `predicate`. Storing the same relationship again adds or replaces the properties given."
-scope = "Both entities must be live entities of the scope's user."
+scope = "Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`."
 returns = "The stored relationship."
 ["LongTermMemory.add_relationship".params]
 scope = "Whose entities they are."
@@ -516,7 +516,7 @@ EmbeddingLengthError = "the length check runs on every write's parameters, and r
 
 ["LongTermMemory.get_related_entities"]
 text = "Finds the live entities within a number of hops of an entity, over relationships in either direction."
-scope = "Only the scope user's entities, over relationships between them."
+scope = "Follows relationships between readable entities. With agents enabled the same space restrictions apply to each endpoint."
 returns = "The related entities, ordered by name; an empty list for an unknown entity."
 ["LongTermMemory.get_related_entities".params]
 scope = "Whose entities they are."
@@ -530,7 +530,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.merge_duplicate_entities"]
 text = "Merges one entity into another: the target gains the source's relationships, and its names as aliases, and the source is kept as a record pointing at the target (`merged_into`)."
-scope = "Both entities must be live entities of the scope's user."
+scope = "Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`."
 returns = "The target entity after the merge."
 ["LongTermMemory.merge_duplicate_entities".params]
 by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
@@ -578,7 +578,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["LongTermMemory.add_preference"]
-text = "Stores a preference of the user, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written."
+text = "Stores a personal or team preference, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written."
 scope = "The default destination is personal. With agents enabled, the team level is also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset."
 returns = "The stored preference."
 ["LongTermMemory.add_preference".params]
@@ -605,7 +605,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.search_preferences"]
 text = "Searches preferences: `search()` with the one kind `preference`, optionally in one category."
-scope = "The user's preferences, across conversations."
+scope = "Searches readable preferences across conversations. With agents enabled a session’s grants determine which spaces contribute results."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The preference hits and a report for each leg."
 ["LongTermMemory.search_preferences".params]
@@ -621,7 +621,7 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["LongTermMemory.search_facts"]
 text = "Searches facts: `search()` with the one kind `fact`."
-scope = "The user's facts, across conversations."
+scope = "Searches readable facts across conversations. With agents enabled a session’s grants determine which spaces contribute results."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "The fact hits and a report for each leg."
 ["LongTermMemory.search_facts".params]
@@ -744,7 +744,7 @@ EmbeddingLengthError = "the length check runs on every write's parameters, and t
 
 ["ReasoningMemory.get_trace_with_steps"]
 text = "Reads a trace with its steps, in order, and each step's tool calls."
-scope = "Only a trace of the scope's user is returned."
+scope = "Reads the trace and its steps only when the caller can read that run’s text."
 returns = "The trace with its steps, or `None` when the scope's user has no trace with that id."
 ["ReasoningMemory.get_trace_with_steps".params]
 scope = "Whose trace it is."
@@ -752,7 +752,7 @@ trace_id = "The trace's id."
 
 ["ReasoningMemory.list_traces"]
 text = "Lists traces, the most recently started first, without their steps."
-scope = "The scope's conversation's traces when it has one, otherwise all the user's."
+scope = "Lists readable traces in the selected conversation, or across readable conversations when no conversation filter applies."
 returns = "Up to `limit` traces."
 ["ReasoningMemory.list_traces".params]
 scope = "Whose traces to list."
@@ -764,7 +764,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ReasoningMemory.get_tool_stats"]
 text = "Counts the tool calls recorded in the scope's traces, per tool: calls, successes, failures and average duration."
-scope = "Counts the calls of the user's traces, or only of the conversation's traces when the scope has a `conversation_id`."
+scope = "Counts calls in readable traces, restricted to the selected conversation when a conversation filter applies."
 returns = "One record per tool, the most called first."
 ["ReasoningMemory.get_tool_stats".params]
 scope = "Whose tool calls to count."
@@ -774,7 +774,7 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ReasoningMemory.get_similar_traces"]
 text = "Searches traces whose task is near this one: `search()` with the one kind `trace`."
-scope = "The user's traces, across conversations."
+scope = "With agents off, reads traces across conversations. With agents on a conversation limits trace retrieval unless a wide grant permits run text across users. A numbers-only grant cannot read traces."
 needs = "Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs."
 returns = "The trace hits and a report for each leg."
 ["ReasoningMemory.get_similar_traces".params]
@@ -847,7 +847,7 @@ EmbeddingLengthError = "the length check runs on every write's parameters, and t
 
 ["ReasoningMemory.get_precedents"]
 text = "Searches the user's past decisions near a situation, merged as `search()` merges its legs. Decisions that a later one superseded are included."
-scope = "The user's decisions, across conversations."
+scope = "Reads decisions across conversations in the caller’s readable spaces. A hidden source or precedent is omitted."
 needs = "An embedder for the vector leg; without one, only the fulltext leg runs."
 returns = "Hits of kind `decision` whose items are `Decision` records, and a report for each leg."
 ["ReasoningMemory.get_precedents".params]
@@ -933,16 +933,16 @@ EmbeddingLengthError = "Retention updates carry no embeddings."
 # --- Scope -----------------------------------------------------------------------------------
 
 [Scope]
-text = "Whose memory a call is about: a user, and optionally one of the user's conversations. Every call that reads or writes memory takes one, and every query the library sends filters on it."
+text = "The user and optional conversation for a call. With agents enabled, a program can also name an agent or team, or use a wide scope to read across users. A session binds the scope and uses the grants supplied by the application."
 [Scope.fields]
-agent_id = "The agent acting for this user. A non-empty string or `None`. Requires `agents.enabled`."
-team_id = "The team for direct team writes and for reads through a program scope. A non-empty string or `None`. Requires `agents.enabled`."
-user_id = "The user. The empty string `''` is the shared scope: items stored in it have no user, and only a shared scope reads them."
+agent_id = "The agent serving a user. Requires `agents.enabled`. Select Unassigned across users with `Scope.agent(\"\")`."
+team_id = "The team for direct writes and for reads through a program scope. A team write requires `agents.enabled`, a team and an end user. Session reads depend on team grants."
+user_id = "The end user. With agents off, `Scope(\"\")` selects the shared partition. With agents on, it reads only shared workspace memory. Wide scopes also have an empty user id."
 conversation_id = "One of the user's conversations. Required by the calls that write into a conversation; narrows message search, `delete_message()`, `list_traces()`, `get_tool_stats()`, `retention.archived()` and `forget()` to it."
 workspace_id = "Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store."
 [Scope.raises]
-TypeError = "`user_id` is not a string."
-ValueError = "`conversation_id` or `workspace_id` is given and is not a non-empty string."
+TypeError = "`user_id`, `agent_id` or `team_id` is supplied with the wrong type."
+ValueError = "A supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent(\"\")` for a wide read of Unassigned."
 
 ["Scope.agent"]
 text = "Creates the wide scope for one agent. It allows no direct writes or reads of personal text."
@@ -960,10 +960,10 @@ text = "Creates the wide scope of a workbench member. It reads runs across users
 returns = "A wide scope for the workspace."
 
 ["Scope.shared"]
-text = "`True` for the shared scope, whose `user_id` is `''`."
+text = "`True` for an empty user id outside a wide scope. Both `Scope.agent(id)` and `Scope.workspace()` return `False` for this property."
 
 ["Scope.params"]
-text = "The scope as query parameters, under the property names the graph stores: `userId` (`None` for the shared scope), `conversationId` and `workspaceId`. Useful for your own Cypher queries."
+text = "Returns `userId` (or `None` for an empty user), `conversationId` and `workspaceId`, plus `agentId`, `teamId` and `wide` when set. The parameters alone do not enforce grants in custom queries."
 returns = "A new dictionary."
 
 [Principal]
@@ -988,8 +988,8 @@ ValueError = "An invalid space, permission or part, or a part on anything other 
 [SessionContext]
 text = "The identity and conversation your application binds with `memory.session()`. The application supplies the principal and decides who may act for the user."
 [SessionContext.fields]
-session_id = "The non-empty conversation id."
-user_id = "The end user. The empty string selects shared memory."
+session_id = "The non-empty session id. It identifies the conversation for user calls. A wide read of run text across users can span conversations."
+user_id = "The end user. With agents off an empty string selects the shared partition. With agents on an empty string means there is no end user. Grants control access, including wide reads across users."
 agent_id = "The agent, or an empty string for no agent. Must match the principal's id for an agent principal."
 origin = "The store identity available as `memory.origin` after setup."
 principal = "The person or program acting for the user."
@@ -1036,7 +1036,7 @@ judged_prompt = "The prompt it was judged with, or `None`."
 judged_message_count = "How many messages the judgement read, or `None`; compare it with `message_count`."
 
 [Entity]
-text = "A person, place, organisation or other thing in the user's memory."
+text = "A person, place, organisation or other thing in memory. With agents enabled new entities are shared across the workspace. Existing personal entities keep their owner."
 [Entity.fields]
 identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
 rev = "The opaque revision id for this content, when present."
@@ -1047,7 +1047,7 @@ created_at = "When it was first stored."
 description = "Its description, or `None`."
 canonical_name = "Its canonical name: the first name stored, or the one a merge gave it."
 aliases = "Other spellings it was stored or merged under."
-key = "The key that identifies it among the user's entities: the user, the type and the normalised name."
+key = "The owner, type and normalised name identify an explicit entity. New workspace entities use a workspace key. Some extracted entities also include a conversation in their key."
 user_id = "Its user; `None` in the shared scope."
 updated_at = "When it was last updated, or `None`."
 merged_into = "The id of the entity it was merged into, or `None` for a live entity."
@@ -1635,7 +1635,7 @@ overwrite = "Replace an existing file at `snapshot_path`."
 SnapshotError = "The store file does not exist, a connection holds it or it is not a store, or `snapshot_path` exists and `overwrite` is false."
 
 ["snapshot.restore_relate"]
-text = "Copies a snapshot back to a Relate store file, which must be closed if it exists. The store file it writes is readable and writable by its owner only (mode 600 on Linux and macOS)."
+text = "Copies a snapshot back to a Relate store file, which must be closed if it exists. The store file it writes is readable and writable by its owner only (mode 600 on Linux and macOS). A file copy cannot apply later erasures and can restore deleted content."
 returns = "The store's path."
 ["snapshot.restore_relate".params]
 snapshot_path = "The snapshot file."
@@ -1655,15 +1655,15 @@ SnapshotError = "The store has no schema record; holds a node with a label a sna
 ValueError = "A node has none of the labels the snapshot format knows."
 
 ["snapshot.restore_graph"]
-text = "Loads a snapshot into a store that has been through `setup()` with the same schema version and draft and the same embedding settings, and holds no data. A snapshot whose header records no draft, written before drafts, matches only a store with none. It is not one transaction: if it fails part way, wipe the target before trying again."
-returns = "The counts restored and the schema settings."
+text = "Load a graph snapshot into a store with matching schema version, draft and embedding settings. The target can hold metadata, tombstones and withdrawals but no other data. Existing erasure records must match the snapshot origin. A successful restore adopts the recorded origin when present. If a restore fails part way through, clear the partial data before retrying. See xref:how-to/snapshot-restore.adoc[recovery limits]."
+returns = "Restored counts, skipped nodes and relationships, and the schema settings."
 ["snapshot.restore_graph".params]
 forgotten = "Optional store or graph snapshot from the same origin with newer tombstones, withdrawals and erasure records. Supply it when recovering an older backup."
 store = "The store to load into."
 path = "The snapshot file."
 ["snapshot.restore_graph".raises]
 StoreError = "The store declares a `read_only` that is not a bool."
-SnapshotError = "The file is not a snapshot; the target has no schema record, another schema version or draft, other embedding settings, or data already; the file holds a label it cannot write; or the restore failed part way or restored other counts."
+SnapshotError = "The snapshot is invalid, the schema or embedding settings differ, the target holds other data, the origins of deletion records disagree, or the restore fails part way through or restores incorrect counts."
 ValueError = "A node in the file has none of the labels the snapshot format knows."
 ReadOnlyError = "The target store was opened read-only. Nothing is read from the file and nothing is written."
 
@@ -1908,7 +1908,7 @@ NotFoundError = "Only the update path checks for a missing existing agent."
 
 ["AgentsMemory.get"]
 text = "Looks up one active or retired agent."
-scope = "The workspace or the agent\u2019s own wide reader."
+scope = "Use `Scope.workspace()`, the matching `Scope.agent(id)`, or a session with a read on that agent and a read on `user:*`. A numbers-only wide read suffices. The grants of an agent serving a single user do not include that wide read."
 returns = "The agent or `None`."
 ["AgentsMemory.get".params]
 scope = "The caller\u2019s scope."
@@ -1954,7 +1954,7 @@ IdConflictError = "Only the create path checks for id reuse."
 
 ["AgentsMemory.criteria"]
 text = "Reads an immutable revision of the criteria."
-scope = "The workspace or the agent\u2019s own wide reader."
+scope = "Use `Scope.workspace()`, the matching `Scope.agent(id)`, or a session with a read on that agent and a read on `user:*`. A numbers-only wide read suffices. The grants of an agent serving a single user do not include that wide read."
 returns = "The revision or `None`."
 ["AgentsMemory.criteria".params]
 scope = "The caller\u2019s scope."
@@ -2117,7 +2117,7 @@ text = "Request distillation, review drafts and manage publication. Requires `ag
 
 ["SkillsMemory.distill"]
 text = "Queue one draft for the requested agent. Run it with `engine.run_stage()`."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The worker runs the requested job separately with `engine.run_stage()`."
 returns = "The requested job in its selecting stage."
 ["SkillsMemory.distill".params]
 scope = "The caller’s agent or workspace scope."
@@ -2128,7 +2128,7 @@ agent_id = "Required for a workspace scope, implicit for an agent scope. Session
 
 ["SkillsMemory.job"]
 text = "Read progress without draft text."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Requires a read on the owning agent. The job stays there even after the skill is published to the workspace."
 returns = "The stage, job id, skill id on success and error code on failure."
 ["SkillsMemory.job".params]
 scope = "The caller’s agent or workspace scope."
@@ -2136,7 +2136,7 @@ job_id = "The id returned by `distill()`."
 
 ["SkillsMemory.list"]
 text = "List readable skills newest first."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Read the skill in its current space. An agent read permits draft metadata. Draft text and supporting trace ids also require a wide read of `user:*` covering at least runs."
 returns = "Visible skill records, with draft text only for workbench members."
 ["SkillsMemory.list".params]
 scope = "The caller’s agent or workspace scope."
@@ -2144,7 +2144,7 @@ limit = "Maximum number to return."
 
 ["SkillsMemory.get"]
 text = "Read one skill."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Read the skill in its current space. An agent read permits draft metadata. Draft text and supporting trace ids also require a wide read of `user:*` covering at least runs."
 returns = "Its current version, with draft text only for workbench members."
 ["SkillsMemory.get".params]
 scope = "The caller’s agent or workspace scope."
@@ -2152,7 +2152,7 @@ skill_id = "The id of the skill."
 
 ["SkillsMemory.check_drift"]
 text = "Check later tool calls for a change that can break this procedure."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Requires a read on the skill’s current space and on the owning agent. The check writes the drift status and returns no draft text."
 returns = "The updated drift status and reason code with skill metadata."
 ["SkillsMemory.check_drift".params]
 scope = "The caller’s agent or workspace scope."
@@ -2160,7 +2160,7 @@ skill_id = "The id of the skill."
 
 ["SkillsMemory.recall"]
 text = "Rank published skills using the same skill indexes as procedure recall."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Returns only published skills in readable spaces. Drafts and withdrawn skills stay out of recall."
 returns = "Up to `k` matching published skills."
 ["SkillsMemory.recall".params]
 scope = "The caller’s agent or workspace scope."
@@ -2169,7 +2169,7 @@ k = "Maximum number of skills to return."
 
 ["SkillsMemory.publish"]
 text = "Make a skill available for recall, moving it for the workspace audience."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
+scope = "Use `Scope.workspace()` or a session with read access to the current space and share permission on the destination agent or workspace. The session supplies the publisher identity."
 returns = "The published skill."
 ["SkillsMemory.publish".params]
 scope = "The caller’s agent or workspace scope."
@@ -2179,8 +2179,8 @@ by = "Optional actor. A session supplies its principal and refuses this argument
 
 ["SkillsMemory.unpublish"]
 text = "Stop recall and return the skill to its agent."
-scope = "The caller must have access to the target space. Publication requires permission to share there."
-returns = "The unpublished skill."
+scope = "Use `Scope.workspace()` or a session with both read and share on the current publication space. For a workspace publication both permissions must cover `org:`. A share on the owning agent alone does not suffice."
+returns = "The unpublished skill in its owning agent space. A caller without draft text access receives metadata only."
 ["SkillsMemory.unpublish".params]
 scope = "The caller’s agent or workspace scope."
 skill_id = "The id of the skill."
@@ -2250,13 +2250,13 @@ NotFoundError = "The requested run, skill or job is missing or outside the reada
 EmbeddingLengthError = "This call writes metadata without embedding any text."
 
 ["SkillsMemory.unpublish".raises]
-VisibilityError = "The caller lacks the required permission for the target space."
+VisibilityError = "The program lacks a workspace scope or the session lacks share permission on the current publication space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
 UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
 TypeError = "A value has the wrong type."
 SchemaError = "The store has not been set up."
 ReadOnlyError = "The memory or its store is read-only."
-NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+NotFoundError = "The skill is missing or the caller cannot read its current space."
 
 [CriterionResult]
 text = "One assessed criterion."
@@ -3004,7 +3004,7 @@ EmbeddingLengthError = "The shared write guard receives no embeddings in this ca
 
 ["Memory.counts"]
 text = "Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines."
-scope = "Requires agents enabled and workspace access, including share on `org:` through a session."
+scope = "Enable agents and use `Scope.workspace()` or a session with `share` on `org:`."
 returns = "The store inventory."
 ["Memory.counts".params]
 scope = "The workspace scope."
@@ -3017,7 +3017,7 @@ ValueError = "Both the permission and the workspace key are constants."
 
 ["Memory.wipe"]
 text = "Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals."
-scope = "Requires agents enabled and a workspace scope or an administrator session with forget on `org:`."
+scope = "Enable agents and use `Scope.workspace()` or a session with both `read` and `forget` on `org:`. A write grant includes read. Sharing alone permits inventory only."
 returns = "The number of nodes removed."
 ["Memory.wipe".params]
 scope = "The workspace scope."
@@ -3025,13 +3025,13 @@ keep_workbench = "Keep agent and ontology records and their revisions. Pass `Fal
 ["Memory.wipe".raises]
 ConfigError = "Agents are disabled."
 TypeError = "`keep_workbench` is not a boolean."
-VisibilityError = "The caller lacks permission to wipe the store."
+VisibilityError = "The scope is not a workspace scope, or the session lacks read or forget permission on `org:`."
 ["Memory.wipe".ignore]
 ValueError = "Both the permission and the workspace key are constants."
 
 ["Memory.forget_memory"]
 text = "Retires an identifier, or erases the content of just one revision. Repeating the same request has no effect. An erased head never makes an older revision current."
-scope = "An invisible identifier raises `NotFoundError`. A session also needs forget permission on its space."
+scope = "A session needs permission to read the memory and forget it in its space. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space."
 returns = "Completes after writing a content-free tombstone in the deletion transaction."
 ["Memory.forget_memory".params]
 scope = "The reader whose access to check."

@@ -8,7 +8,7 @@
 
 `Memory`, from `neo4j_agent_memory`.
 
-The memory of an agent, over one graph store. Every read and write goes through it, and the calls that select memory take a `Scope` that says whose memory it is about; `flush()` may instead select the whole store with `None`.
+Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store.
 
 // end::Memory.head[]
 
@@ -197,7 +197,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 
 |===
 
-*Returns* `+MemorySession+`. A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope` and `session_id` from those calls.
+*Returns* `+MemorySession+`. A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope`, `session_id` and `by`. An explicit `agent_id` on a workbench method selects the target agent and leaves the acting principal unchanged.
 
 .Errors `session()` raises
 [cols="2,7",options="header"]
@@ -269,7 +269,7 @@ Stores messages in the scope's conversation, in order, in one write, and creates
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` is required: without it the call raises `ValueError`. The messages go to the scope's conversation, owned by its user (or by no user, for the shared scope). `workspace_id` is written on a new conversation.
+*Scope.* `conversation_id` is required: without it the call raises `ValueError`. The conversation belongs to the user or, with agents off, to the shared partition. New conversations record `workspace_id`. With agents on, a conversation is also a run. A session needs write permission on the user space.
 
 .Parameters of `remember()`
 [cols="2,3,2,6",options="header"]
@@ -284,7 +284,7 @@ A coroutine: call it with `await`.
 |`+messages+`
 |`+Sequence[Mapping[str, Any]]+`
 |required
-|A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored.
+|A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `after_step_id`, `token_count`, `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored.
 
 |===
 
@@ -339,7 +339,7 @@ Runs every write stage and after-pass step the configuration switches on until n
 
 A coroutine: call it with `await`.
 
-*Scope.* `None` selects the whole store. A `Scope` selects one user, one conversation, or the shared items (`user_id` `''`). A conversation must exist and belong to the scope's user. Per-user after-pass steps do not run for a conversation scope: each returns a no-work report with a note directing the caller to flush at user scope.
+*Scope.* `None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope("")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements.
 
 *Needs.* At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it.
 
@@ -401,7 +401,7 @@ Searches the memory for items that match a query: each kind is searched by a ful
 
 A coroutine: call it with `await`.
 
-*Scope.* Messages are searched in the scope's conversation when it has one, otherwise in all the user's conversations. Facts, preferences, entities and traces belong to the user and are searched across conversations. The shared scope searches only shared items.
+*Scope.* A conversation limits message search and, with agents on, trace search. Facts, preferences and entities span conversations. With agents enabled, each requested kind needs a readable space. A wide read of run text across users can span conversations. See xref:reference/scope.adoc[scope and session grants].
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -551,7 +551,7 @@ Assembles the memory relevant to a query into named sections of text, ready to p
 
 A coroutine: call it with `await`.
 
-*Scope.* As `search()`: messages in the scope's conversation when it has one, otherwise in all the user's conversations; every other section reads the user's items.
+*Scope.* Each section uses the caller’s readable spaces, including follow-up reads and evidence ids. A workspace session with run access across users reads authorized conversations independently of its own session id. With agents enabled, conflicts appear as `ContextLine.conflict_id` metadata.
 
 *Needs.* Nothing for the default section. Every other section is off by default and switched on in the xref:reference/configuration.adoc#config-context[`context`] section of the configuration; some read what a write stage or after-pass step wrote, and the PageRank leg needs Graph Data Science.
 
@@ -616,9 +616,9 @@ Distils reusable skills, and optionally policy rules, from the scope's completed
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Reads the traces of the scope's user (or of the shared scope) across all their conversations.
+*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. Pass a user or shared scope without a conversation. Sessions always bind a conversation. With agents enabled this call raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill jobs] instead.
 
-*Needs.* xref:reference/configuration.adoc#config-learn[`learn.enabled`], off by default: while it is off, `learn()` returns an empty result without touching the store. An `llm`. With `learn.grouping` set to `gds`, an embedder and Graph Data Science.
+*Needs.* With agents disabled, a valid writable call returns an empty result unless xref:reference/configuration.adoc#config-learn[`learn.enabled`] is on. Learning requires an LLM. The `gds` grouping also needs an embedder and Graph Data Science.
 
 .Parameters of `learn()`
 [cols="2,3,2,6",options="header"]
@@ -632,7 +632,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+FlushResult+`. One report, for the stage named `learn`.
+*Returns* `+FlushResult+`. An empty result when disabled, otherwise a report for the `learn` stage.
 
 .Errors `learn()` raises
 [cols="2,7",options="header"]
@@ -679,9 +679,9 @@ Recalls the learned skills and policy rules that fit a task, each cut to a chara
 
 A coroutine: call it with `await`.
 
-*Scope.* Reads the skills and rules of the scope's user (or of the shared scope); the conversation is not used.
+*Scope.* Reads accessible skills and rules across conversations. With agents enabled, recall excludes drafts and withdrawn skills. A session can read publications only in its readable spaces.
 
-*Needs.* Something `learn()` wrote: with nothing learned, the result is empty. An embedder for the vector legs; the fulltext legs run without one.
+*Needs.* Skills or rules from `learn()` with agents off, or accessible publications from xref:how-to/distill-skills.adoc[skill jobs] with agents on. An embedder adds vector matches to fulltext search.
 
 .Parameters of `recall_procedures()`
 [cols="2,3,2,6",options="header"]
@@ -750,11 +750,11 @@ async def memory.recall_traces(
 ) -> Context
 ----
 
-Recalls the scope user's past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder.
+Recalls the accessible past runs most similar to a task: completed traces matched on their task, successful ones first, then those with no recorded outcome, then failed ones as warnings. Writes nothing and calls no model beyond the embedder.
 
 A coroutine: call it with `await`.
 
-*Scope.* Reads all the traces of the scope's user (or of the shared scope), even when the scope has a conversation.
+*Scope.* With agents off, reads traces across conversations. With agents on a conversation limits trace retrieval unless a wide grant permits run text across users. A numbers-only grant cannot read traces.
 
 *Needs.* Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs.
 
@@ -824,7 +824,7 @@ Counts nodes by label in one scan, counts relationships separately and lists ind
 
 A coroutine: call it with `await`.
 
-*Scope.* Requires agents enabled and workspace access, including share on `org:` through a session.
+*Scope.* Enable agents and use `Scope.workspace()` or a session with `share` on `org:`.
 
 .Parameters of `counts()`
 [cols="2,3,2,6",options="header"]
@@ -868,7 +868,7 @@ Deletes memory in bounded transactions while holding the flush lock. Repeat an i
 
 A coroutine: call it with `await`.
 
-*Scope.* Requires agents enabled and a workspace scope or an administrator session with forget on `org:`.
+*Scope.* Enable agents and use `Scope.workspace()` or a session with both `read` and `forget` on `org:`. A write grant includes read. Sharing alone permits inventory only.
 
 .Parameters of `wipe()`
 [cols="2,3,2,6",options="header"]
@@ -901,7 +901,7 @@ A coroutine: call it with `await`.
 |`keep_workbench` is not a boolean.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks permission to wipe the store.
+|The scope is not a workspace scope, or the session lacks read or forget permission on `org:`.
 
 |===
 
@@ -927,7 +927,7 @@ Retires an identifier, or erases the content of just one revision. Repeating the
 
 A coroutine: call it with `await`.
 
-*Scope.* An invisible identifier raises `NotFoundError`. A session also needs forget permission on its space.
+*Scope.* A session needs permission to read the memory and forget it in its space. An unreadable identifier raises `NotFoundError`. For a team item, use a scope naming the user and team or grant the session both permissions on the team space.
 
 .Parameters of `forget_memory()`
 [cols="2,3,2,6",options="header"]
@@ -1001,11 +1001,11 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 
-*Scope.* With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope deletes shared data only when agents are off. With agents enabled, a program can forget an agent’s private memory with `Scope.agent(id)`. The agent’s runs become Unassigned.
+*Scope.* A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope("")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories.
 
 .Parameters of `forget()`
 [cols="2,3,2,6",options="header"]
@@ -1029,7 +1029,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* nothing. When it finishes, the scope's items are deleted. Tool names, which are shared by every user, are kept.
+*Returns* nothing. Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation.
 
 .Errors `forget()` raises
 [cols="2,7",options="header"]

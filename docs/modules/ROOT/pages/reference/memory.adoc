@@ -5,7 +5,8 @@ include::partial$unreleased.adoc[]
 
 `Memory` is the object you use for everything: you create it over a store, call `setup()` once, and then store and read memory with its verbs.
 This page lists the constructor, the attributes and the verbs.
-The explicit methods for conversations, entities, traces and retention are on xref:reference/namespaces.adoc[], the `Scope` every call takes is on xref:reference/scope.adoc[], and what the calls return is on xref:reference/results.adoc[].
+For explicit storage, retrieval and workbench methods see xref:reference/namespaces.adoc[].
+For scopes, sessions and grants see xref:reference/scope.adoc[]. The return types are on xref:reference/results.adoc[].
 
 == How to read this page
 
@@ -77,7 +78,8 @@ include::partial$generated/api-memory.adoc[tag=Memory.attributes]
 include::partial$generated/api-memory.adoc[tag=Memory.setup]
 
 Call `setup()` before the first write: on a store with no schema record, every call that writes raises `SchemaError` and writes nothing, `forget()`, `flush()`, `learn()` and the namespaces' writes included (xref:how-to/setup-and-checks.adoc[]).
-On a store recorded at another schema version, or another draft of this one, every such call raises `UpgradeRequiredError` and writes nothing: run `migrate()` on an older store; reads still work.
+On a store recorded at another schema version or draft, writes raise `UpgradeRequiredError`. Reads still work.
+Use `migrate()` for supported earlier versions. An earlier draft of the same version requires a rebuild.
 The library reads the schema record once per store object in a process, before the first write through any `Memory` over it, unless `setup()` or `migrate()` has already completed on that store object.
 On a store at the current schema version, `setup()` also raises `SchemaError` when an index or constraint of that version is missing or failed to build, and on Neo4j it waits, up to 300 seconds, for one still being built.
 

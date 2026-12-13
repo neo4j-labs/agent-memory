@@ -146,7 +146,7 @@ One conversation, with its messages when it was read with `get_conversation()`. 
 
 `Entity`, from `neo4j_agent_memory`: a frozen dataclass.
 
-A person, place, organisation or other thing in the user's memory.
+A person, place, organisation or other thing in memory. With agents enabled new entities are shared across the workspace. Existing personal entities keep their owner.
 
 .Fields of `Entity`
 [cols="2,3,7",options="header"]
@@ -183,7 +183,7 @@ A person, place, organisation or other thing in the user's memory.
 
 |[[api-entity-key]]`key`
 |`+str \| None+`
-|The key that identifies it among the user's entities: the user, the type and the normalised name.
+|The owner, type and normalised name identify an explicit entity. New workspace entities use a workspace key. Some extracted entities also include a conversation in their key.
 
 |[[api-entity-user-id]]`user_id`
 |`+str \| None+`

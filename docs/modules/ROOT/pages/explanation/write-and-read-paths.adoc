@@ -127,7 +127,8 @@ Reconciliation works within one space at a time.
 The speaker classification in `distill-v3` separates personal statements from domain statements.
 The latter stay bound to one user until another user corroborates the fact through the same agent or a reviewer approves release.
 Observations and conversation reflections retain the source user.
-Period and recurring summaries across users stay in the agent space.
+Period and recurring reflections stay in the agent space and remain bound to their user while all sources come from one user.
+Reflections with evidence from multiple users can be read across that agent's users.
 
 Community detection and summaries, entity structure, node similarity, resolution, paths, link prediction and betweenness work on the workspace entity graph.
 Salience and structural embeddings process workspace entities together and agent statements separately for each agent.
@@ -137,16 +138,45 @@ See xref:explanation/memory-model.adoc[] for the safeguards and the risk of misc
 
 == Who wrote a revision
 
-A content or space change records the operation that wrote it.
-A processing stage also records its prompt and model when it used one.
-An explicit write records the session principal, or the program's optional `by` id without guessing its kind.
-A replay that changes nothing keeps the previous writer.
-For records created before provenance was available these fields remain unknown.
+Read `provenance` on the xref:explanation/changing-facts.adoc#lookup[lookup result] for a particular revision.
+A change to content or space records the operation that wrote the revision.
+A replay that changes neither keeps the previous writer, even when a different model ran.
+An earlier statement revision keeps the writer of that revision.
+When the original writer is unknown, the fields remain unset.
 
-The xref:reference/results.adoc[lookup result] describes one revision.
-Choosing a different entity description after a verdict or removal records `choose` without a principal.
-A publication that moves a skill records `publish` on the skill itself.
-Looking up the original version still shows the writer of that version.
+[cols="1,3",options="header"]
+|===
+|Stage |What the stage writes
+
+|`distill` |Statements drawn from messages.
+|`extract` |Entities, their descriptions and facts drawn from properties.
+|`resolve` |The surviving entity in an automatic merge. Only a model decision records a prompt and model.
+|`summarize` |Observations and reflections.
+|`communities` |Communities. Summary generation records its prompt and model separately in `summaryPrompt` and `summaryModel`.
+|`learn` |Skill versions, policy rules and decisions learned from a user's traces.
+|`skills` |Skill versions distilled for an agent. The job runs under the store's authority and records no requesting principal on the version.
+|===
+
+Model stages record the prompt name and model used, with the exceptions above.
+The same stage records the same details when run through `engine.run_stage()`.
+Reconciliation records its decisions on links. Outcomes, graph scores and retention state leave the memory's writer unchanged.
+
+Direct writes and workbench actions record no prompt or model.
+For an action through a session, the principal comes from the session.
+On calls that accept `by`, a trusted program can supply a writer id. The library leaves the principal kind unknown.
+
+[cols="1,3",options="header"]
+|===
+|Stage |What changed
+
+|`explicit` |An entity or its contribution, an explicit merge, a fact, preference, decision or decision outcome.
+|`assign` |An agent memory moved when its run was reassigned. Only a session supplies a principal for this action.
+|`choose` |The displayed entity description changed automatically, for example after a verdict or a removal. This selection has no principal.
+|`review` |The surviving entity changed in a reviewed merge or its reversal. The revived entity keeps its previous writer.
+|`publish` |A skill moved between the agent and workspace on publication or withdrawal. The `Skill` node records the move. Each version keeps its original writer.
+|===
+
+Releasing a statement's user binding or changing only a skill's publication status leaves the revision and its writer unchanged.
 
 == Related
 

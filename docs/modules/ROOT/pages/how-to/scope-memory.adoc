@@ -32,8 +32,10 @@ The ids come from the scope or application session. The `level` argument only ch
 
 * For a personal fact, preference or decision, omit `level` or pass `level="personal"`.
 * To store a fact or decision for the agent, pass `level="agent"`. The statement remains bound to Alice. Agent-level preferences raise `ValueError`.
-* To share a statement with the support team, pass `level="team"`. Team preferences are allowed. A session needs write access to `team:support`, and the team must be named by its `team_id`.
-A team writer without write permission on the user’s space can store a team statement without creating a personal conversation. Linking a decision to a personal source requires full read access to that user’s space.
+* To share a statement with the support team, pass `level="team"`. Team preferences are allowed. Supply both the end user and the team id.
+A session needs write access to `team:support`. Add `grants_team_writer("support")` for this permission.
+A team writer without write permission on the user's space can store a team statement without creating a personal conversation. Linking a decision to a personal source requires full read access to that user's space.
+Erasing a xref:how-to/forget-and-delete.adoc#team-memory[team memory] requires a separate grant.
 * Direct statement writes at `level="workspace"` raise `VisibilityError`. New entities and their relationships are automatically shared across this workspace.
 
 If a conversation already names an agent, specify the same agent or omit it to join the run. Naming another agent raises `ScopeError`.
@@ -54,8 +56,11 @@ include::example$scope-memory/scopes.py[tags=needs-conversation]
 |===
 | Calls | What the scope does
 
-| `remember`, `short_term.add_message`, `short_term.add_messages`, `short_term.get_conversation`, `short_term.clear_session`, `reasoning.start_trace`
+| `remember`, `short_term.add_message`, `short_term.add_messages`, `reasoning.start_trace`
 | Needs a conversation. Creates the conversation for the user on first use, and raises `ScopeError` for a conversation of another user before anything is written.
+
+| `short_term.get_conversation`, `short_term.clear_session`
+| Both need a conversation id. Neither creates a conversation. Reading an absent conversation returns `None`. Clearing it has the same effect as forgetting that conversation.
 
 | `long_term.add_entity`, `long_term.add_relationship`, `long_term.get_entity`, `long_term.get_related_entities`, `long_term.merge_duplicate_entities`
 | User-level: a conversation in the scope is ignored. Each user has their own entities, even for the same person or place.
@@ -72,7 +77,10 @@ include::example$scope-memory/scopes.py[tags=needs-conversation]
 | `reasoning.list_traces`, `reasoning.get_tool_stats`, `retention.archived`
 | The user's, or only the conversation's when the scope has one.
 
-| `forget`, `short_term.delete_message`
+| `short_term.delete_message`
+| Deletes one message by id. A conversation id narrows the match to that conversation. Returns `False` when there is no match.
+
+| `forget`
 | A conversation, or the whole user without one. See xref:how-to/forget-and-delete.adoc[].
 
 | `learn`
@@ -124,7 +132,7 @@ Retention never applies to it: `memory.retention`'s calls refuse it with `ValueE
 == Use conversation ids that are unique across users
 
 Conversation ids are one namespace for the whole database, not one per user.
-Every call that writes into the scope's conversation (`remember`, `short_term.add_message` and `add_messages`, `reasoning.start_trace`, `long_term.add_fact`, `long_term.add_preference`, and `reasoning.record_decision` without a `trace_id`) refuses a conversation id that another user already has, with `ScopeError`, and writes nothing:
+In the default configuration, every call that writes into the scope's conversation (`remember`, `short_term.add_message` and `add_messages`, `reasoning.start_trace`, `long_term.add_fact`, `long_term.add_preference`, and `reasoning.record_decision` without a `trace_id`) refuses a conversation id that another user already has, with `ScopeError`, and writes nothing.
 
 [source,python]
 ----

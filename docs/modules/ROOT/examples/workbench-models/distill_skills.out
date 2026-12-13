@@ -1,0 +1,13 @@
+[Recorded with scripted stand-ins for the models, not OpenAI or Ollama: real models print different results.]
+Agent sees draft steps False
+check-departures How to check departures.
+Step Check departures for the destination.
+Evidence Find a train to Lisbon ['Check departures']
+Evidence Find a train to Porto ['Check departures']
+Coverage 1.0
+Warnings ()
+Enter publish to share the reviewed skill with the workspace.
+published org: editor
+Recall hits 1
+unpublished agent:planner
+Recall hits 0

@@ -3,14 +3,15 @@
 
 include::partial$unreleased.adoc[]
 
-Besides its verbs, a `Memory` has these namespaces of explicit methods by default, reached as attributes:
+A `Memory` has four namespaces of explicit methods by default.
 
-* `memory.short_term`: conversations and their messages;
-* `memory.long_term`: entities, the relationships between them, facts and preferences, all belonging to a user rather than to one conversation;
-* `memory.reasoning`: what an agent did, as traces of numbered steps with the tool calls made in each, and the decisions it records;
-* `memory.retention`: what retention archived or demoted, and its undo.
+* `memory.short_term` manages conversations and their messages.
+* `memory.long_term` covers entities, relationships, facts and preferences across conversations.
+* `memory.reasoning` records traces, numbered steps, tool calls and decisions.
+* `memory.retention` lists archived or demoted items and can undo those changes.
 
 Set `agents.enabled` to use the workbench namespaces, including xref:how-to/record-runs.adoc[`memory.runs`] and xref:how-to/manage-agents.adoc[`memory.agents`].
+Use xref:how-to/judge-runs.adoc[`memory.verdicts`] to assess runs and xref:how-to/compare-run-sets.adoc[`memory.run_sets`] to compare frozen samples.
 Use xref:how-to/ontologies-per-agent.adoc[`memory.ontologies`] to select an extraction schema, xref:how-to/review-entity-pairs.adoc[`memory.review`] to resolve possible duplicates and xref:how-to/distill-skills.adoc[`memory.skills`] to distil and publish procedures.
 Accessing them while agents are off raises `ConfigError`.
 
