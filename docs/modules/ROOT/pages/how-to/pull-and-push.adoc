@@ -20,6 +20,8 @@ On the server, bind the authenticated agent and its grants to a session.
 It needs read access to the workspace and its own agent space, and write permission for every user named in the request.
 Readable team spaces travel automatically.
 The server uses the session's agent, so no agent id is accepted in the request.
+Use the cache's own origin when creating a local session.
+Supply its grants yourself. Each call checks them against the current slice, so refreshing the cache can narrow access for an open session.
 
 [source,python]
 ----
@@ -38,6 +40,8 @@ To use vector search locally, supply an embedder compatible with the server's em
 == Diagnose a refusal
 
 A successful apply deletes the slice file.
+Before writing anything, the cache verifies the SHA-256 checksum of the records and checks the schema, ownership, links, budget and deletion records.
+If the checksum fails, request a new file from the authenticated server.
 If export or apply raises `UpgradeRequiredError`, follow xref:how-to/setup-and-checks.adoc[] to migrate a supported version or rebuild a development draft.
 If validation raises `LocalStoreError`, the previous cache remains in place.
 Check the server origin, agent, schema and embedding settings.
@@ -46,13 +50,17 @@ Request a fresh export if the file expired or the local store already holds an e
 A cache cannot authorize writes on the server.
 Use the agent and users in the slice.
 Appending messages to a pulled conversation is allowed.
-Changing a pulled message, writing at team or workspace level, recording a human verdict or making a review decision locally is refused.
+Use `long_term.add_entity` to create a new entity as the agent's contribution.
+Leave updates to a pulled entity, relationship or message to the server.
+The cache refuses team and workspace statements, human verdicts, review decisions and whole-user erasure.
 
 == Send offline work
 
 Set `outbox.enabled` on the local store before the first write that needs to reach the server.
 Turning the switch on later cannot recover earlier operations.
 This example uses two embedded databases in the same process.
+The server calls `memory.slices.export` with the agent id, matching agent principal and current grants from its own authentication step.
+Passing an unbound user in this form raises `ScopeError`. A session without the required permission raises `VisibilityError`.
 To connect to an HTTP server instead, use xref:how-to/connect-hosted-service.adoc[`NamsRemote`] with a server-issued key.
 
 [source,python]
@@ -66,7 +74,7 @@ include::example$local-stores/deliver.out[]
 ----
 
 Each supported operation and its journal entry commit together.
-The journal records messages, facts, preferences, decisions, relationships, traces, steps, tool calls, run starts and completions.
+The journal records messages, facts, preferences, decisions, entities, relationships, traces, steps, tool calls, run starts and completions.
 The journal also records message deletion, forgetting a conversation and forgetting a memory by identifier.
 It preserves the ids and times chosen offline.
 Derived results of a flush stay on the cache.
@@ -102,6 +110,7 @@ To abandon failed entries and their local nodes permanently, use `await cache.ou
 An offline forget removes the local copy immediately.
 Its return value says nothing about the server's decision.
 If the server rejects it, the client removes that operation's provisional tombstones and the next authorized pull can restore the server copy.
+Discarding a blocked forget clears only its provisional tombstones. Server-confirmed deletions remain in force.
 Forgetting a memory created only in the local journal removes its pending writes and keeps a local tombstone.
 
 == Expired caches
@@ -109,6 +118,9 @@ Forgetting a memory created only in the local journal removes its pending writes
 A slice lasts seven days by default.
 The library checks the local clock at setup and before use.
 After expiry, reads raise `LocalStoreError`.
+The writable cache purges pulled and derived records, all personal nodes and acknowledged journal entries.
+Pending, blocked and rejected journal entries can still contain personal data, even after their personal nodes have been removed.
+Quarantined nonpersonal nodes stay hidden.
 Push outstanding work and apply a fresh slice to resume reading.
 Inspect the report even after a successful refresh, especially after a long period offline.
 

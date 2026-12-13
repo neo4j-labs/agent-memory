@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import inspect
 from contextvars import ContextVar
+from dataclasses import replace
 from functools import wraps
 from types import MethodType
 from typing import TYPE_CHECKING
 
-from neo4j_agent_memory.errors import LocalStoreError
+from neo4j_agent_memory import keys
+from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
+from neo4j_agent_memory.scope import _SessionScope
 from neo4j_agent_memory.slices import record
 
 if TYPE_CHECKING:
@@ -22,6 +25,7 @@ _writing = ContextVar("admitted_local_writer", default=None)
 _ALLOWED = frozenset((
     "remember", "forget", "forget_memory", "short_term.add_message", "short_term.add_messages",
     "short_term.delete_message", "long_term.add_fact", "long_term.add_preference", "long_term.add_relationship",
+    "long_term.add_entity",
     "reasoning.start_trace", "reasoning.add_step", "reasoning.record_tool_call", "reasoning.complete_trace",
     "reasoning.record_decision", "runs.start", "runs.complete",
 ))
@@ -83,6 +87,28 @@ async def authorize(memory: Memory, operation: str, supplied: dict) -> None:
     state = await record(memory)
     if not state or scope.user_id not in state["users"] or scope.agent_id != state["agent"]:
         raise LocalStoreError("the local slice does not cover this user and agent")
+    if operation == "long_term.add_entity":
+        key = keys.entity_key(scope, supplied["entity_type"], supplied["name"], level="workspace")
+        existing = await memory.store.read(
+            "MATCH (e:Entity {key:$key}) RETURN e.syncState AS state, e.space AS space", {"key": key})
+        if any(e["state"] == "pulled" or e["space"] == "quarantine:" for e in existing):
+            raise LocalStoreError("a pulled or quarantined entity may not be changed")
+    if operation == "long_term.add_relationship":
+        source, target = supplied["source_id"], supplied["target_id"]
+        if {"journalId", "syncState", "sliceId", "pulledAt", "priorSpace", "pendingLinks"}.intersection(
+                supplied.get("properties") or {}):
+            raise LocalStoreError("local relationship metadata is reserved")
+        if await memory.store.read(
+            "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'quarantine:'}) RETURN e.id AS id LIMIT 1",
+            {"ids": [source, target]}):
+            raise LocalStoreError("a relationship cannot reference a quarantined entity")
+        kind, predicate = keys.relation_type(supplied["relationship_type"], memory.config.long_term.allowed_relations)
+        if await memory.store.read(
+            "MATCH (s:Entity {id:$source})-[r]->(t:Entity {id:$target}) "
+            "WHERE type(r)=$kind AND coalesce(r.predicate,'')=$predicate "
+            "AND coalesce(r.syncState,'')<>'local' RETURN r.id AS id LIMIT 1",
+            {"source": source, "target": target, "kind": kind, "predicate": predicate or ""}):
+            raise LocalStoreError("a pulled relationship may not be changed")
     label, ids = None, []
     if operation in _PROTECTED:
         label, arg = _PROTECTED[operation]
@@ -93,12 +119,33 @@ async def authorize(memory: Memory, operation: str, supplied: dict) -> None:
         if any(m.get("role") not in ("user", "assistant", "tool") for m in messages):
             raise LocalStoreError("local messages require role user, assistant or tool")
         label = "Message"
-        ids = [m.get("message_id") or m.get("id") for m in messages]
-        ids = [i for i in ids if i]
+        key = "message_id" if operation == "short_term.add_message" else "id"
+        ids = [m[key] for m in messages if m.get(key) is not None]
+        if any(not isinstance(i, str) or not i.strip() for i in ids):
+            raise LocalStoreError("local message ids must be non-empty strings")
     if ids and await memory.store.read(
-            f"UNWIND $ids AS id MATCH (n:{label} {{id:id, syncState:'pulled'}}) RETURN n.id AS id LIMIT 1",
+            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) "
+            "WHERE n.syncState='pulled' OR n.space='quarantine:' RETURN n.id AS id LIMIT 1",
             {"ids": ids}):
-        raise LocalStoreError("a pulled node may not be changed")
+        raise LocalStoreError("a pulled or quarantined node may not be changed")
+
+
+async def _limit_session(memory: Memory, scope: _SessionScope, *, agent_metadata: bool = False) -> _SessionScope:
+    """A session can outlive a refresh. Intersect its caller grants on every operation."""
+    current = await record(memory)
+    if (not current or scope.agent_id != current["agent"]
+            or (scope.user_id and scope.user_id not in current["users"])
+            or (scope.team_id and "team:" + scope.team_id not in current["spaces"])):
+        raise LocalStoreError("the local slice does not cover this session")
+    grants = tuple(replace(grant, space=space) for grant in scope._session.grants for space in current["spaces"]
+                   if grant.space in (space, space.partition(":")[0] + ":*"))
+    if agent_metadata:
+        # Registry and ontology reads require an agent-wide grant, even for
+        # slices with no users. Never forward the wildcard to a personal read.
+        grants += tuple(g for g in scope._session.grants if g.space == "user:*")
+    if not grants:
+        raise VisibilityError("the session has no grants in this slice")
+    return replace(scope, _session=replace(scope._session, grants=grants))
 
 
 async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
@@ -110,23 +157,28 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
     return await fn(**supplied)
 
 
-def _guard(memory, operation, fn):
+def _guard(memory, operation, fn, *, agent_metadata: bool):
     from neo4j_agent_memory._expiry import check
 
     signature = inspect.signature(fn)
 
     @wraps(fn.__func__)
     async def guarded(self, *args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        scope = bound.arguments.get("scope")
         if operation is None:
             await check(memory)
-            return await fn(*args, **kwargs)
-        bound = signature.bind(*args, **kwargs)
+            if isinstance(scope, _SessionScope):
+                bound.arguments["scope"] = await _limit_session(memory, scope, agent_metadata=agent_metadata)
+            return await fn(*bound.args, **bound.kwargs)
         writer = (memory, asyncio.current_task())
         if _writing.get() == writer:  # remember delegates to short_term.add_messages
             return await dispatch(memory, operation, bound.arguments, fn)
         # A refresh must not replace the slice after authorization and before commit.
         async with memory._serial("local-write"):
             await check(memory)
+            if isinstance(scope, _SessionScope):
+                bound.arguments["scope"] = await _limit_session(memory, scope)
             token = _writing.set(writer)
             try:
                 return await dispatch(memory, operation, bound.arguments, fn)
@@ -144,7 +196,8 @@ def protect(memory: Memory, namespace: str, instance):
         operation = None
         if name in _OPERATIONS[namespace]:
             operation = f"{namespace}.{name}" if namespace else name
-        setattr(instance, name, _guard(memory, operation, getattr(instance, name)))
+        setattr(instance, name, _guard(memory, operation, getattr(instance, name),
+                                       agent_metadata=namespace in ("agents", "ontologies")))
     return instance
 
 

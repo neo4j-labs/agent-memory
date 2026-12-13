@@ -18,6 +18,7 @@ Accessing them while agents are off raises `ConfigError`.
 
 To xref:how-to/pull-and-push.adoc[pull a slice and push offline work], enable agents on both stores.
 The server exports through `session.slices.export()` using the authenticated agent's grants.
+A trusted program can call `memory.slices.export()` with a matching agent principal and explicit grants.
 On the receiving Relate store, enable `local.enabled` to apply or pull a slice through `memory.slices`.
 Enable `outbox.enabled` before writing offline to journal supported operations and send them with `memory.outbox`.
 See xref:explanation/local-stores-and-sync.adoc[] for selection, expiry and the handling of rejected writes.

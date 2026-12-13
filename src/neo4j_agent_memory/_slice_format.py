@@ -8,6 +8,7 @@ import os
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -65,8 +66,18 @@ def timestamp(value: Any) -> bool:
     return isinstance(value, datetime) and value.utcoffset() is not None
 
 
+def opaque_id(value: Any) -> bool:
+    """Record keys and revisions are compared literally, never as space patterns."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 def string(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip()) and "*" not in value
+    """A space owner must be an exact identity."""
+    return opaque_id(value) and "*" not in value
+
+
+def pin_id(value: Any) -> bool:
+    return opaque_id(value) and value != "*"
 
 
 def group_link(parts: dict, nodes: dict, source: tuple, target: tuple, kind: str) -> None:
@@ -122,8 +133,12 @@ def write(path: Path, header: dict, records: list[dict]) -> SliceInfo:
     with NamedTemporaryFile(dir=path.parent, delete=False) as f:
         try:
             f.write(encoded(header))
+            digest = sha256()
             for row in records:
-                f.write(encoded(row))
+                line = encoded(row)
+                f.write(line)
+                digest.update(line)
+            f.write(encoded({"t": "checksum", "sha256": digest.hexdigest()}))
             f.close()
             os.replace(f.name, path)
         finally:
@@ -159,12 +174,25 @@ def read(path: Path) -> tuple[dict, list[dict]]:
                 values = header[name]
                 require(isinstance(values, list) and all(map(string, values)) and len(set(values)) == len(values),
                         "invalid slice " + name)
-            records = [decode(line) for line in f]
+            # Check the bytes as received, including the line terminators. The
+            # checksum detects corruption. It does not authenticate the sender.
+            digest = sha256()
+            records = []
+            for line in f:
+                row = decode(line)
+                if row.get("t") == "checksum":
+                    require(row == {"t": "checksum", "sha256": digest.hexdigest()}, "invalid slice checksum")
+                    require(not f.read(1), "unexpected data after slice checksum")
+                    break
+                digest.update(line)
+                records.append(row)
+            else:
+                raise LocalStoreError("missing slice checksum")
         counts = Counter(r["t"] for r in records)
         require(counts.keys() <= COUNTS.keys(), "unknown slice record type")
         for tag, name in COUNTS.items():
             require(type(header[name]) is int and counts[tag] == header[name], f"wrong {name} count")
-        require(all(set(r) == {"id", "t"} and string(r["id"]) for r in records if r["t"] == "withdrawn"),
+        require(all(set(r) == {"id", "t"} and pin_id(r["id"]) for r in records if r["t"] == "withdrawn"),
                 "invalid withdrawn id")
         return header, records
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:

@@ -193,6 +193,12 @@ async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
 
     app = Starlette(routes=[Route("/v1/slices", hostile, methods=["POST"])])
     async with client(app) as remote:
+        # A one-byte change in whitespace preserves the JSON but invalidates the digest.
+        lines = target.read_bytes().splitlines(keepends=True)
+        for body in (b"".join(lines[:-1]), lines[0] + b" " + b"".join(lines[1:])):
+            with pytest.raises(RemoteError):
+                await sync.local.slices.pull(remote, users=["sam"])
+            assert await dump(sync.local.store) == before
         for group in HOSTILE_CASES:
             for case in group:
                 header, records = deepcopy(original)
@@ -273,8 +279,7 @@ async def test_removed_grant_quarantines_only_that_users_writes(sync):
     await sync.local.remember(A, [{"id": "private", "role": "user", "content": "restricted"}])
     lee = Scope("lee", "another", agent_id="desk")
     await sync.local.remember(lee, [{"id": "permitted", "role": "user", "content": "unaffected"}])
-    async with client(create_app(sync.server, sync.path)) as reloaded:
-        report = await sync.local.outbox.push(reloaded)
+    report = await sync.local.outbox.push(sync.remote)
     assert report.applied == report.rejected == 1
     assert report.failures[0].error == "forbidden"
     assert await sync.local.outbox.rejected() == list(report.failures)
@@ -285,11 +290,10 @@ async def test_removed_grant_quarantines_only_that_users_writes(sync):
 
     # Restoring the grant alone cannot send the rejected item. Retry it explicitly.
     _tokens(sync.path)
-    async with client(create_app(sync.server, sync.path)) as restored:
-        assert (await sync.local.outbox.push(restored)).applied == 0
-        await sync.local.outbox.retry([report.failures[0].id])
-        sync.clock.now += timedelta(minutes=1)
-        refreshed = await sync.local.slices.pull(restored, users=["sam", "lee"])
+    assert (await sync.local.outbox.push(sync.remote)).applied == 0
+    await sync.local.outbox.retry([report.failures[0].id])
+    sync.clock.now += timedelta(minutes=1)
+    refreshed = await sync.local.slices.pull(sync.remote, users=["sam", "lee"])
     assert refreshed.push_report.applied == 1
     assert not await sync.local.outbox.rejected()
     for memory in (sync.server, sync.local):

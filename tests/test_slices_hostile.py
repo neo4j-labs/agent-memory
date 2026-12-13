@@ -2,6 +2,7 @@
 
 import copy
 from datetime import timedelta
+from hashlib import sha256
 
 import pytest
 
@@ -10,6 +11,12 @@ from neo4j_agent_memory._slice_format import encoded, read
 from support.recording import dump
 from test_slices_apply import cache
 from test_slices_export import NOW, seed, server, session
+
+
+def _payload(header, records):
+    """A correct checksum keeps the tests exercising the other validation checks."""
+    body = b"".join(encoded(r) for r in records)
+    return encoded(header) + body + encoded({"t": "checksum", "sha256": sha256(body).hexdigest()})
 
 
 def _tamper(case, h, rows):
@@ -111,7 +118,34 @@ async def test_hostile_slices_leave_cache_untouched(store, cache, config, tmp_pa
     for case in cases:
         h, rows = copy.deepcopy(original)
         _tamper(case, h, rows)
-        path.write_bytes(b"".join(encoded(r) for r in [h, *rows]))
+        path.write_bytes(_payload(h, rows))
         with pytest.raises(LocalStoreError):
             await cache.slices.apply(path)
         assert path.exists() and await dump(cache.store) == before, case
+
+
+async def test_checksum_covers_every_record_before_mutation(store, cache, config, tmp_path):
+    from neo4j_agent_memory.slices import read_info
+
+    source = await server(store, config)
+    await seed(source)
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path, users=["sam"])
+    data = path.read_bytes()
+    header, *body, footer = data.splitlines(keepends=True)
+    digest = sha256(b"".join(body)).hexdigest()
+    assert footer == encoded({"t": "checksum", "sha256": digest})
+    before = await dump(cache.store)
+    changed = data.replace(b"message run-a", b"message run-z")
+    assert changed != data
+    for payload in (
+        changed, data[:-len(footer)], data + footer, header + b" " + b"".join(body) + footer,
+        data.replace(digest.encode(), b"0" * 64), data + encoded({"t": "withdrawn", "id": "fake"}),
+    ):
+        path.write_bytes(payload)
+        with pytest.raises(LocalStoreError, match="checksum"):
+            read_info(path)
+        with pytest.raises(LocalStoreError, match="checksum"):
+            await cache.slices.apply(path)
+        assert path.read_bytes() == payload
+        assert await dump(cache.store) == before

@@ -6,7 +6,7 @@ The exporter writes the file with mode `0600`.
 The library does not encrypt either the file or the embedded database.
 Operating-system disk encryption is required for local stores holding personal data.
 Restrict access to the directory and backups.
-The journal stores unencrypted arguments until reconciliation, even for unpushed entries that survive expiry.
+Expiry removes personal nodes from a writable cache. The unencrypted journal can still contain their text until the outstanding operations are resolved.
 A file the library never opens again is never purged.
 Anyone with a copy can read it after the original expires or is erased.
 ====

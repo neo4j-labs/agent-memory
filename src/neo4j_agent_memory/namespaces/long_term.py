@@ -177,6 +177,9 @@ class LongTermMemory:
                 raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
             row = rows[0]
             extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate", "space", "createdByAgent")}
+            if self._m.config.local.enabled:
+                extra.pop("journalId", None)
+                extra.pop("syncState", None)
             return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
 
     async def get_related_entities(

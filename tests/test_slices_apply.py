@@ -42,6 +42,27 @@ async def test_refresh(store, cache, config, tmp_path):
     assert await cache.store.read("MATCH (n:Entity) RETURN n.id AS id", {}) == [{"id": entity.id}]
 
 
+async def test_literal_record_ids_and_revisions_do_not_expand_grants(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+    from neo4j_agent_memory.revisions import revise
+
+    memory = await server(store, config)
+    scope = Scope("sam", "run*1", agent_id="desk")
+    await memory.remember(scope, [{"id": "message*1", "role": "user", "content": "Open?"}])
+    fact = await memory.long_term.add_fact(scope, "Shop", "opens", "daily", statement_id="fact*1")
+    await revise(memory, "Fact", fact.identifier, {"rev": "v*2", "parentRevs": [fact.rev], "text": "Open daily"})
+    export = session(memory).slices.export
+    path = tmp_path / "slice"
+    for selection in ({"users": ["s*"]}, {"pinned": ["*"]}):
+        with pytest.raises(ValueError):
+            await export(path=path, **selection)
+    await export(users=["sam"], pinned=["message*1", "message*"], path=path)
+    info = await cache.slices.apply(path)
+    assert info.withdrawn == ("message*",)
+    assert (await cache.short_term.get_conversation(scope)).messages[0].id == "message*1"
+    assert (await cache.lookup(scope, fact.identifier))[0].item.rev == "v*2"
+
+
 async def test_pulled_and_local_lookup_preserve_origins(store, cache, config, tmp_path):
     from neo4j_agent_memory import NotFoundError
     from test_slices_export import A

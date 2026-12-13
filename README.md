@@ -2,7 +2,7 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-**Python 1.0 is unreleased.** This branch includes W0 Foundations and [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
+**Python 1.0 is unreleased.** This branch includes W0 Foundations, [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2), [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) and [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
 
@@ -25,7 +25,7 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 
 Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
 
-For hosted REST calls install the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
+For hosted REST calls install the `nams` extra and import `MemoryClient` from `neo4j_agent_memory`. See the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
 For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
 `neo4j_agent_memory.remote.MemoryRemote` over HTTP. The [reference sync server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc)
 accepts only identification, full slice export and ordered journal replay over a single store.

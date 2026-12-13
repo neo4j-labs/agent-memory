@@ -30,7 +30,9 @@ async def main():
             )
             result = await cache.slices.apply(path)
             print(result.agent_id, result.users)
-            saved = await cache.short_term.get_conversation(conversation)
+            local = SessionContext("visit", "mia", "guide", cache.origin, Principal("guide", "agent"),
+                                   grants_user_agent("mia", "guide"))
+            saved = await cache.session(local).short_term.get_conversation()
             print(saved.messages[0].content)
             print("Slice file still present", path.exists())
         finally:
