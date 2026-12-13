@@ -165,90 +165,16 @@ include::partial$generated/api-namespaces.adoc[tag=ReasoningMemory.get_precedent
 
 include::partial$generated/api-namespaces.adoc[tag=RetentionMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.head]
+include::partial$generated/api-namespaces.adoc[tag=AgentsMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.create]
+include::partial$generated/api-namespaces.adoc[tag=OntologiesMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.get]
+include::partial$generated/api-namespaces.adoc[tag=ReviewMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.list]
+include::partial$generated/api-namespaces.adoc[tag=RunsMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.update]
+include::partial$generated/api-namespaces.adoc[tag=SkillsMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.criteria]
+include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory]
 
-include::partial$generated/api-namespaces.adoc[tag=AgentsMemory.delete]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.head]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.start]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.complete]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.get]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.list]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.assign]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.head]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.distill]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.job]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.list]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.get]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.check_drift]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.recall]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.publish]
-
-include::partial$generated/api-namespaces.adoc[tag=SkillsMemory.unpublish]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.head]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.record]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.request_judge]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.list]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.effective]
-
-include::partial$generated/api-namespaces.adoc[tag=VerdictsMemory.state]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.stats]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.daily]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.markers]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.add_marker]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.tool_usage]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.tool_gaps]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.unmet_criteria]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.step_vocabulary]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.similar]
-
-include::partial$generated/api-namespaces.adoc[tag=RunsMemory.observations]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.head]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.create]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.list]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.get]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.compare]
-
-include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.export]
+include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory]
