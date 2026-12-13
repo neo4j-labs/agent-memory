@@ -11,7 +11,6 @@ It carries no grants.
 The server gets the authenticated principal and grants from its session or from the program calling the export.
 The application supplies local session permissions separately. A session cannot expand the cache beyond the current slice.
 The local database keeps its own store origin.
-End-to-end tests exercise pull, offline writes, push and refresh against the reference server backed by Neo4j and by Relate. They do not test the hosted service.
 
 == Selection and size
 
@@ -83,12 +82,14 @@ Replay preserves its public identifier on the server under the server's origin.
 After the next pull, exact lookup of that copy uses the server's origin.
 
 When a writable store detects expiry, it evicts pulled and locally derived data, removes every local personal node and clears acknowledged operations.
-This includes personal nodes of pending, blocked and rejected writes.
+The purge covers earlier revisions of those personal items, including those awaiting delivery, blocked or rejected.
 Outstanding nonpersonal nodes remain. Quarantined nodes stay hidden.
 Deletion records and the unacknowledged journal survive, so a pull can still try pending operations before downloading fresh data.
 A read-only handle refuses access after expiry but cannot purge the database.
 An expired file outside the application's control can still expose its contents.
 
 include::partial$known-limits/personal-data-on-disk.adoc[]
+
+End-to-end tests run against the reference server on Neo4j and Relate. Hosted sync testing depends on the service implementing these endpoints.
 
 For a complete working example, see xref:how-to/pull-and-push.adoc[].

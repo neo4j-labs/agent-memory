@@ -24,7 +24,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
-from neo4j_agent_memory.schema.shared import BACKFILL_BATCH, SchemaKind
+from neo4j_agent_memory.schema.shared import SchemaKind
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 if TYPE_CHECKING:  # config imports schema.v1, so a runtime import here would be circular
@@ -189,9 +189,7 @@ async def _upgrade_from_nams(store: GraphStore, dimensions: int) -> None:
     # of re-creating the indexes at a size the stored embeddings do not have.
     meta = {"embeddingDimensions": dimensions}
     await store.write(Q.META_WRITE, {"id": v1.META_ID, "workspaceId": META_WORKSPACE, "meta": meta})
-    for clear, count in Q.EMPTY_USER_CLEANUPS:  # NAMS's shared items: userId '' becomes no userId
-        await _backfill(store, clear, count)
-    await _backfill(store, Q.BACKFILL_MESSAGE_USER, Q.COUNT_MESSAGES_MISSING_USER)
+    await current.normalize_hosted_users(store)
     for statement in v1.upgrade_from_nams_statements(dimensions):
         await store.write(statement, {})
 
@@ -541,14 +539,3 @@ async def _await_indexes(store: GraphStore, timeout: float) -> None:
             raise SchemaError(f"indexes not online after {timeout:.0f}s: {names}")
         await asyncio.sleep(delay)
         delay = min(delay * 2, 1.0)
-
-
-async def _backfill(store: GraphStore, write: str, count: str) -> None:
-    """Run a batched backfill until nothing is left, failing if a batch makes no progress."""
-    remaining = (await store.read(count, {}))[0]["n"]
-    while remaining:
-        await store.write(write, {"limit": BACKFILL_BATCH})
-        left = (await store.read(count, {}))[0]["n"]
-        if left >= remaining:
-            raise SchemaError(f"backfill made no progress ({left} rows left): {write}")
-        remaining = left

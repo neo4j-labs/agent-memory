@@ -159,6 +159,7 @@ The second step checks existing and prospective node and relationship keys for c
 If it finds a problem, `SchemaError` names the affected labels or types and counts. The store stays at version 1.
 Correct the data and run `migrate()` again.
 
+After checking keys, the second step also normalizes shared owners and copies missing message owners for records the service wrote while the store was at version 1.
 On success, each memory has an identifier and a first revision.
 Personal records enter `user:<userId>` and children without their own user follow the parent.
 Shared records enter `org:`. Shared statements become workspace memory without curation, so review their contents before granting workspace access.

@@ -88,6 +88,7 @@ Rebuild development stores. Restoring a development draft is refused.
 take a native backup before calling `migrate()` on an existing store.
 One call takes a hosted-service store through version 1 and then version 2.
 The second step checks for duplicate and unusable keys before writing,
+normalizes empty owners and fills missing message owners from conversations,
 establishes one persistent origin, assigns spaces and first revisions and
 rewrites entity keys while preserving ids and qualifiers. On upgraded stores,
 new entity ids use a separate derivation domain to prevent collisions with

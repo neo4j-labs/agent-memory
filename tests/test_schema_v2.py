@@ -270,7 +270,9 @@ async def test_migrate_refuses_duplicate_keys_with_a_report_and_changes_nothing(
                       "WITH 1 AS one MATCH (e:Entity {id: 'e1'}) "
                       "CREATE (:Alias {norm: 'bob', entityId: 'e1'})-[:ALIAS_OF]->(e)",
                       {})
-    before = (await schema_snapshot(store), await contents(store), await aliases(store))
+    # Hosted writes made after the first upgrade must also stay untouched.
+    await store.write("CREATE (:Conversation {id:'common', userId:''})", {})
+    before = (await schema_snapshot(store), await dump(store))
 
     with pytest.raises(SchemaError) as raised:
         await migrate(store, config)
@@ -280,7 +282,7 @@ async def test_migrate_refuses_duplicate_keys_with_a_report_and_changes_nothing(
     assert "Tool.toolName: 1 value(s) held by 3 nodes" in message
     assert "Alias.id (as the step would derive it): 1 value(s) held by 2 nodes" in message
     assert "Conversation" not in message and "schema version 1" in message
-    assert (await schema_snapshot(store), await contents(store), await aliases(store)) == before
+    assert (await schema_snapshot(store), await dump(store)) == before
 
     await store.write("MATCH (m:Message {content: 'a second m1'}) DETACH DELETE m", {})
     await store.write("MATCH (t:Tool {toolName: 'calc'}) WHERE NOT (t)<-[:INSTANCE_OF]-() DETACH DELETE t", {})
@@ -622,6 +624,45 @@ async def test_a_store_nams_provisioned_reaches_version_2_and_nams_ddl_then_chan
     assert await store.read("MATCH (e:Entity) RETURN e.key AS key ORDER BY key", {}) == [
         {"key": "p:alice|person|grace"}, {"key": "w:|organization|acme"}]
     assert (await setup(store, config)).action == "verified"
+
+
+async def test_migrate_repairs_hosted_writes_made_at_version_1(store, config, monkeypatch):
+    """NAMS can keep writing empty shared owners and ownerless messages after the first upgrade."""
+    class Probe:
+        def embed_query(self, text):
+            return axis(0)
+
+    await make_version_1_store(store)
+    await store.write(
+        "MATCH (c:Conversation {id:'c1'}) "
+        "CREATE (c)-[:HAS_MESSAGE]->(:Message {id:'personal', conversationId:'c1', role:'user', "
+        "content:'checkpoint', embedding:$vector}) "
+        "CREATE (c)-[:HAS_MESSAGE]->(:Message {id:'personal-empty', conversationId:'c1', role:'user', "
+        "content:'checkpoint', userId:'', embedding:$vector}) "
+        "CREATE (s:Conversation {id:'common', userId:''}) "
+        "CREATE (s)-[:HAS_MESSAGE]->(:Message {id:'public', conversationId:'common', role:'user', "
+        "content:'checkpoint', userId:'', embedding:$vector}) "
+        "CREATE (s)-[:HAS_TRACE]->(:ReasoningTrace {id:'common-trace', conversationId:'common', userId:''}) "
+        "CREATE (:Entity {id:'common-entity', name:'Harbor', type:'city', userId:''})", {"vector": axis(0)})
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 1)
+    await migrate(store, config)
+    memory = Memory(store, embedder=Probe(), config=config)
+    await memory.setup()
+    # With agents off, both search legs rely on the message's own userId.
+    for user, expected in (("", {"public"}), ("u1", {"personal", "personal-empty"}), ("u2", set())):
+        result = await memory.search("checkpoint", Scope(user), kinds=["message"])
+        assert {h.id for h in result.hits} == expected
+        assert all(set(h.legs) == {"fulltext", "vector"} for h in result.hits)
+
+    assert await store.read(
+        "MATCH (n) WHERE n.id IN ['common','common-entity','common-trace','public'] "
+        "RETURN n.space AS space, n.userId AS user, count(n) AS total", {}) == [
+            {"space": "org:", "user": None, "total": 4}]
+    assert await store.read(
+        "MATCH (e:Entity {id:'common-entity'}) RETURN e.key AS key", {}) == [{"key": "w:|city|harbor"}]
+    assert await store.read(
+        "MATCH (m:Message {conversationId:'c1'}) RETURN m.space AS space, m.userId AS user, count(m) AS total",
+        {}) == [{"space": "user:u1", "user": "u1", "total": 4}]
 
 
 async def test_setup_counts_nodes_missing_any_part_of_a_key_without_repairing_them(store, config):

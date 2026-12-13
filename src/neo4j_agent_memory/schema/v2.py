@@ -393,6 +393,30 @@ ALIAS_IDS_WRITE = (
 )
 
 
+async def normalize_hosted_users(store: GraphStore) -> None:
+    """Normalize shared owners and copy personal conversation owners onto their messages.
+
+    Hosted writers can add these records both before and after the upgrade to
+    version 1. Default reads filter on userId even after space is assigned.
+    """
+    from neo4j_agent_memory import queries as Q
+
+    for clear, count in Q.EMPTY_USER_CLEANUPS:
+        await _backfill(store, clear, count)
+    await _backfill(store, Q.BACKFILL_MESSAGE_USER, Q.COUNT_MESSAGES_MISSING_USER)
+
+
+async def _backfill(store: GraphStore, write: str, count: str) -> None:
+    """Run a batched backfill until nothing is left, failing if a batch makes no progress."""
+    remaining = (await store.read(count, {}))[0]["n"]
+    while remaining:
+        await store.write(write, {"limit": BACKFILL_BATCH})
+        left = (await store.read(count, {}))[0]["n"]
+        if left >= remaining:
+            raise SchemaError(f"backfill made no progress ({left} rows left): {write}")
+        remaining = left
+
+
 async def upgrade_from_v1(
     store: GraphStore, dimensions: int, *, relations: Iterable[str] = (), convert_judgements: bool = False,
 ) -> None:
@@ -414,6 +438,7 @@ async def upgrade_from_v1(
         )
     await create_origin(store)
     await store.write(f"MATCH {_STORE} SET m.levelEntityKeys = true", {})
+    await normalize_hosted_users(store)
     await _backfill_spaces(store)
     await _backfill_memories(store)
     for start in range(0, len(entities), BACKFILL_BATCH):

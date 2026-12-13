@@ -96,8 +96,12 @@ The cache hides affected nodes from normal reads.
 
 * For `forbidden`, check the authenticated agent's current grants and user binding.
 * For `invalid`, check the operation, clock and age. The server normally rejects events over 30 days old or more than 300 seconds ahead of its clock.
-* For `forgotten`, respect the server's deletion. An inaccessible memory and an identifier the server never held both yield `unknown_identifier`, so the reply cannot disclose a private deletion.
+* For `forgotten`, respect the server's deletion.
+* For `unknown_identifier`, check that the referenced memory reached the server and that the key can read it. A reference to an inaccessible memory gets the same reply as a reference to a missing one.
 * For `conflict` or `stale`, inspect the current server revision before deciding whether a new edit is appropriate.
+
+Creating a memory under an identifier already held or retired in an inaccessible space yields `duplicate`.
+The server keeps the existing record or tombstone and discloses no content.
 
 Keep the original journal after a connection failure.
 A missing response can mean the server committed the batch.
