@@ -1543,6 +1543,28 @@ class OutboxConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class SlicesConfig:
+    """The server's workspace budget and validity period for each pull."""
+
+    max_items: int = 20_000
+    max_bytes: int = 200_000_000
+    ttl_days: int = 7
+
+    def __post_init__(self) -> None:
+        _check_positive("slices", self, "max_items", "max_bytes", "ttl_days")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalConfig:
+    """Enable an embedded local cache refreshed from a server."""
+
+    enabled: bool = False
+
+    def __post_init__(self) -> None:
+        _check_bool("local", "enabled", self.enabled)
+
+
+@dataclass(frozen=True, slots=True)
 class MemoryConfig:
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
@@ -1571,10 +1593,14 @@ class MemoryConfig:
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     runs: RunsConfig = field(default_factory=RunsConfig)
     outbox: OutboxConfig = field(default_factory=OutboxConfig)
+    slices: SlicesConfig = field(default_factory=SlicesConfig)
+    local: LocalConfig = field(default_factory=LocalConfig)
 
     def __post_init__(self) -> None:
         if self.outcome.runs and not self.agents.enabled:
             raise ConfigError("outcome.runs requires agents.enabled")
+        if self.local.enabled and not self.agents.enabled:
+            raise ConfigError("local.enabled requires agents.enabled")
 
     def to_dict(self) -> dict[str, Any]:
         """Every value under its dotted name."""
