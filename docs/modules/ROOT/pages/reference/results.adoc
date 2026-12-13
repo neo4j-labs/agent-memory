@@ -133,6 +133,14 @@ include::partial$generated/api-results.adoc[tag=Agent]
 
 include::partial$generated/api-results.adoc[tag=CriteriaRevision]
 
+include::partial$generated/api-results.adoc[tag=OntologyRevision]
+
+include::partial$generated/api-results.adoc[tag=Ontology]
+
+include::partial$generated/api-results.adoc[tag=ReviewItem]
+
+include::partial$generated/api-results.adoc[tag=ReleaseResult]
+
 include::partial$generated/api-results.adoc[tag=Page]
 
 include::partial$generated/api-results.adoc[tag=TranscriptItem]
@@ -148,6 +156,8 @@ include::partial$generated/api-results.adoc[tag=SkillInfo]
 include::partial$generated/api-results.adoc[tag=CriterionResult]
 
 include::partial$generated/api-results.adoc[tag=Verdict]
+
+include::partial$generated/api-results.adoc[tag=Counts]
 
 include::partial$generated/api-results.adoc[tag=AgentStats]
 
