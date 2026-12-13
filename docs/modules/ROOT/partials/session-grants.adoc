@@ -90,11 +90,20 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |Write a statement directly to the workspace
 |`write` on `org:` with `curation.direct_writes` enabled. This bypasses review and redaction.
 
-|Review promotion proposals
-|`read` and `share` on `org:`. Each source text needs a separate read, including any user binding. A promotion also needs access to the source and `share` on the destination.
+|List promotion proposals
+|`read` and `share` on `org:`. Each source text needs a separate read, including any user binding.
+
+|Approve or reject a promotion proposal
+|`share` on `org:` and read access to the proposed agent item, including any user binding. A team destination also requires a session naming the team and `share` on that team.
+
+|Promote a team memory to the workspace
+|`read` on the team and `share` on `org:`.
 
 |Demote a curated memory
 |`read` and `share` on the space it leaves.
+
+|Demote by source agent
+|`read` and `share` on `org:`.
 
 |Remove a curated memory or remove entity contributions by agent
 |`read` and `forget` on the curated memory's space or on `org:` for contributions. Removal includes the merged members.

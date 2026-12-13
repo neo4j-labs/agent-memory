@@ -930,6 +930,7 @@ written = "When a statement changes, or when a concurrent revision is received."
 default = true
 
 [label.MemoryRevision.properties]
+curated = { type = "BOOLEAN", present = "on an emptied promoted summary head", about = "Preserves the access check for a repeated revision deletion." }
 boundUserId = { type = "STRING", present = "on an emptied, bound statement head", about = "The user binding that still restricts access to retained revisions." }
 userId = { type = "STRING", present = "on an emptied, bound agent summary head", about = "The user whose conversations support the summary." }
 conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }

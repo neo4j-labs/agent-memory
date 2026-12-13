@@ -3148,6 +3148,11 @@ Written: When a statement changes, or when a concurrent revision is received.
 |===
 |Property |Type |Present |What it holds
 
+|`curated`
+|BOOLEAN
+|on an emptied promoted summary head
+|Preserves the access check for a repeated revision deletion.
+
 |`boundUserId`
 |STRING
 |on an emptied, bound statement head
