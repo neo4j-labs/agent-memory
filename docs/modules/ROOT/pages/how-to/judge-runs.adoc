@@ -1,0 +1,47 @@
+= Judge runs
+:description: Request a model assessment, record a human verdict and check which verdict is effective.
+
+include::partial$unreleased.adoc[]
+
+Enable `agents.enabled` to keep an assessment history for each conversation.
+Use `verdicts.request_judge()` to request a model assessment or set `judge_on_complete=True` when registering an agent.
+The latter makes `runs.complete()` request a judgement automatically.
+
+== Record a verdict while a request is waiting
+
+This example uses a memory with agents enabled and no model configured.
+The request remains pending until an enabled judge processes it.
+A person can record a verdict at any time.
+
+[source,python]
+----
+include::example$workbench/judge_runs.py[tags=run]
+----
+
+[source,text]
+----
+include::example$workbench/judge_runs.out[]
+----
+
+The newest human verdict takes precedence, even if a model judges the same run later.
+With no human assessment, `effective()` returns the latest model verdict other than `cannot_tell`, or `None` if none qualifies.
+`list()` returns the whole history, newest first.
+A score measures how much of the request was completed.
+Choose the value separately from `success`, `partial`, `failure` and `cannot_tell`.
+
+A workbench session can record a verdict for another run by naming its `conversation_id`.
+It needs permission to read that run and share in its user space.
+The session supplies the reviewer identity.
+Requesting a model assessment requires write permission in the run's user space.
+
+== Process the request
+
+Supply a model to `Memory`, set `outcome.runs` and call `flush()`.
+This switch works independently of `outcome.enabled`, which controls trace judgements.
+Leave `outcome.conversations` off.
+The model sees the current xref:how-to/manage-agents.adoc[agent criteria], or uses the recorded outcome if there are none.
+A verdict preserves the criteria it assessed.
+Recorded success and outcome stay unchanged.
+
+Check `verdicts.state()` for `none`, `waiting`, `done` or `failed`.
+If processing reaches the configured failure limit, make a new request after correcting the problem.

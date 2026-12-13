@@ -19,13 +19,26 @@ from conftest import DIM, axis
 from neo4j_agent_memory import queries as Q
 
 SAMPLES = {
+    "message": None,
     "id": "schema",
+    "stamp": {"stage": "explicit"},
     "identifier": "test-identifier",
+    "origin": "store:fixture",
     "rev": "test-rev",
     "workspaceId": "",
+    "amount": 1,
+    "newId": "moved",
+    "by": "reviewer",
+    "byKind": "human",
+    "reason": "user_request",
+    "runId": "c",
+    "contributions": [],
     "meta": {"schemaVersion": 1, "embeddingModel": "test-embedder", "embeddingDimensions": DIM},
     "limit": 100,
     "userId": "alice",
+    "space": "user:alice",
+    "boundUserId": "alice",
+    "agentId": "a",
     "conversationId": "c-alice",
     "embedding": axis(0),
     "k": 3,
@@ -227,6 +240,10 @@ def _links(rows, source):
 # A sample for one constant only, where the shared one would not do: DECISIONS_WRITE sorts
 # before FACTS_WRITE, so with the shared sample it would claim st-1 as a Decision first.
 OVERRIDES = {
+    "TOMBSTONE_RECORD": {"origin": "store:fixture", "rows": [
+        {"identifier": "public-id", "rev": "rev-1", "space": "user:alice", "tombstoneId": "mark-1"}]},
+    "WITHDRAWAL_RECORD": {"id": "withdrawal-1", "props": {
+        "origin": "store:fixture", "identifier": "public-id", "rev": "rev-1", "space": "agent:example"}},
     # The evidence records (ADR 0235) are their own PipelineMeta nodes, not the schema record.
     "EVIDENCE_WRITE": {"id": "evidence:probe"},
     "EVIDENCE_READ": {"id": "evidence:probe"},

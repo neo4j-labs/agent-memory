@@ -39,6 +39,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     import neo4j_agent_memory.keys as keys_module
 
     counter = iter(range(1000))
+    monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):03d}")
     ticks = iter(range(1000))
     store = RecordingStore(backend)

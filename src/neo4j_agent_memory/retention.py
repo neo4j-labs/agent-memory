@@ -276,7 +276,8 @@ async def archived(memory: Memory, scope: Scope, *, states: Sequence[str] = (ARC
                    kinds: Sequence[str] = ("message", "statement", "observation"), limit: int = 100) -> list[Retained]:
     """The scope user's items in the given states, newest `since` first, at most `limit` per kind;
     with a conversation in the scope, only that conversation's items."""
-    params = {**_user(scope), "states": list(states), "limit": int(limit)}
+    owner = scope.params() if memory.config.agents.enabled else _user(scope)
+    params = {**owner, "states": list(states), "limit": int(limit)}
     out: list[Retained] = []
     for kind in kinds:
         for row in await memory.store.read(Q.RETENTION_LIST[_LABELS[kind]], params):

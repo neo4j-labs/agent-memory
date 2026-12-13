@@ -291,7 +291,7 @@ def entry_rows(entry: dict, reasons_label: str, weight: str | None = None) -> li
 def render_legs(notes: dict) -> str:
     weights = fusion_weights()
     known = defaults()
-    kinds = [["|Kind and item |Indexes |Scope inside the vector index |Filter after the vector index"]]
+    kinds = [["|Kind and item |Indexes |Scope inside the vector index (agents off) |Filter after the vector index (agents off)"]]
     for row in search_kinds():
         kind = f"`{row['kind']}`, items `{row['item']}`" + ("" if row["default"] else "; not searched by default")
         fulltext = f"fulltext `{row['fulltext']}`" if row["fulltext"] else f"no fulltext index: \"{row['no_fulltext']}\""

@@ -144,6 +144,61 @@ A fact or preference added again without an id is a new statement beside the old
 The default read is messages because they are the only kind that is always there: they need no model and no extra call to write.
 Statements and entities you write explicitly are stored, searchable with `search` and readable with Cypher from the start, but they reach the context only when you turn on the sections that read them.
 
+== Agents and their runs
+
+With `agents.enabled`, a conversation is also a run.
+A run can have several traces and one agent.
+Runs with no agent form the Unassigned group.
+A workspace member can move runs to an active agent.
+Agent memories supported only by those runs follow them.
+If another run still supports a memory, it stays with the previous agent.
+
+The agent record, an agent principal and the part after `agent:` in its space key use the same id.
+Agent spaces exist implicitly.
+No principal gains permissions by creating one, a departure from the creator rule in section 3.4 of the Open Memory Protocol draft.
+The agent serving a user can read and write in its own space.
+Its wide reader can only read.
+Workbench members and administrators can read, share and forget in every agent space.
+See xref:explanation/scope-and-isolation.adoc#session-permissions[session permissions].
+
+Deleting an agent retires that id and returns its runs to Unassigned.
+The private memories, unpublished skills and criteria revisions remain available to the workspace.
+See xref:how-to/manage-agents.adoc[] for the lifecycle.
+
+== Where a stage places memory
+
+With `agents.enabled` on, the graph has one shared workspace.
+Extraction stores entities and relations in `org:` immediately, even when their source is one user's personal message.
+Resolution considers entities from every agent together but keeps different types apart.
+Each agent contributes its own description of an entity.
+An administrative description takes precedence, then the description grounded in the most successful runs, then in the most runs, then the one most recently updated.
+A new verdict can change which description and embedding readers see.
+Relationships have one shared set of properties and keep their source messages.
+
+Distillation keeps preferences, standing instructions and statements about the speaker in that user's space.
+Other facts and decisions belong to the agent, initially bound to their source user.
+A second user's corroborating message to that agent releases the binding, as can a human reviewer.
+A domain fact can still name a person.
+A personal fact misclassified as a domain fact the same way in two users' conversations becomes readable by all users of that agent.
+
+Observations and conversation reflections keep the user id in the agent's space.
+Period and recurring summaries across users stay with the agent and have no user id.
+Sharing extracted entities and relations, releasing corroborated facts and sharing these summaries depart from the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol] section 5.2 rule that derived data should stay within its narrowest source.
+The safeguards differ.
+Entities are intentionally shared within this workspace, so use separate databases for callers who cannot share them.
+Facts require corroboration or human approval.
+The summaries stay within one agent.
+
+=== Skill publication
+
+A requested skill starts as a draft in its owning agent's space.
+Only workbench members can inspect its text in `skills.get()` and `skills.list()`.
+Other readers of that space get ids and counts.
+Publication enables recall, and choosing the workspace audience moves the same current version to `org:`.
+Withdrawing that publication records the space it left and returns it to its agent.
+This single current version differs from the separate copies described in sections 5.1 through 5.3 of the protocol.
+See xref:how-to/distill-skills.adoc[].
+
 == Related
 
 * xref:tutorials/knowledge-graph.adoc[]: writing entities, relationships, facts and preferences explicitly.

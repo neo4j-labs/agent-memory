@@ -172,7 +172,7 @@ _about = "The distill stage: a model turns windows of messages into statements (
 _needs = "An LLM with structured output, given to `Memory` as `llm`."
 enabled = "Runs the stage in `flush()`."
 model = "The model the stage runs on, by the name it has in the `llm` mapping. `None`: the LLM given to `Memory`."
-prompt = "The prompt the stage sends, chosen by name from the ones the library ships."
+prompt = "The prompt the stage sends. With `agents.enabled` on, use `distill-v3` so statements about the speaker stay personal."
 roles = "Roles whose messages are distilled; messages of other roles are shown to the model as context."
 window_size = "Target messages in one window at most."
 overlap = "Earlier messages shown as context before a window."
@@ -293,6 +293,8 @@ recurring_max_periods = "Periods read by the recurring summary at most; the newe
 max_summary_chars = "Characters of a summary kept at most."
 
 [outcome]
+runs = "Judge requested runs when agents are enabled. This works independently of trace judgements and cannot be combined with conversation judgements."
+criteria_prompt = "The name of the fixed prompt for run judgements."
 _about = "The outcome stage: a model reads the whole record of a piece of work and judges whether what was asked was accomplished. It judges completed reasoning traces whose `success` the caller left unset and, with `conversations` on, stored conversations. It never overwrites what the caller recorded."
 _needs = "An LLM, given to `Memory` as `llm`."
 enabled = "Runs the stage in `flush()`."
@@ -677,3 +679,22 @@ outside = [{ "retention.archive_after_days" = 90 }, { "retention.archive_after_d
 text = "a positive integer of at most 1024, the most terms either engine's fulltext index accepts"
 inside = [{ "search.fulltext_max_terms" = 1 }, { "search.fulltext_max_terms" = 1024 }]
 outside = [{ "search.fulltext_max_terms" = 1025 }]
+
+[agents]
+max_items_per_day = "Limit agent statements and entity contributions per agent per UTC day, including the Unassigned bucket. `None` leaves writes unlimited. Replacements count. An unchanged contribution or a failed write consumes no quota."
+_about = "Access to personal, agent, team and workspace memory. See xref:explanation/scope-and-isolation.adoc[]."
+enabled = "Enables agent and team ids, wide scopes and level selection on explicit statement writes. With it off, reads use the original user and shared partitions. Writes always store the space key."
+
+[runs]
+_about = "Options for calculating statistics from stored runs."
+daily_window = "Number of calendar days in the trailing success rate."
+empty_answer_keys = "An object with one of these keys counts as an empty answer. The found key only counts when its value is false."
+
+[accepts."outcome.runs"]
+text = "a boolean, true only with agents enabled and conversation judgements off"
+inside = [{ "agents.enabled" = true, "outcome.runs" = true }]
+outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" = true, "outcome.conversations" = true }]
+
+[skills]
+_about = "Quality checks for requested skill distillation with agents enabled."
+coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."

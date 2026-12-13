@@ -170,7 +170,7 @@ _TOOL_CALL_ROW = (
 # caller reads back and reports that as a ScopeError.
 _CONVERSATION_FOUND = (
     "MERGE (c:Conversation {id: $conversationId}) "
-    "ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now "
+    "ON CREATE SET c.userId = $userId, c.space = coalesce('user:' + $userId, 'org:'), c.workspaceId = $workspaceId, c.sessionId = $sessionId, c.createdAt = $now "
     f"WITH c WHERE {_in_user('c')} "
 )
 _CONVERSATION_TOUCH = "c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId)"
@@ -182,7 +182,7 @@ _CONVERSATION_MERGE = _CONVERSATION_FOUND + f"SET {_CONVERSATION_TOUCH} "
 # when the conversation is the scope user's or does not exist yet.
 CONVERSATION_ENSURE = (
     "MERGE (c:Conversation {id: $conversationId}) "
-    "ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, c.createdAt = $now, c.updatedAt = $now"
+    "ON CREATE SET c.userId = $userId, c.space = coalesce('user:' + $userId, 'org:'), c.workspaceId = $workspaceId, c.createdAt = $now, c.updatedAt = $now"
 )
 
 SESSION_CONVERSATION_ENSURE = CONVERSATION_ENSURE + ", c.sessionId = $conversationId"
@@ -225,7 +225,7 @@ MESSAGES_WRITE = scoped(
     "MERGE (m:Message {id: row.id}) "
     "ON CREATE SET m.index = last + 1 + row.offset, m.conversationId = c.id, m += row.createProps "
     "WITH c, m, row WHERE m.conversationId = c.id "
-    "SET m += row.props, m.userId = c.userId "
+    "SET m += row.props, m.userId = c.userId, m.space = c.space, m.agentId = c.agentId "
     "MERGE (c)-[:HAS_MESSAGE]->(m) "
     "WITH c, m WHERE m.ingestedAt = $now SET c.updatedAt = $now"
 )
@@ -356,7 +356,7 @@ ENTITIES_WRITE = scoped(
     "UNWIND $entities AS row "
     "MERGE (e:Entity {key: row.key}) "
     "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
-    "e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now "
+    "e.type = row.type, e.userId = $userId, e.space = coalesce('user:' + $userId, 'org:'), e.createdByAgent = row.createdByAgent, e.workspaceId = $workspaceId, e.createdAt = $now "
     f"WITH e, row WHERE {_in_user('e')} "
     f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
     "WITH row, coalesce(t, e) AS live "
@@ -404,7 +404,7 @@ RELATIONSHIPS_WRITE = scoped(
     "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
     f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
     "MERGE (s)-[r:$(row.type)]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method "
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
     "SET r += row.props, r.lastSeenAt = $now"
 )
 
@@ -414,7 +414,7 @@ RELATED_TO_WRITE = scoped(
     "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
     f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
     f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method "
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
     "SET r += row.props, r.lastSeenAt = $now"
 )
 
@@ -483,8 +483,9 @@ def _statement_write(label: str, *, create_only: bool) -> str:
     or to the other kind of statement, matches no row (without `create_only`) or keeps its values
     (with it)."""
     merge = f"UNWIND $statements AS row MERGE (s:Statement {{id: row.id}}) ON CREATE SET s:{label}, s.userId = $userId"
+    merge += ", s.space = coalesce(row.props.space, 'user:' + $userId, 'org:')"
     if create_only:
-        return merge + ", s.identifier = row.identifier, s.rev = row.rev, s.revAt = row.props.saidAt, s += row.props"
+        return merge + ", s.identifier = row.identifier, s.rev = row.rev, s.revAt = row.props.saidAt, s += coalesce(row.stamp, {}), s += row.props"
     return scoped(merge + f" WITH s, row WHERE s:{label} AND {_in_user('s')} "
                   + identity.update("s", label, row=True, at="row.props.saidAt") + "SET s += row.props")
 
@@ -501,7 +502,14 @@ STATEMENTS_BY_ID = scoped(f"MATCH (s:Statement) WHERE s.id IN $ids AND {_in_user
 # and an id another scope holds apart. Not scoped, as DECISION_EXISTING: each returns the
 # record's `owner`, which the caller compares with the scope's user before it reads anything
 # else of the row.
-STATEMENT_HELD = f"MATCH (s:Statement {{id: $id}}) RETURN s.userId AS owner, {_STATEMENT_ROW}"
+STATEMENT_HELD = (
+    "MATCH (s:Statement {id: $id}) RETURN s.userId AS owner, s.space AS space, s.boundUserId AS boundUserId, "
+    f"{_STATEMENT_ROW}"
+)
+STATEMENT_WRITTEN = (
+    "MATCH (s:Statement {id: $id}) WHERE s.space = $space AND (s.boundUserId IS NULL OR s.boundUserId = $boundUserId) "
+    f"RETURN {_STATEMENT_ROW}"
+)
 
 # --- Reasoning memory ----------------------------------------------------------------
 
@@ -521,13 +529,37 @@ def _trace_write(*, create_only: bool) -> str:
         (on_create, after), merge = _setting("rt += $trace", create_only=False), _CONVERSATION_MERGE
     return scoped(
         merge + "MERGE (rt:ReasoningTrace {id: $traceId}) "
-        f"ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId{on_create} "
+        f"ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId, rt.space = c.space, rt.agentId = c.agentId{on_create} "
         f"WITH c, rt WHERE rt.conversationId = c.id {after}MERGE (c)-[:HAS_TRACE]->(rt)"
     )
 
 
 TRACE_WRITE = _trace_write(create_only=False)
 TRACE_CREATE = _trace_write(create_only=True)
+
+
+# Agent-aware creation also guards the write itself against an agent taking the conversation
+# after the preflight. An agentless writer joins the conversation's recorded run.
+def _with_agent(statement: str) -> str:
+    new = statement.replace("ON CREATE SET c.userId", "ON CREATE SET c.agentId = $agentId, c.userId", 1)
+    guard = f"WITH c WHERE {_in_user('c')}"
+    return scoped(new.replace(guard, guard + " AND ($agentId = '' OR c.agentId = $agentId)", 1))
+
+
+MESSAGES_WRITE_AGENT = _with_agent(MESSAGES_WRITE)
+TRACE_WRITE_AGENT = _with_agent(TRACE_WRITE)
+TRACE_CREATE_AGENT = _with_agent(TRACE_CREATE)
+CONVERSATION_ENSURE_AGENT = CONVERSATION_ENSURE + ", c.agentId = $agentId"
+SESSION_CONVERSATION_ENSURE_AGENT = SESSION_CONVERSATION_ENSURE + ", c.agentId = $agentId"
+CONVERSATION_AGENT = "MATCH (c:Conversation {id: $conversationId}) RETURN c.agentId AS agentId"
+TRACE_AGENT = scoped(
+    f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
+    "MATCH (c:Conversation {id: rt.conversationId}) RETURN c.agentId AS agentId"
+)
+STEP_AGENT = scoped(
+    f"MATCH (s:AgentStep {{id: $stepId}})<-[:HAS_STEP]-(rt:ReasoningTrace) WHERE {_in_user('rt')} "
+    "MATCH (c:Conversation {id: rt.conversationId}) RETURN c.agentId AS agentId"
+)
 
 TRACE_GET = scoped(
     f"MATCH (rt:ReasoningTrace {{id: $traceId}}) WHERE {_in_user('rt')} "
@@ -549,7 +581,7 @@ def _step_write(*, create_only: bool) -> str:
         "OPTIONAL MATCH (rt)-[:HAS_STEP]->(prev:AgentStep) "
         "WITH rt, c, coalesce(max(prev.stepNumber), 0) + 1 AS n "
         "MERGE (s:AgentStep {id: $stepId}) "
-        f"ON CREATE SET s.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId{on_create} "
+        f"ON CREATE SET s.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId, s.space = rt.space, s.agentId = rt.agentId{on_create} "
         f"WITH rt, c, s WHERE s.traceId = rt.id {after}"
         "MERGE (rt)-[h:HAS_STEP]->(s) ON CREATE SET h.order = s.stepNumber "
         "MERGE (c)-[:HAS_STEP]->(s)"
@@ -584,7 +616,7 @@ def _tool_call_write(*, create_only: bool) -> str:
         f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {{id: $stepId}}) WHERE {_in_user('rt')} "
         + fresh +
         "MERGE (tc:ToolCall {id: $toolCallId}) "
-        f"ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId{on_create} "
+        f"ON CREATE SET tc.stepId = s.id, tc.conversationId = s.conversationId, tc.space = s.space, tc.agentId = s.agentId{on_create} "
         f"WITH s, tc{', fresh' if fresh else ''} WHERE tc.stepId = s.id {after}"
         "MERGE (s)-[:USED_TOOL]->(tc) "
         "MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, t.createdAt = $now "
@@ -857,7 +889,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "MemoryRevision")
+                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -1080,7 +1112,7 @@ _DELETE_SCOPE_CURSORS = ForgetStep(
 DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
 # A graph snapshot carries the cursors, so a restored store is not processed again.
-SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE {_CURSOR} RETURN p.id AS id, properties(p) AS props ORDER BY id"
+SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) RETURN p.id AS id, properties(p) AS props ORDER BY id"
 SNAPSHOT_CURSORS_WRITE = "UNWIND $rows AS row MERGE (p:PipelineMeta {id: row.id, workspaceId: ''}) SET p += row.props"
 
 # Evidence that a stage's model, or its embedder, works (ADR 0235): per stage, `evidence:<stage>`
@@ -1187,7 +1219,7 @@ ENTITIES_EXTRACT_WRITE = scoped(
     "UNWIND $entities AS row "
     "MERGE (e:Entity {key: row.key}) "
     "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
-    "e.type = row.type, e.userId = $userId, e.workspaceId = $workspaceId, e.createdAt = $now, "
+    "e.type = row.type, e.userId = $userId, e.space = coalesce('user:' + $userId, 'org:'), e.createdByAgent = row.createdByAgent, e.workspaceId = $workspaceId, e.createdAt = $now, "
     f"e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}' "  # ADR 0084: created by the extract stage
     f"WITH e, row WHERE {_in_user('e')} "
     f"{identity.entity('e', extract=True)}"
@@ -1216,7 +1248,7 @@ _EXTRACTED_RELATION_ENDS = (
     f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
 )
 _EXTRACTED_RELATION_SET = (
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = row.seenAt, r.method = row.method "
+    "ON CREATE SET r.id = row.id, r.firstSeenAt = row.seenAt, r.method = row.method, r.space = s.space "
     "SET r.lastSeenAt = CASE WHEN r.lastSeenAt IS NULL OR row.seenAt > r.lastSeenAt THEN row.seenAt "
     "ELSE r.lastSeenAt END, "
     "r.sourceMessages = reduce(acc = coalesce(r.sourceMessages, []), x IN row.sourceMessages | "
@@ -1371,13 +1403,13 @@ SAME_AS_CREATE = scoped(
 RESOLVE_ALIASES_WRITE = scoped(
     f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} "
     "UNWIND $rows AS row MERGE (a:Alias {id: row.id}) ON CREATE SET a.norm = row.norm, a.entityId = t.id "
-    "SET a.userId = t.userId MERGE (a)-[:ALIAS_OF]->(t)"
+    "SET a.userId = t.userId, a.space = t.space MERGE (a)-[:ALIAS_OF]->(t)"
 )
 
 # A merge gives the survivor the tombstone's description when it has none.
 RESOLVE_TARGET_DESCRIPTION = scoped(
     f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND t.description IS NULL "
-    f"{identity.update('t', 'Entity', changed='$description IS NOT NULL')}"
+    f"{identity.update('t', 'Entity', changed='$description IS NOT NULL AND t.rev <> $rev')}"
     "SET t.description = $description, t.embedding = coalesce($embedding, t.embedding), t.updatedAt = $now"
 )
 
@@ -1835,7 +1867,7 @@ OBSERVATION_WRITE = (
     "MATCH (c:Conversation {id: $conversationId}) "
     "UNWIND $observations AS row "
     "MERGE (o:Observation {id: row.id}) "
-    "ON CREATE SET o.conversationId = c.id, o.createdAt = $now "
+    "ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now "
     "WITH c, o, row WHERE o.conversationId = c.id "
     f"{identity.update('o', 'Observation', row=True)}"
     "SET o += row.props "
@@ -1867,7 +1899,7 @@ CONVERSATION_LIVE_REFLECTIONS = (
 REFLECTION_WRITE = (
     "MATCH (c:Conversation {id: $conversationId}) "
     "MERGE (r:Reflection {id: $reflectionId}) "
-    "ON CREATE SET r.conversationId = c.id, r.createdAt = $now "
+    "ON CREATE SET r.conversationId = c.id, r.space = c.space, r.createdAt = $now "
     "WITH c, r WHERE r.conversationId = c.id "
     f"{identity.update('r', 'Reflection', changed='false')}"
     "SET r += $props, r.supersededById = null "
@@ -1912,7 +1944,7 @@ OUTLINE_USER_SUMMARIES = (
 
 # A user-level reflection, rewritten in place. One that has a conversation matches no row.
 USER_REFLECTION_WRITE = (
-    "MERGE (r:Reflection {id: $reflectionId}) ON CREATE SET r.createdAt = $now "
+    "MERGE (r:Reflection {id: $reflectionId}) ON CREATE SET r.createdAt = $now, r.space = coalesce('user:' + $props.userId, 'org:') "
     "WITH r WHERE r.conversationId IS NULL "
     f"{identity.update('r', 'Reflection')}SET r += $props"
 )
@@ -2008,7 +2040,7 @@ COMMUNITY_RELATIONS = (
 COMMUNITIES_PRUNE = "MATCH (c:Community) WHERE c.userId = $userId AND NOT c.id IN $keep " + delete_with_revisions("c")
 COMMUNITIES_WRITE = (
     "UNWIND $communities AS row "
-    "MERGE (c:Community {id: row.id}) ON CREATE SET c.userId = $userId, c.createdAt = $now "
+    "MERGE (c:Community {id: row.id}) ON CREATE SET c.userId = $userId, c.space = coalesce('user:' + $userId, 'org:'), c.createdAt = $now "
     "WITH c, row WHERE c.userId = $userId "
     f"{identity.update('c', 'Community', row=True, changed='false')}"
     "SET c.size = row.size, c.algorithm = $algorithm, c.runSize = $runSize, c.runConfig = $runConfig, "
@@ -2528,6 +2560,23 @@ CONTEXT_TRACES_JUDGED_SHARED = _CONTEXT_TRACES_JUDGED.format(where="rt.userId IS
 # store, every user. It writes only its own `judged*` properties (`schema.v1.OUTCOME_PROPERTIES`),
 # never `success`, `outcome` or `updatedAt`.
 
+# Requested run judgements are independent of the legacy trace and conversation scorers.
+_RUN_DUE = (
+    "MATCH (c:Conversation) WHERE c.judgeRequestedAt IS NOT NULL AND c.judgeError IS NULL "
+    "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(v:Verdict {source: 'judge'}) "
+    "WHERE v.createdAt >= c.judgeRequestedAt } "
+)
+_RUN_DETAILS = (
+    "OPTIONAL MATCH (a:Agent {id:c.agentId})-[:HAS_CRITERIA]->(r:CriteriaRevision) "
+    "WHERE r.revision = a.criteriaRevision "
+    "RETURN c.id AS id, c.userId AS userId, c.task AS task, c.outcome AS outcome, c.success AS success, "
+    "c.judgeRequestedAt AS request, toString(c.judgeRequestedAt) AS requestKey, c.judgeFailures AS failures, r.id AS revision, r.criteria AS criteria "
+    "ORDER BY userId, id"
+)
+OUTCOME_RUNS = _RUN_DUE + _RUN_DETAILS
+OUTCOME_RUNS_IN_SCOPE = scoped(_RUN_DUE + f"AND {_in_user('c')} AND {_in_conversation('c', 'id')} " + _RUN_DETAILS)
+
+
 # Completed traces with no recorded success that need a judgement: never judged, judged under
 # another prompt, or changed since (their `updatedAt`, else `completedAt`, is not the one judged).
 # The version is compared as the engine's own text of the time: a datetime read back by the driver
@@ -2684,7 +2733,7 @@ LEARN_SKILLS = scoped(
 
 SKILL_WRITE = scoped(
     "UNWIND $skills AS row MERGE (sk:Skill {id: row.id}) "
-    f"ON CREATE SET sk.origin = {_LEARN_ORIGIN}, sk.userId = $userId, sk.workspaceId = $workspaceId, "
+    f"ON CREATE SET sk.origin = {_LEARN_ORIGIN}, sk.userId = $userId, sk.space = coalesce('user:' + $userId, 'org:'), sk.workspaceId = $workspaceId, "
     "sk.createdAt = $now, sk.leaderTraceId = row.leaderTraceId "
     f"WITH sk, row WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
     + identity.update("sk", "Skill", row=True, changed=identity.differs("sk.latestVersionId", "row.props.latestVersionId"))
@@ -2692,8 +2741,10 @@ SKILL_WRITE = scoped(
 )
 SKILL_VERSION_WRITE = scoped(
     f"MATCH (sk:Skill {{id: $skillId}}) WHERE sk.origin = {_LEARN_ORIGIN} AND {_in_user('sk')} "
-    "MERGE (sv:SkillVersion {id: $versionId}) ON CREATE SET sv.skillId = sk.id "
-    "WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version, sv.rev = sk.rev, sv.parentRevs = sk.parentRevs MERGE (sk)-[:HAS_VERSION]->(sv)"
+    "MERGE (sv:SkillVersion {id: $versionId}) ON CREATE SET sv.skillId = sk.id, sv.space = sk.space "
+    "WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version, sv.rev = sk.rev, sv.parentRevs = sk.parentRevs, "
+    "sv.revAt = sk.revAt, sv.stage = sk.stage, sv.prompt = sk.prompt, sv.model = sk.model "
+    "MERGE (sk)-[:HAS_VERSION]->(sv)"
 )
 # Before a version of a learned skill is written: what an earlier write of the same version
 # id left (its id comes from the digest and the members, so a cache miss with another reply
@@ -2717,12 +2768,12 @@ SKILL_SUPERSEDES_WRITE = (
 )
 SKILL_STEPS_WRITE = (
     "UNWIND $steps AS row MATCH (sv:SkillVersion {id: $versionId}) "
-    "MERGE (st:SkillStep {id: row.id}) ON CREATE SET st.skillVersionId = sv.id "
+    "MERGE (st:SkillStep {id: row.id}) ON CREATE SET st.skillVersionId = sv.id, st.space = sv.space "
     "SET st += row.props MERGE (sv)-[:HAS_STEP]->(st)"
 )
 SKILL_COMPONENTS_WRITE = (
     "UNWIND $components AS row MATCH (sv:SkillVersion {id: $versionId}) "
-    "MERGE (sc:SkillComponent {id: row.id}) ON CREATE SET sc.skillVersionId = sv.id "
+    "MERGE (sc:SkillComponent {id: row.id}) ON CREATE SET sc.skillVersionId = sv.id, sc.space = sv.space "
     "SET sc += row.props MERGE (sv)-[:HAS_COMPONENT]->(sc)"
 )
 SKILL_MEMBERS_WRITE = scoped(
@@ -2738,7 +2789,7 @@ SKILLS_ARCHIVE = scoped(
 # The MERGE is on the constrained label; an id of another user or kind matches no row after it.
 RULES_WRITE = scoped(
     "UNWIND $rules AS row MERGE (s:Statement {id: row.id}) "
-    f"ON CREATE SET s:{v1.RULE_LABEL}, s.userId = $userId, s.text = row.text, s.category = row.category, "
+    f"ON CREATE SET s:{v1.RULE_LABEL}, s.userId = $userId, s.space = coalesce('user:' + $userId, 'org:'), s.text = row.text, s.category = row.category, "
     "s.saidAt = row.saidAt, s.createdAt = $now "
     f"WITH s, row WHERE s:{v1.RULE_LABEL} AND {_in_user('s')} "
     f"{identity.update('s', 'Rule', row=True, changed='false')}"
@@ -2949,29 +3000,37 @@ FORGET_DRAWN_USER_REFLECTIONS = scoped(
     f"MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND {_in_user('c')} AND c.id = $conversationId "
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) "
     "WHERE r.conversationId IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId "
+    "AND (r.space IS NULL OR NOT r.space STARTS WITH 'agent:') "
     "WITH DISTINCT r " + delete_with_revisions("r")
 )
 
 
 # A whole-user forget is hidden by one small PipelineMeta job before its statements run. The
 # existing (id, workspaceId) uniqueness constraint serves both the lookup and the job write.
+FORGET_ADMISSION = (
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) "
+    "RETURN j.nextStatement AS nextStatement, j.erasedAt AS erasedAt"
+)
 FORGET_JOB = (
-    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement"
 )
 FORGET_JOB_START = (
-    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) ON CREATE SET j.nextStatement = 0"
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = coalesce(j.nextStatement, 0)"
 )
 FORGET_JOB_ADVANCE = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
 )
-FORGET_JOB_DELETE = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) DELETE j"
+FORGET_JOB_DELETE = (
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.erasedAt=$at, j.erasureReason=$reason, "
+    "j.erasedBy=$by, j.erasedByKind=$byKind REMOVE j.nextStatement"
+)
 FORGET_JOBS = (
-    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' RETURN j.id AS id"
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' AND j.nextStatement IS NOT NULL RETURN j.id AS id"
 )
 
 
 FORGET_JOBS_PAGE = (
-    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' "
+    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' AND j.nextStatement IS NOT NULL "
     "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id ORDER BY id LIMIT $limit"
 )
 
@@ -3094,7 +3153,7 @@ RECALL_DECISIONS = scoped(
 DECISION_EXISTING = (
     "MATCH (s:Statement {id: $id}) OPTIONAL MATCH (s)-[e:EXTRACTED_FROM]->(:Message) "
     "WITH s, count(e) AS distilled "
-    "RETURN labels(s) AS labels, s.userId AS userId, s.origin AS origin, distilled"
+    "RETURN labels(s) AS labels, s.userId AS userId, s.space AS space, s.boundUserId AS boundUserId, s.origin AS origin, distilled"
 )
 OWNED_MESSAGES = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN m.id AS id")
 OWNED_STATEMENTS = scoped(
@@ -3115,7 +3174,7 @@ OWNED_ENTITIES = scoped(
 _RECORDABLE = "d:Decision AND {user} AND d.origin IS NULL AND NOT EXISTS {{ MATCH (d)-[:EXTRACTED_FROM]->(:Message) }}"
 _RECORDABLE_D = _RECORDABLE.format(user=_in_user("d"))
 DECISION_RECORD = scoped(
-    "MERGE (d:Statement {id: $id}) ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
+    "MERGE (d:Statement {id: $id}) ON CREATE SET d:Decision, d.userId = $userId, d.space = coalesce($props.space, 'user:' + $userId, 'org:'), d.saidAt = $now "
     f"WITH d WHERE {_RECORDABLE_D} {identity.update('d', 'Decision')}SET d += $props"
 )
 # set_decision_outcome: the outcome alone, of a decision the scope recorded. (`WITH d` before the
@@ -3265,7 +3324,7 @@ PATHS_STORED = (
 PATHS_PRUNE = "MATCH (p:EntityPath) WHERE p.userId = $userId AND NOT p.id IN $keep DETACH DELETE p"
 PATHS_WRITE = (
     "UNWIND $paths AS row "
-    "MERGE (p:EntityPath {id: row.id}) ON CREATE SET p.userId = $userId, p.createdAt = $now "
+    "MERGE (p:EntityPath {id: row.id}) ON CREATE SET p.userId = $userId, p.space = coalesce('user:' + $userId, 'org:'), p.createdAt = $now "
     "WITH p, row WHERE p.userId = $userId "
     "SET p.method = row.method, p.text = row.text, p.textHash = row.textHash, p.embedding = row.embedding, "
     "p.length = row.length, p.entityIds = row.entityIds, p.weight = row.weight, p.runHash = $runHash, p.updatedAt = $now "
@@ -3666,3 +3725,227 @@ def delete_message_statements(scope: Scope) -> tuple[str, ...]:
             MESSAGE_DELETE,
             for_user(scope, user=RECONCILE_UNTIL_REPAIR_USER, shared=RECONCILE_UNTIL_REPAIR_SHARED),
             DELETE_MESSAGE_RETENTION_REPAIR, DELETE_MESSAGE_CURSORS, DELETE_SCOPE_ANALYSIS_RECORDS)
+
+
+# Daily charges share the transaction with the data and its cursor. The SET
+# takes a write lock. On overflow force a duplicate key and thus a rollback,
+# including when another Memory consumed the final slot after our preflight.
+QUOTA_COUNT = "MATCH (q:PipelineMeta {id:$id, workspaceId:''}) RETURN coalesce(q.used, 0) AS used"
+QUOTA_CHARGE = (
+    "MERGE (q:PipelineMeta {id:$id, workspaceId:''}) SET q.used = coalesce(q.used, 0) + $amount "
+    "FOREACH (_ IN CASE WHEN q.used > $limit THEN [1] ELSE [] END | "
+    "CREATE (:PipelineMeta {id:$id, workspaceId:''}))"
+)
+
+# The place of one domain fact in its own agent's evidence. A second
+# conversation by the same user is still only one user. No clock decides.
+CORROBORATE_STATEMENTS = (
+    "UNWIND $ids AS id MATCH (s:Statement {id:id}) WHERE s.agentId IS NOT NULL "
+    "MATCH (p:Statement {space:s.space}) WHERE p.id <> s.id AND "
+    "((s:Fact AND p:Fact AND toLower(p.subject) = toLower(s.subject) AND toLower(p.predicate) = toLower(s.predicate) "
+    "AND toLower(p.object) = toLower(s.object) AND coalesce(p.denial,false) = coalesce(s.denial,false) "
+    "AND coalesce(p.eventDate,'') = coalesce(s.eventDate,'')) OR "
+    "(s:Decision AND p:Decision AND toLower(p.text) = toLower(s.text) AND p.chosen = s.chosen)) "
+    "MATCH (s)-[:EXTRACTED_FROM]->(m:Message), (p)-[:EXTRACTED_FROM]->(n:Message) WHERE m.userId <> n.userId "
+    "MERGE (s)-[:RESTATES]->(p) REMOVE s.boundUserId, p.boundUserId"
+)
+
+# Workspace entities use the same aliases, descriptive fields and revision
+# checks as explicit writes. Keep the extraction marker for later resolution.
+ENTITIES_CONTRIBUTED = scoped(ENTITIES_WRITE.replace(
+    "ON CREATE SET e.id", f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id", 1,
+).replace(
+    "SET live.updatedAt = $now", "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END"
+).replace(
+    "row.description IS NULL AND live.embedding IS NOT NULL",
+    "row.embedding IS NULL AND live.embedding IS NOT NULL"
+) + " SET live.ontologyRevision = row.ontologyRevision")
+ENTITY_CONTRIBUTIONS = (
+    "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
+    "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
+    "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
+    "RETURN e.key AS key, e.id AS id, e.name AS name, e.description AS description, collect(properties(c)) AS contributions"
+)
+CONTRIBUTIONS_WRITE = (
+    "UNWIND $contributions AS row MATCH (e:Entity {key:row.key}) WHERE e.space = 'org:' "
+    "MERGE (c:EntityContribution {id:row.id}) ON CREATE SET c.createdAt = $now, c.entityId = e.id "
+    "WITH e, c, row, c.rev AS previous, c.description AS old "
+    "SET c.description = row.description, c.source = row.source, c.agentId = row.agentId, "
+    "c.updatedAt = row.updatedAt, c.runIds = row.runIds "
+    "FOREACH (_ IN CASE WHEN previous IS NULL OR old <> row.description THEN [1] ELSE [] END | "
+    "SET c += coalesce(row.stamp, {}), c.rev = row.rev, c.revAt = $now, "
+    "c.parentRevs = CASE WHEN previous IS NULL THEN null ELSE [previous] END) "
+    "MERGE (c)-[:CONTRIBUTES_TO]->(e)"
+)
+CONTRIBUTION_ENTITIES = (
+    "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) "
+    "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key ORDER BY key"
+)
+CONTRIBUTIONS_DELETE = "UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c"
+CONTRIBUTION_CHOICE = (
+    "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
+    + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
+    + "SET e.description = $description, e.embedding = $embedding, e.updatedAt = $now"
+)
+UNSUPPORTED_ENTITY_DELETE = (
+    "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
+    "AND NOT EXISTS { MATCH (e)-[:CONTRIBUTES_TO|MENTIONS|EXTRACTED_FROM|ABOUT|GROUNDED_IN]-() } "
+    + delete_with_revisions("e")
+)
+
+
+ERASE_LEVEL_RUNS = scoped(
+    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "AND ($message IS NULL OR EXISTS { MATCH (c)-[:HAS_MESSAGE]->(:Message {id:$message}) }) "
+    "RETURN c.id AS id"
+)
+
+
+class Workbench:
+    """Statements for agent records, run metadata and step influences."""
+
+    INFLUENCE = (
+        "UNWIND $links AS link MATCH (s:AgentStep {id: link.stepId}), (e:Entity {id: link.entityId}) "
+        "MERGE (s)-[r:INFLUENCED]->(e) ON CREATE SET r.createdAt = $now, r.source = $source"
+    )
+    ONTOLOGY_CREATE = "CREATE (o:Ontology {id:$id, name:$name, source:$source, createdAt:$at, workspaceDefault:false})"
+    ONTOLOGY_REVISE = (
+        "MATCH (o:Ontology {id:$id}) CREATE (o)-[:HAS_REVISION]->(r:OntologyRevision) SET r += $revision"
+    )
+    ONTOLOGY_ASSIGN = (
+        "MATCH (a:Agent {id:$agent}), (r:OntologyRevision {id:$revision}) CREATE (a)-[:USES_ONTOLOGY]->(r)"
+    )
+    AGENT_CREATE = "CREATE (a:Agent {id: $agentId}) SET a += $props"
+    AGENT_UPDATE = "MATCH (a:Agent {id: $agentId}) SET a += $props"
+    CRITERIA = (
+        "MATCH (a:Agent {id: $agentId}) CREATE (r:CriteriaRevision {id: $id}) SET r += $props "
+        "CREATE (a)-[:HAS_CRITERIA]->(r)"
+    )
+    VERDICT_APPEND = (
+        "MATCH (c:Conversation {id: $conversationId}) "
+        "CREATE (c)-[:HAS_VERDICT]->(v:Verdict) SET v += $props"
+    )
+    VERDICT_JUDGE = (
+        "MATCH (c:Conversation {id: $conversationId}) WHERE toString(c.judgeRequestedAt) = $request "
+        "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(j:Verdict) WHERE j.source = 'judge' AND j.createdAt >= c.judgeRequestedAt } "
+        "CREATE (c)-[:HAS_VERDICT]->(v:Verdict) SET v += $props REMOVE c.judgeFailures, c.judgeError"
+    )
+    RUN_SET_CREATE = "CREATE (s:RunSet) SET s += $props"
+    RUN_SET_INCLUDE = (
+        "MATCH (s:RunSet {id: $id}) UNWIND $members AS member MATCH (c:Conversation {id: member.id}) "
+        "CREATE (s)-[:INCLUDES {id: member.key}]->(c)"
+    )
+    MARKER = "CREATE (m:Marker {id: $id}) SET m += $props"
+    DELETE_AGENT = (
+        "MATCH (c:Conversation {agentId: $agentId}) SET c.formerAgentId = c.agentId REMOVE c.agentId"
+    )
+    ASSIGN = "UNWIND $ids AS id MATCH (c:Conversation {id: id}) SET c.agentId = $agentId"
+    RUN_UPDATE = "MATCH (c:Conversation {id: $conversationId}) SET c += $props"
+    RUN_MESSAGES = (
+        "MATCH (c:Conversation {id: $conversationId})-[:HAS_MESSAGE]->(m:Message) "
+        f"RETURN {_MESSAGE_ROW}, m.afterStepId AS afterStepId, m.tokenCount AS tokenCount ORDER BY m.index, m.id"
+    )
+    RUN_STEPS = (
+        "MATCH (c:Conversation {id: $conversationId})-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+        "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+        f"RETURN {_STEP_ROW}, tc.id AS toolId, properties(tc) AS tool ORDER BY createdAt, stepNumber, id, tc.createdAt, tc.id"
+    )
+CONTRIBUTION_MOVE = (
+    "MATCH (c:EntityContribution {id:$id}) SET c.id = $newId, c.agentId = $agentId"
+)
+
+CONTRIBUTION_REFRESH = (
+    "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) "
+    "WHERE $runId IS NULL OR $runId IN c.runIds RETURN DISTINCT e.key AS key ORDER BY key"
+)
+
+# A unit can contain both personal statements and agent statements. The
+# candidate lanes, repair and writes run once for each exact source space.
+RECONCILE_SPACE_WORK = RECONCILE_WORK.replace("RETURN ", "RETURN s.space AS space, ", 1)
+RECONCILE_SPACE_MESSAGES = scoped(RECONCILE_WORK_OF_MESSAGES.replace(
+    "MATCH (m:Message) WHERE m.id IN $messageIds", "UNWIND $messageIds AS id MATCH (m:Message {id:id})"
+).replace(_in_user("s"), _in_user("m")).replace("RETURN ", "RETURN s.space AS space, ", 1))
+ANALYSIS_AGENT_SIZES = (
+    "MATCH (s:Statement) WHERE s.space STARTS WITH 'agent:' "
+    "RETURN s.space AS space, count(s) + sum(COUNT { (s)-[:ABOUT]->(:Entity) }) AS size ORDER BY space"
+)
+AGENT_REFLECTIONS = (
+    "MATCH (r:Reflection {space:$space}) WHERE r.conversationId IS NULL "
+    f"RETURN {_USER_REFLECTION_FIELDS} ORDER BY id"
+)
+AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
+    "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
+).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
+AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(_in_user("c"), "coalesce(c.agentId,'') = $agentId")
+AGENT_REFLECTION_GROUNDING = (
+    "MATCH (r:Reflection {id:$reflectionId}) WHERE r.space = $space "
+    "UNWIND $sourceIds AS source MATCH (t:Reflection|Observation {id:source}) WHERE t.space = $space "
+    "MERGE (r)-[:GROUNDED_IN]->(t)"
+)
+
+
+class WorkbenchSkills:
+    """Job records are not memories. Drafts have neither a status nor a published version."""
+
+    CREATE_JOB = "CREATE (j:DistillationRun) SET j += $props"
+    JOB = "MATCH (j:DistillationRun {id:$id}) RETURN properties(j) AS job"
+    PROGRESS = "MATCH (j:DistillationRun {id:$id}) SET j += $props"
+    REQUESTABLE = (
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE coalesce(c.agentId,'') = $agentId RETURN c.id AS id"
+    )
+    _ELIGIBLE = "NOT EXISTS { MATCH (:RunSet {heldOut:true})-[:INCLUDES]->(c) } "
+    SELECT = (
+        "MATCH (c:Conversation) WHERE coalesce(c.agentId,'') = $agentId AND c.completedAt IS NOT NULL AND "
+        + _ELIGIBLE + "RETURN c.id AS id, c.completedAt AS at ORDER BY at DESC, id LIMIT $limit"
+    )
+    _REQUEST = "($workspace OR coalesce(c.agentId, '') = $agentId) AND " + _ELIGIBLE
+    SELECT_IDS = (
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id}) WHERE " + _REQUEST +
+        "RETURN c.id AS id"
+    )
+    TRACES = (
+        "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_TRACE]->(rt:ReasoningTrace) WHERE " + _REQUEST +
+        "AND rt.completedAt IS NOT NULL AND EXISTS { MATCH (rt)-[:HAS_STEP]->(:AgentStep) } "
+        "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.userId AS userId, "
+        "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt "
+        "ORDER BY startedAt, conversationId, id"
+    )
+    DRAFT = scoped(SKILL_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
+    VERSION = scoped(SKILL_VERSION_WRITE.replace(_LEARN_ORIGIN, "'skills'"))
+    MEMBERS = (
+        "UNWIND $traceIds AS id MATCH (sv:SkillVersion {id:$versionId}), (rt:ReasoningTrace {id:id}) "
+        "MERGE (sv)-[:DISTILLED_FROM]->(rt)"
+    )
+    SKILL = (
+        "MATCH (sk:Skill {id:$id})-[:HAS_VERSION]->(sv:SkillVersion) "
+        "WHERE sk.agentId IS NOT NULL AND sk.latestVersionId = sv.id "
+        "OPTIONAL MATCH (sv)-[:HAS_STEP]->(s:SkillStep) WITH sk, sv, s ORDER BY s.position "
+        "WITH sk, sv, collect(properties(s)) AS steps "
+        "OPTIONAL MATCH (sv)-[:DISTILLED_FROM]->(rt:ReasoningTrace) "
+        "RETURN properties(sk) AS skill, properties(sv) AS version, steps, collect(rt.id) AS traces"
+    )
+    PUBLISH = (
+        "MATCH (sk:Skill {id:$id}) "
+        + identity.update("sk", "Skill", changed=identity.differs("sk.space", "$space")) +
+        "SET sk.space = $space, sk.status = $status, sk.publishedBy = $by, sk.publishedByKind = $byKind, "
+        "sk.publishedAt = $now, sk.updatedAt = $now, "
+        "sk.publishedVersionId = CASE WHEN $status = 'published' THEN sk.latestVersionId ELSE null END "
+        "WITH sk MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sv.id = sk.latestVersionId "
+        "SET sv.space = $space, sv.publishedAt = CASE WHEN $status = 'published' THEN $now ELSE null END "
+        "WITH sv MATCH (sv)-[:HAS_STEP|HAS_COMPONENT]->(part) SET part.space = $space"
+    )
+    LATER_CALLS = (
+        "MATCH (c:Conversation)-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+        "WHERE coalesce(c.agentId,'') = $agentId AND coalesce(c.startedAt,c.createdAt) > $since "
+        "AND tc.createdAt > $since AND tc.toolName IN $tools "
+        "RETURN tc.toolName AS tool, tc.status AS status"
+    )
+    DRIFT = "MATCH (s:Skill {id:$id}) SET s.driftStatus = $status, s.driftReason = $reason"
+
+
+TOMBSTONE_RECORD = (
+    "UNWIND $rows AS row MERGE (t:Tombstone {id:row.tombstoneId}) ON CREATE SET "
+    "t.identifier=row.identifier, t.rev=row.rev, t.space=row.space, t.origin=$origin, "
+    "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind"
+)
+WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"

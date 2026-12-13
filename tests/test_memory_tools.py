@@ -222,8 +222,9 @@ def test_render_hit():
 
 def test_session_tools_keep_the_schema_and_read_only_the_bound_user(sync):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
 
-    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    ctx = SessionContext("c1", "u1", "", sync.memory.origin, Principal("u1", "human"), grants_user("u1"))
     sync.remember(Scope("u1", "other"), [{"role": "user", "content": "Train to Bristol."}])
     sync.remember(Scope("u2", "c2"), [{"role": "user", "content": "Train to London."}])
     tools = {t.get_name(): t for t in T.memory_tools(sync, ctx, include=T.MEMORY_TOOLS + T.REASONING_TOOLS)}
@@ -242,10 +243,11 @@ def test_session_tools_keep_the_schema_and_read_only_the_bound_user(sync):
 
 async def test_async_tools_over_a_session(store):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
 
     memory = Memory(store, config=CONFIG)
     await memory.setup()
-    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    ctx = SessionContext("c1", "u1", "", memory.origin, Principal("u1", "human"), grants_user("u1"))
     assert (await T.call_tool(memory, ctx, "memory_remember", {"note": "Travel by train."}))["stored"]
     assert "train" in (await T.call_tool(memory, ctx, "memory_context", {"question": "train"}))["context"]
     with pytest.raises(TypeError, match="session"):

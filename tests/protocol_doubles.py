@@ -167,7 +167,7 @@ class SyncStandIn:
     def recall_traces(self, task, scope, k=3, char_budget=None):
         return self.state.recall_traces(task, scope, k)
 
-    def forget(self, scope):
+    def forget(self, scope, *, reason="user_request", by=None):
         self.state.forget(scope)
 
 
@@ -192,9 +192,10 @@ class _SyncReasoning:
                                                     "started_at": started_at})
 
     def add_step(self, scope, trace_id, *, thought=None, action=None, observation=None, step_id=None,
-                 created_at=None):
+                 created_at=None, influenced=()):
         return self.state.add_step(scope, trace_id, {"thought": thought, "action": action, "observation": observation,
-                                                     "step_id": step_id, "created_at": created_at})
+                                                     "step_id": step_id, "created_at": created_at,
+                                                     **({"influenced": influenced} if influenced else {})})
 
     def record_tool_call(self, scope, step_id, tool_name, arguments, *, result=None, status="success",
                          duration_ms=None, error=None, tool_call_id=None, created_at=None):
@@ -227,7 +228,7 @@ class AsyncStandIn:
     async def recall_traces(self, task, scope, k=3, char_budget=None):
         return self.state.recall_traces(task, scope, k)
 
-    async def forget(self, scope):
+    async def forget(self, scope, *, reason="user_request", by=None):
         self.state.forget(scope)
 
 

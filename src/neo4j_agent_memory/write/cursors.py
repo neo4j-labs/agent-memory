@@ -56,6 +56,8 @@ def _cursor_op(memory: Memory, stage: WindowStage, cursor: _Cursor) -> CursorWri
                 "throughId": position[1] if position else None,
                 "throughCount": cursor.through_count,
                 "prompt": stage.prompt,
+                **(stage.audit_for(conversation.id)
+                   if memory.config.agents.enabled and hasattr(stage, "audit_for") else {}),
                 "failures": cursor.failures,
                 "lastError": cursor.last_error,
                 "skipped": list(cursor.skipped) or None,

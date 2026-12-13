@@ -1,0 +1,178 @@
+"""Prune dependent records before erasing their grounding edges."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.forgetting import Op, record_op, remove_ops
+from neo4j_agent_memory.scope import Scope
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+
+_SETS = (
+    "MATCH (c:Conversation {id:$id})<-[i:INCLUDES]-(r:RunSet) "
+    "SET r.erasedMembers=coalesce(r.erasedMembers,0)+1 DELETE i"
+)
+_VERDICTS = "MATCH (c:Conversation {id:$id})-[:HAS_VERDICT]->(v:Verdict) DETACH DELETE v"
+
+_TRIM_RELATION_SOURCES = (
+    "MATCH (m:Message) WHERE m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
+    "WITH collect(m.id) AS gone MATCH (e:Entity {space:'org:'})-[r]->(:Entity) "
+    "WHERE any(id IN r.sourceMessages WHERE id IN gone) SET r.sourceMessages=[id IN r.sourceMessages WHERE NOT id IN gone]"
+)
+_ENTITIES = (
+    "MATCH (e:Entity {space:'org:'}) "
+    "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
+    "WITH e, collect(DISTINCT m.id) AS sources, "
+    "collect(DISTINCT CASE WHEN m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
+    "THEN m.id END) AS gone, collect(DISTINCT CASE WHEN $message IS NULL OR m.id<>$message "
+    "THEN m.conversationId END) AS otherRuns "
+    "OPTIONAL MATCH (e)<-[:CONTRIBUTES_TO]-(c:EntityContribution) "
+    "RETURN e.key AS key, e.name AS name, e.description AS description, e.identifier AS identifier, "
+    "e.space AS space, sources, gone, otherRuns, collect(properties(c)) AS contributions"
+)
+
+
+def _support(label: str, path: str) -> str:
+    # Resolve a restatement through the other statement's evidence, not
+    # through a user binding (a reviewer may already have released it).
+    extra = ""
+    peers = ""
+    if label == "Statement":
+        peers = "OPTIONAL MATCH (n)-[:RESTATES]-(peer:Statement) WHERE peer.space=n.space "
+        extra = ", collect(DISTINCT peer.id) AS peers"
+    if label == "Skill":
+        path = "[:HAS_VERSION]->(v:SkillVersion)-[:DISTILLED_FROM]"
+    version = ", version:v.id" if label == "Skill" else ""
+    return (
+        f"MATCH (n:{label}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
+        f"{peers}OPTIONAL MATCH (n)-{path}->(s) "
+        "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
+        "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
+        "n.conversationId AS direct, collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
+        f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources{extra}"
+    )
+
+
+def _retained(label: str, row: dict, left: list, removed: list, runs: list[str], *, message: str | None) -> list[Op]:
+    if label == "Skill":
+        # A retained version must report the number of remaining traces,
+        # even when its last matching trace disappears from this version.
+        counts = [{"id": key, "count": sum(s["version"] == key for s in left)}
+                  for key in sorted({s["version"] for s in removed})]
+        return [("UNWIND $counts AS row MATCH (v:SkillVersion {id:row.id}) SET v.memberCount=row.count",
+                 {"counts": counts})] if counts else []
+    changes = []
+    params = {"identifier": row["identifier"]}
+    if row["space"].startswith("agent:"):
+        users = {s["user"] for s in left}
+        prop = "userId" if label == "Reflection" else "boundUserId"
+        changes.append(f"n.{prop}=$user")
+        params["user"] = next(iter(users)) if len(users) == 1 else None
+    if not message and row["direct"] in runs:
+        changes.append("n.conversationId=null")
+    if label == "Reflection" and removed:
+        changes.append("n.sourceIds=[i IN n.sourceIds WHERE NOT i IN $gone]")
+        params["gone"] = sorted({s["id"] for s in removed})
+    if not changes:
+        return []
+    return [(f"MATCH (n:{label} {{identifier:$identifier}}) SET " + ", ".join(changes), params)]
+
+
+def _drop(label: str, props: dict, context: dict) -> list[Op]:
+    return [*remove_ops(label, props["identifier"]), record_op([props], **context)]
+
+
+async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool, agent: str | None = None):
+    batches = []
+    rows = await memory._read(_ENTITIES, params)
+    for row in rows:
+        if not row["identifier"]:
+            continue
+        keep, removed, ops = [], [], []
+        for item in row["contributions"]:
+            runs = item.get("runIds") or []
+            remaining = [r for r in runs if r not in params["runs"] or (params["message"] and r in row["otherRuns"])]
+            if item["agentId"] == agent or (item["source"] == "extract" and runs and not remaining):
+                removed.append(item)
+                ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]}))
+            else:
+                if remaining != runs:
+                    ops.append(("MATCH (c:EntityContribution {id:$id}) SET c.runIds=$runs",
+                                {"id": item["id"], "runs": remaining}))
+                    item["runIds"] = remaining
+                keep.append(item)
+        if not ops and not row["gone"]:
+            continue
+        left = len(set(row["sources"]) - set(row["gone"]))
+        if whole and not left and not keep:
+            batches.append(_drop("Entity", row, context))
+            continue
+        if removed:
+            ops.append(record_op([{**row, "revision": c["rev"]} for c in removed], **context))
+        if row["gone"]:
+            ops.append(("MATCH (e:Entity {key:$key}) SET e.mentionCount=$count", {"key": row["key"], "count": left}))
+        if row["contributions"]:
+            from neo4j_agent_memory.write.contributions import _choice
+
+            ops.extend(await _choice(memory, row["key"], row, keep))
+        batches.append(ops)
+    return batches
+
+
+async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
+    params = {"space": "agent:" + agent, "agent": agent}
+    batches = await _entities(memory, {"runs": [], "message": None}, context, whole=True, agent=agent)
+    for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community"):
+        for row in await memory._read(f"MATCH (n:{label} {{space:$space}}) "
+                                      "RETURN n.identifier AS identifier, n.space AS space", params):
+            if row["identifier"]:
+                batches.append(_drop(label, row, context))
+    for label in ("RunSet", "Marker", "DistillationRun"):
+        batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) DETACH DELETE n", params)])
+    for label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
+        batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) SET n.formerAgentId=$agent, n.agentId=''", params)])
+    await memory._write_metadata([op for batch in batches for op in batch])
+
+
+async def across_levels(memory: Memory, scope: Scope, context: dict, message: str | None = None, *,
+                        summaries: tuple[str, ...] = ()) -> list[list[Op]]:
+    """Each inner group is committed together. Source runs are removed by the caller afterwards."""
+    runs = [r["id"] for r in await memory._read(Q.ERASE_LEVEL_RUNS, {**scope.params(), "message": message})]
+    whole = scope.conversation_id is None and message is None
+    if not runs and not whole:
+        return []
+    params = {"runs": runs, "message": message, "user": scope.user_id, "whole": whole}
+    batches = await _entities(memory, params, context, whole=whole)
+    if runs:
+        batches.append([(_TRIM_RELATION_SOURCES, params)])
+    for label, path in (
+        ("Statement", "[:GROUNDED_IN|EXTRACTED_FROM]"),
+        ("Reflection", "[:GROUNDED_IN*1..2]"),
+        ("Skill", "[:HAS_VERSION|DISTILLED_FROM*2]"),
+    ):
+        rows = await memory._read(_support(label, path), {})
+        by_id = {row["id"]: row["sources"] for row in rows}
+        for row in rows:
+            sources = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
+            removed, left = [], []
+            for source in sources:
+                lost = source["run"] in runs and (
+                    not message or (label == "Statement" and source["id"] == message)
+                    or (label == "Reflection" and source["id"] in summaries))
+                (removed if lost else left).append(source)
+            if not removed and not (whole and row["bound"] == scope.user_id) and not (
+                not message and row["direct"] in runs
+            ):
+                continue
+            if not left:
+                batches.append(_drop(label, row, context))
+            elif ops := _retained(label, row, left, removed, runs, message=message):
+                batches.append(ops)
+    if message is None:
+        for run in runs:
+            batches.append([(_SETS, {"id": run}), (_VERDICTS, {"id": run})])
+    return batches

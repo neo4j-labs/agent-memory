@@ -1,0 +1,34 @@
+[#level-read-costs]
+=== How many vector searches a read needs
+
+With agents on, each vector leg searches once per readable space for that kind.
+The index checks the space key and, for a conversation's messages and traces, the conversation id.
+A statement in an agent space can also be bound to a user.
+The leg checks this binding after the index and combines the matches across spaces before choosing the best results.
+A fulltext leg makes one index search across all spaces per attempt and checks visibility afterwards.
+
+The table counts vector index searches per kind, using the five scopes above.
+U is the number of user spaces, A~g~ the number of agent spaces including Unassigned and deleted agents, and T the number of team spaces.
+A wildcard counts only spaces present for that kind in the store.
+The first two columns assume no team.
+
+[cols="4,1,1,1,2,1",options="header"]
+|===
+|Kind |A |B |C |D |E
+
+|Message or trace |1 |1 |0 |U |0
+|Fact, preference or decision |3 |2 |2 |A~g~ + T + 1 |1
+|Entity |1 or 2 |1 or 2 |1 |1 |1
+|Observation or reflection |1 |0 |1 |A~g~ |0
+|===
+
+An entity read includes a second search if this user has personal entities from before agents were enabled.
+Each readable team adds one search per statement kind.
+For example, a user with an agent and a team searches four spaces for facts.
+A session with the same grants pays the same cost.
+These counts exclude the work to identify spaces for a wildcard or check for personal entities, and any retries.
+
+A zero for messages or traces means the caller cannot request that kind.
+An implicit context section with no readable spaces contributes no items.
+A visible item can cite a source only if the caller can read the source too.
+Reads exclude users whose erasure is pending, including when the caller can read the whole workspace.

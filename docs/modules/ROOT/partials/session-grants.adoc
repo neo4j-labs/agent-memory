@@ -1,0 +1,100 @@
+[#session-permissions]
+== Session permissions
+
+A session acts with the grants its application supplies.
+The library checks the origin against the store at binding time.
+It checks permissions on every call, even when agents are off.
+With agents off, the default, a call uses just its user's partition, or shared memory when there is no user.
+A program passing a scope directly is trusted.
+
+A space is the unit of access in sections 3.4 and 5.1 of the link:https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol draft].
+Each grant gives one principal one permission in an exact space or all spaces of one kind.
+For example, `agent:*` includes the Unassigned bucket and deleted agents.
+The library stores no grant list.
+
+* `read` permits retrieval.
+On a user space, the application can limit it to `runs` (conversations, messages, traces, steps, tool calls and verdicts) or `numbers` (run numbers without text).
+Neither restriction permits reading personal statements.
+* `write` includes `read`.
+* `forget` permits erasure. The caller also needs a read of the content it erases.
+* `share` permits a review or publication decision. It gives no read or write access.
+
+An agent item bound to one user requires a read of the agent space and a read of that user's space covering at least runs.
+For a draft skill, a read of the agent space covers ids and numbers.
+Its text requires the additional wide read of `user:*` covering at least runs.
+Only a skill listing or explicit skill detail can show a draft.
+Search, context, recall and general lookup exclude drafts.
+
+A request for a kind the caller cannot read raises `VisibilityError` before the read.
+For example, a session with only a numbers grant on users' spaces cannot search messages.
+An individual item outside the caller's spaces simply does not appear in results.
+
+=== Which permission a call needs
+
+[cols="1,2",options="header"]
+|===
+|Call |Permission
+
+|Search, context, recall and namespace reads
+|`read` on the item's space, subject to the restrictions above.
+
+|Store messages, traces, steps and tool calls, change retention or run processing
+|`write` on the session user's space.
+
+|Store a fact, preference or decision, or set its outcome
+|`write` on the destination space. A direct team write uses the team on the session, even if the session can read several teams.
+
+|Contribute an entity, relationship or merge
+|`write` on the user's or the agent's space. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
+
+|Register, update, list or retire agents, assign runs or add timeline markers
+|`share` on the workspace. An explicit agent id names a target.
+
+|Start or complete a run
+|`write` on the session user's space.
+
+|List runs
+|`read` on the users' spaces. A wide read also needs a read of the selected agent. A `numbers` read omits run text.
+
+|Read a run, its transcript or its verdicts
+|`read` including run text on the run's user space. Checking only the request state also accepts `numbers`.
+
+|Record a human verdict
+|`share` on the run's user space, with a read of that run. The session supplies the reviewer identity.
+
+|Request a model assessment
+|`write` on the run's user space.
+
+|Measure an agent's runs
+|`read` on the agent and the users' spaces. Step actions, similar runs, observations and tool output snippets require run text access.
+
+|Create, get or list run sets
+|`read` on the set's agent space. Comparing sets also needs access to the numbers for both sets' members.
+
+|Export a run set
+|`read` including run text on every member's user space.
+
+|Forget the conversation, clear it or delete a message
+|`forget` and `read` on the session user's space. Whole-user erasure requires a program holding the store.
+|===
+
+=== Who controls an agent space
+
+Here a space exists implicitly when an item or a grant names it.
+This differs from the draft's creator rule in section 3.4.
+No principal gains all four permissions by creating a space.
+The xref:reference/scope.adoc#grant-sets[ready-made sets] divide them as follows.
+
+[cols="1,3",options="header"]
+|===
+|Permission on `agent:a` |Who holds it
+
+|`read` |An agent serving one user, the agent's wide reader, workbench members and administrators
+|`write` |The agent serving a user
+|`forget` |Workbench members and administrators
+|`share` |Workbench members and administrators
+|===
+
+An agent serving a user can forget that user's conversation.
+Granting this permission also allows an agent misled by its input to forget that conversation.
+The same set cannot erase the agent's memory shared across users.

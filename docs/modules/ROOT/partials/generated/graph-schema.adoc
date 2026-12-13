@@ -2,15 +2,15 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 7
-:schema-label-count: 24
-:schema-written-label-count: 23
-:schema-relationship-type-count: 45
-:schema-index-count: 63
-:schema-constraint-count: 26
-:schema-statement-count: 89
+:schema-draft: 16
+:schema-label-count: 34
+:schema-written-label-count: 34
+:schema-relationship-type-count: 51
+:schema-index-count: 71
+:schema-constraint-count: 37
+:schema-statement-count: 108
 :schema-embedding-dimensions: 1536
-:schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision` and `MemoryRevision`
+:schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
 
 // tag::labels[]
@@ -78,9 +78,9 @@
 |A part of a skill version other than a step: a success criterion, an anti-pattern or a piece of domain model.
 |By `learn()` while `learn.enabled` is on.
 
-|`DistillationRun`
-|A record of the hosted service's skill distillation.
-|Never: the schema has indexes for it, but this library writes no such node.
+|<<schema-label-distillationrun,`DistillationRun`>>
+|One requested skill distillation job.
+|By `skills.distill()` and the `skills` stage with agents enabled.
 
 |<<schema-label-statement,`Statement`>>
 |A statement about the user: a fact, a preference, a decision or a policy rule. Every statement also has one of the labels `Fact`, `Preference`, `Decision` or `Rule`.
@@ -114,6 +114,46 @@
 |A statement's earlier content or an additional current revision of a memory.
 |When a statement changes, or when a concurrent revision is received.
 
+|<<schema-label-ontology,`Ontology`>>
+|A named extraction schema with numbered revisions.
+|When a workspace member creates the ontology.
+
+|<<schema-label-ontologyrevision,`OntologyRevision`>>
+|One immutable GraphSchema.
+|When the ontology is created or revised.
+
+|<<schema-label-agent,`Agent`>>
+|An agent registered in this workspace.
+|By the agents namespace.
+
+|<<schema-label-criteriarevision,`CriteriaRevision`>>
+|An immutable set of success criteria.
+|When an agent's criteria change.
+
+|<<schema-label-marker,`Marker`>>
+|A change on an agent's timeline.
+|When criteria change.
+
+|<<schema-label-entitycontribution,`EntityContribution`>>
+|One agent's version of the description of a workspace entity.
+|When extraction or an explicit write supplies a description with agents enabled.
+
+|<<schema-label-tombstone,`Tombstone`>>
+|A record that the identifier or revision is retired.
+|When a memory is forgotten.
+
+|<<schema-label-withdrawal,`Withdrawal`>>
+|The revision left this space without being erased.
+|When a memory is withdrawn.
+
+|<<schema-label-verdict,`Verdict`>>
+|One human or model assessment of a run.
+|When a person records a verdict or a run judgement finishes.
+
+|<<schema-label-runset,`RunSet`>>
+|A frozen set of runs from one agent.
+|When a member or agent creates a set.
+
 |===
 // end::labels[]
 
@@ -128,6 +168,76 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`judgeRequestedAt`
+|ZONED DATETIME
+|when requested
+|Latest request to assess this run.
+
+|`judgeFailures`
+|INTEGER
+|on failure
+|Counted attempts for this request.
+
+|`judgeError`
+|STRING
+|after giving up
+|Reason the run could not be judged.
+
+|`task`
+|STRING
+|when recorded
+|Task given to the run.
+
+|`outcome`
+|STRING
+|when recorded
+|Reported result.
+
+|`success`
+|BOOLEAN
+|when recorded
+|Whether the run succeeded.
+
+|`kind`
+|STRING
+|when recorded
+|The calling application's run type.
+
+|`subject`
+|STRING
+|when recorded
+|What the run concerns.
+
+|`startedAt`
+|ZONED DATETIME
+|when recorded
+|Run start, defaulting to conversation creation.
+
+|`completedAt`
+|ZONED DATETIME
+|when recorded
+|Latest completion time.
+
+|`durationMs`
+|INTEGER
+|when recorded
+|Elapsed milliseconds.
+
+|`tokenCount`
+|INTEGER
+|when recorded
+|Total message tokens.
+
+|`summarizeRequestedAt`
+|ZONED DATETIME
+|when recorded
+|Close the open summary window after completion.
+
+|`formerAgentId`
+|STRING
+|when recorded
+|Agent retired from this run.
 
 |`space`
 |STRING
@@ -241,6 +351,16 @@ Written: By `remember()` and `short_term.add_messages()`.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`afterStepId`
+|STRING
+|when recorded
+|Step immediately preceding this message.
+
+|`tokenCount`
+|INTEGER
+|when recorded
+|Number of tokens reported by the caller.
 
 |`space`
 |STRING
@@ -370,6 +490,36 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 |===
 |Property |Type |Present |What it holds
 
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`ontologyRevision`
+|STRING
+|after typed extraction with agents enabled
+|The ontology revision used for this extraction.
+
 |`space`
 |STRING
 |always
@@ -377,8 +527,8 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 
 |`createdByAgent`
 |STRING
-|when the writer names an agent
-|The agent that first created the item.
+|on explicit creation with agents enabled
+|The agent that first created the item, or the empty string for Unassigned.
 
 |`conflictId`
 |STRING
@@ -566,6 +716,36 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`erasedAt`
+|ZONED DATETIME
+|after a whole-user erasure
+|Reject caller-supplied writes older than this cutoff.
+
+|`erasureReason`
+|STRING
+|after a whole-user erasure
+|The reason code for erasure.
+
+|`erasedBy`
+|STRING
+|if known
+|The requester id.
+
+|`erasedByKind`
+|STRING
+|if known
+|The requester kind.
+
+|`ontologyRevision`
+|STRING
+|on a typed extraction cursor with agents enabled
+|The ontology revision used for the last window.
+
+|`used`
+|INTEGER
+|on a quota record
+|Items written by the agent on that UTC date, for `quota:<date>:<agent>`.
+
 |`origin`
 |STRING
 |on the store record
@@ -584,7 +764,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |`nextStatement`
 |INTEGER
 |on a pending forget job
-|The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and removed when forget finishes.
+|The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes.
 
 |`schemaVersion`
 |INTEGER
@@ -1031,6 +1211,36 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -1164,6 +1374,36 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |===
 |Property |Type |Present |What it holds
 
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -1277,6 +1517,61 @@ Written: By `learn()` while `learn.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`driftStatus`
+|STRING
+|on requested skills
+|The latest result, `unknown`, `fresh` or `stale`.
+
+|`driftReason`
+|STRING
+|when stale
+|Code for why a tool needs review.
+
+|`publishedAt`
+|ZONED DATETIME
+|after publication or withdrawal
+|When publication last changed.
+
+|`publishedBy`
+|STRING
+|when recorded
+|Who changed publication.
+
+|`publishedByKind`
+|STRING
+|for a session
+|The principal's kind.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -1354,8 +1649,8 @@ Written: By `learn()` while `learn.enabled` is on.
 
 |`status`
 |STRING
-|always
-|`published`, or `archived` once retired.
+|after learning or a publication decision
+|`published`, `unpublished` or `archived`. Absent on a new draft.
 
 |`latestVersionId`
 |STRING
@@ -1410,6 +1705,46 @@ Written: By `learn()` while `learn.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`emptied`
+|BOOLEAN
+|after erasure
+|Content was erased from this revision.
+
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`revAt`
+|ZONED DATETIME
+|when a write time is known
+|When this revision was written.
+
+|`coverage`
+|FLOAT
+|on requested skills
+|Share of selected runs grounding at least one step.
+
+|`qualityWarnings`
+|LIST<STRING>
+|on requested skills
+|Warnings from coverage and support checks.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -1457,7 +1792,7 @@ Written: By `learn()` while `learn.enabled` is on.
 
 |`publishedAt`
 |ZONED DATETIME
-|always
+|when published
 |When it was published.
 
 |`settingsDigest`
@@ -1517,6 +1852,21 @@ Written: By `learn()` while `learn.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`coverage`
+|FLOAT
+|on requested skills
+|Share of selected runs grounding the step.
+
+|`dependsOn`
+|LIST<INTEGER>
+|on requested skills
+|Positions of the steps whose evidence precedes this one in each supporting run.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
 
 |`space`
 |STRING
@@ -1586,6 +1936,11 @@ Written: By `learn()` while `learn.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -1623,6 +1978,69 @@ Written: By `learn()` while `learn.enabled` is on.
 
 |===
 
+[#schema-label-distillationrun]
+=== `DistillationRun`
+
+One requested skill distillation job.
+
+Written: By `skills.distill()` and the `skills` stage with agents enabled.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`workspaceSelection`
+|BOOLEAN
+|on requested skills
+|Whether the requester could select explicit runs from other agents.
+
+|`id`
+|STRING
+|always
+|The job id.
+
+|`stage`
+|STRING
+|always
+|Current stage or terminal state, `done` or `failed`.
+
+|`agentId`
+|STRING
+|always
+|Owner of the draft, empty for Unassigned.
+
+|`conversationIds`
+|LIST<STRING>
+|when given or selected
+|Requested runs, replaced by the selected runs after selection.
+
+|`maxRuns`
+|INTEGER
+|always
+|Maximum selected runs.
+
+|`name`
+|STRING
+|when given
+|Requested skill name.
+
+|`skillId`
+|STRING
+|on success
+|Id of the draft.
+
+|`error`
+|STRING
+|on failure
+|Error code without model or run text.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|Request time.
+
+|===
+
 [#schema-label-statement]
 === `Statement`
 
@@ -1633,6 +2051,46 @@ Written: With one of its other labels; see each.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`releasedAt`
+|ZONED DATETIME
+|after release
+|When a reviewer cleared this statement's user binding.
+
+|`releasedBy`
+|STRING
+|when supplied
+|Who approved the release.
+
+|`releasedByKind`
+|STRING
+|for a session
+|The principal's kind.
 
 |`space`
 |STRING
@@ -1957,6 +2415,36 @@ Written: While `communities.enabled` or `communities.summaries` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -2085,6 +2573,11 @@ Written: While `path_embeddings.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`agentId`
+|STRING
+|on agent-owned results
+|The agent owning this result, empty for Unassigned.
+
 |`space`
 |STRING
 |always
@@ -2162,6 +2655,41 @@ Written: When a statement changes, or when a concurrent revision is received.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`space`
+|STRING
+|on an emptied head
+|The original space of the erased revision.
+
+|`emptied`
+|BOOLEAN
+|after erasure
+|Content was erased from this revision.
+
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
 
 |`id`
 |STRING
@@ -2330,6 +2858,596 @@ Written: When a statement changes, or when a concurrent revision is received.
 
 |===
 
+[#schema-label-ontology]
+=== `Ontology`
+
+A named extraction schema with numbered revisions.
+
+Written: When a workspace member creates the ontology.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|The permanent ontology id.
+
+|`name`
+|STRING
+|always
+|Display name.
+
+|`source`
+|STRING
+|always
+|Where the schema came from.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|Creation time.
+
+|`workspaceDefault`
+|BOOLEAN
+|always
+|Whether unassigned runs use the latest revision.
+
+|===
+
+[#schema-label-ontologyrevision]
+=== `OntologyRevision`
+
+One immutable GraphSchema.
+
+Written: When the ontology is created or revised.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|The id to assign to an agent.
+
+|`ontologyId`
+|STRING
+|always
+|The ontology it belongs to.
+
+|`revision`
+|INTEGER
+|always
+|A sequence number starting at one within this ontology.
+
+|`schema`
+|STRING
+|always
+|GraphSchema JSON.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|When the revision was stored.
+
+|`createdBy`
+|STRING
+|when supplied
+|Who created the revision.
+
+|`createdByKind`
+|STRING
+|for a session
+|The principal's kind.
+
+|===
+
+[#schema-label-agent]
+=== `Agent`
+
+An agent registered in this workspace.
+
+Written: By the agents namespace.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|when recorded
+|Stable agent id.
+
+|`workspaceId`
+|STRING
+|when recorded
+|Workspace supplied by the application.
+
+|`slug`
+|STRING
+|when recorded
+|Short name.
+
+|`name`
+|STRING
+|when recorded
+|Display name.
+
+|`description`
+|STRING
+|when recorded
+|Purpose.
+
+|`domain`
+|STRING
+|when recorded
+|Business area.
+
+|`framework`
+|STRING
+|when recorded
+|Agent framework.
+
+|`status`
+|STRING
+|when recorded
+|Active or deleted.
+
+|`deletedAt`
+|ZONED DATETIME
+|when recorded
+|Retirement time.
+
+|`judgeOnComplete`
+|BOOLEAN
+|when recorded
+|Request a judgement upon completion.
+
+|`expectedTools`
+|LIST<STRING>
+|when recorded
+|Expected tool names.
+
+|`criteriaRevision`
+|INTEGER
+|when recorded
+|Current criteria revision number.
+
+|`createdAt`
+|ZONED DATETIME
+|when recorded
+|Creation time.
+
+|`updatedAt`
+|ZONED DATETIME
+|when recorded
+|Last change.
+
+|===
+
+[#schema-label-criteriarevision]
+=== `CriteriaRevision`
+
+An immutable set of success criteria.
+
+Written: When an agent's criteria change.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|when recorded
+|Revision key.
+
+|`agentId`
+|STRING
+|when recorded
+|Agent using these criteria.
+
+|`revision`
+|INTEGER
+|when recorded
+|Number within this agent.
+
+|`criteria`
+|LIST<STRING>
+|when recorded
+|Ordered success criteria.
+
+|`createdAt`
+|ZONED DATETIME
+|when recorded
+|Creation time.
+
+|`createdBy`
+|STRING
+|when recorded
+|Author.
+
+|`createdByKind`
+|STRING
+|when recorded
+|Author kind.
+
+|===
+
+[#schema-label-marker]
+=== `Marker`
+
+A change on an agent's timeline.
+
+Written: When criteria change.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|when recorded
+|Unique marker id.
+
+|`agentId`
+|STRING
+|when recorded
+|Agent affected.
+
+|`kind`
+|STRING
+|when recorded
+|Change type.
+
+|`label`
+|STRING
+|when recorded
+|Display text.
+
+|`at`
+|ZONED DATETIME
+|when recorded
+|Time marked.
+
+|`createdAt`
+|ZONED DATETIME
+|when recorded
+|Creation time.
+
+|===
+
+[#schema-label-entitycontribution]
+=== `EntityContribution`
+
+One agent's version of the description of a workspace entity.
+
+Written: When extraction or an explicit write supplies a description with agents enabled.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`stage`
+|STRING
+|when the writer is known
+|The stage or operation that wrote this revision.
+
+|`prompt`
+|STRING
+|on a model-assisted write
+|The name of the prompt used.
+
+|`model`
+|STRING
+|on a model-assisted write
+|The model used with that prompt.
+
+|`principalId`
+|STRING
+|when the caller is recorded
+|The session principal id or the optional writer id supplied by the program.
+
+|`principalKind`
+|STRING
+|on a write attributed to a session principal
+|The principal kind recorded by the application.
+
+|`revAt`
+|ZONED DATETIME
+|when a write time is known
+|When this revision was written.
+
+|`id`
+|STRING
+|always
+|Derived from the entity id and agent.
+
+|`entityId`
+|STRING
+|always
+|Id of the workspace entity.
+
+|`agentId`
+|STRING
+|always
+|The source agent, empty for Unassigned.
+
+|`source`
+|STRING
+|always
+|Extracted (`extract`) or supplied by `add_entity()` (`explicit`).
+
+|`description`
+|STRING
+|always
+|The text this agent supplied.
+
+|`runIds`
+|LIST<STRING>
+|always
+|Distinct supporting conversation ids, empty on explicit writes.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|When this agent first contributed.
+
+|`updatedAt`
+|ZONED DATETIME
+|always
+|When this contribution last changed.
+
+|`rev`
+|STRING
+|always
+|The contribution's revision.
+
+|`parentRevs`
+|LIST<STRING>
+|after an edit
+|The previous revision of this contribution.
+
+|===
+
+[#schema-label-tombstone]
+=== `Tombstone`
+
+A record that the identifier or revision is retired.
+
+Written: When a memory is forgotten.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique key derived from the store and the affected memory.
+
+|`identifier`
+|STRING
+|always
+|Public memory id.
+
+|`origin`
+|STRING
+|always
+|Store origin.
+
+|`space`
+|STRING
+|always
+|Space affected.
+
+|`rev`
+|STRING
+|when specific to a revision
+|The affected revision.
+
+|`forgottenAt`
+|ZONED DATETIME
+|always
+|Time of the operation.
+
+|`forgottenBy`
+|STRING
+|if known
+|Requester id.
+
+|`forgottenByKind`
+|STRING
+|if known
+|Requester kind.
+
+|`reason`
+|STRING
+|always
+|The erasure reason code.
+
+|===
+
+[#schema-label-withdrawal]
+=== `Withdrawal`
+
+The revision left this space without being erased.
+
+Written: When a memory is withdrawn.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique key derived from the store and the affected memory.
+
+|`identifier`
+|STRING
+|always
+|Public memory id.
+
+|`origin`
+|STRING
+|always
+|Store origin.
+
+|`space`
+|STRING
+|always
+|Space affected.
+
+|`rev`
+|STRING
+|when specific to a revision
+|The affected revision.
+
+|`withdrawnAt`
+|ZONED DATETIME
+|always
+|Time of the operation.
+
+|`withdrawnBy`
+|STRING
+|if known
+|Requester id.
+
+|`withdrawnByKind`
+|STRING
+|if known
+|Requester kind.
+
+|===
+
+[#schema-label-verdict]
+=== `Verdict`
+
+One human or model assessment of a run.
+
+Written: When a person records a verdict or a run judgement finishes.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique verdict id.
+
+|`source`
+|STRING
+|always
+|Human or judge.
+
+|`value`
+|STRING
+|always
+|Success, partial, failure or cannot tell.
+
+|`score`
+|FLOAT
+|when scored
+|Fraction of the request completed.
+
+|`rationale`
+|STRING
+|when supplied
+|Reason for this verdict.
+
+|`criteria`
+|STRING
+|on a judge verdict
+|JSON list with criterion text, result and note.
+
+|`criteriaRevisionId`
+|STRING
+|when the agent has criteria
+|Criteria revision used by the judge.
+
+|`model`
+|STRING
+|on a judge verdict
+|Judge model.
+
+|`prompt`
+|STRING
+|on a judge verdict
+|Judge prompt name.
+
+|`by`
+|STRING
+|when supplied
+|Person who recorded the verdict.
+
+|`byKind`
+|STRING
+|for a session
+|Kind of the recording principal.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|Time the judgement was recorded.
+
+|===
+
+[#schema-label-runset]
+=== `RunSet`
+
+A frozen set of runs from one agent.
+
+Written: When a member or agent creates a set.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique set id.
+
+|`agentId`
+|STRING
+|always
+|Original agent.
+
+|`name`
+|STRING
+|always
+|Display name.
+
+|`description`
+|STRING
+|when supplied
+|Purpose of the set.
+
+|`filter`
+|STRING
+|when supplied
+|How the caller selected runs.
+
+|`heldOut`
+|BOOLEAN
+|always
+|Exclude these runs from skill distillation.
+
+|`erasedMembers`
+|INTEGER
+|always
+|Number of erased runs.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|Creation time.
+
+|===
+
 // end::properties[]
 
 // tag::relationships[]
@@ -2378,10 +3496,10 @@ Written: When a statement changes, or when a concurrent revision is received.
 |Part of the hosted service's trace model.
 |Never: the schema lists the type, but this library writes no such relationship.
 
-|`INFLUENCED`
-|
-|Part of the hosted service's trace model.
-|Never: the schema lists the type, but this library writes no such relationship.
+|<<schema-rel-influenced,`INFLUENCED`>>
+|`AgentStep` → `Entity`
+|A step used an entity.
+|When a step names an entity or extraction finds it in tool call data.
 
 |`MENTIONS`
 |`Message` → `Entity`
@@ -2396,7 +3514,7 @@ Written: When a statement changes, or when a concurrent revision is received.
 |<<schema-rel-same-as,`SAME_AS`>>
 |`Entity` → `Entity`
 |Entity resolution's decision on two entities: confirmed the same, rejected, or pending.
-|By the resolve stage while `resolve.enabled` is on.
+|By the resolve stage and by a reviewer.
 
 |`MERGED_REL`
 |
@@ -2419,7 +3537,7 @@ Written: When a statement changes, or when a concurrent revision is received.
 |By the summarize stage.
 
 |<<schema-rel-grounded-in,`GROUNDED_IN`>>
-|`Reflection` → `Observation`, `Reflection` +
+|`Reflection` → `Observation`, `Reflection`, any node +
 `SkillComponent`, `SkillStep` → `AgentStep`, `ToolCall` +
 `Statement` → `AgentStep`, `Message`, `Statement`, `ToolCall`
 |What a node rests on: a reflection on the observations and reflections it was drawn from; a decision on the messages, statements, steps and tool calls it was based on; a rule on the system message it was copied from; a skill's steps and components on the steps and calls that show them.
@@ -2476,9 +3594,9 @@ Written: When a statement changes, or when a concurrent revision is received.
 |By the reconcile stage while `reconcile.enabled` is on.
 
 |`RESTATES`
-|
-|Listed in the schema and read by the salience and retention steps; no code writes it.
-|Never: the schema lists the type, but this library writes no such relationship.
+|`Statement` → `Statement`
+|Two statements of one agent express the same fact or decision.
+|When different users supply corroborating messages for an agent statement.
 
 |<<schema-rel-contradicts,`CONTRADICTS`>>
 |`Statement` → `Statement`
@@ -2530,6 +3648,36 @@ Written: When a statement changes, or when a concurrent revision is received.
 |A memory points to each stored earlier revision and each additional current revision.
 |When the memory gains a `MemoryRevision`.
 
+|`HAS_REVISION`
+|`Ontology` → `OntologyRevision`
+|An ontology has this revision.
+|When a revision is created.
+
+|`USES_ONTOLOGY`
+|`Agent` → `OntologyRevision`
+|An agent is pinned to this revision.
+|When a workspace member assigns the revision to the agent.
+
+|`HAS_CRITERIA`
+|`Agent` → `CriteriaRevision`
+|An agent points to each revision of its success criteria.
+|When a revision is created.
+
+|`CONTRIBUTES_TO`
+|`EntityContribution` → `Entity`
+|The entity this contribution describes.
+|With each contribution.
+
+|`HAS_VERDICT`
+|`Conversation` → `Verdict`
+|An assessment of a run.
+|When a verdict is appended.
+
+|<<schema-rel-includes,`INCLUDES`>>
+|`RunSet` → `Conversation`
+|A run selected when the set was created.
+|Once per run at set creation.
+
 |===
 // end::relationships[]
 
@@ -2550,6 +3698,27 @@ A trace has a step; the conversation is linked to the step too. A skill version 
 
 |===
 
+[#schema-rel-influenced]
+=== `INFLUENCED`
+
+A step used an entity.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`source`
+|STRING
+|when recorded
+|Caller or extraction.
+
+|`createdAt`
+|ZONED DATETIME
+|when recorded
+|When the link was recorded.
+
+|===
+
 [#schema-rel-same-as]
 === `SAME_AS`
 
@@ -2558,6 +3727,16 @@ Entity resolution's decision on two entities: confirmed the same, rejected, or p
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`reviewReason`
+|STRING
+|when supplied
+|The reviewer's reason for the decision.
+
+|`reviewedByKind`
+|STRING
+|for a session
+|The reviewer's principal kind.
 
 |`status`
 |STRING
@@ -2641,6 +3820,11 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 |===
 |Property |Type |Present |What it holds
 
+|`ontologyRevision`
+|STRING
+|after typed extraction with agents enabled
+|The ontology revision used for this extraction.
+
 |`space`
 |STRING
 |always
@@ -2648,8 +3832,8 @@ A relationship between two entities whose type is not on `long_term.allowed_rela
 
 |`createdByAgent`
 |STRING
-|when the writer names an agent
-|The agent that first created the item.
+|on explicit creation with agents enabled
+|The agent that first created the item, or the empty string for Unassigned.
 
 |`predicate`
 |STRING
@@ -2692,6 +3876,11 @@ A relationship between two entities, with one of the types on `long_term.allowed
 |===
 |Property |Type |Present |What it holds
 
+|`ontologyRevision`
+|STRING
+|after typed extraction with agents enabled
+|The ontology revision used for this extraction.
+
 |`space`
 |STRING
 |always
@@ -2699,8 +3888,8 @@ A relationship between two entities, with one of the types on `long_term.allowed
 
 |`createdByAgent`
 |STRING
-|when the writer names an agent
-|The agent that first created the item.
+|on explicit creation with agents enabled
+|The agent that first created the item, or the empty string for Unassigned.
 
 |`id`
 |STRING
@@ -2955,6 +4144,22 @@ Two live entities of one user that link prediction suggests are related, from th
 
 |===
 
+[#schema-rel-includes]
+=== `INCLUDES`
+
+A run selected when the set was created.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique membership id.
+
+|===
+
 // end::relationship-properties[]
 
 // tag::range-indexes[]
@@ -3133,6 +4338,38 @@ Two live entities of one user that link prediction suggests are related, from th
 |`idx_conversation_session`
 |`Conversation`
 |`sessionId`
+
+|`idx_conversation_space`
+|`Conversation`
+|`space`
+
+|`idx_reasoningtrace_space`
+|`ReasoningTrace`
+|`space`
+
+|`idx_message_space`
+|`Message`
+|`space`
+
+|`idx_statement_space`
+|`Statement`
+|`space`
+
+|`idx_entity_space`
+|`Entity`
+|`space`
+
+|`idx_reflection_space`
+|`Reflection`
+|`space`
+
+|`idx_community_space`
+|`Community`
+|`space`
+
+|`idx_tombstone_identifier`
+|`Tombstone`
+|`identifier`
 
 |`idx_community_user`
 |`Community`
@@ -3339,6 +4576,50 @@ Two live entities of one user that link prediction suggests are related, from th
 
 |`alias_id`
 |`Alias`
+|`id`
+
+|`ontology_id`
+|`Ontology`
+|`id`
+
+|`ontologyrevision_id`
+|`OntologyRevision`
+|`id`
+
+|`agent_id`
+|`Agent`
+|`id`
+
+|`criteriarevision_id`
+|`CriteriaRevision`
+|`id`
+
+|`marker_id`
+|`Marker`
+|`id`
+
+|`entitycontribution_id`
+|`EntityContribution`
+|`id`
+
+|`tombstone_id`
+|`Tombstone`
+|`id`
+
+|`withdrawal_id`
+|`Withdrawal`
+|`id`
+
+|`verdict_id`
+|`Verdict`
+|`id`
+
+|`runset_id`
+|`RunSet`
+|`id`
+
+|`includes_id`
+|`INCLUDES`
 |`id`
 
 |`statement_identifier`

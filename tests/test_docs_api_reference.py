@@ -65,7 +65,7 @@ def test_every_public_method_of_memory_and_its_namespaces_is_documented():
 
     keys = {entry.key for entry in GEN.all_entries(GEN.inventory())}
     missing = []
-    for cls in (memory.Memory, memory.ShortTermMemory, memory.LongTermMemory, memory.ReasoningMemory, memory.RetentionMemory):
+    for cls in (memory.Memory, *GEN._namespaces().values()):
         for name in dir(cls):
             if not name.startswith("_") and callable(getattr(cls, name)) and f"{cls.__name__}.{name}" not in keys:
                 missing.append(f"{cls.__name__}.{name}")

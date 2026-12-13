@@ -30,6 +30,16 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |`+None+`
 |Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store.
 
+|[[api-scope-agent-id]]`agent_id`
+|`+str \| None+`
+|`+None+`
+|The agent acting for this user. A non-empty string or `None`. Requires `agents.enabled`.
+
+|[[api-scope-team-id]]`team_id`
+|`+str \| None+`
+|`+None+`
+|The team for direct team writes and for reads through a program scope. A non-empty string or `None`. Requires `agents.enabled`.
+
 |===
 
 .Errors `Scope` raises
@@ -46,6 +56,60 @@ Whose memory a call is about: a user, and optionally one of the user's conversat
 |===
 
 // end::Scope.head[]
+
+// tag::Scope.agent[]
+[#api-scope-agent]
+=== `agent()`
+
+[source,python]
+----
+@classmethod
+def Scope.agent(agent_id: str) -> Scope
+----
+
+Creates the wide scope for one agent. It allows no direct writes or reads of personal text.
+
+.Parameters of `agent()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+agent_id+`
+|`+str+`
+|required
+|The agent id, or the empty string for Unassigned.
+
+|===
+
+*Returns* `+Scope+`. A wide scope for that agent.
+
+.Errors `agent()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|The agent id is not a string.
+
+|===
+
+// end::Scope.agent[]
+
+// tag::Scope.workspace[]
+[#api-scope-workspace]
+=== `workspace()`
+
+[source,python]
+----
+@classmethod
+def Scope.workspace() -> Scope
+----
+
+Creates the wide scope of a workbench member. It reads runs across users and excludes personal statements.
+
+*Returns* `+Scope+`. A wide scope for the workspace.
+
+// end::Scope.workspace[]
 
 // tag::Scope.shared[]
 [#api-scope-shared]
@@ -125,7 +189,7 @@ The person or program your application authenticated.
 
 `Grant`, from `neo4j_agent_memory`: a frozen dataclass.
 
-A permission issued by the application. The session carries grants but does not enforce them yet.
+A permission supplied by the application and enforced on session calls.
 
 .Fields of `Grant`
 [cols="2,3,2,6",options="header"]
@@ -135,7 +199,7 @@ A permission issued by the application. The session carries grants but does not 
 |[[api-grant-space]]`space`
 |`+str+`
 |required
-|A non-empty space key or pattern.
+|An exact key such as `user:alice`, `agent:planner`, `agent:`, `team:travel` or `org:`, or one of `user:*`, `agent:*` and `team:*`.
 
 |[[api-grant-permission]]`permission`
 |`+Literal[read, write, forget, share]+`
@@ -145,7 +209,7 @@ A permission issued by the application. The session carries grants but does not 
 |[[api-grant-part]]`part`
 |`+str \| None+`
 |`+None+`
-|An optional non-empty string naming the part of the space to which the grant applies.
+|On a user read, `runs` for run content or `numbers` for run numbers alone. Otherwise `None`.
 
 |===
 
@@ -158,7 +222,7 @@ A permission issued by the application. The session carries grants but does not 
 |A field has the wrong type.
 
 |`ValueError`
-|An empty string or an unknown permission.
+|An invalid space, permission or part, or a part on anything other than a user read.
 
 |===
 
@@ -197,7 +261,7 @@ The identity and conversation your application binds with `memory.session()`. Th
 |[[api-sessioncontext-origin]]`origin`
 |`+str+`
 |required
-|A non-empty name for the store. The application must ensure it names the right store.
+|The store identity available as `memory.origin` after setup.
 
 |[[api-sessioncontext-principal]]`principal`
 |`+Principal+`
@@ -212,7 +276,7 @@ The identity and conversation your application binds with `memory.session()`. Th
 |[[api-sessioncontext-team-id]]`team_id`
 |`+str \| None+`
 |`+None+`
-|An optional non-empty team id. Carried on the context only.
+|The optional team for direct team writes with agents enabled. Gives no permission by itself.
 
 |[[api-sessioncontext-consent]]`consent`
 |`+Literal[explicit, implicit, terms, none] \| None+`

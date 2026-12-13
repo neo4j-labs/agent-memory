@@ -127,6 +127,10 @@ The schema version of this release, in development.
 An empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
 It is version 1 with these changes:
 
+* Range indexes on `space` speed up reads of `Conversation`, `ReasoningTrace`, `Message`, `Statement`, `Entity`, `Reflection` and `Community` records.
+* All nine vector indexes support filtering by `space`. Upgrading from version 1 rebuilds every vector index. Allow time for them to come online before searching.
+* Memory items, run records and their children carry a `space` key. The upgrade assigns the existing user's space or the workspace space in batches. Steps and tool calls follow their trace. Existing personal entities keep their keys. Agents are off by default.
+* With agents enabled, runs carry `agentId`. Explicit agent statements have `agentId` and `boundUserId`, and team statements have `teamId`. An entity can record its first writer in `createdByAgent`.
 * A `PipelineMeta` record with id `store` and empty `workspaceId` carries the store's `origin`.
 * Each memory has an `identifier`, `rev`, `revAt` and, after an edit, `parentRevs`. Each memory label has its own uniqueness constraint on `identifier`. Skill versions carry `rev` and `parentRevs`. Migration assigns missing identities in batches.
 * A `MemoryRevision` is unique by `identifier` and `rev` together. It holds an earlier statement revision or an additional head, linked by `EARLIER_REVISION`. Concurrent heads share a `conflictId`.
@@ -135,6 +139,11 @@ It is version 1 with these changes:
 * range indexes on `Community.userId`, `EntityPath.userId`, `Reflection.userId`, `Skill.userId`, `Alias.userId` and `Entity.mergedInto`, which reading or forgetting a user's communities, paths, reflections, skills and aliases, and a merged entity's tombstones, use;
 * `Alias.id`, made from the alias's entity and normalised name, and `Alias.userId`, the user of that entity, on every alias the library writes; forgetting a user removes the aliases of the user's entities, whatever their own `userId`, and the aliases holding the user's `userId`, even when their entity is gone; aliases are still looked up through their entity;
 * the skill vector index rebuilt without a namespace filter. Migration removes `Skill.namespace` in batches and logs a warning with each affected skill's id, user and former namespace. A published skill becomes eligible for recall in all of its owner's conversations. Writers must stop setting this property because recall ignores it.
+* stage results assigned by space, including `boundUserId` on single-user domain statements;
+* `EntityContribution` with a unique id and a `CONTRIBUTES_TO` link, and daily item counts in `PipelineMeta.used`;
+* `DistillationRun` job fields, step dependencies, coverage, quality warnings and skill drift and publication records;
+* Attribution fields on memory writes and their revisions identify the writer and model when known.
+* `Tombstone` and `Withdrawal` have unique ids. Tombstones are indexed by memory identifier. An erased revision can retain its ancestry with `emptied` set. Whole-user erasures retain their cutoff and requester on `PipelineMeta`.
 * `schemaDraft` in the schema record.
 
 == Version 1

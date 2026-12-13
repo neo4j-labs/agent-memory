@@ -73,8 +73,8 @@ _BREAKS = {
                                            "[label.Nonsense]: the schema has no such label"),
     "a relationship type with no note": (r"(?m)^\[relationship\.CALLS\]\n.*\n", "",
                                          "relationship type CALLS has no [relationship.CALLS] note"),
-    "a never-written label marked default": (r"(?m)^(\[label\.DistillationRun\]\n)", r"\1default = true\n",
-                                             "[label.DistillationRun] default: must be true or false"),
+    "a never-written relationship marked default": (r"(?m)^(\[relationship\.INITIATED_BY\]\n)", r"\1default = true\n",
+                                             "[relationship.INITIATED_BY] default: must be true or false"),
 }
 
 
@@ -195,6 +195,10 @@ async def _explicit_api(memory) -> None:
                                                    entities=[porto.id], trace_id=trace.id)
     await memory.reasoning.set_decision_outcome(work, first.id, "Booked")
     await memory.reasoning.record_decision(work, chosen="Train", based_on=[step.id], precedent=first.id)
+    from neo4j_agent_memory.forgetting import write_withdrawal
+    marker = await memory.long_term.add_fact(work, "Tour", "starts", "tomorrow")
+    await write_withdrawal(memory, identifier=marker.identifier, rev=marker.rev, space="user:bob")
+    await memory.forget_memory(work, marker.identifier, reason="error")
 
 
 async def _staged(path: Path):
@@ -364,7 +368,7 @@ def _schema_problems(model: dict, engine: str, indexes: list[dict], constraints:
     for constraint in model["constraints"]:
         row = by_name.get(constraint["name"])
         if row and (row["type"], row["labelsOrTypes"], row["properties"]) != (
-                "NODE_PROPERTY_UNIQUENESS", [constraint["on"]], constraint["properties"]):
+                constraint["entity"].upper() + "_PROPERTY_UNIQUENESS", [constraint["on"]], constraint["properties"]):
             problems.append(f"{constraint['name']}: {engine} reports {row}")
     return problems
 
@@ -387,11 +391,12 @@ async def test_neo4j_creates_the_indexes_and_constraints_the_reference_lists(mod
     memory = Memory(neo4j_store)
     await memory.setup()
     await trip.build(memory)
+    await _explicit_api(memory)
     indexes = await neo4j_store.read(_SHOW_INDEXES, {})
     constraints = await neo4j_store.read(_SHOW_CONSTRAINTS, {})
     assert _schema_problems(model, "neo4j", indexes, constraints, model["embeddingDimensions"]) == []
     nodes, rels = await _contents(neo4j_store)
-    assert _check_graph(model, nodes, rels, extra_relationship_props=set()) == []
+    assert _check_graph(model, nodes, rels, extra_relationship_props={"since"}) == []
     assert {label for node in nodes for label in node["labels"]} == {
         label["name"] for label in model["labels"] if label["writtenByDefault"]}
 

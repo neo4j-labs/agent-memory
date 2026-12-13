@@ -11,19 +11,26 @@ This guide is about running it: what to do in your code, what grows as users are
 
 == Scope every call from your own identity of the user
 
-Every read and write takes a `Scope`, and the library trusts the one it is given: it filters by the scope's user, and it has no idea who is actually asking.
-So, in your code:
+The library trusts a `Scope` supplied by the program holding the store.
+When your application acts for someone else, bind a xref:reference/scope.adoc[session] to the authenticated principal and supply just the grants it needs.
 
 * Build the scope from the user your application has authenticated, never from text the user typed or from a model's output. The memory tools take the scope from your code and offer the model no argument to change it (xref:how-to/memory-tools.adoc[]).
-* Refuse a missing user id rather than building `Scope("")`, which is the one shared partition every caller can read, write and forget.
+* Reject a missing user id. The empty string selects shared memory.
 * Make conversation ids unique across users, for example random UUIDs with the user's id in front: conversation ids are one name space for the whole database.
 
 xref:how-to/scope-memory.adoc[] shows the scopes each call needs, and xref:how-to/security-hardening.adoc#_bind_the_scope_in_your_code[] a function that builds them and refuses a missing user.
 
 == Know what grows with the whole database
 
-What each call returns depends only on its user.
-What some calls *read* to get there depends on every user in the database, because the users share the indexes and, in those calls, each user's rows are kept by a filter applied after the data is reached.
+With agents on, plan for the number of spaces a query can reach.
+A workspace vector search for messages needs one index search per user with messages.
+For facts, it needs one per agent space and team space holding statements, plus one for workspace memory.
+It excludes personal statements. It also excludes users whose erasure is pending.
+See xref:explanation/scope-and-isolation.adoc#level-read-costs[the cost for each scope].
+Keep memory tools bound to the user they serve. They reject wide program scopes.
+
+With agents off, the default, users still share indexes.
+The following table describes that configuration.
 
 [cols="2,3"]
 |===

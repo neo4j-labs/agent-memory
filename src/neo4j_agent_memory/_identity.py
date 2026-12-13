@@ -35,7 +35,7 @@ def update(
         f"WITH *, {v}.rev AS previousRev, ({v}.rev IS NULL OR ({changed})) AS mint "
         f"{archive} "
         f"FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | "
-        f"SET {v}.rev = {prefix}rev, {v}.revAt = {at}, "
+        f"SET {v} += coalesce({prefix}stamp, {{}}), {v}.rev = {prefix}rev, {v}.revAt = {at}, "
         f"{v}.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) "
     )
 

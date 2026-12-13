@@ -23,7 +23,7 @@ from neo4j_agent_memory.models import (
     encode_json,
 )
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _list_arg, _text_arg
-from neo4j_agent_memory.namespaces._conversations import ensure_conversation, refuse_foreign_conversation
+from neo4j_agent_memory.namespaces._conversations import check_agent, ensure_conversation, refuse_foreign_conversation
 from neo4j_agent_memory.namespaces._ids import (
     STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, required_id, write_once,
 )
@@ -76,6 +76,7 @@ class ReasoningMemory:
         compared with nothing, and leaves the conversation's as it is).
         `started_at` is when the trace started (now by default)."""
         self._m._writable()
+        scope._check_write(self._m.config)
         _conversation(scope)
         _aware(started_at, "started_at")
         trace_id = caller_id(trace_id, "trace_id")
@@ -85,7 +86,7 @@ class ReasoningMemory:
         if session_id is not None:
             given["sessionId"] = session_id
         values = Values(given, {"startedAt": started_at})
-        async with self._m._scoped_write(scope) as commit:
+        async with self._m._scoped_write(scope, started_at) as commit:
 
             async def send(statement: str, new_id: str) -> None:
                 # Another user's conversation is refused before the task is embedded; the write's own
@@ -100,6 +101,9 @@ class ReasoningMemory:
                     "updatedAt": now,
                 }
                 params = {**scope.params(), "sessionId": session_id, "now": now, "traceId": new_id, "trace": trace}
+                if self._m.config.agents.enabled:
+                    statement = Q.TRACE_CREATE_AGENT if statement == Q.TRACE_CREATE else Q.TRACE_WRITE_AGENT
+                    params["agentId"] = scope.agent_id or ""
                 async with self._m._serial(f"conversation:{scope.conversation_id}"):  # the write may create it
                     await commit([(statement, params)])
 
@@ -119,6 +123,7 @@ class ReasoningMemory:
         observation: str | None = None,
         step_id: str | None = None,
         created_at: datetime | None = None,
+        influenced: Sequence[str] = (),
     ) -> Step:
         """Add the next step; step numbers increase from 1 within a trace.
 
@@ -129,18 +134,29 @@ class ReasoningMemory:
         default)."""
         self._m._writable()
         _aware(created_at, "created_at")
+        if influenced:
+            if not self._m.config.agents.enabled:
+                from neo4j_agent_memory.errors import ConfigError
+                raise ConfigError("influenced requires agents.enabled")
+            from neo4j_agent_memory.namespaces.runs import validate_influenced
+            influenced = await validate_influenced(self._m, scope, influenced)
         step_id = caller_id(step_id, "step_id")
         step = {"reasoning": thought, "actionTaken": action, "result": observation}
         values = Values({"traceId": trace_id, **step}, {"createdAt": created_at})
-        async with self._m._scoped_write(scope) as commit:
+        async with self._m._scoped_write(scope, created_at) as commit:
 
             async def send(statement: str, new_id: str) -> None:
                 now = self._m._now()
                 params = {**scope.params(), "traceId": trace_id, "stepId": new_id, "now": now,
                           "step": {**step, "createdAt": created_at or now}}
                 async with self._m._serial(f"trace:{trace_id}"):  # the write reads the highest step number, then writes
-                    await commit([(statement, params)])
+                    ops = [(statement, params)]
+                    if influenced:
+                        links = [{"stepId": new_id, "entityId": entity} for entity in influenced]
+                        ops.append((Q.Workbench.INFLUENCE, {"links": links, "source": "caller", "now": now}))
+                    await commit(ops)
 
+            await check_agent(self._m._read, scope, Q.TRACE_AGENT, {**scope.params(), "traceId": trace_id})
             _, row = await write_once(self._io, scope, STEP, step_id, values, send,
                                       lambda new_id: self._row(Q.STEP_GET, {**scope.params(), "stepId": new_id}))
             if row is None:
@@ -183,7 +199,7 @@ class ReasoningMemory:
             "error": error,
         }
         values = Values({"stepId": step_id, **call}, {"createdAt": created_at})
-        async with self._m._scoped_write(scope) as commit:
+        async with self._m._scoped_write(scope, created_at) as commit:
 
             async def send(statement: str, new_id: str) -> None:
                 now = self._m._now()
@@ -192,6 +208,7 @@ class ReasoningMemory:
                 async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
                     await commit([(statement, params)])
 
+            await check_agent(self._m._read, scope, Q.STEP_AGENT, {**scope.params(), "stepId": step_id})
             _, row = await write_once(self._io, scope, TOOL_CALL, tool_call_id, values, send,
                                       lambda new_id: self._row(Q.TOOL_CALL_GET, {**scope.params(), "toolCallId": new_id}))
             if row is None:
@@ -220,9 +237,10 @@ class ReasoningMemory:
         self._m._writable()
         _aware(completed_at, "completed_at")
         replay = Values({"outcome": outcome, "success": success}, {"completedAt": completed_at})
-        async with self._m._scoped_write(scope) as commit:
+        async with self._m._scoped_write(scope, completed_at) as commit:
             missing = NotFoundError(f"no trace {trace_id} in this scope")
             params = {**scope.params(), "traceId": trace_id}
+            await check_agent(self._m._read, scope, Q.TRACE_AGENT, params)
             async with self._m._serial(f"trace:{trace_id}"):
                 if completed_at is not None:
                     found = await self._row(Q.TRACE_GET, params)
@@ -250,7 +268,8 @@ class ReasoningMemory:
             return Trace.from_row(row)
 
     async def get_trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
-        return await self._m._read_scope(scope, lambda: self._trace_with_steps(scope, trace_id), hidden=None)
+        reader = ReasoningMemory(self._m._reader(scope, ("trace",)))
+        return await self._m._read_scope(scope, lambda: reader._trace_with_steps(scope, trace_id), hidden=None)
 
     async def _trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
         found = await self._get(scope, trace_id)
@@ -293,6 +312,7 @@ class ReasoningMemory:
         precedent: str | None = None,
         trace_id: str | None = None,
         decision_id: str | None = None,
+        level: str | None = None, by: str | None = None,
     ) -> Decision:
         """Record a decision of the scope's user (ADR 0098), with what it was based on
         (`based_on`: ids of the user's messages, statements, agent steps or tool calls),
@@ -303,6 +323,8 @@ class ReasoningMemory:
         changes the outcome alone). Without a `trace_id`, a conversation in the scope is created
         on first use, and one of another scope is refused before anything is written."""
         self._m._writable()
+        space = scope._statement_space(self._m.config, level)
+        placement = scope._statement_properties(space)
         chosen = _text_arg(chosen, "chosen")
         if not chosen:
             raise ValueError("chosen must be a non-empty string")
@@ -325,14 +347,15 @@ class ReasoningMemory:
             if decision_id is None:
                 decision_id = keys.new_id()
             else:
-                await self._recorded_decision(scope, decision_id)  # free, or one this scope recorded
+                await self._recorded_decision(scope, decision_id, space)  # free, or one this scope recorded
             grounding = await self._owned_sources(scope, decision_id, based_on)
-            await self._owned_entities(scope, entities)
+            await self._owned_entities(Scope("") if self._m.config.agents.enabled else scope, entities)
             await self._owned_statements(scope, rules, RULE_LABEL, "is not a policy rule")
             if precedent is not None:
                 await self._owned_statements(scope, [precedent], "Decision", "is not a decision")
             conversation_id = scope.conversation_id
             if trace_id is not None:
+                await check_agent(self._m._read, scope, Q.TRACE_AGENT, {**scope.params(), "traceId": trace_id})
                 trace = await self._get(scope, trace_id)
                 if trace is None:
                     raise ScopeError(f"no trace {trace_id} in this scope")
@@ -341,18 +364,22 @@ class ReasoningMemory:
                 conversation_id = trace.conversation_id
 
             now = self._m._now()
-            conversation = await ensure_conversation(self._m._read, scope, now) if trace_id is None else []
+            conversation = await ensure_conversation(
+                self._m._read, scope, now, agents=self._m.config.agents.enabled,
+            ) if trace_id is None else []
             embedding = (await self._m._embed([text]))[0]
             props = {
-                "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
+                **placement, "text": text, "chosen": chosen, "alternatives": list(alternatives), "reason": reason, "outcome": outcome,
                 "status": "decided", "conversationId": conversation_id, "traceId": trace_id, "embedding": embedding,
                 "precedentCheckedAt": now if precedent is not None else None,
             }
             user = scope.params()
+            if placement:
+                user["userId"] = None
             one = {**user, "id": decision_id}
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
-                (Q.DECISION_RECORD, {**keys.mint(), **one, "now": now, "props": props}),
+                (Q.DECISION_RECORD, {**keys.mint("explicit", scope=scope, by=by), **one, "now": now, "props": props}),
                 (Q.DECISION_UNLINK_OWN, one),
                 (Q.DECISION_UNLINK_FOLLOWERS, one),
             ]
@@ -366,12 +393,12 @@ class ReasoningMemory:
             if precedent is not None:
                 ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
             await commit(ops)
-            found = await self._decisions(scope, [decision_id])
+            found = await self._decisions(scope, [decision_id], space)
             if not found:
                 raise ScopeError(f"decision {decision_id} was not written")
             return found[0]
 
-    async def set_decision_outcome(self, scope: Scope, decision_id: str, outcome: str | None) -> Decision:
+    async def set_decision_outcome(self, scope: Scope, decision_id: str, outcome: str | None, *, by: str | None = None) -> Decision:
         """Set the outcome of a decision the scope recorded with `record_decision`, and nothing
         else of it; `None` clears it. A decision a write stage wrote is refused, as
         `record_decision` refuses it. An id another user's decision holds is not told from an
@@ -386,9 +413,13 @@ class ReasoningMemory:
                 raise missing from None
             if found is None:
                 raise missing
-            params = {**scope.params(), **keys.mint(), "id": decision_id, "outcome": outcome, "now": self._m._now()}
+            params = {**scope.params(), **keys.mint("explicit", scope=scope, by=by), "id": decision_id, "outcome": outcome, "now": self._m._now()}
+            if found["space"] and scope._statement_properties(found["space"]):
+                params["userId"] = None
+            if found["space"] and found["space"].startswith("agent:"):
+                params["quotaAgent"] = scope.agent_id
             await commit([(Q.DECISION_OUTCOME_SET, params)])
-            return (await self._decisions(scope, [decision_id]))[0]
+            return (await self._decisions(scope, [decision_id], found["space"]))[0]
 
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:
         """Past decisions of the scope's user near this situation (ADR 0098): the
@@ -401,10 +432,12 @@ class ReasoningMemory:
         check_count(k, "k")
         return await self._m._search("decision", situation, scope, limit=k)
 
-    async def _decisions(self, scope: Scope, ids: Sequence[str]) -> list[Decision]:
+    async def _decisions(self, scope: Scope, ids: Sequence[str], space: str | None = None) -> list[Decision]:
         if not ids:
             return []
         params = {**scope.params(), "ids": list(ids)}
+        if space and scope._statement_properties(space):
+            params["userId"] = None
         rows = await self._m._read(Q.DECISIONS_BY_ID, params)
         links: dict[str, list[dict[str, Any]]] = {}
         for link in await self._m._read(Q.DECISION_LINKS, params):
@@ -412,7 +445,9 @@ class ReasoningMemory:
         by_id = {row["id"]: Decision.from_row(row, links.get(row["id"], ())) for row in rows}
         return [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
 
-    async def _recorded_decision(self, scope: Scope, decision_id: str) -> dict[str, Any] | None:
+    async def _recorded_decision(
+        self, scope: Scope, decision_id: str, space: str | None = None,
+    ) -> dict[str, Any] | None:
         """The stored row of the decision this scope recorded under `decision_id`, or None when
         the id is free. Raises for an id that names anything else: another user's statement, a
         statement of another kind, or a decision a write stage wrote."""
@@ -420,7 +455,18 @@ class ReasoningMemory:
         if not rows:
             return None
         row = rows[0]
-        if row["userId"] != scope.params()["userId"]:
+        owner = row["space"] or ("user:" + row["userId"] if row["userId"] else "org:")
+        if row["boundUserId"] not in (None, scope.user_id):
+            raise ScopeError(f"decision id {decision_id} cannot be recorded in this scope")
+        if space is not None:
+            permitted = (space,)
+        elif self._m.config.agents.enabled:
+            from neo4j_agent_memory.session import _decision_spaces
+
+            permitted = _decision_spaces(scope, owner=owner)
+        else:
+            permitted = (scope._statement_space(self._m.config, None),)
+        if owner not in permitted:
             raise ScopeError(f"decision id {decision_id} cannot be recorded in this scope")
         if "Decision" not in (row["labels"] or ()):
             raise ValueError(f"{decision_id} is a statement of another kind, not a decision")

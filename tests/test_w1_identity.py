@@ -1,0 +1,160 @@
+"""End-to-end identity, revision and erasure checks with agents enabled on both engines."""
+
+from datetime import datetime, timezone
+
+import pytest
+
+from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, forgetting, keys, queries as Q, revisions
+from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
+from neo4j_agent_memory.spaces import grants_workspace, grants_workspace_admin
+from neo4j_agent_memory.write.communities import write_partition
+from support.recording import dump
+from test_community_summaries import llm
+from test_skills_namespace import finish, run, session, setup
+from test_write_extract import said
+from write_fakes import ScriptedLLM, ent, extract_reply
+
+U = Scope("alice", "chat", agent_id="a")
+W = Scope.workspace()
+
+
+@pytest.fixture
+async def memory(store, config):
+    m = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    return m
+
+
+async def test_forget_then_recover_in_the_same_store(store, config, tmp_path):
+    model = ScriptedLLM(extract_reply([ent("Delta", "organization", "A company")]))
+    m = Memory(store, config=config.with_values({"agents.enabled": True, "extract.enabled": True}), llm=model)
+    await m.setup()
+    await m.remember(U, said("Delta is a company.", prefix="only"))
+    await m.flush()
+    entity, = await store.read("MATCH (e:Entity) RETURN e.identifier AS id", {})
+    statement = await m.long_term.add_fact(Scope("bob"), "cars", "have", "wheels")
+    ids = [statement.identifier, entity["id"]]
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await m.forget_memory(Scope("bob"), statement.identifier, reason="error")
+    await m.forget(Scope("alice"))
+    assert await forgetting.forgotten(m, [(i, None) for i in ids]) == {(i, None) for i in ids}
+    await m.wipe(W, keep_workbench=False)
+    await restore_graph(store, before)
+    assert not await store.read("MATCH (n) WHERE (n:Statement OR n:Entity OR n:MemoryRevision) "
+                                "AND n.identifier IN $ids RETURN n.id AS id", {"ids": ids})
+    for kind, identifier in zip(("Fact", "Entity"), ids):
+        with pytest.raises(NotFoundError):
+            await m.lookup(Scope("bob"), identifier)
+        assert await revisions.revise(m, kind, identifier, {"rev": "later", "text": "return"}) == "forgotten"
+
+
+async def test_in_place_edits_keep_identifiers(store, config):
+    cfg = config.with_values({"agents.enabled": True, "communities.summaries": True})
+    m = Memory(store, config=cfg, llm=llm())
+    await m.setup()
+    original = await m.long_term.add_entity(U, "Alpha", "company", description="first")
+    await m.long_term.add_entity(U, "Alpha", "company", description="second")
+    decision = await m.reasoning.record_decision(U, chosen="train")
+    await m.reasoning.set_decision_outcome(U, decision.id, "arrived")
+    for first, value in ((original, "second"), (decision, "arrived")):
+        edited, = await m.lookup(U, first.identifier)
+        assert edited.identifier == first.identifier and edited.rev != first.rev and edited.parent_revs == (first.rev,)
+        assert value in (getattr(edited.item, "description", None), getattr(edited.item, "outcome", None))
+
+    # Drive the same window upsert the summarizer uses twice, changing only the content.
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for content in ("first", "second"):
+        candidate = {**keys.mint("summarize", "summarize-v1", "fake-model"), "id": "obs",
+                     "props": {"content": content, "agentId": "a", "userId": "alice", "space": "agent:a"}}
+        await store.write(Q.OBSERVATION_WRITE, {"now": now, "conversationId": "chat", "observations": [candidate]})
+        if content == "first":
+            identifier, previous = candidate["identifier"], candidate["rev"]
+    changed, = await m.lookup(U, identifier)
+    assert changed.item.content == "second" and changed.identifier == identifier
+    assert changed.rev != previous and changed.parent_revs == (previous,)
+
+    # A supplied partition exercises the community summary writer even without a projection.
+    members = [original.id, *[(await m.long_term.add_entity(U, name, "company")).id for name in ("Beta", "Gamma")]]
+    await write_partition(m, "alice", [members])
+    await m.flush()
+    node, = await store.read("MATCH (n:Community) RETURN properties(n) AS props", {})
+    props = node["props"]
+    assert props["summary"]
+    await store.write("MATCH (n:Community) REMOVE n.summaryInputHash", {})
+    changed_model = llm(lambda _: '{"title":"Companies","summary":"Three companies."}')
+    m = Memory(store, config=cfg, llm=changed_model)
+    await m.setup()
+    await m.flush()
+    summary, = await m.lookup(U, props["identifier"])
+    assert summary.item.summary == "Three companies." and summary.provenance.stage == "communities"
+    assert summary.rev != props["rev"] and summary.parent_revs == (props["rev"],)
+
+
+async def test_parallel_heads_and_context(memory):
+    first = await memory.reasoning.record_decision(U, chosen="bus")
+    second = await memory.reasoning.set_decision_outcome(U, first.id, "cancelled")
+    key = first.identifier
+    assert await revisions.revise(memory, "Decision", key, {
+        "rev": "parallel", "parentRevs": [first.rev], "chosen": "train", "text": "train",
+    }) == "branched"
+    left, right = await memory.lookup(U, key)
+    assert left.conflict and left.conflict == right.conflict and {left.rev, right.rev} == {second.rev, "parallel"}
+    assert await revisions.revise(memory, "Decision", key, {
+        "rev": "joint", "parentRevs": [left.rev, right.rev], "chosen": "taxi", "text": "taxi",
+    }) == "resolved"
+    joint, = await memory.lookup(U, key)
+    assert joint.conflict is None and joint.rev == "joint" and joint.item.chosen == "taxi"
+
+
+async def test_withdrawals_leave_content_and_prevent_stale_publication(store, config, tmp_path):
+    m = await setup(store, config)
+    agent = Scope.agent("a")
+    for cid in ("first", "second"):
+        await run(m, cid)
+    job = await m.skills.distill(agent, conversation_ids=["first", "second"])
+    sid = await finish(m, agent, job)
+    await m.skills.publish(W, sid, audience="workspace")
+    skill, = await store.read("MATCH (s:Skill) RETURN s.identifier AS key, s.rev AS rev", {})
+    personal = await m.long_term.add_fact(Scope("bob"), "A", "is", "B")
+    before = tmp_path / "public.jsonl"
+    await snapshot_graph(store, before)
+    await forgetting.write_withdrawal(m, identifier=personal.identifier, rev=personal.rev, space="user:bob")
+    assert (await m.lookup(Scope("bob"), personal.identifier))[0].item == personal
+    await m.skills.unpublish(W, sid)
+    assert (await m.skills.get(W, sid)).space == "agent:a"
+    assert not await m.skills.recall(W, "booking")
+    assert not [r async for r in forgetting.tombstones(m, spaces=["org:", "user:bob"])]
+    assert await store.read("MATCH (w:Withdrawal) RETURN w.identifier AS id, w.space AS space ORDER BY space", {}) == [
+        {"id": skill["key"], "space": "org:"}, {"id": personal.identifier, "space": "user:bob"}]
+    await m.wipe(W, keep_workbench=False)
+    await restore_graph(store, before)
+    for scope, key in ((W, skill["key"]), (Scope("bob"), personal.identifier)):
+        with pytest.raises(NotFoundError):
+            await m.lookup(scope, key)
+    assert not await store.read("MATCH (s:Skill {space:'org:'}) RETURN s.id AS id", {})
+
+
+async def test_administrator_wipe_preserves_all_records(memory, store):
+    fact = await memory.long_term.add_fact(Scope("alice"), "tea", "is", "hot")
+    other = await memory.long_term.add_fact(Scope("bob"), "ice", "is", "cold")
+    await forgetting.write_withdrawal(memory, identifier=other.identifier, rev=other.rev, space="user:bob")
+    await memory.forget(Scope("alice"))
+    before = await dump(store)
+    with pytest.raises(VisibilityError):
+        await session(memory, grants_workspace()).wipe()
+    assert await dump(store) == before
+
+    async def ledger():
+        return await store.read("MATCH (n) WHERE n:Tombstone OR n:Withdrawal OR "
+                                "(n:PipelineMeta AND (n.id='store' OR n.erasedAt IS NOT NULL)) "
+                                "RETURN properties(n) AS props ORDER BY n.id", {})
+
+    records = await ledger()
+    assert len(records) == 4
+    await session(memory, grants_workspace_admin()).wipe()
+    for keep in (True, False):
+        if not keep:
+            await memory.wipe(W, keep_workbench=False)
+        assert await ledger() == records
+        assert await revisions.revise(memory, "Fact", fact.identifier, {"rev": "new", "text": "replay"}) == "forgotten"

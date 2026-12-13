@@ -51,8 +51,9 @@ class RetentionMemory:
             if not values or not set(values) <= set(allowed):
                 raise ValueError(f"{name} must be a non-empty list from {list(allowed)}, got {list(values)!r}")
         check_count(limit, "limit")
+        reader = self._m._reader(scope, chosen_kinds)
         return await self._m._read_scope(
-            scope, lambda: _retention.archived(self._m, scope, states=chosen_states, kinds=chosen_kinds, limit=limit),
+            scope, lambda: _retention.archived(reader, scope, states=chosen_states, kinds=chosen_kinds, limit=limit),
             hidden=[],
         )
 

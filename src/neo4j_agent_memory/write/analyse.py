@@ -156,7 +156,14 @@ async def run_after_pass(memory: Memory, steps: Sequence[Any], semaphore: asynci
     after = AfterPass()
     reports = []
     for step in steps:
-        run = StageRun(memory, step, semaphore, selection, budget)
+        target = memory
+        selected = selection
+        if memory.config.agents.enabled and step.name != "retention":
+            from neo4j_agent_memory.write.space_graph import SpaceGraph
+
+            target = SpaceGraph(memory)
+            selected = FlushSelection()
+        run = StageRun(target, step, semaphore, selected, budget)
         if not run.checkpoint():
             reports.append(run.report())
             break
@@ -199,6 +206,9 @@ async def user_sizes(memory: Memory, selection: FlushSelection | None = None) ->
     relations, RESTATES and SAME_AS, read once for all of them."""
     from neo4j_agent_memory.write.communities import relation_types
 
+    if memory.config.agents.enabled:
+        return {r["userId"]: sum(int(r[k] or 0) for k in ("live", "mentions", "about", "relations"))
+                for r in await memory._read(Q.COMMUNITY_USER_SIZES, {"relationTypes": relation_types(memory)})}
     selection = selection or FlushSelection()
     params = selection.params()
     sizes: dict[str, int] = {}
@@ -247,6 +257,8 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
     sizes = await user_sizes(memory, run.selection)
+    if memory.config.agents.enabled and step in ("salience", "structural"):
+        sizes.update({r["space"]: r["size"] for r in await memory._read(Q.ANALYSIS_AGENT_SIZES, {})})
     known = await records(memory, step, run.selection)
     for user in run.selection.users(sizes):
         if not run.checkpoint():

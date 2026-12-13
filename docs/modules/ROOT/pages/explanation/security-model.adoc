@@ -4,7 +4,8 @@
 include::partial$unreleased.adoc[]
 
 {product} is a library inside your application, not a service in front of a database.
-It has no users, accounts or permissions of its own, and it decides nothing about who may do what.
+Your application authenticates each principal and decides which permissions to grant.
+The library enforces these permissions on calls through a session.
 This page explains where that leaves the lines of trust around a memory: what the library does at each, what it leaves to you, and why.
 The steps are in xref:how-to/security-hardening.adoc[].
 
@@ -13,11 +14,11 @@ The steps are in xref:how-to/security-hardening.adoc[].
 Five parties meet in a memory, and each is trusted to a different degree.
 
 *The application* is trusted completely.
-It creates the `Memory`, chooses the store and its credentials, picks the models, and passes the scope of every call.
-The library does what the application asks, for whichever user the application names.
+It creates the `Memory`, chooses the store and its credentials, picks the models, and supplies a scope or a session context.
+Code holding the memory can choose any scope directly.
 
 *The model* is not trusted with the scope.
-It chooses which memory tools to call and with what arguments, but no tool argument names a user, a conversation or a workspace: the application binds those when it creates the tools, so a model can read and write only the memory of the user the application gave it.
+It chooses which memory tools to call and with what arguments, but no tool argument names a user, a conversation or a workspace: the application binds those when it creates the tools, so a model can access only the memory the application made available to its tools.
 Within that user's memory, the model is trusted as far as the tools you give it: with `memory_remember`, it can write a note that later conversations will read.
 A model that runs a write stage is trusted more than that, in a narrower way: what it returns becomes statements, entities and summaries in the graph, checked for shape but not for truth.
 
@@ -35,7 +36,8 @@ They share its indexes, its capacity and its names, and that sharing has effects
 == A scope is a filter, not access control
 
 A `Scope` names whose memory a call is about.
-Every read and write of a user's memory filters on the scope's user, and every write records it, so a call with Alice's scope returns Alice's memory and nothing of Bob's.
+With agents off, the default, a call with Alice's scope returns Alice's memory and nothing of Bob's.
+With agents on, the scope can also select agent, team and workspace memory.
 Two things are not inherently per user: `flush()` called with `None`, which processes every user's pending messages rather than a selected scope, and the `Tool` nodes, one per tool name, shared by all users' tool calls (xref:how-to/many-users.adoc[] lists what is shared).
 
 What a scope is not:
@@ -51,8 +53,12 @@ A store is one database or one file, and two stores share nothing the library ca
 An embedded library cannot authenticate anyone: it sees only the arguments of a call.
 Your application chooses the user at each call or binds a xref:reference/scope.adoc[session] to an authenticated principal.
 Session calls reject attempts to supply a different identity or scope.
-The application must check permissions and the store origin before creating the session.
-The library validates the context's fields but does not yet enforce grants or verify the origin.
+The application must choose the correct store and supply the principal's grants from a trusted source.
+The library verifies that the session origin matches the store and checks each call against the grants.
+It keeps no accounts, membership list or grant list in the store.
+A session with no grants can neither read nor change memory.
+Use a new context when a principal's grants change, and stop using any old views.
+See xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].
 
 == Stored text is data, not instructions
 
@@ -102,6 +108,13 @@ A deployment that serves many people, especially people who are customers of dif
 * *Operations.* Protection of store files and snapshots, logs that keep memory text out, and an erasure process that covers copies.
 
 The hosted Neo4j Agent Memory Service is a separate product; xref:explanation/hosted-service-and-0-8.adoc[] describes how it relates to this library.
+
+== Reading by public identifier
+
+A public identifier grants no access by itself.
+Lookup checks the same spaces and user bindings as other reads, including the owning memory's permissions for historical revisions.
+A session supplies its principal on explicit writes and rejects a caller-supplied `by`.
+The stored stage, prompt and model come from the write operation.
 
 == Related
 

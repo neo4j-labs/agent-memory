@@ -604,3 +604,203 @@ statement = "USER_REFLECTION_GROUNDED_IN_REFLECTIONS"
 engines = ["relate"]
 shapes = ["as written"]
 reason = "Reflection has no userId index"
+
+# Agent-enabled reads on the seeded planner fixture. Exact readable keys use seeks.
+
+[[scan]]
+statement = "CONVERSATIONS_LIST"
+engines = ["relate"]
+shapes = ["levels-agent"]
+reason = "No readable run text in this shape. Relate still plans a label scan for WHERE false."
+
+[[scan]]
+statement = "CONVERSATIONS_LIST"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "This workspace read includes all user spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Entity]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Message]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Observation]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[ReasoningTrace]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Reflection]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Skill]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Statement]"
+engines = ["relate"]
+shapes = ["levels"]
+reason = "Expanding a wildcard into the keys for vector searches needs all distinct matching spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "ERASE_LEVEL_RUNS"
+engines = ["relate", "neo4j"]
+shapes = ["shared+any conversation"]
+reason = "The shared partition has no conversation id or userId. A range index omits null userId values."
+
+[[scan]]
+statement = "OUTCOME_RUNS_IN_SCOPE"
+engines = ["relate", "neo4j"]
+shapes = ["shared+any conversation"]
+reason = "The shared partition has no conversation id or userId. A range index omits null userId values."
+
+[[scan]]
+statement = "OUTLINE_USER_SUMMARIES"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "The workspace outline reads across all agent spaces. Relate does not seek Reflection.space for STARTS WITH."
+
+[[scan]]
+statement = "OUTLINE_USER_SUMMARIES"
+engines = ["relate"]
+shapes = ["levels-user"]
+reason = "No readable agent summaries in this shape. Relate still plans a label scan for WHERE false."
+
+[[scan]]
+statement = "RECENCY_REFERENCE_SHARED"
+engines = ["relate"]
+shapes = ["levels-agent"]
+reason = "No readable run text in this shape. Relate still plans a label scan for WHERE false."
+
+[[scan]]
+statement = "RECENCY_REFERENCE_SHARED"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "This workspace read includes all user spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "RETENTION_LIST[Message]"
+engines = ["relate"]
+shapes = ["levels-agent"]
+reason = "No readable run text in this shape. Relate still plans a label scan for WHERE false."
+
+[[scan]]
+statement = "RETENTION_LIST[Message]"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "This workspace read includes all user spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "RETENTION_LIST[Statement]"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "A workspace member reads org, agent and team statements. The wildcard prefixes in the disjunction cannot use an equality seek on space."
+
+[[scan]]
+statement = "STANDING_KIND_PAGE_SHARED"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "A workspace member reads org, agent and team statements. The wildcard prefixes in the disjunction cannot use an equality seek on space."
+
+[[scan]]
+statement = "STANDING_STATEMENTS_SHARED"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "A workspace member reads org, agent and team statements. The wildcard prefixes in the disjunction cannot use an equality seek on space."
+
+[[scan]]
+statement = "STANDING_UNDATED_PAGE_SHARED"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "A workspace member reads org, agent and team statements. The wildcard prefixes in the disjunction cannot use an equality seek on space."
+
+[[scan]]
+statement = "TRACES_LIST"
+engines = ["relate"]
+shapes = ["levels-agent"]
+reason = "No readable run text in this shape. Relate still plans a label scan for WHERE false."
+
+[[scan]]
+statement = "TRACES_LIST"
+engines = ["relate"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "This workspace read includes all user spaces. Relate does not seek space for STARTS WITH."
+
+[[scan]]
+statement = "runs.aggregate"
+engines = ["relate"]
+shapes = ["agent"]
+reason = "An agent may have conversations across users. Unassigned matches both absent and empty agentId via coalesce, so this shape has no single indexed equality."
+
+[[scan]]
+statement = "runs.aggregate"
+engines = ["relate"]
+shapes = ["workspace"]
+reason = "This workspace read covers every user. Relate scans Conversation for userId IS NOT NULL and excludes pending erasures."
+
+[[scan]]
+statement = "runs.list"
+engines = ["relate"]
+shapes = ["agent", "agent after"]
+reason = "An agent may have conversations across users. Unassigned matches both absent and empty agentId via coalesce, so this shape has no single indexed equality."
+
+[[scan]]
+statement = "runs.list"
+engines = ["relate"]
+shapes = ["workspace", "workspace after"]
+reason = "This workspace read covers every user. Relate scans Conversation for userId IS NOT NULL and excludes pending erasures."
+
+[[scan]]
+statement = "CONTRIBUTION_ENTITIES"
+engines = ["neo4j"]
+shapes = ["as written"]
+reason = "An agent can contribute to entities across the workspace. The contribution id index cannot seek an agentId."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Observation]"
+engines = ["neo4j"]
+shapes = ["levels"]
+reason = "Resolving wildcard observation grants requires listing distinct spaces. Observation has no range index on space."
+
+[[scan]]
+statement = "DISTINCT_SPACES[Skill]"
+engines = ["neo4j"]
+shapes = ["levels"]
+reason = "Resolving wildcard skill grants requires listing distinct spaces. Skill has no range index on space."
+
+[[scan]]
+statement = "GdsGraph.PROJECT_USER_GRAPH"
+engines = ["neo4j"]
+shapes = ["levels-pending", "levels-workspace"]
+reason = "This workspace projection reads messages, statements and entities under different grants. Neo4j starts with a union of their labels for the mixed predicates."
+
+[[scan]]
+statement = "RETENTION_LIST[Observation]"
+engines = ["neo4j"]
+shapes = ["levels-agent", "levels-pending", "levels-team", "levels-workspace"]
+reason = "The agent and the bound-user guard are on Observation. Its conversation index cannot select an agent across runs."
+
+[[scan]]
+statement = "SUMMARY_NODES_SHARED"
+engines = ["neo4j"]
+shapes = ["levels-agent", "levels-pending", "levels-user-agent", "levels-workspace"]
+reason = "Summary membership is checked on the connected observation or reflection. Neo4j starts with Conversation across users, since userId cannot select the agent's runs."

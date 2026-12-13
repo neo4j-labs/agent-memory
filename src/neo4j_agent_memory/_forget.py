@@ -6,6 +6,9 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
+
+from neo4j_agent_memory.errors import ScopeError
 from typing import Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
@@ -41,12 +44,17 @@ class ForgetJobs:
     def _key(user: str) -> dict[str, str]:
         return {"jobId": _FORGET_PREFIX + user}
 
-    async def hidden(self, user: str) -> bool:
-        if self.batch_nodes is None:
-            return False
+    async def hidden(self, user: str, supplied: datetime | None = None) -> bool:
         if user in self._active_jobs:
             return True
-        return bool(await self.store.read(Q.FORGET_JOB, self._key(user)))
+        if self.batch_nodes is None and supplied is None:
+            return False
+        rows = await self.store.read(Q.FORGET_JOB if supplied is None else Q.FORGET_ADMISSION, self._key(user))
+        if not rows:
+            return False
+        if supplied is not None and (cutoff := rows[0].get("erasedAt")) is not None and supplied < cutoff:
+            raise ScopeError("this user was erased; data dated before the erasure is not accepted")
+        return rows[0].get("nextStatement") is not None
 
     async def read(self, user: str, read: Callable[[], Awaitable[_T]], hidden: _T) -> _T:
         """Apply the same visibility rule to a single query or a composite read."""
@@ -110,7 +118,7 @@ class ForgetJobs:
             if not writers:
                 del self._writers[user]
 
-    async def erase(self, scope: Scope, hide_retrievals: Callable[[], None]) -> None:
+    async def erase(self, scope: Scope, hide_retrievals: Callable[[], None], context: dict, prepare: Callable) -> None:
         """Hide the user before erasing its data in resumable transactions."""
         user = scope.user_id
         self._active_jobs.add(user)
@@ -123,34 +131,41 @@ class ForgetJobs:
             for intent in self._intents.get(user, ()):
                 intent.forgotten = True
             hide_retrievals()
-            await self._finish(scope, job)
+            await prepare()
+            await self._finish(scope, job, context)
         finally:
             self._active_jobs.remove(user)
 
-    async def _finish(self, scope: Scope, job: dict[str, str]) -> None:
+    async def _finish(self, scope: Scope, job: dict[str, str], context: dict) -> None:
         steps = Q.user_forget_steps()
         params = {**scope.params(), "conversationFound": True, "batchNodes": self.batch_nodes}
         rows = await self.store.read(Q.FORGET_JOB, job)
         start = int(rows[0]["nextStatement"]) if rows else 0
-        await self._pass(steps, start, params, job)
+        await self._pass(steps, start, params, job, context)
         while True:
             # Wait for every admitted write for this user, with model calls outside the barrier.
             writers = self._writers.get(scope.user_id)
             if writers:
                 await asyncio.wait(tuple(writers))
-            if not await self._pass(steps, 0, params, job):
+            if not await self._pass(steps, 0, params, job, context):
                 break
-        await self.store.write_batch([(Q.FORGET_JOB_DELETE, job)])
+        from neo4j_agent_memory.forgetting import completed
+        await self.store.write_batch([completed(scope.user_id, context)])
 
     async def _pass(self, steps: Sequence[Q.ForgetStep], start: int, params: Mapping[str, Any],
-                    job: dict[str, str]) -> bool:
+                    job: dict[str, str], context: dict) -> bool:
         changed = False
         for index in range(start, len(steps)):
             step = steps[index]
             while True:
-                found = bool((await self.store.read(step.remaining, params))[0]["n"])
+                batch = (await self.store.read(step.remaining, params))[0]
+                found = bool(batch["n"])
                 changed = changed or found
-                await self.store.write_batch([(step.bounded, params)])
+                ops = [(step.bounded, params)]
+                if batch.get("refs"):
+                    from neo4j_agent_memory.forgetting import record_op
+                    ops.append(record_op(batch["refs"], **context))
+                await self.store.write_batch(ops)
                 if not found:
                     break
             await self.store.write_batch([(Q.FORGET_JOB_ADVANCE, {**job, "nextStatement": index + 1})])

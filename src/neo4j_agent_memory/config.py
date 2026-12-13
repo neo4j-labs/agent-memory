@@ -527,7 +527,7 @@ class LongTermConfig:
 # feature's switch and its values (ADR 0069); the shapes are ADR 0076's.
 
 MESSAGE_ROLES = ("user", "assistant", "system", "tool")
-DISTILL_PROMPTS = ("distill-v1", "distill-v2")
+DISTILL_PROMPTS = ("distill-v1", "distill-v2", "distill-v3")
 DISTILL_KINDS = ("fact", "preference", "instruction", "decision")
 EXTRACT_PROMPTS = ("extract-v1",)
 EXTRACT_ENTITY_TYPES = ("person", "organization", "location", "event", "object", "concept")
@@ -1000,6 +1000,8 @@ class OutcomeConfig:
     # With `enabled`: also judge stored conversations. Without it: judge none, but read conversation
     # verdicts onto `Conversation` records (ADR 0147), so a reading process need not be a judging one.
     conversations: bool = False
+    runs: bool = False
+    criteria_prompt: str = "outcome-criteria-v1"
     roles: tuple[str, ...] = ("user", "assistant", "tool")  # a conversation's messages that are shown
     min_messages: int = 2  # a conversation with fewer messages is not judged
     # A judged conversation is judged again once it has grown by this share of the messages last
@@ -1020,6 +1022,10 @@ class OutcomeConfig:
         _check_model("outcome", self.model)
         _check_choice("outcome", "prompt", self.prompt, OUTCOME_PROMPTS)
         _check_bool("outcome", "conversations", self.conversations)
+        _check_bool("outcome", "runs", self.runs)
+        _check_choice("outcome", "criteria_prompt", self.criteria_prompt, ("outcome-criteria-v1",))
+        if self.runs and self.conversations:
+            raise ConfigError("outcome.runs is incompatible with outcome.conversations")
         _string_tuple("outcome", self, "roles", MESSAGE_ROLES)
         _check_positive("outcome", self, "min_messages", "input_chars", "max_message_chars", "max_reason_chars", "max_items")
         growth = self.rejudge_growth
@@ -1456,7 +1462,7 @@ WRITE_STAGES = ("distill", "extract", "resolve", "reconcile", "summarize", "outc
 
 def any_stage_enabled(config: MemoryConfig) -> bool:
     """True when any write stage is switched on."""
-    return any(getattr(config, stage).enabled for stage in WRITE_STAGES)
+    return config.outcome.runs or any(getattr(config, stage).enabled for stage in WRITE_STAGES)
 
 
 def communities_enabled(config: MemoryConfig) -> bool:
@@ -1483,6 +1489,41 @@ def any_flush_work(config: MemoryConfig) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentsConfig:
+    """Enable the personal, agent, team and workspace levels of memory."""
+
+    enabled: bool = False
+    max_items_per_day: int | None = None
+
+    def __post_init__(self) -> None:
+        _check_bool("agents", "enabled", self.enabled)
+        if self.max_items_per_day is not None:
+            _check_positive("agents", self, "max_items_per_day")
+
+
+@dataclass(frozen=True, slots=True)
+class RunsConfig:
+    """Options for aggregates over stored runs."""
+
+    daily_window: int = 3
+    empty_answer_keys: tuple[str, ...] = ("found", "error")
+
+    def __post_init__(self) -> None:
+        _check_positive("runs", self, "daily_window")
+        _string_tuple("runs", self, "empty_answer_keys")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillsConfig:
+    """Quality threshold for draft skills distilled from runs."""
+
+    coverage_min: float = 0.6
+
+    def __post_init__(self) -> None:
+        _unit_float("skills", self, "coverage_min")
+
+
+@dataclass(frozen=True, slots=True)
 class MemoryConfig:
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
@@ -1506,6 +1547,14 @@ class MemoryConfig:
     betweenness: BetweennessConfig = field(default_factory=BetweennessConfig)
     retention: RetentionConfig = field(default_factory=RetentionConfig)
     outcome: OutcomeConfig = field(default_factory=OutcomeConfig)  # ADR 0144
+
+    agents: AgentsConfig = field(default_factory=AgentsConfig)
+    skills: SkillsConfig = field(default_factory=SkillsConfig)
+    runs: RunsConfig = field(default_factory=RunsConfig)
+
+    def __post_init__(self) -> None:
+        if self.outcome.runs and not self.agents.enabled:
+            raise ConfigError("outcome.runs requires agents.enabled")
 
     def to_dict(self) -> dict[str, Any]:
         """Every value under its dotted name."""

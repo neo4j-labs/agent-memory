@@ -1,0 +1,5 @@
+[
+  {"task":"Move the booking to Tuesday.","criteria":["Check the calendar","Confirm the date"],"result":{"value":"success","score":1.0,"rationale":"The confirmation showed Tuesday.","criteria":[{"index":2,"met":true,"note":"Confirmed."},{"index":1,"met":true,"note":"Calendar checked."}]}},
+  {"task":"Find and reserve a table.","criteria":["Locate a restaurant","Confirm a booking"],"result":{"value":"partial","score":0.5,"rationale":"The restaurant was found but no booking was available.","criteria":[{"index":1,"met":true,"note":"Restaurant found."},{"index":2,"met":false,"note":"No booking."}]}},
+  {"task":"Check the opening hours.","criteria":[],"result":{"value":"cannot_tell","score":0.5,"rationale":"No hours recorded.","criteria":[]}}
+]

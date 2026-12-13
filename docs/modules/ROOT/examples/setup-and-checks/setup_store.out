@@ -1,5 +1,5 @@
 SchemaStatus(version=2, embedding_model=None, embedding_dimensions=1536, action='created', applied=())
 SchemaStatus(version=2, embedding_model=None, embedding_dimensions=1536, action='verified', applied=())
-indexes: {'FULLTEXT': 5, 'LOOKUP': 2, 'RANGE': 75, 'VECTOR': 9}
-constraints: ['agentstep_id', 'alias_id', 'community_id', 'community_identifier', 'conversation_id', 'distillationrun_id', 'entity_identifier', 'entity_key', 'entitypath_id', 'memoryrevision_identifier_rev', 'message_id', 'observation_id', 'observation_identifier', 'pipeline_meta_key', 'reasoningtrace_id', 'reflection_id', 'reflection_identifier', 'skill_id', 'skill_identifier', 'skillcomponent_id', 'skillstep_id', 'skillversion_id', 'statement_id', 'statement_identifier', 'tool_toolname', 'toolcall_id']
-schema record: {'version': 2, 'draft': 7, 'model': None, 'dimensions': 1536}
+indexes: {'FULLTEXT': 5, 'LOOKUP': 2, 'RANGE': 94, 'VECTOR': 9}
+constraints: ['agent_id', 'agentstep_id', 'alias_id', 'community_id', 'community_identifier', 'conversation_id', 'criteriarevision_id', 'distillationrun_id', 'entity_identifier', 'entity_key', 'entitycontribution_id', 'entitypath_id', 'includes_id', 'marker_id', 'memoryrevision_identifier_rev', 'message_id', 'observation_id', 'observation_identifier', 'ontology_id', 'ontologyrevision_id', 'pipeline_meta_key', 'reasoningtrace_id', 'reflection_id', 'reflection_identifier', 'runset_id', 'skill_id', 'skill_identifier', 'skillcomponent_id', 'skillstep_id', 'skillversion_id', 'statement_id', 'statement_identifier', 'tombstone_id', 'tool_toolname', 'toolcall_id', 'verdict_id', 'withdrawal_id']
+schema record: {'version': 2, 'draft': 16, 'model': None, 'dimensions': 1536}

@@ -3,7 +3,17 @@
 
 include::partial$unreleased.adoc[]
 
-Use this guide to keep a copy of a memory at a point in time and restore it later: before an experiment, to reproduce a problem, or to load the same memory into another store.
+Use this guide to keep a copy of a memory at a point in time and restore it later: before an experiment, to reproduce a problem, or to recover the same store on a different backend.
+
+[NOTE]
+.Known limit
+====
+Both restore methods support recovery of the same store only.
+Stop serving the original store before bringing the restored store online.
+Running both as independent live stores is unsupported because they share an origin and can assign different content to the same public identifiers.
+The library cannot detect another live copy.
+====
+
 The module `neo4j_agent_memory.snapshot` has two pairs of functions:
 
 [cols="1,2,2"]
@@ -127,3 +137,20 @@ They are documented by Neo4j.
 * xref:how-to/use-relate.adoc[]: where a Relate file lives and when it is open.
 * xref:how-to/choose-embedding-dimensions.adoc[]: why a snapshot cannot change the embedding model.
 * xref:how-to/setup-and-checks.adoc[]: the schema a target store needs.
+
+== Respect deletions made since a backup
+
+A graph snapshot includes verdict history, frozen run sets and their memberships, revisions, erasures, withdrawals and tombstones.
+Take one before moving to another database to retain those records.
+
+For an older backup, pass the current store or a newer graph snapshot of the same origin as `forgotten` to `restore_graph`.
+The restore combines those erasure records with those in the target and in the file before it imports content.
+It skips retired memories, old data of erased users and relationships to skipped nodes.
+It empties forgotten historical revisions.
+A withdrawn revision stays out of its former space unless the restored revision explicitly supersedes it.
+If the order is unknown the restore skips the item.
+Inspect `SnapshotInfo.skipped` for the total number of skipped nodes and relationships.
+
+A backup alone cannot tell you what was forgotten later.
+A Relate file copy restores the whole file, including content forgotten since the copy.
+Use graph recovery with the later records when those deletions must be honored.

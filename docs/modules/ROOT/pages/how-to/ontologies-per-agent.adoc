@@ -1,0 +1,40 @@
+= Assign an ontology to an agent
+:description: Store a GraphSchema, pin an agent to one revision and choose a workspace default.
+
+include::partial$unreleased.adoc[]
+
+Enable `agents.enabled` and `extract.enabled` and supply an LLM.
+Use a trusted workspace scope or a session with share permission on `org:` to manage ontologies.
+
+== Register and revise a schema
+
+Call `memory.ontologies.create()` with an ontology id, a display name, the source and the JSON text of a neo4j-graphrag `GraphSchema`.
+Use the source to identify where the schema came from, such as a template.
+The library validates the schema and rejects node labels reserved for memory records.
+The result includes the first numbered revision.
+
+To change the schema, use `revise()` with its ontology id and the new JSON text.
+The earlier revisions stay available through `revisions()`.
+A session records its principal as the author.
+Without a session you can supply the author with `by`.
+
+== Choose which schema extraction uses
+
+. Register the agent as described in xref:how-to/manage-agents.adoc[].
+. Pass the agent id and the chosen revision's id to `memory.ontologies.assign()`.
+The assignment stays at that revision when a newer one is created.
+An agent-wide reader sees only its assigned revision.
+A session serving one end user cannot read the agent's ontology.
+. To give other agents and Unassigned runs a default, call `set_default()` with the ontology id.
+The default follows the latest revision.
+Use `None` to clear it.
+
+Without an assignment or a default, extraction runs without a schema.
+While agents are enabled, the library ignores `extract.schema` and logs a warning if it was configured.
+
+Changing the assignment affects future extractions.
+Existing entities and relationships retain their `ontologyRevision` until extraction updates them.
+Property-aware resolution uses the unique properties from the extracting revision.
+Two agents that classify the same name under different types produce separate entities.
+
+See xref:how-to/enable-write-stage.adoc[] and xref:reference/namespaces.adoc[].

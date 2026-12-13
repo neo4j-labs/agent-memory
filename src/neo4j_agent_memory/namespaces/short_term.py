@@ -33,12 +33,15 @@ class _NewMessage:
     content: str
     metadata: Mapping[str, Any] | None
     created_at: datetime | None
+    after_step_id: str | None
+    token_count: int | None
     id: Any  # the caller's id: a string, or what the caller gave (a falsy one: make one)
 
 
 
 def _new_message(
     role: str, content: str, metadata: Mapping[str, Any] | None, created_at: datetime | None, id: Any, id_name: str,
+    after_step_id: str | None = None, token_count: int | None = None,
 ) -> _NewMessage:
     """One message checked, in the order the checks have always run."""
     if role not in MESSAGE_ROLES:
@@ -50,14 +53,14 @@ def _new_message(
         id_text(id, id_name)
     elif id and isinstance(id, Iterable):  # bytes, a list, a tuple, a set or a mapping: no store keeps it as given
         raise TypeError(f"{id_name} must be a string, got {type(id).__name__}")
-    return _NewMessage(role, content, metadata, created_at, id)
+    return _NewMessage(role, content, metadata, created_at, after_step_id, token_count, id)
 
 
 def _message_of(message: Mapping[str, Any]) -> _NewMessage:
     """One of add_messages()'s mappings: `role` and `content` are required (a KeyError without
     them); the rest optional."""
     return _new_message(message["role"], message["content"], message.get("metadata"), message.get("created_at"),
-                        message.get("id"), "id")
+                        message.get("id"), "id", message.get("after_step_id"), message.get("token_count"))
 
 
 def _not_written(ids: Sequence[str], conversation_id: str) -> ScopeError:
@@ -83,6 +86,8 @@ class ShortTermMemory:
         created_at: datetime | None = None,
         message_id: str | None = None,
         session_id: str | None = None,
+        after_step_id: str | None = None,
+        token_count: int | None = None,
     ) -> Message:
         """Add one message, creating the conversation on first use.
 
@@ -92,7 +97,7 @@ class ShortTermMemory:
         re-sent with its id has its content and metadata replaced.
         """
         conversation_id = self._target(scope)
-        message = _new_message(role, content, metadata, created_at, message_id, "message_id")
+        message = _new_message(role, content, metadata, created_at, message_id, "message_id", after_step_id, token_count)
         return (await self._add(scope, conversation_id, [message], session_id))[0]
 
     async def add_messages(
@@ -112,6 +117,7 @@ class ShortTermMemory:
     def _target(self, scope: Scope) -> str:
         """The conversation messages are added to; refused on a read-only Memory."""
         self._m._writable()
+        scope._check_write(self._m.config)
         return _conversation(scope)
 
     async def _add(
@@ -119,7 +125,14 @@ class ShortTermMemory:
     ) -> list[Message]:
         """Write checked messages in one batch: refused before the embedding and the write when the
         conversation or an id is another's (`_refuse_held`)."""
-        async with self._m._scoped_write(scope) as commit:
+        if any(m.after_step_id is not None or m.token_count is not None for m in messages):
+            if not self._m.config.agents.enabled:
+                from neo4j_agent_memory.errors import ConfigError
+                raise ConfigError("after_step_id and token_count require agents.enabled")
+            from neo4j_agent_memory.namespaces.runs import validate_messages
+            await validate_messages(self._m, scope, messages)
+        earliest = min((m.created_at for m in messages if m.created_at is not None), default=None)
+        async with self._m._scoped_write(scope, earliest) as commit:
             if not messages:
                 return []
             now = self._m._now()
@@ -127,6 +140,10 @@ class ShortTermMemory:
             for offset, message in enumerate(messages):
                 props = {"role": message.role, "content": message.content,
                          "metadata": encode_json(dict(message.metadata or {}))}
+                if message.after_step_id is not None:
+                    props["afterStepId"] = message.after_step_id
+                if message.token_count is not None:
+                    props["tokenCount"] = message.token_count
                 # Set only on first write, so a redelivered message keeps its place and status.
                 create = {"ingestedAt": now, "extractionStatus": "pending"}
                 if message.created_at is not None:
@@ -149,7 +166,11 @@ class ShortTermMemory:
                 # The check again, in the write's own statement: MESSAGES_WRITE writes nothing when, while
                 # the batch was embedded, another writer took one of its ids or the conversation, and the
                 # read back then raises. That refusal comes after the embedding, which is then spent.
-                await commit([(Q.MESSAGES_WRITE, params)])
+                statement = Q.MESSAGES_WRITE
+                if self._m.config.agents.enabled:
+                    statement = Q.MESSAGES_WRITE_AGENT
+                    params["agentId"] = scope.agent_id or ""
+                await commit([(statement, params)])
                 stored = {row["id"]: row for row in await self._m._read(Q.MESSAGES_BY_ID, {**scope.params(), "ids": ids})}
             missing = [i for i in ids if i not in stored or stored[i]["conversationId"] != conversation_id]
             if missing:  # another writer took the conversation or an id since the read; MESSAGES_WRITE wrote nothing
@@ -180,7 +201,7 @@ class ShortTermMemory:
         rows = await self._m._read_scoped(scope, Q.CONVERSATION_GET, params)
         if not rows:
             return None
-        messages = await self._m._read(query, messages_params)
+        messages = await self._m._reader(scope, ("message",))._read(query, messages_params)
         judged = await self._judgements([rows[0]["id"]])
         return Conversation.from_row(rows[0], tuple(Message.from_row(row) for row in messages), judged.get(rows[0]["id"]))
 
@@ -196,17 +217,24 @@ class ShortTermMemory:
         """ADR 0147: the current judged outcomes of these conversations (already read in scope), read
         only while `outcome.conversations` is on, so that with it off nothing more is sent."""
         config = self._m.config.outcome
-        if not config.conversations or not ids:
-            return {}
-        rows = await self._m._read(Q.CONVERSATION_JUDGEMENTS, {"ids": list(ids), "roles": list(config.roles)})
-        return {row["id"]: row for row in rows if row["current"]}
+        result = {}
+        if config.conversations and ids:
+            rows = await self._m._read(Q.CONVERSATION_JUDGEMENTS, {"ids": list(ids), "roles": list(config.roles)})
+            result = {row["id"]: row for row in rows if row["current"]}
+        if self._m.config.agents.enabled and ids:
+            from neo4j_agent_memory.namespaces.verdicts import choose, history
+
+            for cid, verdicts in (await history(self._m, ids)).items():
+                if verdict := choose(verdicts):
+                    result.setdefault(cid, {})["effectiveVerdict"] = verdict.value
+        return result
 
     async def search_messages(
         self, scope: Scope, query: str, *, limit: int = 10, threshold: float | None = None
     ) -> SearchResult:
         return await self._m._search("message", query, scope, limit=limit, threshold=threshold)
 
-    async def delete_message(self, scope: Scope, message_id: str) -> bool:
+    async def delete_message(self, scope: Scope, message_id: str, *, reason: str = "user_request", by: str | None = None) -> bool:
         """Delete one of the scope's messages and what was derived only from it; True if the
         message existed in the scope and is now deleted, False (and nothing sent) otherwise.
 
@@ -224,15 +252,22 @@ class ShortTermMemory:
         relation (kept with an empty `sourceMessages` when this was its only source), and an item
         that also rests on another message can still carry it."""
         self._m._writable()
+        from neo4j_agent_memory import forgetting
+        from neo4j_agent_memory._erase_levels import across_levels
+        forgetting.actor(scope, by, reason)
         params: dict[str, Any] = {**scope.params(), "messageId": message_id}
         async with self._m._flush_lock(), self._m._scoped_write(scope) as commit:
             found = await self._m._read(Q.DELETE_MESSAGE_FIND, params)
             if not found:
                 return False
+            context = await forgetting.deletion_context(self._m, scope, reason, by)
             row = found[0]
             params = {**params, "conversationId": row["conversationId"], "messageIndex": row["index"],
                       "conversationFound": True, **await self._drawn_summaries(scope, row)}
-            await commit([(statement, params) for statement in Q.delete_message_statements(scope)])
+            ops = [(statement, params) for statement in Q.delete_message_statements(scope)]
+            batches = await across_levels(self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]))
+            extra = [op for batch in batches for op in batch]
+            await commit(extra + ops + await forgetting.transaction_records(self._m, ops, context))
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)

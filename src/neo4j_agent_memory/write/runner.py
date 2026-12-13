@@ -185,7 +185,8 @@ def is_item_stage(stage: Any) -> bool:
 
 def configured_stages(memory: Memory) -> list[WindowStage]:
     """The stages the configuration enables, in run order."""
-    return [STAGES[name](memory) for name in WRITE_STAGES if getattr(memory.config, name).enabled]
+    return [STAGES[name](memory) for name in WRITE_STAGES
+            if getattr(memory.config, name).enabled or (name == "outcome" and memory.config.outcome.runs)]
 
 
 def _after_pass_steps(memory: Memory) -> list[Any]:
@@ -557,7 +558,15 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                             failures=0, last_error=None)
             cursor = _cursor_op(memory, stage, moved)
             scope = StageRun.scope(window.conversation)
-            if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids)):
+            from neo4j_agent_memory.errors import QuotaError
+
+            try:
+                if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids)):
+                    continue
+            except QuotaError as error:
+                # Keep the cursor and model-failure counter unchanged for a retry tomorrow.
+                failed_call.add(key)
+                run.failed.append(f"{key}: QuotaError: {error}")
                 continue
             worked = True
             pass_state.cursor_written(stage.name, cursor)
@@ -711,8 +720,10 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
     context and unlisted messages between them in-range context, in the conversation's
     own order. Writes what flush() would, with the same ids; reads and writes no cursor
     and never changes `extractionStatus`. A failure raises; the caller retries."""
+    scope._check_write(memory.config)
     async with memory._forget.flush():
         chosen = _stage(memory, stage)
+        memory._check_agent_stages(chosen.name)
         if is_item_stage(chosen):
             raise ConfigError(f"the {chosen.name} stage judges traces and conversations, not given messages: flush() runs it")
         memory._writable()

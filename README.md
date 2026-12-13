@@ -89,6 +89,10 @@ Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, t
 
 Agents are off by default. Enabling `agents.enabled` lets a user scope name an agent and a team. Use `level="agent"` for a fact or decision bound to the user, and `level="team"` to write a statement for a team. Statements default to personal. New entities are shared across the workspace. Existing personal entities remain personal. `Scope.agent("a")` and `Scope.workspace()` are wide read scopes. A session checks the store origin and enforces the grants supplied by the application.
 
+With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
+
+Request draft skills with `memory.skills.distill(Scope.agent("a"))` and run the job with `engine.run_stage(memory, "skills", Scope.agent("a"), [job.id])`. Check `memory.skills.job` for progress. A workspace reviewer can inspect the draft with `memory.skills.get` and `memory.skills.list`, then call `publish` with an `agent` or `workspace` audience. Only published skills appear in `memory.skills.recall`. `check_drift` checks later tool results. `unpublish` stops recall. The [skill guide](docs/modules/ROOT/pages/how-to/distill-skills.adoc) describes the grants and selection rules. `learn()` requires agents to be disabled.
+
 ### Three tiers
 
 | Tier | Give `Memory` | What it adds |
@@ -159,7 +163,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 7). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 16). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -190,18 +194,24 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 7) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 16) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
+| `lookup(scope, identifier, *, rev=None, origin=None)` | `list[LookupResult]` | Reads each visible head or one held revision. Missing, forgotten and unreadable memories all raise `NotFoundError`. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
 | `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
 | `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
-| `forget(scope)` | `None` | Deletes conversation-owned data in one transaction. A scope without a conversation erases the user or shared partition through a bounded, resumable job by default. |
+| `forget_memory(scope, identifier, *, reason, rev=None, by=None)` | `None` | Forgets a memory or a single revision. The store retains a content-free tombstone. |
+| `forget(scope, *, reason="user_request", by=None)` | `None` | Deletes a conversation in one transaction. Forgetting a whole user runs as a bounded, resumable job by default. With agents enabled, a program can also erase an agent's private memory with `Scope.agent(id)`. |
 | `close()` | `None` | Closes the store. |
 
 After `setup()`, `memory.origin` identifies the store. Facts, preferences, decisions and entities expose a public `identifier` alongside their original `id`, and a `rev` for the current content. An edit keeps the identifier and changes the revision.
+
+Each `LookupResult` contains the memory in `item`, its revision and parents, and the writer in `provenance`. Explicit writes can supply `by` from a program. A session uses its own principal. Search returns the searchable head when two edits conflict. Use `lookup` to see both heads and their common conflict id.
+
+A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
 The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
 
@@ -224,10 +234,10 @@ The namespaces use the compliance kit's method names. The signatures below give 
 
 `memory.short_term`: conversations and messages.
 
-- `add_message(scope, role, content, *, metadata, created_at, message_id, session_id)`, `add_messages(scope, messages, *, session_id)`
+- `add_message(scope, role, content, *, metadata, created_at, message_id, session_id, after_step_id, token_count)`, `add_messages(scope, messages, *, session_id)`
 - `get_conversation(scope, *, limit=None)`, `list_sessions(scope, *, limit=100)`
 - `search_messages(scope, query, *, limit=10, threshold=None)`
-- `delete_message(scope, message_id)`, `clear_session(scope)`
+- `delete_message(scope, message_id, *, reason="user_request", by=None)`, `clear_session(scope)`
 
 `memory.long_term`: entities, relationships, facts and preferences, all user-level.
 
@@ -238,7 +248,7 @@ The namespaces use the compliance kit's method names. The signatures below give 
 
 `memory.reasoning`: traces and decisions.
 
-- `start_trace(scope, task, *, session_id, trace_id, started_at)`, `add_step(scope, trace_id, *, thought, action, observation, step_id, created_at)`, `record_tool_call(scope, step_id, tool_name, arguments, *, result, status="success", duration_ms, error, tool_call_id, created_at)`, `complete_trace(scope, trace_id, *, outcome, success, completed_at)`
+- `start_trace(scope, task, *, session_id, trace_id, started_at)`, `add_step(scope, trace_id, *, thought, action, observation, step_id, created_at, influenced)`, `record_tool_call(scope, step_id, tool_name, arguments, *, result, status="success", duration_ms, error, tool_call_id, created_at)`, `complete_trace(scope, trace_id, *, outcome, success, completed_at)`
 - `get_trace_with_steps(scope, trace_id)`, `list_traces(scope, *, limit=100)`, `get_tool_stats(scope, tool_name=None)`, `get_similar_traces(scope, task, *, limit=5, success_only=True)`
 - `record_decision(scope, *, chosen, alternatives, reason, text, outcome, based_on, entities, rules, precedent, trace_id, decision_id, level=None)`, `set_decision_outcome(scope, decision_id, outcome)`, `get_precedents(scope, situation, *, k=5)`
 
@@ -250,12 +260,30 @@ The ids and times a caller may supply (`trace_id`, `step_id`, `tool_call_id`, `s
 
 A relationship type on `long_term.allowed_relations` (by default NAMS's eight: `WORKS_AT`, `FOUNDED_BY`, `LIVES_IN`, `LOCATED_IN`, `MEMBER_OF`, `SUBSIDIARY_OF`, `PARTICIPATED_IN`, `KNOWS`) is written as that type; any other is written as `RELATED_TO` with the name in `predicate`.
 
+### Agents and runs
+
+Set `agents.enabled` to use the workbench. With the default of `False`, accessing any of these namespaces raises `ConfigError`.
+A program can pass a scope directly. For sessions the same methods use the bound identity and grants and omit the scope argument.
+
+| Namespace | Methods | Access |
+|---|---|---|
+| `memory.agents` | `create`, `update`, `get`, `list`, `criteria`, `delete` | The workspace manages agents. Each criteria change preserves the preceding revision. Retirement reserves the id and returns runs to Unassigned. |
+| `memory.runs` | `start`, `complete`, `get`, `list`, `assign` | A user records a run in one conversation. The workspace can reassign runs. Agent-wide listings omit user text. |
+| `memory.runs` | `stats`, `daily`, `markers`, `add_marker`, `tool_usage`, `tool_gaps`, `unmet_criteria`, `step_vocabulary`, `similar`, `observations` | A wide agent reader gets numbers, tool names and criteria. Reading actions, run text or observations requires access to the runs' text. |
+| `memory.verdicts` | `record`, `request_judge`, `list`, `effective`, `state` | A human verdict requires share permission on the run's user space. Enable `outcome.runs` for `flush()` to process requested judgements. |
+| `memory.run_sets` | `create`, `list`, `get`, `compare`, `export` | Freeze ids from one agent. A comparison uses the current surviving runs. JSON Lines export requires text access to every member. |
+
 ### Results
 
 All results are frozen dataclasses.
 
 | Type | Returned by | Main fields |
 |---|---|---|
+| `Run`, `RunSummary`, `TranscriptItem`, `Page` | `runs` | Conversation id and agent, start and completion, transcript, counts, stage states, verdict and continuation cursor |
+| `Agent`, `CriteriaRevision` | `agents` | Status, criteria history and expected tools |
+| `CriterionResult`, `Verdict` | `verdicts` | Source, value, score, rationale and criterion results |
+| `AgentStats`, `DayPoint`, `Marker`, `ToolUsage`, `ToolGap`, `UnmetCriterion`, `RunObservation` | `runs` | Counts, rates, events and observations |
+| `RunSet`, `RunSetMetrics`, `RunSetComparison` | `run_sets` | Surviving members, numbers for each side and changes |
 | `Message`, `Conversation` | `remember`, `short_term` | `id`, `role`, `content`, `created_at`, `metadata`; a conversation's `messages` and `message_count` |
 | `Entity`, `Relationship`, `Fact`, `Preference` | `long_term` | `Entity.aliases` and `merged_into`; `Relationship.type`, `predicate` and `name` |
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |

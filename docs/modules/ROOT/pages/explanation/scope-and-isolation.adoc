@@ -9,7 +9,7 @@ This page explains what a scope does, what it leaves shared between the users of
 
 == What a scope is
 
-A `Scope` has two parts that the library acts on:
+Agents are off by default. In this mode two fields select memory.
 
 * `user_id`, required: the user the memory belongs to.
 The empty string is not "no user" but the *shared scope*, a partition of its own for memory that belongs to nobody in particular.
@@ -19,12 +19,12 @@ The empty string is not "no user" but the *shared scope*, a partition of its own
 
 include::partial$known-limits/workspace-isolates-nothing.adoc[]
 
-Every call that takes a scope filters on its user, and every write records it.
+By default, each call uses the scope's user. Each record also has a space key, including when agents are off.
 A scoped `flush()` reads only the selected user's, conversation's, or shared pending messages; an unscoped `flush()`, once a write stage is on, reads every user's pending messages.
 A write that would touch another user's memory, such as adding a message to a conversation another user owns, raises `ScopeError` before anything is written: a batch of messages in which one id belongs to another conversation stores none of them.
 Every write that names a conversation follows one rule: messages, traces, facts, preferences and decisions create the conversation when it does not exist yet, and refuse one that belongs to another user.
 An id you give to a trace, step, tool call or statement that another user already holds is refused the same way.
-Entities are keyed by user, so the "Bob" in Alice's memory and the "Bob" in Bob's own are two nodes, and forgetting one user removes nothing of another's.
+By default, entities are keyed by user, so the "Bob" in Alice's memory and the "Bob" in Bob's own are two nodes, and forgetting one user removes nothing of another's.
 
 == Scope or session
 
@@ -32,7 +32,7 @@ A trusted program holding the store can pass a scope at each call.
 An application acting for someone else can bind the identity and conversation once using a xref:reference/scope.adoc[`SessionContext`].
 The application authenticates the principal, identifies the user and agent, and supplies the grants.
 The library checks the field values and refuses arguments that would replace this identity.
-The application must still check permissions and the store origin itself.
+The library checks the store origin and the permissions the application granted.
 
 The link:https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol draft] describes how the caller supplies a session in section 4.6.
 The library departs from section 1.2 by storing `session_id` as the conversation id on the conversation and its messages.
@@ -43,6 +43,15 @@ Only the program holding the store can run the `engine` functions, which accept 
 |===
 |Protocol term |Meaning in the library
 
+|Space
+|A unit of access. Its kind selects a level and its key identifies the space.
+
+|Revision
+|One version of a single memory. A `SUPERSEDED_BY` link instead connects two different statements.
+
+|Tombstone
+|A record of a forgotten memory. A merged-away entity survives in the graph and points at the live entity by `mergedInto`.
+
 |Session
 |The conversation, identified by `session_id`. A `MemorySession` binds calls to the user and conversation.
 
@@ -50,21 +59,73 @@ Only the program holding the store can run the `engine` functions, which accept 
 |The person or program acting for the user. The application supplies a `Principal` with its id and kind.
 |===
 
+== Levels and space keys
+
+With `agents.enabled` set to `True`, a scope may name an agent and a team.
+A level describes who can share an item. The space key records exactly which user, agent, team or workspace owns it.
+One store is one workspace, so every workspace item has the key `org:`, whatever the caller puts in `workspace_id`.
+
+[cols="1,1,4",options="header"]
+|===
+|Level |Space |Example
+
+|Personal | `user:u` | User u's statements, conversations, messages and runs.
+|Agent | `agent:a` | A fact or decision written for agent a. It stays bound to the user who supplied it until another user corroborates it. `agent:` with no value names Unassigned.
+|Team | `team:t` | A team's shared fact, decision or preference. The application decides membership by granting access. The library keeps no team registry.
+|Workspace | `org:` | Entities and their relationships created after agents are enabled. Earlier personal entities remain personal.
+|===
+
+The protocol draft places an agent below a user. Here an agent can learn across users, and a user binding limits who can read a particular memory.
+Another difference from sections 5.1 to 5.3 is that promotion moves a memory to the wider space.
+Its revisions and heads belong to the memory as a whole. A reader never decides which revision wins by comparing two spaces.
+
+=== Who can read what
+
+The table uses five program scopes. A session with the corresponding grants has the same access.
+
+* A is `Scope("u", agent_id="a")`.
+* B is `Scope("u")`.
+* C is `Scope.agent("a")`, the agent's wide read.
+* D is `Scope.workspace()`, the workbench member's wide read.
+* E is `Scope("")`, the workspace level only.
+
+[cols="4,1,1,2,1,1",options="header"]
+|===
+|Item |A |B |C |D |E
+|User u's personal statements |Yes |Yes |No |No |No
+|User u's runs with any agent |Yes |Yes |Counts only |Yes |No
+|Agent a's unbound memory |Yes |No |Yes |Yes |No
+|Agent a's memory bound to u |Yes |No |No |Yes |No
+|Agent a's memory bound to another user |No |No |No |Yes |No
+|Another agent or Unassigned |No |No |No |Yes |No
+|Team t, when A and B name t |Yes |Yes |No |Yes |No
+|Another team |No |No |No |Yes |No
+|Workspace |Yes |Yes |Yes |Yes |Yes
+|===
+
+For A and B, use `team_id="t"` to name the team. A session reads the teams its grants name, regardless of its write team.
+An agent's wide session can also hold a team read grant. A program's `Scope.agent()` carries no team.
+Wide scopes cannot write through the direct memory methods.
+
+include::partial$level-read-costs.adoc[]
+
+include::partial$session-grants.adoc[]
+
 == What the conversation narrows, and what it does not
 
 Some memory belongs to a conversation and some to the user (xref:explanation/memory-model.adoc[]), and the conversation in a scope narrows only the first:
 
 * messages and traces are read from the scope's conversation when it names one, and from all the user's conversations when it does not;
-* facts, preferences, decisions and entities are user-level: a scope with a conversation still reads them across all the user's conversations, and a fact written in one conversation is found from every other.
+* facts, preferences, decisions and entities are read across conversations within the spaces the caller can read.
 
 One call that reads conversation-level memory ignores the conversation in the scope: `short_term.list_sessions()` lists all the user's conversations. `reasoning.get_tool_stats()`, like `reasoning.list_traces()`, narrows to the scope's conversation when it names one.
 
 This is deliberate.
 A preference stated while planning a trip should still hold when the same user asks about restaurants; a conversation is where something was said, not a wall around what is known.
 
-== The shared scope is a partition, not a layer
+== Shared memory with agents off
 
-Items written with the empty user id are stored with no user at all.
+With agents off, items written with the empty user id are stored with no user at all.
 A user's scope never reads them: nothing in the library merges shared memory into a user's results.
 To read shared memory, a call uses the shared scope itself, and gets only shared memory back.
 
@@ -74,7 +135,7 @@ include::partial$known-limits/shared-scope.adoc[]
 
 == What carries the scope in the graph
 
-The scope is stored as properties: `userId` on what belongs to a user, and `conversationId` on what belongs to a conversation.
+In the default configuration the scope is stored as properties: `userId` on what belongs to a user, and `conversationId` on what belongs to a conversation.
 
 live-cypher::example$cypher/scope-and-isolation-scope-properties.cypher[]
 

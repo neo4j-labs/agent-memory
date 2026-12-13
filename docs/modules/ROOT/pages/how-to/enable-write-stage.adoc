@@ -89,11 +89,13 @@ Each stage is a section of `MemoryConfig`; the section's `enabled` value turns i
 |xref:reference/configuration.adoc#config-extract[`extract`]
 |A model finds the people, places, organisations and other things the messages mention, and the relationships between them.
 |An LLM with structured output (with `extract.schema` set, only when `extract.graphrag_structured_output` is on). An embedder is optional.
+With agents enabled, extraction ignores `extract.schema` and follows the xref:how-to/ontologies-per-agent.adoc[agent assignment or workspace default].
 |Entities and relationships, linked to the messages that mention them.
 
 |xref:reference/configuration.adoc#config-resolve[`resolve`]
 |Compares each entity the extract stage wrote with the user's other entities of the same type, by name and, with an embedder, by meaning, and merges those that are the same.
 |The extract stage on. An LLM with structured output only with `resolve.judge` on. Without an embedder, only identical names and aliases are merged on their score; other pairs are at most marked for review, or put to the judge when it is on.
+With agents enabled, xref:how-to/review-entity-pairs.adoc[review pending pairs] between the review and automatic merge thresholds.
 |Merges: the merged entity points at the one it was merged into, which gains its names and relationships.
 
 |xref:reference/configuration.adoc#config-reconcile[`reconcile`]
@@ -113,7 +115,13 @@ Each stage is a section of `MemoryConfig`; the section's `enabled` value turns i
 |===
 
 Two other processing steps call a model and are off by default too.
-`learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
+When you enable agents and distillation together, set `distill.prompt` to `distill-v3`.
+The model must say whether each statement is about the speaker.
+`flush()` refuses the older prompts in this configuration.
+Keep `extract.key_scope` at its default so that agents can meet on one shared entity.
+Use xref:how-to/distill-skills.adoc[requested skill distillation] with agents enabled.
+
+With agents disabled, `learn()` distils skills from a user's completed traces; it is turned on by `learn.enabled` and runs only when you call `memory.learn(scope)`, never in `flush()`.
 Entity communities and their summaries, which `flush()` runs after the stages, are covered in xref:how-to/graph-legs.adoc[].
 
 == Run or reset one stage directly

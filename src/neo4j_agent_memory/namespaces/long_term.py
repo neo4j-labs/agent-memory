@@ -21,11 +21,11 @@ if TYPE_CHECKING:
 
 
 # Kept by the core on every entity relationship; callers cannot set them.
-_RESERVED_RELATIONSHIP_PROPERTIES = frozenset({"id", "predicate", "firstSeenAt", "lastSeenAt"})
+_RESERVED_RELATIONSHIP_PROPERTIES = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt"})
 
 
 class LongTermMemory:
-    """Entities and their relationships, facts and preferences. All user-level."""
+    """Entities and their relationships, facts and preferences."""
 
     def __init__(self, memory: Memory) -> None:
         self._m = memory
@@ -35,8 +35,11 @@ class LongTermMemory:
     def _allowed(self) -> tuple[str, ...]:
         return self._m.config.long_term.allowed_relations
 
-    async def add_entity(self, scope: Scope, name: str, entity_type: str, *, description: str | None = None) -> Entity:
-        """Create the entity, or update the one with the same type and
+    async def add_entity(self, scope: Scope, name: str, entity_type: str, *, description: str | None = None, by: str | None = None) -> Entity:
+        """With agents enabled, create or replace the calling agent's contribution.
+        The returned entity shows the chosen description, possibly another agent's.
+
+        By default create the entity, or update the one with the same type and
         normalised name. A different surface form is kept as an alias. While a
         write stage is enabled, an entity the extract stage created becomes one
         stored explicitly, which survives a merge with an extracted one (ADR 0082).
@@ -49,22 +52,36 @@ class LongTermMemory:
         this one (ADR 0154)."""
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
-            key = entity_key(scope, entity_type, name)
+            level = "workspace" if self._m.config.agents.enabled else None
+            key = entity_key(scope, entity_type, name, level=level)
+            agent = scope.agent_id
+            writer = scope
+            if level:
+                scope = Scope("", workspace_id=scope.workspace_id)
             text = f"{name}: {description}" if description else name
             async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
                 await self._check_merge_target(scope, key)  # before the embedding, too
                 row = {
-                    **mint(),
+                    **mint("explicit", scope=writer, by=by),
                     "key": key,
+                    **({"createdByAgent": agent or ""} if level else {}),
                     "id": derived_id("entity", key),
                     "name": name,
                     "normName": normalise_name(name),
                     "type": entity_type,
                     "description": description,
-                    "embedding": (await self._m._embed([text]))[0],
                 }
-                params = {**scope.params(), "now": self._m._now(), "entities": [row]}
-                ops = [(Q.ENTITIES_WRITE, params)]
+                contributions = []
+                if level:
+                    from neo4j_agent_memory.write.contributions import prepare
+
+                    now = self._m._now()
+                    contributions = await prepare(self._m, [row], agent or "", now)
+                    canonical = row.pop("canonical", name)
+                    text = f"{canonical}: {row['description']}" if row["description"] else canonical
+                row["embedding"] = (await self._m._embed([text]))[0]
+                params = {**scope.params(), "now": now if level else self._m._now(), "entities": [row]}
+                ops = [(Q.ENTITIES_WRITE, params), *contributions]
                 if any_stage_enabled(self._m.config):
                     ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
                 await commit(ops)
@@ -127,6 +144,9 @@ class LongTermMemory:
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
+            agent = scope.agent_id
+            if self._m.config.agents.enabled:
+                scope = Scope("", workspace_id=scope.workspace_id, agent_id=agent)
             props = dict(properties or {})
             reserved = sorted(_RESERVED_RELATIONSHIP_PROPERTIES & props.keys())
             if reserved:
@@ -145,7 +165,7 @@ class LongTermMemory:
             if not rows:
                 raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
             row = rows[0]
-            extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate")}
+            extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate", "space", "createdByAgent")}
             return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
 
     async def get_related_entities(
@@ -176,12 +196,15 @@ class LongTermMemory:
         return {"relationType": kind, "predicate": None}
 
     async def merge_duplicate_entities(
-        self, scope: Scope, source_id: str, target_id: str, *, canonical_name: str | None = None
+        self, scope: Scope, source_id: str, target_id: str, *, canonical_name: str | None = None, by: str | None = None
     ) -> Entity:
         """Merge source into target: the target gains the source's relationships
         and names, and the source is kept as a tombstone (`mergedInto`)."""
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
+            writer = scope
+            if self._m.config.agents.enabled:
+                scope = Scope("", workspace_id=scope.workspace_id, agent_id=scope.agent_id)
             if source_id == target_id:
                 raise ValueError("cannot merge an entity into itself")
             for entity_id in (source_id, target_id):
@@ -203,7 +226,7 @@ class LongTermMemory:
                 Q.ENTITY_MERGE,
                 {
                     **scope.params(),
-                    **mint(),
+                    **mint("explicit", scope=writer, by=by),
                     "sourceId": source_id,
                     "targetId": target_id,
                     "canonicalName": canonical_name,
@@ -232,6 +255,7 @@ class LongTermMemory:
                 "predicate": predicate,
                 "id": derived_id("relationship", source, kind, predicate or "", target),
                 "method": method,
+                **({"createdByAgent": scope.agent_id or ""} if self._m.config.agents.enabled else {}),
                 "props": props,
             }
             (fallback if kind == NAMS_FALLBACK_RELATION else typed).append(row)
@@ -244,13 +268,14 @@ class LongTermMemory:
         await commit([*ops, *extra])
 
     async def add_fact(
-        self, scope: Scope, subject: str, predicate: str, obj: str, *, statement_id: str | None = None
+        self, scope: Scope, subject: str, predicate: str, obj: str, *, statement_id: str | None = None,
+        level: str | None = None, by: str | None = None,
     ) -> Fact:
         """Store a subject-predicate-object fact as a Statement:Fact. Rules of `statement_id` and of
         the scope's conversation: `_add_statement`."""
         text = f"{subject} {predicate.replace('_', ' ').lower()} {obj}"
         props = {"subject": subject, "predicate": predicate, "object": obj, "text": text}
-        return Fact.from_row(await self._add_statement(scope, FACT, props, statement_id))
+        return Fact.from_row(await self._add_statement(scope, FACT, props, statement_id, level, by))
 
     async def add_preference(
         self,
@@ -260,12 +285,13 @@ class LongTermMemory:
         *,
         context: str | None = None,
         statement_id: str | None = None,
+        level: str | None = None, by: str | None = None,
     ) -> Preference:
         """Store a preference as a Statement:Preference. Rules of `statement_id` and of the scope's
         conversation: `_add_statement`."""
         props = {"category": category, "preference": preference, "context": context, "kind": "preference"}
         props["text"] = preference
-        return Preference.from_row(await self._add_statement(scope, PREFERENCE, props, statement_id))
+        return Preference.from_row(await self._add_statement(scope, PREFERENCE, props, statement_id, level, by))
 
     async def search_preferences(
         self, scope: Scope, query: str, *, category: str | None = None, limit: int = 10
@@ -276,7 +302,7 @@ class LongTermMemory:
         return await self._m._search("fact", query, scope, limit=limit)
 
     async def _add_statement(
-        self, scope: Scope, rule: IdRule, props: dict[str, Any], statement_id: str | None
+        self, scope: Scope, rule: IdRule, props: dict[str, Any], statement_id: str | None, level: str | None, by: str | None
     ) -> dict[str, Any]:
         """Write one fact or preference (`rule`: FACT or PREFERENCE). With `statement_id`, a
         statement of the scope of that kind, with these values and conversation, is returned as
@@ -285,22 +311,30 @@ class LongTermMemory:
         With a conversation in the scope, the conversation is created on first use, and one of
         another scope is refused before anything is written."""
         self._m._writable()
+        space = scope._statement_space(self._m.config, level, preference=rule is PREFERENCE)
+        placement = scope._statement_properties(space)
         statement_id = caller_id(statement_id, "statement_id")
         async with self._m._scoped_write(scope) as commit:
             given = {**props, "conversationId": scope.conversation_id}
 
             async def send(statement: str, new_id: str) -> None:
                 now = self._m._now()
-                conversation = await ensure_conversation(self._m._read, scope, now)
-                stored = {**given, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
-                statements = [{**mint(), "id": new_id, "props": stored}]
-                await commit([*conversation, (statement, {**scope.params(), "statements": statements})])
+                conversation = await ensure_conversation(self._m._read, scope, now, agents=self._m.config.agents.enabled)
+                stored = {**given, **placement, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
+                statements = [{**mint("explicit", scope=scope, by=by), "id": new_id, "props": stored}]
+                params = {**scope.params(), "statements": statements}
+                if placement:
+                    params["userId"] = None
+                await commit([*conversation, (statement, params)])
 
             async def read_back(new_id: str) -> dict[str, Any] | None:
-                rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})
+                if placement:
+                    rows = await self._m._read(Q.STATEMENT_WRITTEN, {"id": new_id, "space": space, "boundUserId": scope.user_id})
+                else:
+                    rows = await self._m._read(Q.STATEMENTS_BY_ID, {**scope.params(), "ids": [new_id]})
                 return rows[0] if rows else None
 
-            new_id, row = await write_once(self._io, scope, rule, statement_id, Values(given), send, read_back)
+            new_id, row = await write_once(self._io, scope, rule, statement_id, Values(given), send, read_back, space=space)
             if row is None:
                 raise ScopeError(f"statement {new_id} was not written: the id belongs to another scope or kind")
             return row

@@ -13,6 +13,22 @@ Frozen means a field cannot be reassigned, but a field that holds a dictionary, 
 
 The tables are generated from the code.
 
+== Lookup and provenance
+
+include::partial$generated/api-results.adoc[tag=LookupResult]
+
+include::partial$generated/api-results.adoc[tag=Provenance]
+
+include::partial$generated/api-results.adoc[tag=Rule]
+
+include::partial$generated/api-results.adoc[tag=Observation]
+
+include::partial$generated/api-results.adoc[tag=Reflection]
+
+include::partial$generated/api-results.adoc[tag=Community]
+
+include::partial$generated/api-results.adoc[tag=Skill]
+
 == Stored items
 
 include::partial$generated/api-results.adoc[tag=Message]
@@ -103,3 +119,45 @@ include::partial$generated/api-results.adoc[tag=Retained]
 == Schema status
 
 include::partial$generated/api-results.adoc[tag=SchemaStatus]
+
+== Agents and runs
+
+include::partial$generated/api-results.adoc[tag=Agent]
+
+include::partial$generated/api-results.adoc[tag=CriteriaRevision]
+
+include::partial$generated/api-results.adoc[tag=Page]
+
+include::partial$generated/api-results.adoc[tag=TranscriptItem]
+
+include::partial$generated/api-results.adoc[tag=RunSummary]
+
+include::partial$generated/api-results.adoc[tag=Run]
+
+include::partial$generated/api-results.adoc[tag=DistillJob]
+
+include::partial$generated/api-results.adoc[tag=SkillInfo]
+
+include::partial$generated/api-results.adoc[tag=CriterionResult]
+
+include::partial$generated/api-results.adoc[tag=Verdict]
+
+include::partial$generated/api-results.adoc[tag=AgentStats]
+
+include::partial$generated/api-results.adoc[tag=DayPoint]
+
+include::partial$generated/api-results.adoc[tag=Marker]
+
+include::partial$generated/api-results.adoc[tag=ToolUsage]
+
+include::partial$generated/api-results.adoc[tag=ToolGap]
+
+include::partial$generated/api-results.adoc[tag=UnmetCriterion]
+
+include::partial$generated/api-results.adoc[tag=RunObservation]
+
+include::partial$generated/api-results.adoc[tag=RunSet]
+
+include::partial$generated/api-results.adoc[tag=RunSetMetrics]
+
+include::partial$generated/api-results.adoc[tag=RunSetComparison]

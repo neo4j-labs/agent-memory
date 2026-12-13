@@ -935,6 +935,10 @@ What a snapshot holds.
 |`+int \| None+`
 |The store's embedding dimensions.
 
+|[[api-snapshotinfo-skipped]]`skipped`
+|`+int+`
+|How many snapshot records the restore skipped to respect erasures and withdrawals.
+
 |===
 
 // end::snapshot.SnapshotInfo.head[]
@@ -1110,7 +1114,12 @@ A coroutine: call it with `await`.
 
 [source,python]
 ----
-async def restore_graph(store: GraphStore, path: str | os.PathLike[str]) -> SnapshotInfo
+async def restore_graph(
+    store: GraphStore,
+    path: str | os.PathLike[str],
+    *,
+    forgotten: GraphStore | str | os.PathLike[str] | None = None,
+) -> SnapshotInfo
 ----
 
 From `neo4j_agent_memory.snapshot`.
@@ -1133,6 +1142,11 @@ A coroutine: call it with `await`.
 |`+str \| os.PathLike[str]+`
 |required
 |The snapshot file.
+
+|`+forgotten+` (keyword only)
+|`+GraphStore \| str \| os.PathLike[str] \| None+`
+|`+None+`
+|Optional store or graph snapshot from the same origin with newer tombstones, withdrawals and erasure records. Supply it when recovering an older backup.
 
 |===
 

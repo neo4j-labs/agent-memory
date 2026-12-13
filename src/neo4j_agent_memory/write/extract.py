@@ -31,8 +31,9 @@ entity. A prompt's text is fixed for its name: a change is a new name.
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
@@ -239,8 +240,17 @@ class ExtractStage:
     calls_model = True
     embeds = True
 
-    def __init__(self, memory: Memory) -> None:
+    def __init__(self, memory: Memory, *, revision: Any = None) -> None:
         config = memory.config.extract
+        self.ontology = revision.id if revision else None
+        self._chosen: dict[str, ExtractStage] = {}
+        self._extractors: dict[str, ExtractStage] = {}
+        if memory.config.agents.enabled:
+            if config.schema is not None and not getattr(memory, "_warned_schema", False):
+                logging.getLogger(__name__).warning("agents.enabled ignores extract.schema. Assign an ontology instead.")
+                memory._warned_schema = True
+            config = replace(config, schema=revision.schema if revision else None,
+                             properties=config.properties and revision is not None)
         self.config = config
         self.allowed = memory.config.long_term.allowed_relations
         self.model = config.model
@@ -266,7 +276,11 @@ class ExtractStage:
         if self.split:
             from neo4j_agent_memory.write.properties import classes
 
-            self.classes = classes(memory.config)
+            self.classes = classes(replace(memory.config, extract=config))
+
+    def audit_for(self, conversation: str) -> dict[str, Any]:
+        chosen = self._chosen.get(conversation, self)
+        return {"prompt": chosen.prompt, "ontologyRevision": chosen.ontology}
 
     def check(self, memory: Memory) -> None:
         """Refuses a configuration the stage cannot run, before anything is read: a schema
@@ -312,6 +326,17 @@ class ExtractStage:
     async def run(self, run: Any, window: Window) -> ExtractOutput:
         """The window's task: the call and validation. Embeddings wait for the write
         phase, because what exists decides which entities need one."""
+        if run.memory.config.agents.enabled and self.ontology is None:
+            from neo4j_agent_memory.namespaces.ontologies import for_extraction
+
+            conversation = window.conversation.id
+            revision = await for_extraction(run.memory, conversation)
+            if revision:
+                if revision.id not in self._extractors:
+                    self._extractors[revision.id] = ExtractStage(run.memory, revision=revision)
+                chosen = self._chosen[conversation] = self._extractors[revision.id]
+                return await chosen.run(run, window)
+            self._chosen.pop(conversation, None)
         if self.config.schema is not None:
             self.check(run.memory)
             return await self._graphrag.extract(run, window)
@@ -320,6 +345,8 @@ class ExtractStage:
 
     async def write(self, run: Any, window: Window, output: ExtractOutput) -> list[tuple[str, dict[str, Any]]]:
         """The shared pipeline (module docstring), in its order."""
+        if chosen := self._chosen.get(window.conversation.id):
+            return await chosen.write(run, window, output)
         for reason, n in sorted(output.dropped.items()):
             run.drop(reason, n)
         for name, n in sorted(output.written.items()):
@@ -337,9 +364,14 @@ class ExtractStage:
             return []
         memory = run.memory
         scope = run.scope(window.conversation)
+        levels = memory.config.agents.enabled
+        if levels:
+            from neo4j_agent_memory.scope import Scope
+
+            scope = Scope("", workspace_id=scope.workspace_id)
         params = scope.params()
         targets = [(m.id, tokens(m.content)) for m in window.targets]
-        keys = [entity_key(scope, c.type, c.name) for c in output.candidates]
+        keys = [entity_key(scope, c.type, c.name, level="workspace" if levels else None) for c in output.candidates]
         if self.by_conversation:  # ADR 0154: the user's own entity keeps its user-level key
             from neo4j_agent_memory._render import is_user
 
@@ -356,24 +388,38 @@ class ExtractStage:
             live = (row or {}).get("mergedInto") or node_id
             keyed.append(_Keyed(candidate, key, node_id, live, row, attribute(candidate.name, targets)))
 
-        # Embeddings, decided from what exists.
+        rows = [
+            {**mint("extract", self.prompt, run.model), "key": k.key, "id": k.id, "name": k.candidate.name, "normName": normalise_name(k.candidate.name),
+             "type": k.candidate.type, "description": k.candidate.description}
+            for k in keyed
+        ]
+        contributions = []
+        if levels:
+            from neo4j_agent_memory.write.contributions import agent_of, prepare
+
+            for row in rows:
+                row["ontologyRevision"] = self.ontology
+            agent = await agent_of(memory, window.conversation.id)
+            now = memory._now()
+            contributions = await prepare(memory, rows, agent, now, run_id=window.conversation.id)
+
+        # Embeddings, decided from what exists and the chosen contribution.
         texts: list[str | None] = []
-        for k in keyed:
-            c, row = k.candidate, k.existing
+        for k, proposal in zip(keyed, rows):
+            row = k.existing
+            description = proposal["description"]
             if row is None:
-                texts.append(_text(c.name, c.description))
+                texts.append(_text(k.candidate.name, description))
+            elif levels and (row["description"] != description or not row["embedded"]):
+                texts.append(_text(proposal.get("canonical", row["name"]), description))
             elif not row["embedded"]:
-                texts.append(_text(row["name"], row["description"] or c.description))
-            elif row["description"] is None and c.description is not None:
-                texts.append(_text(row["name"], c.description))
+                texts.append(_text(row["name"], row["description"] or description))
+            elif row["description"] is None and description is not None:
+                texts.append(_text(row["name"], description))
             else:
                 texts.append(None)
-        vectors = await run.embed(texts)
-        rows = [
-            {**mint(), "key": k.key, "id": k.id, "name": k.candidate.name, "normName": normalise_name(k.candidate.name),
-             "type": k.candidate.type, "description": k.candidate.description, "embedding": vector}
-            for k, vector in zip(keyed, vectors)
-        ]
+        for row, vector in zip(rows, await run.embed(texts)):
+            row["embedding"] = vector
         run.count("entities_created", sum(1 for k in keyed if k.existing is None))
         run.count("entities_updated", sum(1 for k in keyed if k.existing is not None))
 
@@ -385,16 +431,26 @@ class ExtractStage:
 
         typed, fallback = self._relations(run, window, output.relations, keyed)
 
-        ops: list[tuple[str, dict[str, Any]]] = [(Q.ENTITIES_EXTRACT_WRITE, {**params, "now": memory._now(), "entities": rows})]
+        statement = Q.ENTITIES_CONTRIBUTED if levels else Q.ENTITIES_EXTRACT_WRITE
+        ops: list[tuple[str, dict[str, Any]]] = [
+            (statement, {**params, "now": now if levels else memory._now(), "entities": rows}), *contributions,
+        ]
+        if levels:
+            from neo4j_agent_memory.namespaces.runs import influence_ops
+
+            ops += await influence_ops(memory, window.conversation.id, keyed)
         if mentions:
             ops.append((Q.MENTIONS_WRITE, {**params, "mentions": mentions}))
         ops.append((Q.ENTITY_SOURCES_WRITE, {**params, "sources": sources}))
         if self.config.properties:
             ops += await self._property_facts(run, window, scope, keyed, targets)
-        if typed:
-            ops.append((Q.EXTRACTED_RELATIONSHIPS_WRITE, {**params, "relationships": typed}))
-        if fallback:
-            ops.append((Q.EXTRACTED_RELATED_TO_WRITE, {**params, "relationships": fallback}))
+        for rows, statement in ((typed, Q.EXTRACTED_RELATIONSHIPS_WRITE), (fallback, Q.EXTRACTED_RELATED_TO_WRITE)):
+            if rows:
+                if levels:
+                    from neo4j_agent_memory._scope_filter import scoped
+
+                    statement = scoped(statement + " SET r.ontologyRevision = $revision")
+                ops.append((statement, {**params, "relationships": rows, **({"revision": self.ontology} if levels else {})}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": sorted({k.live for k in keyed})}))
 
@@ -528,8 +584,22 @@ class ExtractStage:
         vectors = await run.embed([f["props"]["text"] for f in fresh])
         for f, vector in zip(fresh, vectors):
             f["props"]["embedding"] = vector  # a stored fact keeps its own: `SET s += props` would drop it on null
-        ops.append((Q.FACTS_WRITE, {**scope.params(), "statements": [{**mint(), "id": f["id"], "props": f["props"]} for f in unique]}))
+        domain = []
+        if memory.config.agents.enabled:
+            from neo4j_agent_memory.write.contributions import agent_of
+
+            agent = await agent_of(memory, window.conversation.id)
+            domain = [f for f in unique if f["entityId"] is not None]
+            for fact in domain:
+                fact["props"].update(agentId=agent, space="agent:" + agent, boundUserId=window.conversation.user_id)
+        personal = [f for f in unique if f not in domain]
+        for group, owner in ((domain, scope), (personal, run.scope(window.conversation))):
+            if group:
+                ops.append((Q.FACTS_WRITE, {**owner.params(), "statements": [
+                    {**mint("extract", self.prompt, run.model), "id": f["id"], "props": f["props"]} for f in group]}))
         ops.append((Q.STATEMENT_SOURCES_WRITE, {"links": [{"statementId": f["id"], "messageId": f["messageId"]} for f in unique]}))
+        if domain:
+            ops.append((Q.CORROBORATE_STATEMENTS, {"ids": [f["id"] for f in domain]}))
         about = [{"statementId": f["id"], "entityId": f["entityId"]} for f in unique if f["entityId"] is not None]
         if about:
             ops.append((Q.ABOUT_WRITE, {"links": about}))

@@ -51,6 +51,7 @@ class SnapshotInfo:
     schema_version: int | None
     embedding_model: str | None
     embedding_dimensions: int | None
+    skipped: int = 0
 
 
 # --- Embedded Relate: copy the file ----------------------------------------------------
@@ -215,7 +216,8 @@ async def _flush(store: GraphStore, groups: dict[Any, list[dict[str, Any]]], wri
     groups.clear()
 
 
-async def restore_graph(store: GraphStore, path: str | os.PathLike[str]) -> SnapshotInfo:
+async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
+                        forgotten: GraphStore | str | os.PathLike[str] | None = None) -> SnapshotInfo:
     """Load a snapshot into a store that has been through setup() and holds no data."""
     if is_read_only(store):
         raise ReadOnlyError("restore_graph() writes, and the target store is open read-only; nothing was restored")
@@ -230,24 +232,36 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str]) -> Snap
     differing = {k: (recorded[k], meta[k]) for k in recorded if recorded[k] != meta[k]}
     if differing:
         raise SnapshotError(f"the snapshot and the target store differ in schema and embedding settings (snapshot, store): {differing}")
-    if await store.read(Q.ANY_DATA, {}):
+    if await store.read("MATCH (n) WHERE NOT n:PipelineMeta AND NOT n:Tombstone AND NOT n:Withdrawal "
+                        "RETURN 1 AS found LIMIT 1", {}):
         raise SnapshotError("the target store already holds data; restore into an empty store")
     origin = header.get("origin")
     if origin is not None and (not isinstance(origin, str) or not origin.strip()):
         raise SnapshotError("invalid snapshot origin")
     _check_labels(source)
+    ledger = _Ledger(origin)
+    await ledger.merge(store, target=True)
+    if forgotten is not None:
+        if isinstance(forgotten, (str, os.PathLike)):
+            ledger.read_file(Path(forgotten))
+        else:
+            await ledger.merge(forgotten)
+    ledger.read_file(source)
+    ledger.plan(source)
     try:
-        found = await _load(store, source)
-        if origin is not None and found == (header["nodes"], header["relationships"]):
+        await ledger.write(store)
+        found = await _load(store, source, ledger)
+        if origin is not None and ledger.complete(found, header):
             await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE, "meta": {"origin": origin}})
     except Exception as error:
         raise SnapshotError(f"the restore failed part way ({error}); the target holds a partial restore, so wipe it before retrying") from error
-    if found != (header["nodes"], header["relationships"]):
+    if not ledger.complete(found, header):
         raise SnapshotError(
             f"restored {found[0]} nodes and {found[1]} relationships, the snapshot holds {header['nodes']} and "
             f"{header['relationships']}; the target holds a partial restore, so wipe it before retrying"
         )
-    return SnapshotInfo(found[0], found[1], recorded["schemaVersion"], recorded["embeddingModel"], recorded["embeddingDimensions"])
+    return SnapshotInfo(found[0], found[1], recorded["schemaVersion"], recorded["embeddingModel"],
+                        recorded["embeddingDimensions"], len(ledger.skip) + ledger.links)
 
 
 def _check_labels(source: Path) -> None:
@@ -264,7 +278,7 @@ def _check_labels(source: Path) -> None:
             raise SnapshotError(f"{source} holds labels a snapshot cannot hold: {unknown or 'none'}; nothing was restored")
 
 
-async def _load(store: GraphStore, source: Path) -> tuple[int, int]:
+async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, int]:
     # Nodes first, then relationships, which need both ends to exist.
     pending: dict[Any, list[dict[str, Any]]] = defaultdict(list)
     count = 0
@@ -272,8 +286,11 @@ async def _load(store: GraphStore, source: Path) -> tuple[int, int]:
         if record.get("t") != "node":
             continue
         primary = Q.primary_label(record["labels"])
+        if primary in ("Tombstone", "Withdrawal") or (primary, record["key"]) in ledger.skip:
+            continue
         extra = tuple(label for label in record["labels"] if label != primary)
-        pending[(primary, extra)].append({"key": record["key"], "props": _decode(record["props"])})
+        props = ledger.properties((primary, record["key"]), _decode(record["props"]))
+        pending[(primary, extra)].append({"key": record["key"], "props": props})
         count += 1
         if count % BATCH == 0:
             await _flush(store, pending, Q.snapshot_nodes_write)
@@ -283,14 +300,196 @@ async def _load(store: GraphStore, source: Path) -> tuple[int, int]:
     for record in _records(source):
         if record.get("t") != "rel":
             continue
+        if ((record["sourceLabel"], record["source"]) in ledger.skip
+                or (record["targetLabel"], record["target"]) in ledger.skip):
+            ledger.links += 1
+            continue
         group = (record["sourceLabel"], record["targetLabel"])
-        pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"], "props": _decode(record["props"])})
+        pending[group].append({"source": record["source"], "target": record["target"], "type": record["type"],
+                               "props": ledger.clean_sources(_decode(record["props"]))})
         relationships += 1
         if relationships % BATCH == 0:
             await _flush(store, pending, Q.snapshot_relationships_write)
     await _flush(store, pending, Q.snapshot_relationships_write)
 
-    cursors = [{"id": record["cursor"]["id"], "props": _decode(record["cursor"])} for record in _records(source) if "cursor" in record]
+    await ledger.reselect(store)
+    cursors = [{"id": record["cursor"]["id"], "props": _decode(record["cursor"])} for record in _records(source)
+               if "cursor" in record and not record["cursor"]["id"].startswith("forget:")
+               and record["cursor"].get("userId") not in ledger.erased]
     for start in range(0, len(cursors), BATCH):
         await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": cursors[start : start + BATCH]})
     return await _count(store, Q.SNAPSHOT_COUNT_NODES), await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)
+
+
+class _Ledger:
+    """Combine deletion evidence before importing any content. Origin mismatches fail closed."""
+
+    def __init__(self, origin: str | None):
+        self.origin = origin
+        self.marks: dict[tuple[str, str], dict] = {}
+        self.erased: dict[str, dict] = {}
+        self.skip: set[tuple[str, str]] = set()
+        self.empty: set[tuple[str, str]] = set()
+        self.rechoose: set[tuple[str, str]] = set()
+        self.archive: set[tuple[str, str]] = set()
+        self.links = 0
+        self.extra = 0
+
+    def add(self, label: str, p: dict) -> None:
+        if label == "PipelineMeta":
+            user = p["id"][7:]
+            if user not in self.erased or p["erasedAt"] > self.erased[user]["erasedAt"]:
+                self.erased[user] = p
+        else:
+            if p["origin"] != self.origin:
+                raise SnapshotError("deletion records belong to a different store origin")
+            self.marks[label, p["id"]] = p
+
+    async def merge(self, store: GraphStore, *, target: bool = False) -> None:
+        incoming = await manager.current.read_origin(store)
+        if not target and incoming != self.origin:
+            raise SnapshotError("the forgotten store and snapshot have different origins")
+        for label in ("Tombstone", "Withdrawal", "PipelineMeta"):
+            where = " WHERE n.id STARTS WITH 'forget:' AND n.erasedAt IS NOT NULL" if label == "PipelineMeta" else ""
+            rows = await store.read(f"MATCH (n:{label}){where} RETURN properties(n) AS props", {})
+            if rows and incoming != self.origin:
+                raise SnapshotError("the target holds records of another origin")
+            for row in rows:
+                self.add(label, row["props"])
+
+    def read_file(self, source: Path) -> None:
+        records = _records(source)
+        header = next(records, {})
+        if header.get("format") != FORMAT or header.get("origin") != self.origin:
+            raise SnapshotError("the forgotten file must be a snapshot of the same origin")
+        for row in records:
+            if "cursor" in row and "erasedAt" in row["cursor"]:
+                self.add("PipelineMeta", _decode(row["cursor"]))
+            elif row.get("t") == "node" and row["labels"][0] in ("Tombstone", "Withdrawal"):
+                self.add(row["labels"][0], _decode(row["props"]))
+
+    def plan(self, source: Path) -> None:
+        if not self.marks and not self.erased:
+            return
+        retired, withdrawals = set(), defaultdict(set)
+        for (label, _), props in self.marks.items():
+            if label == "Tombstone":
+                retired.add((props["identifier"], props.get("rev")))
+            else:
+                withdrawals[props["identifier"], props["space"]].add(props["rev"])
+        self.extra = len(self.marks)
+        # Do not leave owned child nodes (such as an alias or a skill step) orphaned.
+        children = defaultdict(list)
+        owners, versions, parent = {}, {}, {}
+        for row in _records(source):
+            if row.get("t") == "rel":
+                a, b = (row["sourceLabel"], row["source"]), (row["targetLabel"], row["target"])
+                if row["type"] == "HAS_VERSION":
+                    parent[b] = a
+                elif row["type"] == "CONTRIBUTES_TO":
+                    parent[a] = b
+                if row["type"] in ("HAS_VERSION", "HAS_STEP", "HAS_COMPONENT", "HAS_VERDICT", "HAS_MESSAGE",
+                                   "HAS_TRACE", "HAS_OBSERVATION", "HAS_REFLECTION", "USED_TOOL", "EARLIER_REVISION"):
+                    children[a].append(b)
+                elif row["type"] in ("ALIAS_OF", "CONTRIBUTES_TO"):
+                    children[b].append(a)
+                continue
+            if row.get("t") != "node":
+                continue
+            label = Q.primary_label(row["labels"])
+            if label in ("Tombstone", "Withdrawal"):
+                self.extra -= 1
+                continue
+            key = (label, row["key"])
+            p = _decode(row["props"])
+            identifier, rev = p.get("identifier"), p.get("rev")
+            if label in ("Entity", "Skill"):
+                owners[key] = identifier, p.get("latestVersionId")
+            elif label in ("SkillVersion", "EntityContribution"):
+                versions[key] = rev
+            if (identifier, None) in retired:
+                self.skip.add(key)
+            elif (identifier, rev) in retired:
+                (self.empty if label == "MemoryRevision" else self.skip).add(key)
+            left = withdrawals.get((identifier, p.get("space")))
+            if left and (rev in left or not left.issubset(p.get("parentRevs") or ())):
+                self.skip.add(key)
+            owner = p.get("userId") or p.get("boundUserId")
+            if owner is None and p.get("space") == "org:":
+                owner = ""
+            if owner in self.erased:
+                when = p.get("createdAt") or p.get("saidAt") or p.get("revAt")
+                if when is None or when < self.erased[owner]["erasedAt"]:
+                    self.skip.add(key)
+        # Contributions and skill versions store the revision, but the identifier lives
+        # on the other end of the ownership relationship. Edges may precede either node.
+        for child, rev in versions.items():
+            owner = parent.get(child)
+            if owner not in owners or owner in self.skip:
+                continue
+            identifier, latest = owners[owner]
+            if (identifier, rev) not in retired:
+                continue
+            if child[0] == "EntityContribution":
+                self.skip.add(child)
+                self.rechoose.add(owner)
+            else:
+                self.empty.add(child)
+                self.skip.update(children[child])
+                if child[1] == latest:
+                    self.archive.add(owner)
+        queue = list(self.skip)
+        while queue:
+            for child in children.get(queue.pop(), ()):
+                if child not in self.skip:
+                    self.skip.add(child)
+                    queue.append(child)
+
+    def clean_sources(self, props: dict) -> dict:
+        for field, label in (("sourceMessages", "Message"), ("runIds", "Conversation"),
+                             ("conversationIds", "Conversation"), ("traceIds", "ReasoningTrace")):
+            if field in props:
+                props[field] = [key for key in props[field] if (label, key) not in self.skip]
+        return props
+
+    def properties(self, key: tuple[str, str], props: dict) -> dict:
+        if key in self.empty:
+            from neo4j_agent_memory.forgetting import emptied
+            return emptied(props)
+        if key in self.rechoose:
+            # Never import the deleted contributor's materialized text or its vector,
+            # even if recovery stops before the surviving description is selected.
+            for field in ("description", "embedding"):
+                props.pop(field, None)
+        if key in self.archive:
+            from neo4j_agent_memory.forgetting import archived_skill
+            return archived_skill(props)
+        return self.clean_sources(props)
+
+    async def reselect(self, store: GraphStore) -> None:
+        if not self.rechoose:
+            return
+        from neo4j_agent_memory.memory import Memory
+        from neo4j_agent_memory.write.contributions import _choice
+
+        memory = Memory(store)
+        for _, identifier in self.rechoose:
+            rows = await store.read("MATCH (e:Entity {id:$id}) RETURN e.key AS key", {"id": identifier})
+            if not rows:
+                continue
+            key = rows[0]["key"]
+            for row in await store.read(Q.ENTITY_CONTRIBUTIONS, {"key": key}):
+                ops = await _choice(memory, key, row, row["contributions"])
+                if ops:
+                    await store.write_batch(ops)
+
+    async def write(self, store: GraphStore) -> None:
+        groups = defaultdict(list)
+        for (label, key), p in self.marks.items():
+            groups[label, ()].append({"key": key, "props": p})
+        await _flush(store, groups, Q.snapshot_nodes_write)
+        for p in self.erased.values():
+            await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": [{"id": p["id"], "props": p}]})
+
+    def complete(self, found: tuple[int, int], header: dict) -> bool:
+        return (found[0] - self.extra + len(self.skip), found[1] + self.links) == (header["nodes"], header["relationships"])

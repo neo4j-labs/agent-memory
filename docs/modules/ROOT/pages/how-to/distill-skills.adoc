@@ -1,0 +1,41 @@
+= Distil and publish a skill
+:description: Request a draft from completed runs, inspect its evidence and publish it for one agent or a workspace.
+
+include::partial$unreleased.adoc[]
+
+Enable `agents.enabled`, configure a structured-output chat model and record completed traces with steps.
+The worker uses the prompt and model from `learn`.
+While agents are enabled, calling `learn()` raises `ConfigError`.
+
+== Request the draft
+
+Call `memory.skills.distill()` with `Scope.agent(a)` for agent `a`.
+A workspace reviewer uses `Scope.workspace()` and supplies `agent_id`.
+To draw from the Unassigned bucket, use the empty agent id.
+The call returns a job id and stage without waiting for the model.
+Supply `conversation_ids` to choose the runs.
+Otherwise the worker takes the agent's newest completed runs.
+It selects up to `max_runs`, at most twelve, skipping runs in held-out sets.
+
+== Run the job
+
+Pass the memory, the stage name `skills`, the scope and a list containing the job id to `neo4j_agent_memory.engine.run_stage()`.
+A worker can make this call separately.
+Use `memory.skills.job()` to check progress through selection, grounding, derivation and linting.
+A completed job returns a skill id.
+A failed job returns an error code.
+
+== Review and publish
+
+Use `memory.skills.get()` or `memory.skills.list()` under a workspace scope to inspect the draft.
+Check its evidence and the warnings for steps supported by fewer than `skills.coverage_min` of the selected runs.
+Other callers with read access to the agent see ids and counts only.
+
+Call `memory.skills.publish()` with the workspace scope, the skill id and `audience="agent"` for one agent, or `audience="workspace"` to move it to the workspace.
+A session needs permission to share in the destination space and records its own principal.
+A published skill can appear in `skills.recall()` and `recall_procedures()`.
+Use `skills.check_drift()` after later runs to see whether the expected tools still succeed.
+Call `skills.unpublish()` to stop recall.
+Withdrawing a workspace publication moves the same skill back to the agent's space.
+
+See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.

@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from neo4j_agent_memory import queries as Q
 from support.recording_flush import _BATCH, _recorded_call, _share_flush_discovery
-from support.recording_forget import batched_user_forget, legacy_forget, outcome_admission, write_guard
+from support.recording_forget import batched_user_forget, erasure_calls, legacy_forget, outcome_admission, write_guard
 from support.recording_statements import (
     _OVERFETCH_STATEMENTS,
     _UNRECORDED,
@@ -53,10 +53,11 @@ def _map_lists(value: Any, on_list: Callable[[list[Any]], list[Any]]) -> Any:
     return value
 
 
-def _changed(recording: str, expected: Any) -> Any:
+def _changed(recording: str, expected: Any, variant: str) -> Any:
     """`expected` with every stored item a `RECORDING_CHANGED` entry of this recording names altered, each
     list that held one ordered again as the recordings order a dump (by its JSON)."""
-    afters = [(c.before, json.loads(json.dumps(c.after, sort_keys=True))) for c in RECORDING_CHANGED if recording in c.recordings]
+    afters = [(c.before, json.loads(json.dumps(c.after, sort_keys=True))) for c in RECORDING_CHANGED
+              if recording in c.recordings and c.variant in (None, variant)]
 
     def alter(items: list[Any]) -> list[Any]:
         out, changed = [], False
@@ -133,7 +134,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
 
     def rewritten(cypher: str, params: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         r = table.get(cypher)
-        replaced = [(cypher, params)] if r is None else [(new, {**r.rewrite(params), **r.added}) for new in r.new]
+        replaced = [(cypher, params)] if r is None else [(new, {**r.rewrite(params, variant), **r.added}) for new in r.new]
         return [*sent_before(Placed.BATCHED, cypher, params), *replaced]
 
     def translate_calls(items: list[Any]) -> list[Any]:
@@ -158,11 +159,30 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
             if tag != _BATCH:
                 out.extend(["read", c, p] for cypher, params in ops for c, p in sent_after(cypher, params))
             seen_statements.update(cypher for cypher, _ in ops)
-        translated = _share_flush_discovery(out)
+        translated = erasure_calls(_share_flush_discovery(out), recording, variant)
         return outcome_admission(translated) if recording == "outcome_v1" else translated
 
-    translated = _map_lists(_changed(recording, _added(recording, expected, at)), translate_calls)
+    added = _added(recording, expected, at)
+    if isinstance(added, dict) and not at:
+        translated = {}
+        for variant, part in added.items():
+            translated[variant] = _map_lists(_changed(recording, part, variant), translate_calls)
+    else:
+        variant = at[0] if at else ""
+        translated = _map_lists(_changed(recording, added, variant), translate_calls)
     return trace_fulltext_outputs(recording, translated)
+
+
+def _before_identity(op):
+    """Undo just the two statement writes in the reconciliation digest."""
+    cypher, params = op
+    if cypher not in (Q.FACTS_WRITE, Q.PREFERENCES_WRITE):
+        return op
+    rows = []
+    for row in params["statements"]:
+        assert row["identifier"] and row["rev"]
+        rows.append({k: v for k, v in row.items() if k not in ("identifier", "rev", "stamp")})
+    return [old_statement(cypher), {**params, "statements": rows}]
 
 
 def before_overfetch(calls: list[Any]) -> list[Any]:
@@ -170,6 +190,8 @@ def before_overfetch(calls: list[Any]) -> list[Any]:
     earlier form: the old text, without `fetch`."""
     out = []
     for call in calls:
+        if call[0] == "write_batch":
+            call = [call[0], [_before_identity(op) for op in call[1]]]
         if call[0] == "read" and call[1] in _OVERFETCH_STATEMENTS:
             call = ["read", _OVERFETCH_STATEMENTS[call[1]], {k: v for k, v in call[2].items() if k != "fetch"}]
         out.append(call)

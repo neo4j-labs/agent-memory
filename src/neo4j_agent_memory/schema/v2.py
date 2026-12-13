@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 7
+SCHEMA_DRAFT = 16
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -54,7 +54,7 @@ EARLIER_REVISION = "EARLIER_REVISION"
 ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
     "Alias": ("id", "userId"),
     "PipelineMeta": ("origin",),
-    "SkillVersion": ("rev", "parentRevs"),
+    "SkillVersion": ("rev", "parentRevs", "revAt"),
     **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
     MEMORY_REVISION_LABEL: (
         "id", "identifier", "rev", "parentRevs", "revAt", "kind", "head", "conflictId", "saidAt",
@@ -85,6 +85,63 @@ for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentS
 ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
 
+for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", "SkillVersion", "SkillStep", "SkillComponent"):
+    ADDED_PROPERTIES[_label] += ("agentId",)
+ADDED_PROPERTIES["PipelineMeta"] += ("used",)
+ADDED_PROPERTIES["EntityContribution"] = (
+    "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
+)
+WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
+WORKBENCH_LABELS += ("Verdict", "RunSet")
+WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
+ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
+ADDED_PROPERTIES["Verdict"] = (
+    "id", "source", "value", "score", "rationale", "criteria", "criteriaRevisionId",
+    "model", "prompt", "by", "byKind", "createdAt",
+)
+ADDED_PROPERTIES["RunSet"] = ("id", "agentId", "name", "description", "createdAt", "filter", "heldOut", "erasedMembers")
+ADDED_PROPERTIES["INCLUDES"] = ("id",)
+ADDED_PROPERTIES["Conversation"] += (
+    "task", "outcome", "success", "kind", "subject", "startedAt", "completedAt", "durationMs",
+    "tokenCount", "summarizeRequestedAt", "formerAgentId",
+)
+ADDED_PROPERTIES["Message"] += ("afterStepId", "tokenCount")
+ADDED_PROPERTIES["INFLUENCED"] = ("source", "createdAt")
+ADDED_PROPERTIES["Agent"] = (
+    "id", "workspaceId", "slug", "name", "description", "domain", "framework", "status",
+    "deletedAt", "judgeOnComplete", "expectedTools", "criteriaRevision", "createdAt", "updatedAt",
+)
+ADDED_PROPERTIES["CriteriaRevision"] = ("id", "agentId", "revision", "criteria", "createdAt", "createdBy", "createdByKind")
+ADDED_PROPERTIES["SAME_AS"] = ("reviewReason", "reviewedByKind")
+ADDED_PROPERTIES["Statement"] += ("releasedBy", "releasedByKind", "releasedAt")
+ADDED_PROPERTIES["Ontology"] = ("id", "name", "source", "createdAt", "workspaceDefault")
+ADDED_PROPERTIES["OntologyRevision"] = ("id", "ontologyId", "revision", "schema", "createdAt", "createdBy", "createdByKind")
+ADDED_PROPERTIES["Entity"] += ("ontologyRevision",)
+for _kind in (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, v1.NAMS_FALLBACK_RELATION):
+    ADDED_PROPERTIES[_kind] = (*ADDED_PROPERTIES.get(_kind, ()), "ontologyRevision")
+ADDED_PROPERTIES["PipelineMeta"] += ("ontologyRevision",)
+ADDED_PROPERTIES["Skill"] += ("driftStatus", "driftReason", "publishedBy", "publishedByKind", "publishedAt")
+ADDED_PROPERTIES["SkillVersion"] += ("qualityWarnings", "coverage")
+ADDED_PROPERTIES["SkillStep"] += ("dependsOn", "coverage")
+ADDED_PROPERTIES["DistillationRun"] = (
+    "id", "stage", "agentId", "conversationIds", "maxRuns", "workspaceSelection", "name", "skillId", "error", "createdAt",
+)
+ADDED_PROPERTIES["Marker"] = ("id", "agentId", "kind", "label", "at", "createdAt")
+
+
+STAMP_PROPERTIES = keys.STAMP_PROPERTIES
+for _label in (*MEMORY_LABELS, "SkillVersion", MEMORY_REVISION_LABEL, "EntityContribution"):
+    ADDED_PROPERTIES[_label] += STAMP_PROPERTIES
+ADDED_PROPERTIES["PipelineMeta"] += ("erasedAt", "erasureReason", "erasedBy", "erasedByKind")
+ADDED_PROPERTIES["SkillVersion"] += ("emptied",)
+ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space")
+ADDED_PROPERTIES["Tombstone"] = (
+    "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind",
+)
+ADDED_PROPERTIES["Withdrawal"] = (
+    "id", "identifier", "rev", "origin", "space", "withdrawnAt", "withdrawnBy", "withdrawnByKind",
+)
+
 
 def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
     return SchemaObject(name, SchemaKind.UNIQUE, label, (prop,), variable)
@@ -109,6 +166,8 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     _key("entitypath_id", "EntityPath", "id", "p"),
     _key("tool_toolname", "Tool", "toolName", "t"),
     _key("alias_id", "Alias", "id", "a"),
+    *(_key(f"{label.lower()}_id", label, "id", "n") for label in WORKBENCH_LABELS),
+    SchemaObject("includes_id", SchemaKind.UNIQUE, "INCLUDES", ("id",), "r", relationship=True),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
 )
@@ -126,7 +185,12 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 # candidates, `Message(conversationId, index)` and `Entity(userId, normName)` removed no scan on
 # either engine, so they are left out; ADR 0250's `Alias(userId)` serves DELETE_USER_ALIASES.
 # Draft 2 adds the trace task's fulltext index.
+# Draft 7: the labels whose space equality removes a scan on both engines.
+SPACE_INDEX_LABELS = ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community")
 ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
+    *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
+      for label in SPACE_INDEX_LABELS),
+    SchemaObject("idx_tombstone_identifier", SchemaKind.RANGE, "Tombstone", ("identifier",), "t"),
     SchemaObject("idx_community_user", SchemaKind.RANGE, "Community", ("userId",), "cm"),
     SchemaObject("idx_entitypath_user", SchemaKind.RANGE, "EntityPath", ("userId",), "p"),
     SchemaObject("idx_reflection_user", SchemaKind.RANGE, "Reflection", ("userId",), "r"),

@@ -801,6 +801,20 @@ async def test_an_explicit_entity_survives_a_merge_whatever_the_mentions(store):
     assert reached.id == stored.id and reached.description == "The user's dentist."
 
 
+async def test_a_merge_that_adds_an_alias_and_description_replaces_one_revision(store):
+    memory = await make(store, llm=ScriptedLLM(extract_reply([ent("Maria López", "person", "The dentist.")])),
+                        embedder=Names(CLOSE))
+    original = await memory.long_term.add_entity(Scope("u1"), "Maria Lopez", "person")
+    await say(memory, "u1", "c1", "Maria López called.")
+    result = await memory.flush()
+    assert result.stage("resolve").written["merges"] == 1
+    live = (await entities(memory))["Maria Lopez"]
+    assert live["stage"] == "resolve" and "model" not in live and "prompt" not in live
+    assert live["description"] == "The dentist." and live["aliases"] == ["Maria López"]
+    assert live["identifier"] == original.identifier and live["rev"] != original.rev
+    assert live["parentRevs"] == [original.rev]
+
+
 async def test_two_explicit_entities_merge_by_mentions(store):
     memory = await make(store, llm=ScriptedLLM(naming(("Maria Lopez", "person"), ("Maria López", "person"))),
                         embedder=Names(CLOSE))

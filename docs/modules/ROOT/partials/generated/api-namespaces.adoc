@@ -27,6 +27,8 @@ async def memory.short_term.add_message(
     created_at: datetime | None = None,
     message_id: str | None = None,
     session_id: str | None = None,
+    after_step_id: str | None = None,
+    token_count: int | None = None,
 ) -> Message
 ----
 
@@ -76,6 +78,16 @@ A coroutine: call it with `await`.
 |`+None+`
 |A lookup key recorded on the conversation, if it has none yet.
 
+|`+after_step_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|A step of the same conversation to place before this message in the run transcript. Requires agents.
+
+|`+token_count+` (keyword only)
+|`+int \| None+`
+|`+None+`
+|A nonnegative token count supplied by the writer. Requires agents.
+
 |===
 
 *Returns* `+Message+`. The stored message.
@@ -90,6 +102,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A message names a step outside this conversation.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -167,6 +182,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A message names a step outside this conversation.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -369,7 +387,13 @@ A coroutine: call it with `await`.
 
 [source,python]
 ----
-async def memory.short_term.delete_message(scope: Scope, message_id: str) -> bool
+async def memory.short_term.delete_message(
+    scope: Scope,
+    message_id: str,
+    *,
+    reason: str = 'user_request',
+    by: str | None = None,
+) -> bool
 ----
 
 Deletes one message and what was derived only from it: statements, rules and summaries a stage drew from it and from no other message. Items that also rest on another message stay and lose their link to it.
@@ -393,6 +417,16 @@ A coroutine: call it with `await`.
 |required
 |The message's id.
 
+|`+reason+` (keyword only)
+|`+str+`
+|`+'user_request'+`
+|One of `user_request` (the default), `legal`, `retention_expiry` or `error`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|The requester id, if known. A session uses its own principal.
+
 |===
 
 *Returns* `+bool+`. `True` when the message existed in the scope and is deleted; `False`, with nothing written, otherwise.
@@ -411,8 +445,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
+|`TypeError`
+|A scope or permission input has the wrong type.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+
+|`ValueError`
+|The reason or requester id is invalid, or the scope combines incompatible deletion targets.
 
 |===
 
@@ -459,11 +499,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
+|`TypeError`
+|A scope or permission input has the wrong type.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission to delete this content.
 
 |===
 
@@ -493,6 +539,7 @@ async def memory.long_term.add_entity(
     entity_type: str,
     *,
     description: str | None = None,
+    by: str | None = None,
 ) -> Entity
 ----
 
@@ -529,6 +576,11 @@ A coroutine: call it with `await`.
 |`+None+`
 |A short description. `None`: the stored description, if any, is kept.
 
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+
 |===
 
 *Returns* `+Entity+`. The stored entity. When the entity was merged into another, the entity it was merged into.
@@ -550,6 +602,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The entity it was merged into is not in the scope. Nothing is written.
 
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|The request would exceed the agent’s daily limit on statements and contributions.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -558,6 +613,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The entity was not written, because its key belongs to another scope.
+
+|`TypeError`
+|The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
@@ -875,6 +933,7 @@ async def memory.long_term.merge_duplicate_entities(
     target_id: str,
     *,
     canonical_name: str | None = None,
+    by: str | None = None,
 ) -> Entity
 ----
 
@@ -909,6 +968,11 @@ A coroutine: call it with `await`.
 |`+None+`
 |A new canonical name for the target. `None`: the target's is kept.
 
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+
 |===
 
 *Returns* `+Entity+`. The target entity after the merge.
@@ -929,6 +993,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The user's whole-user forget job is pending; write again after `forget()` returns.
+
+|`TypeError`
+|The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
@@ -953,6 +1020,8 @@ async def memory.long_term.add_fact(
     obj: str,
     *,
     statement_id: str | None = None,
+    level: str | None = None,
+    by: str | None = None,
 ) -> Fact
 ----
 
@@ -992,6 +1061,16 @@ A coroutine: call it with `await`.
 |`+None+`
 |The fact's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same subject, predicate, object and conversation, the stored fact is returned unchanged.
 
+|`+level+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+
 |===
 
 *Returns* `+Fact+`. The stored fact.
@@ -1009,6 +1088,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`statement_id` names a statement of the scope's user with other values: another fact, a statement of another kind, or this fact said in another conversation. Nothing is written.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|The request would exceed the agent’s daily limit on statements and contributions.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -1045,6 +1127,8 @@ async def memory.long_term.add_preference(
     *,
     context: str | None = None,
     statement_id: str | None = None,
+    level: str | None = None,
+    by: str | None = None,
 ) -> Preference
 ----
 
@@ -1083,6 +1167,16 @@ A coroutine: call it with `await`.
 |`+str \| None+`
 |`+None+`
 |The preference's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same category, preference, context and conversation, the stored preference is returned unchanged.
+
+|`+level+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|With agents enabled choose personal or team. The default is personal. With agents disabled leave it unset.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
 
 |===
 
@@ -1385,6 +1479,7 @@ async def memory.reasoning.add_step(
     observation: str | None = None,
     step_id: str | None = None,
     created_at: datetime | None = None,
+    influenced: Sequence[str] = (),
 ) -> Step
 ----
 
@@ -1434,6 +1529,11 @@ A coroutine: call it with `await`.
 |`+None+`
 |When the step was taken, timezone-aware. `None`: now.
 
+|`+influenced+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|Ids of readable entities used by this step. Requires agents.
+
 |===
 
 *Returns* `+Step+`. The new step, with its number.
@@ -1442,6 +1542,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Links to entities require agents to be enabled.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`step_id` names a step of the scope's user with other values. Nothing is written.
@@ -1893,6 +1996,8 @@ async def memory.reasoning.record_decision(
     precedent: str | None = None,
     trace_id: str | None = None,
     decision_id: str | None = None,
+    level: str | None = None,
+    by: str | None = None,
 ) -> Decision
 ----
 
@@ -1969,6 +2074,16 @@ A coroutine: call it with `await`.
 |`+None+`
 |The decision's id, used exactly as given, spaces included, like every other id you give. `None`: a new UUID; an empty or blank string raises `ValueError`.
 
+|`+level+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+
 |===
 
 *Returns* `+Decision+`. The recorded decision.
@@ -1983,6 +2098,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|The request would exceed the agent’s daily limit on statements and contributions.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -2002,6 +2120,9 @@ A coroutine: call it with `await`.
 |`ValueError`
 |`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
 
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The scope cannot write at the requested level.
+
 |===
 
 // end::ReasoningMemory.record_decision[]
@@ -2016,6 +2137,8 @@ async def memory.reasoning.set_decision_outcome(
     scope: Scope,
     decision_id: str,
     outcome: str | None,
+    *,
+    by: str | None = None,
 ) -> Decision
 ----
 
@@ -2045,6 +2168,11 @@ A coroutine: call it with `await`.
 |required
 |What came of it. `None` clears it.
 
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional writer id from the program. A session supplies its own principal and refuses this argument.
+
 |===
 
 *Returns* `+Decision+`. The decision, with its new outcome.
@@ -2054,8 +2182,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The scope needs agents enabled.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|The request would exceed the agent’s daily limit on statements and contributions.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -2071,6 +2205,9 @@ A coroutine: call it with `await`.
 
 |`ValueError`
 |`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The scope or session cannot write at this level.
 
 |===
 
@@ -2400,3 +2537,3762 @@ A coroutine: call it with `await`.
 
 // end::RetentionMemory.clear[]
 // end::RetentionMemory[]
+
+// tag::ReviewMemory[]
+// tag::ReviewMemory.head[]
+[#api-review]
+== `memory.review`
+
+Class `ReviewMemory`, reached as `memory.review`.
+
+List and decide entity matches and release statements. Requires `agents.enabled`.
+
+// end::ReviewMemory.head[]
+
+// tag::ReviewMemory.pending[]
+[#api-review-pending]
+=== `pending()`
+
+[source,python]
+----
+async def memory.review.pending(
+    scope: Scope,
+    *,
+    kind: str = 'entity_pair',
+    min_similarity: float | None = None,
+    limit: int = 100,
+) -> list[ReviewItem]
+----
+
+Lists undecided pairs of live entities, newest first.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `pending()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+kind+` (keyword only)
+|`+str+`
+|`+'entity_pair'+`
+|Only `entity_pair` is supported.
+
+|`+min_similarity+` (keyword only)
+|`+float \| None+`
+|`+None+`
+|Inclusive confidence threshold from zero to one.
+
+|`+limit+` (keyword only)
+|`+int+`
+|`+100+`
+|Maximum number of pairs to return. Zero returns an empty list.
+
+|===
+
+*Returns* `+list[ReviewItem]+`. The filtered review items.
+
+.Errors `pending()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.pending[]
+
+// tag::ReviewMemory.history[]
+[#api-review-history]
+=== `history()`
+
+[source,python]
+----
+async def memory.review.history(scope: Scope, *, limit: int = 100) -> list[ReviewItem]
+----
+
+Lists decisions, including automatic merges and rejections.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `history()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+limit+` (keyword only)
+|`+int+`
+|`+100+`
+|Maximum number of pairs to return. Zero returns an empty list.
+
+|===
+
+*Returns* `+list[ReviewItem]+`. The newest decisions first.
+
+.Errors `history()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.history[]
+
+// tag::ReviewMemory.counts[]
+[#api-review-counts]
+=== `counts()`
+
+[source,python]
+----
+async def memory.review.counts(scope: Scope) -> dict[str, int]
+----
+
+Counts live pending pairs and separates automatic merges from reviewers' decisions.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `counts()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|===
+
+*Returns* `+dict[str, int]+`. The counts keyed by `pending`, `confirmed`, `rejected` and `auto_merged`.
+
+.Errors `counts()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.counts[]
+
+// tag::ReviewMemory.decide[]
+[#api-review-decide]
+=== `decide()`
+
+[source,python]
+----
+async def memory.review.decide(
+    scope: Scope,
+    item_id: str,
+    decision: str,
+    *,
+    reason: str | None = None,
+    by: str | None = None,
+) -> ReviewItem
+----
+
+Confirms a pending pair with the resolver's merge or records a rejection.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `decide()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+item_id+`
+|`+str+`
+|required
+|The review item id from the pending list.
+
+|`+decision+`
+|`+str+`
+|required
+|Either `confirm` or `reject`.
+
+|`+reason+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional explanation for the decision.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+*Returns* `+ReviewItem+`. The newly decided item.
+
+.Errors `decide()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
+|An embedding produced during the merge has the wrong length.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|The item was already decided or the decision value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.decide[]
+
+// tag::ReviewMemory.decide_many[]
+[#api-review-decide-many]
+=== `decide_many()`
+
+[source,python]
+----
+async def memory.review.decide_many(
+    scope: Scope,
+    *,
+    min_similarity: float,
+    decision: str,
+    by: str | None = None,
+) -> int
+----
+
+Applies a decision in descending order of confidence, skipping pairs invalidated by a previous merge.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `decide_many()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+min_similarity+` (keyword only)
+|`+float+`
+|required
+|Inclusive confidence threshold from zero to one.
+
+|`+decision+` (keyword only)
+|`+str+`
+|required
+|Either `confirm` or `reject`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+*Returns* `+int+`. The number of decisions applied.
+
+.Errors `decide_many()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
+|An embedding produced during the merge has the wrong length.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.decide_many[]
+
+// tag::ReviewMemory.unmerge[]
+[#api-review-unmerge]
+=== `unmerge()`
+
+[source,python]
+----
+async def memory.review.unmerge(
+    scope: Scope,
+    entity_id: str,
+    *,
+    by: str | None = None,
+) -> None
+----
+
+Revives a merged entity and marks the pair rejected. See xref:how-to/review-entity-pairs.adoc[] for limits.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`.
+
+.Parameters of `unmerge()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+entity_id+`
+|`+str+`
+|required
+|The merged-away entity's id.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+.Errors `unmerge()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|The entity has no merge into a live survivor.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.unmerge[]
+
+// tag::ReviewMemory.release[]
+[#api-review-release]
+=== `release()`
+
+[source,python]
+----
+async def memory.review.release(
+    scope: Scope,
+    ids: Sequence[str],
+    *,
+    by: str | None = None,
+) -> ReleaseResult
+----
+
+Clears the binding to a single user on selected agent statements, making them visible across that agent's users.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share permission on `org:`. Statements out of view are skipped.
+
+.Parameters of `release()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Statement ids to release, in request order.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+*Returns* `+ReleaseResult+`. The released and skipped ids.
+
+.Errors `release()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::ReviewMemory.release[]
+// end::ReviewMemory[]
+
+// tag::OntologiesMemory[]
+// tag::OntologiesMemory.head[]
+[#api-ontologies]
+== `memory.ontologies`
+
+Class `OntologiesMemory`, reached as `memory.ontologies`.
+
+Store extraction schemas and assign them to agents. Requires `agents.enabled`.
+
+// end::OntologiesMemory.head[]
+
+// tag::OntologiesMemory.list[]
+[#api-ontologies-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.ontologies.list(scope: Scope) -> list[Ontology]
+----
+
+Lists each readable ontology with its most recent visible revision.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|===
+
+*Returns* `+list[Ontology]+`. Ontologies ordered by id.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.list[]
+
+// tag::OntologiesMemory.get[]
+[#api-ontologies-get]
+=== `get()`
+
+[source,python]
+----
+async def memory.ontologies.get(scope: Scope, ontology_id: str) -> Ontology
+----
+
+Reads a named ontology.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only.
+
+.Parameters of `get()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ontology_id+`
+|`+str+`
+|required
+|The permanent id of the ontology.
+
+|===
+
+*Returns* `+Ontology+`. The ontology with the latest revision visible to the caller.
+
+.Errors `get()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.get[]
+
+// tag::OntologiesMemory.revisions[]
+[#api-ontologies-revisions]
+=== `revisions()`
+
+[source,python]
+----
+async def memory.ontologies.revisions(
+    scope: Scope,
+    ontology_id: str,
+) -> list[OntologyRevision]
+----
+
+Lists the immutable versions available to the caller.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only.
+
+.Parameters of `revisions()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ontology_id+`
+|`+str+`
+|required
+|The permanent id of the ontology.
+
+|===
+
+*Returns* `+list[OntologyRevision]+`. Revisions in ascending order.
+
+.Errors `revisions()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.revisions[]
+
+// tag::OntologiesMemory.create[]
+[#api-ontologies-create]
+=== `create()`
+
+[source,python]
+----
+async def memory.ontologies.create(
+    scope: Scope,
+    ontology_id: str,
+    *,
+    name: str,
+    schema: str,
+    source: str,
+    by: str | None = None,
+) -> Ontology
+----
+
+Validates and stores the first revision of an ontology.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`.
+
+.Parameters of `create()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ontology_id+`
+|`+str+`
+|required
+|The permanent id of the ontology.
+
+|`+name+` (keyword only)
+|`+str+`
+|required
+|A nonblank display name.
+
+|`+schema+` (keyword only)
+|`+str+`
+|required
+|JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved memory labels.
+
+|`+source+` (keyword only)
+|`+str+`
+|required
+|A nonblank description of the schema's source, such as `template`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+*Returns* `+Ontology+`. The ontology and its first revision.
+
+.Errors `create()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
+|The ontology id is already in use.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.create[]
+
+// tag::OntologiesMemory.revise[]
+[#api-ontologies-revise]
+=== `revise()`
+
+[source,python]
+----
+async def memory.ontologies.revise(
+    scope: Scope,
+    ontology_id: str,
+    schema: str,
+    *,
+    by: str | None = None,
+) -> OntologyRevision
+----
+
+Appends a new revision without affecting agent assignments.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`.
+
+.Parameters of `revise()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ontology_id+`
+|`+str+`
+|required
+|The permanent id of the ontology.
+
+|`+schema+`
+|`+str+`
+|required
+|JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved memory labels.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Actor id for a trusted program. A session supplies its own principal and refuses this argument.
+
+|===
+
+*Returns* `+OntologyRevision+`. The new revision.
+
+.Errors `revise()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.revise[]
+
+// tag::OntologiesMemory.assign[]
+[#api-ontologies-assign]
+=== `assign()`
+
+[source,python]
+----
+async def memory.ontologies.assign(
+    scope: Scope,
+    agent_id: str,
+    revision_id: str,
+) -> None
+----
+
+Pins the agent to this revision, replacing any earlier assignment.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`.
+
+.Parameters of `assign()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+agent_id+`
+|`+str+`
+|required
+|The registered agent whose assignment changes.
+
+|`+revision_id+`
+|`+str+`
+|required
+|The immutable revision id to assign.
+
+|===
+
+.Errors `assign()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.assign[]
+
+// tag::OntologiesMemory.set_default[]
+[#api-ontologies-set-default]
+=== `set_default()`
+
+[source,python]
+----
+async def memory.ontologies.set_default(scope: Scope, ontology_id: str | None) -> None
+----
+
+Makes the latest revision of this ontology the workspace default. Pass `None` to clear it.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with share permission on `org:`.
+
+.Parameters of `set_default()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller's scope. Omit it through a session.
+
+|`+ontology_id+`
+|`+str \| None+`
+|required
+|The permanent id of the ontology.
+
+|===
+
+.Errors `set_default()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested id is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has no schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has an incompatible schema version or draft.
+
+|`ValueError`
+|An id, schema, decision or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required read or share permission.
+
+|===
+
+// end::OntologiesMemory.set_default[]
+// end::OntologiesMemory[]
+
+// tag::SkillsMemory[]
+// tag::SkillsMemory.head[]
+[#api-skills]
+== `memory.skills`
+
+Class `SkillsMemory`, reached as `memory.skills`.
+
+Request distillation, review drafts and manage publication. Requires `agents.enabled`.
+
+// end::SkillsMemory.head[]
+
+// tag::SkillsMemory.distill[]
+[#api-skills-distill]
+=== `distill()`
+
+[source,python]
+----
+async def memory.skills.distill(
+    scope: Scope,
+    *,
+    conversation_ids: Sequence[str] | None = None,
+    name: str | None = None,
+    max_runs: int = 12,
+    agent_id: str | None = None,
+) -> DistillJob
+----
+
+Queue one draft for the requested agent. Run it with `engine.run_stage()`.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `distill()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+conversation_ids+` (keyword only)
+|`+Sequence[str] \| None+`
+|`+None+`
+|Explicit runs in order. Omit to choose completed runs newest first. Held-out runs never contribute.
+
+|`+name+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|An optional name for the draft.
+
+|`+max_runs+` (keyword only)
+|`+int+`
+|`+12+`
+|At most this many eligible runs, from 1 to 12.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Required for a workspace scope, implicit for an agent scope. Sessions check read access to the named agent.
+
+|===
+
+*Returns* `+DistillJob+`. The requested job in its selecting stage.
+
+.Errors `distill()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has not been set up.
+
+|`TypeError`
+|A value has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs a schema upgrade or rebuild.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required permission for the target space.
+
+|===
+
+// end::SkillsMemory.distill[]
+
+// tag::SkillsMemory.job[]
+[#api-skills-job]
+=== `job()`
+
+[source,python]
+----
+async def memory.skills.job(scope: Scope, job_id: str) -> DistillJob
+----
+
+Read progress without draft text.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `job()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+job_id+`
+|`+str+`
+|required
+|The id returned by `distill()`.
+
+|===
+
+*Returns* `+DistillJob+`. The stage, job id, skill id on success and error code on failure.
+
+.Errors `job()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|`TypeError`
+|A value has the wrong type.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|===
+
+// end::SkillsMemory.job[]
+
+// tag::SkillsMemory.list[]
+[#api-skills-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.skills.list(scope: Scope, *, limit: int = 100) -> list[SkillInfo]
+----
+
+List readable skills newest first.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+limit+` (keyword only)
+|`+int+`
+|`+100+`
+|Maximum number to return.
+
+|===
+
+*Returns* `+list[SkillInfo]+`. Visible skill records, with draft text only for workbench members.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|`TypeError`
+|A value has the wrong type.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|===
+
+// end::SkillsMemory.list[]
+
+// tag::SkillsMemory.get[]
+[#api-skills-get]
+=== `get()`
+
+[source,python]
+----
+async def memory.skills.get(scope: Scope, skill_id: str) -> SkillInfo
+----
+
+Read one skill.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `get()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+skill_id+`
+|`+str+`
+|required
+|The id of the skill.
+
+|===
+
+*Returns* `+SkillInfo+`. Its current version, with draft text only for workbench members.
+
+.Errors `get()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|`TypeError`
+|A value has the wrong type.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|===
+
+// end::SkillsMemory.get[]
+
+// tag::SkillsMemory.check_drift[]
+[#api-skills-check-drift]
+=== `check_drift()`
+
+[source,python]
+----
+async def memory.skills.check_drift(scope: Scope, skill_id: str) -> SkillInfo
+----
+
+Check later tool calls for a change that can break this procedure.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `check_drift()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+skill_id+`
+|`+str+`
+|required
+|The id of the skill.
+
+|===
+
+*Returns* `+SkillInfo+`. The updated drift status and reason code with skill metadata.
+
+.Errors `check_drift()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has not been set up.
+
+|`TypeError`
+|A value has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs a schema upgrade or rebuild.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required permission for the target space.
+
+|===
+
+// end::SkillsMemory.check_drift[]
+
+// tag::SkillsMemory.recall[]
+[#api-skills-recall]
+=== `recall()`
+
+[source,python]
+----
+async def memory.skills.recall(
+    scope: Scope,
+    task: str,
+    *,
+    k: int = 3,
+) -> list[SkillInfo]
+----
+
+Rank published skills using the same skill indexes as procedure recall.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `recall()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+task+`
+|`+str+`
+|required
+|The task to match.
+
+|`+k+` (keyword only)
+|`+int+`
+|`+3+`
+|Maximum number of skills to return.
+
+|===
+
+*Returns* `+list[SkillInfo]+`. Up to `k` matching published skills.
+
+.Errors `recall()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The feature or model configuration is unavailable.
+
+|xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
+|The query embedder returned a vector of the wrong length.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store failed to provide its search limits.
+
+|`TypeError`
+|A value has the wrong type.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|===
+
+// end::SkillsMemory.recall[]
+
+// tag::SkillsMemory.publish[]
+[#api-skills-publish]
+=== `publish()`
+
+[source,python]
+----
+async def memory.skills.publish(
+    scope: Scope,
+    skill_id: str,
+    *,
+    audience: str,
+    by: str | None = None,
+) -> SkillInfo
+----
+
+Make a skill available for recall, moving it for the workspace audience.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `publish()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+skill_id+`
+|`+str+`
+|required
+|The id of the skill.
+
+|`+audience+` (keyword only)
+|`+str+`
+|required
+|Either `agent` or `workspace`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional actor. A session supplies its principal and refuses this argument.
+
+|===
+
+*Returns* `+SkillInfo+`. The published skill.
+
+.Errors `publish()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has not been set up.
+
+|`TypeError`
+|A value has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs a schema upgrade or rebuild.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required permission for the target space.
+
+|===
+
+// end::SkillsMemory.publish[]
+
+// tag::SkillsMemory.unpublish[]
+[#api-skills-unpublish]
+=== `unpublish()`
+
+[source,python]
+----
+async def memory.skills.unpublish(
+    scope: Scope,
+    skill_id: str,
+    *,
+    by: str | None = None,
+) -> SkillInfo
+----
+
+Stop recall and return the skill to its agent.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+
+.Parameters of `unpublish()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s agent or workspace scope.
+
+|`+skill_id+`
+|`+str+`
+|required
+|The id of the skill.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional actor. A session supplies its principal and refuses this argument.
+
+|===
+
+*Returns* `+SkillInfo+`. The unpublished skill.
+
+.Errors `unpublish()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The requested run, skill or job is missing or outside the readable spaces.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory or its store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has not been set up.
+
+|`TypeError`
+|A value has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs a schema upgrade or rebuild.
+
+|`ValueError`
+|An id, count, audience or other argument is outside the documented range.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the required permission for the target space.
+
+|===
+
+// end::SkillsMemory.unpublish[]
+// end::SkillsMemory[]
+
+// tag::VerdictsMemory[]
+// tag::VerdictsMemory.head[]
+[#api-verdicts]
+== `memory.verdicts`
+
+Class `VerdictsMemory`, reached as `memory.verdicts`.
+
+Append human assessments and request model judgements with `agents.enabled`.
+
+// end::VerdictsMemory.head[]
+
+// tag::VerdictsMemory.record[]
+[#api-verdicts-record]
+=== `record()`
+
+[source,python]
+----
+async def memory.verdicts.record(
+    scope: Scope,
+    *,
+    value: str,
+    score: float | None = None,
+    rationale: str | None = None,
+    verdict_id: str | None = None,
+    by: str | None = None,
+    conversation_id: str | None = None,
+) -> Verdict
+----
+
+Appends one human assessment.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access. A session also needs share permission on the run’s user space.
+
+.Parameters of `record()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+value+` (keyword only)
+|`+str+`
+|required
+|One of `success`, `partial`, `failure` and `cannot_tell`.
+
+|`+score+` (keyword only)
+|`+float \| None+`
+|`+None+`
+|Fraction of the request completed, from zero to one, or `None`.
+
+|`+rationale+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|The reason for this judgement.
+
+|`+verdict_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional id for retries. Reuse with the same values returns the stored verdict.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Editor id in a trusted program. A session supplies its principal.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+*Returns* `+Verdict+`. The recorded verdict.
+
+.Errors `record()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
+|An existing or retired id cannot be reused with these values.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|A configured daily limit would be exceeded.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The conversation belongs to another user or agent, or the agent is retired.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::VerdictsMemory.record[]
+
+// tag::VerdictsMemory.request_judge[]
+[#api-verdicts-request-judge]
+=== `request_judge()`
+
+[source,python]
+----
+async def memory.verdicts.request_judge(
+    scope: Scope,
+    *,
+    conversation_id: str | None = None,
+) -> None
+----
+
+Requests an assessment on the next flush with `outcome.runs` enabled. Clears earlier failures.
+
+A coroutine: call it with `await`.
+
+*Scope.* A user scope naming the conversation, or a session with write permission on its user.
+
+.Parameters of `request_judge()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+.Errors `request_judge()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|A configured daily limit would be exceeded.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The conversation belongs to another user or agent, or the agent is retired.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::VerdictsMemory.request_judge[]
+
+// tag::VerdictsMemory.list[]
+[#api-verdicts-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.verdicts.list(
+    scope: Scope,
+    *,
+    conversation_id: str | None = None,
+) -> list[Verdict]
+----
+
+Lists every verdict, newest first.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+*Returns* `+list[Verdict]+`. The complete assessment history.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::VerdictsMemory.list[]
+
+// tag::VerdictsMemory.effective[]
+[#api-verdicts-effective]
+=== `effective()`
+
+[source,python]
+----
+async def memory.verdicts.effective(
+    scope: Scope,
+    *,
+    conversation_id: str | None = None,
+) -> Verdict | None
+----
+
+Selects the newest human verdict, otherwise the newest conclusive model verdict.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access.
+
+.Parameters of `effective()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+*Returns* `+Verdict \| None+`. The selected assessment or `None`.
+
+.Errors `effective()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::VerdictsMemory.effective[]
+
+// tag::VerdictsMemory.state[]
+[#api-verdicts-state]
+=== `state()`
+
+[source,python]
+----
+async def memory.verdicts.state(
+    scope: Scope,
+    *,
+    conversation_id: str | None = None,
+) -> str
+----
+
+Checks the most recent request for a model assessment.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access. An agent’s wide reader may check the state by id.
+
+.Parameters of `state()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+*Returns* `+str+`. One of `none`, `waiting`, `failed` or `done`.
+
+.Errors `state()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::VerdictsMemory.state[]
+// end::VerdictsMemory[]
+
+// tag::RunSetsMemory[]
+// tag::RunSetsMemory.head[]
+[#api-run-sets]
+== `memory.run_sets`
+
+Class `RunSetsMemory`, reached as `memory.run_sets`.
+
+Store a fixed selection of runs, measure surviving members and export their records.
+
+// end::RunSetsMemory.head[]
+
+// tag::RunSetsMemory.create[]
+[#api-run-sets-create]
+=== `create()`
+
+[source,python]
+----
+async def memory.run_sets.create(
+    scope: Scope,
+    *,
+    name: str,
+    conversation_ids: Sequence[str],
+    description: str | None = None,
+    filter: str | None = None,
+    held_out: bool = False,
+    agent_id: str | None = None,
+) -> RunSet
+----
+
+Validates membership and freezes the selected ids.
+
+A coroutine: call it with `await`.
+
+*Scope.* Read permission on the set’s agent. A workspace scope must name an agent.
+
+.Parameters of `create()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+name+` (keyword only)
+|`+str+`
+|required
+|Nonempty display name.
+
+|`+conversation_ids+` (keyword only)
+|`+Sequence[str]+`
+|required
+|Run ids belonging to the target agent.
+
+|`+description+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Description of the selection.
+
+|`+filter+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Description of the selection. Never evaluated.
+
+|`+held_out+` (keyword only)
+|`+bool+`
+|`+False+`
+|Whether skill distillation must skip these runs.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+RunSet+`. The new set.
+
+.Errors `create()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunSetsMemory.create[]
+
+// tag::RunSetsMemory.list[]
+[#api-run-sets-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.run_sets.list(scope: Scope) -> list[RunSet]
+----
+
+Lists readable run sets.
+
+A coroutine: call it with `await`.
+
+*Scope.* Read permission on the set’s agent.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|===
+
+*Returns* `+list[RunSet]+`. Sets ordered by creation time.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunSetsMemory.list[]
+
+// tag::RunSetsMemory.get[]
+[#api-run-sets-get]
+=== `get()`
+
+[source,python]
+----
+async def memory.run_sets.get(scope: Scope, run_set_id: str) -> RunSet
+----
+
+Resolves surviving member ids, including reassigned runs.
+
+A coroutine: call it with `await`.
+
+*Scope.* Read permission on the set’s agent.
+
+.Parameters of `get()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+run_set_id+`
+|`+str+`
+|required
+|Id of the set.
+
+|===
+
+*Returns* `+RunSet+`. The named set.
+
+.Errors `get()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunSetsMemory.get[]
+
+// tag::RunSetsMemory.compare[]
+[#api-run-sets-compare]
+=== `compare()`
+
+[source,python]
+----
+async def memory.run_sets.compare(
+    scope: Scope,
+    left_id: str,
+    right_id: str,
+) -> RunSetComparison
+----
+
+Computes live measurements and differences for two sets.
+
+A coroutine: call it with `await`.
+
+*Scope.* Read permission on the set’s agent. Both sets must be readable. Numbers-only access suffices for the runs.
+
+.Parameters of `compare()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+left_id+`
+|`+str+`
+|required
+|Id of the baseline set.
+
+|`+right_id+`
+|`+str+`
+|required
+|Id of the comparison set.
+
+|===
+
+*Returns* `+RunSetComparison+`. Measurements of both sets and their difference.
+
+.Errors `compare()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunSetsMemory.compare[]
+
+// tag::RunSetsMemory.export[]
+[#api-run-sets-export]
+=== `export()`
+
+[source,python]
+----
+async def memory.run_sets.export(
+    scope: Scope,
+    run_set_id: str,
+    path: str | os.PathLike[str],
+) -> int
+----
+
+Writes one JSON object per surviving member in a new file with mode 0600. An existing path raises `FileExistsError`.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a read of every member’s user space that includes run text.
+
+.Parameters of `export()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+run_set_id+`
+|`+str+`
+|required
+|Id of the set.
+
+|`+path+`
+|`+str \| os.PathLike[str]+`
+|required
+|New JSON Lines file to create.
+
+|===
+
+*Returns* `+int+`. Number of records written.
+
+.Errors `export()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunSetsMemory.export[]
+// end::RunSetsMemory[]
+
+// tag::RunsMemory[]
+// tag::RunsMemory.head[]
+[#api-runs]
+== `memory.runs`
+
+Class `RunsMemory`, reached as `memory.runs`.
+
+Inspect and record runs with `agents.enabled`. Each conversation is a run.
+
+// end::RunsMemory.head[]
+
+// tag::RunsMemory.start[]
+[#api-runs-start]
+=== `start()`
+
+[source,python]
+----
+async def memory.runs.start(
+    scope: Scope,
+    *,
+    task: str | None = None,
+    kind: str | None = None,
+    subject: str | None = None,
+    started_at: datetime | None = None,
+) -> Run
+----
+
+Records run details, creating the conversation if needed.
+
+A coroutine: call it with `await`.
+
+*Scope.* A user scope naming the conversation, or a session with write permission on its user.
+
+.Parameters of `start()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+task+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Task to record.
+
+|`+kind+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Category chosen by the application.
+
+|`+subject+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Subject of this run.
+
+|`+started_at+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Timezone-aware start, no later than the first message.
+
+|===
+
+*Returns* `+Run+`. The current run.
+
+.Errors `start()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|A configured daily limit would be exceeded.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The conversation belongs to another user or agent, or the agent is retired.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.start[]
+
+// tag::RunsMemory.complete[]
+[#api-runs-complete]
+=== `complete()`
+
+[source,python]
+----
+async def memory.runs.complete(
+    scope: Scope,
+    *,
+    task: str | None = None,
+    outcome: str | None = None,
+    success: bool | None = None,
+    started_at: datetime | None = None,
+    completed_at: datetime | None = None,
+) -> Run
+----
+
+Records the completion time, recalculates duration and requests summarization. Creates the conversation if needed.
+
+A coroutine: call it with `await`.
+
+*Scope.* A user scope naming the conversation, or a session with write permission on its user.
+
+.Parameters of `complete()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+task+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Task to record.
+
+|`+outcome+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|What happened.
+
+|`+success+` (keyword only)
+|`+bool \| None+`
+|`+None+`
+|Whether the task succeeded. Omit if unknown.
+
+|`+started_at+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Timezone-aware start, no later than the first message.
+
+|`+completed_at+` (keyword only)
+|`+datetime \| None+`
+|`+None+`
+|Timezone-aware finish at or after the start and the last message. Defaults to now.
+
+|===
+
+*Returns* `+Run+`. The completed run.
+
+.Errors `complete()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
+|A configured daily limit would be exceeded.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The conversation belongs to another user or agent, or the agent is retired.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.complete[]
+
+// tag::RunsMemory.get[]
+[#api-runs-get]
+=== `get()`
+
+[source,python]
+----
+async def memory.runs.get(
+    scope: Scope,
+    *,
+    conversation_id: str | None = None,
+) -> Run | None
+----
+
+Reads a run with all its messages, steps and tool calls.
+
+A coroutine: call it with `await`.
+
+*Scope.* A user scope with a conversation, a workspace with a conversation id, or a session with access to run text.
+
+.Parameters of `get()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Run id for a workspace call or a session reading another run.
+
+|===
+
+*Returns* `+Run \| None+`. The run or `None`. A session receives `NotFoundError` for an unknown run.
+
+.Errors `get()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.get[]
+
+// tag::RunsMemory.list[]
+[#api-runs-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.runs.list(
+    scope: Scope,
+    *,
+    limit: int = 50,
+    after: str | None = None,
+    agent_id: str | None = None,
+) -> Page[RunSummary]
+----
+
+Lists runs by descending start time and then ascending id.
+
+A coroutine: call it with `await`.
+
+*Scope.* The user’s runs, an agent’s numbers or workspace runs, according to the scope or session grants.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+limit+` (keyword only)
+|`+int+`
+|`+50+`
+|Page size, from one to 1,000.
+
+|`+after+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Cursor from the previous page.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Workspace filter. The empty string selects Unassigned.
+
+|===
+
+*Returns* `+Page[RunSummary]+`. A page of summaries.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.list[]
+
+// tag::RunsMemory.assign[]
+[#api-runs-assign]
+=== `assign()`
+
+[source,python]
+----
+async def memory.runs.assign(
+    scope: Scope,
+    conversation_ids: Sequence[str],
+    agent_id: str,
+) -> int
+----
+
+Moves runs and memories supported solely by them to one active agent in a single transaction.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `assign()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+conversation_ids+`
+|`+Sequence[str]+`
+|required
+|Ids of all runs to move together.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|===
+
+*Returns* `+int+`. Number of runs whose agent changed.
+
+.Errors `assign()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.assign[]
+
+// tag::RunsMemory.stats[]
+[#api-runs-stats]
+=== `stats()`
+
+[source,python]
+----
+async def memory.runs.stats(scope: Scope, *, agent_id: str | None = None) -> AgentStats
+----
+
+Computes counts and rates from the selected runs.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice.
+
+.Parameters of `stats()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+AgentStats+`. Totals and averages.
+
+.Errors `stats()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.stats[]
+
+// tag::RunsMemory.daily[]
+[#api-runs-daily]
+=== `daily()`
+
+[source,python]
+----
+async def memory.runs.daily(
+    scope: Scope,
+    days: int,
+    tz: str,
+    window: int | None = None,
+    *,
+    agent_id: str | None = None,
+) -> list[DayPoint]
+----
+
+Groups runs by start date and includes days with no starts.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice.
+
+.Parameters of `daily()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+days+`
+|`+int+`
+|required
+|Number of calendar days, including today.
+
+|`+tz+`
+|`+str+`
+|required
+|IANA time zone name.
+
+|`+window+`
+|`+int \| None+`
+|`+None+`
+|Trailing days for the rate. Defaults to `runs.daily_window`.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[DayPoint]+`. Calendar days from oldest to newest.
+
+.Errors `daily()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.daily[]
+
+// tag::RunsMemory.markers[]
+[#api-runs-markers]
+=== `markers()`
+
+[source,python]
+----
+async def memory.runs.markers(
+    scope: Scope,
+    *,
+    agent_id: str | None = None,
+) -> list[Marker]
+----
+
+Lists criteria, skill and ontology changes.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice.
+
+.Parameters of `markers()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[Marker]+`. Events in time order.
+
+.Errors `markers()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.markers[]
+
+// tag::RunsMemory.add_marker[]
+[#api-runs-add-marker]
+=== `add_marker()`
+
+[source,python]
+----
+async def memory.runs.add_marker(
+    scope: Scope,
+    kind: str,
+    label: str,
+    at: datetime,
+    *,
+    agent_id: str | None = None,
+) -> Marker
+----
+
+Records a publication or ontology activation. Criteria changes create their own markers.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `add_marker()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+kind+`
+|`+str+`
+|required
+|Either `skill_published` or `ontology_activated`.
+
+|`+label+`
+|`+str+`
+|required
+|Display text. Keep run content out of this field.
+
+|`+at+`
+|`+datetime+`
+|required
+|Timezone-aware time of the event.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+Marker+`. The new marker.
+
+.Errors `add_marker()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.add_marker[]
+
+// tag::RunsMemory.tool_usage[]
+[#api-runs-tool-usage]
+=== `tool_usage()`
+
+[source,python]
+----
+async def memory.runs.tool_usage(
+    scope: Scope,
+    *,
+    agent_id: str | None = None,
+) -> list[ToolUsage]
+----
+
+Counts all statuses other than success as failures, including pending and cancelled calls. This differs from `get_tool_stats()`.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice.
+
+.Parameters of `tool_usage()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[ToolUsage]+`. Usage by tool name.
+
+.Errors `tool_usage()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.tool_usage[]
+
+// tag::RunsMemory.tool_gaps[]
+[#api-runs-tool-gaps]
+=== `tool_gaps()`
+
+[source,python]
+----
+async def memory.runs.tool_gaps(
+    scope: Scope,
+    *,
+    agent_id: str | None = None,
+) -> list[ToolGap]
+----
+
+Finds failed calls, timeouts and empty answers.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice. Only readers of run text see snippets.
+
+.Parameters of `tool_gaps()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[ToolGap]+`. Tools ordered by decreasing problem count.
+
+.Errors `tool_gaps()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.tool_gaps[]
+
+// tag::RunsMemory.unmet_criteria[]
+[#api-runs-unmet-criteria]
+=== `unmet_criteria()`
+
+[source,python]
+----
+async def memory.runs.unmet_criteria(
+    scope: Scope,
+    *,
+    agent_id: str | None = None,
+) -> list[UnmetCriterion]
+----
+
+Counts criteria missed on runs that still belong to the judging agent.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read and a read of the selected runs. Numbers-only grants suffice.
+
+.Parameters of `unmet_criteria()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[UnmetCriterion]+`. Unmet criteria ordered by number of runs.
+
+.Errors `unmet_criteria()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.unmet_criteria[]
+
+// tag::RunsMemory.step_vocabulary[]
+[#api-runs-step-vocabulary]
+=== `step_vocabulary()`
+
+[source,python]
+----
+async def memory.runs.step_vocabulary(
+    scope: Scope,
+    limit: int = 8,
+    *,
+    agent_id: str | None = None,
+) -> list[tuple[str, int]]
+----
+
+Counts recorded step actions.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read with access to the selected runs’ text.
+
+.Parameters of `step_vocabulary()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+limit+`
+|`+int+`
+|`+8+`
+|Maximum number of actions.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[tuple[str, int]]+`. The most frequent actions and their counts.
+
+.Errors `step_vocabulary()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.step_vocabulary[]
+
+// tag::RunsMemory.similar[]
+[#api-runs-similar]
+=== `similar()`
+
+[source,python]
+----
+async def memory.runs.similar(
+    scope: Scope,
+    query: str,
+    *,
+    agent_id: str,
+    k: int = 5,
+) -> list[RunSummary]
+----
+
+Ranks runs using their task or first user message, kind and shared entity names. Outcomes do not affect ranking.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read with access to the selected runs’ text.
+
+.Parameters of `similar()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+query+`
+|`+str+`
+|required
+|Text to compare with candidate runs.
+
+|`+agent_id+` (keyword only)
+|`+str+`
+|required
+|Target agent. Use an empty string for Unassigned.
+
+|`+k+` (keyword only)
+|`+int+`
+|`+5+`
+|Maximum number of results.
+
+|===
+
+*Returns* `+list[RunSummary]+`. The most similar runs.
+
+.Errors `similar()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.similar[]
+
+// tag::RunsMemory.observations[]
+[#api-runs-observations]
+=== `observations()`
+
+[source,python]
+----
+async def memory.runs.observations(
+    scope: Scope,
+    *,
+    classify: bool = True,
+    agent_id: str | None = None,
+) -> list[RunObservation]
+----
+
+Lists observations and optionally classifies them.
+
+A coroutine: call it with `await`.
+
+*Scope.* An agent or workspace read with access to the selected runs’ text.
+
+.Parameters of `observations()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+classify+` (keyword only)
+|`+bool+`
+|`+True+`
+|Classify by success and effective verdict.
+
+|`+agent_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Target agent. Use an empty string for Unassigned.
+
+|===
+
+*Returns* `+list[RunObservation]+`. The selected observations.
+
+.Errors `observations()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::RunsMemory.observations[]
+// end::RunsMemory[]
+
+// tag::AgentsMemory[]
+// tag::AgentsMemory.head[]
+[#api-agents]
+== `memory.agents`
+
+Class `AgentsMemory`, reached as `memory.agents`.
+
+Manage agents and their criteria with `agents.enabled`.
+
+// end::AgentsMemory.head[]
+
+// tag::AgentsMemory.create[]
+[#api-agents-create]
+=== `create()`
+
+[source,python]
+----
+async def memory.agents.create(
+    scope: Scope,
+    agent_id: str,
+    *,
+    name: str,
+    description: str | None = None,
+    domain: str | None = None,
+    framework: str | None = None,
+    judge_on_complete: bool = False,
+    expected_tools: Sequence[str] = (),
+    criteria: Sequence[str] = (),
+    by: str | None = None,
+    slug: str | None = None,
+    workspace_id: str | None = None,
+) -> Agent
+----
+
+Registers an agent. Repeating an identical registration reuses the record.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `create()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|`+name+` (keyword only)
+|`+str+`
+|required
+|Nonempty display name.
+
+|`+description+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Description of the agent.
+
+|`+domain+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Subject area.
+
+|`+framework+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Runtime or framework.
+
+|`+judge_on_complete+` (keyword only)
+|`+bool+`
+|`+False+`
+|Request a run assessment on completion.
+
+|`+expected_tools+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|Names of the expected tools.
+
+|`+criteria+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|Up to twenty nonempty criteria in order.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Editor id in a trusted program. A session supplies its principal.
+
+|`+slug+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Short name.
+
+|`+workspace_id+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Workspace id supplied by the application.
+
+|===
+
+*Returns* `+Agent+`. The registered agent.
+
+.Errors `create()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
+|An existing or retired id cannot be reused with these values.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.create[]
+
+// tag::AgentsMemory.update[]
+[#api-agents-update]
+=== `update()`
+
+[source,python]
+----
+async def memory.agents.update(
+    scope: Scope,
+    agent_id: str,
+    *,
+    by: str | None = None,
+    **changes: Any,
+) -> Agent
+----
+
+Changes the supplied fields. Changed criteria produce a numbered revision and a marker.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `update()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Editor id in a trusted program. A session supplies its principal.
+
+|`+**changes+`
+|`+Any+`
+|none
+|New values for any editable field accepted by `create()`.
+
+|===
+
+*Returns* `+Agent+`. The updated agent.
+
+.Errors `update()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.update[]
+
+// tag::AgentsMemory.get[]
+[#api-agents-get]
+=== `get()`
+
+[source,python]
+----
+async def memory.agents.get(scope: Scope, agent_id: str) -> Agent | None
+----
+
+Looks up one active or retired agent.
+
+A coroutine: call it with `await`.
+
+*Scope.* The workspace or the agent’s own wide reader.
+
+.Parameters of `get()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|===
+
+*Returns* `+Agent \| None+`. The agent or `None`.
+
+.Errors `get()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.get[]
+
+// tag::AgentsMemory.list[]
+[#api-agents-list]
+=== `list()`
+
+[source,python]
+----
+async def memory.agents.list(
+    scope: Scope,
+    *,
+    include_deleted: bool = False,
+) -> list[Agent]
+----
+
+Lists the registered agents by id.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `list()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+include_deleted+` (keyword only)
+|`+bool+`
+|`+False+`
+|Include retired agents.
+
+|===
+
+*Returns* `+list[Agent]+`. The matching agents.
+
+.Errors `list()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.list[]
+
+// tag::AgentsMemory.criteria[]
+[#api-agents-criteria]
+=== `criteria()`
+
+[source,python]
+----
+async def memory.agents.criteria(
+    scope: Scope,
+    agent_id: str,
+    revision: int | None = None,
+) -> CriteriaRevision | None
+----
+
+Reads an immutable revision of the criteria.
+
+A coroutine: call it with `await`.
+
+*Scope.* The workspace or the agent’s own wide reader.
+
+.Parameters of `criteria()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|`+revision+`
+|`+int \| None+`
+|`+None+`
+|Revision number. Omit for the current criteria.
+
+|===
+
+*Returns* `+CriteriaRevision \| None+`. The revision or `None`.
+
+.Errors `criteria()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The requested feature is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.criteria[]
+
+// tag::AgentsMemory.delete[]
+[#api-agents-delete]
+=== `delete()`
+
+[source,python]
+----
+async def memory.agents.delete(scope: Scope, agent_id: str) -> Agent
+----
+
+Retires the agent id. Its runs become Unassigned and its memories remain stored.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires a workspace scope or a session with share permission on the workspace.
+
+.Parameters of `delete()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The caller’s scope.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Id of the target agent.
+
+|===
+
+*Returns* `+Agent+`. The retired agent.
+
+.Errors `delete()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The referenced agent or run is missing or inaccessible.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The memory is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store is missing its schema record.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store has a different schema version or draft.
+
+|`ValueError`
+|An id, time or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission for this operation.
+
+|===
+
+// end::AgentsMemory.delete[]
+// end::AgentsMemory[]

@@ -77,6 +77,14 @@ class ScopeError(AgentMemoryError):
     conversation id already used by another user."""
 
 
+class QuotaError(AgentMemoryError):
+    """This write would exceed the agent's daily item quota."""
+
+
+class VisibilityError(AgentMemoryError):
+    """The caller's scope or grants do not allow this operation."""
+
+
 class IdConflictError(ScopeError):
     """A write gives an id that already names a record of its scope with other
     values. Ids are not reused: nothing is written."""

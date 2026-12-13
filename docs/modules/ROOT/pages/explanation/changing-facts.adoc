@@ -76,6 +76,24 @@ This differs from sections 5.1 to 5.3 of the protocol draft, where each space ca
 Reconciliation's `SUPERSEDED_BY` link joins two separate memories.
 Each retains its own identifier and revision history.
 
+[#lookup]
+== Reading a revision
+
+Use `memory.lookup(scope, identifier)` or `session.lookup(identifier)` to read a particular memory.
+Each result has the same public identifier and its own `rev`.
+If several heads are current they share a `conflict` value.
+Search shows the searchable head, and with agents enabled a context line carries its `conflict_id` beside the source ids without changing the text.
+
+Pass `rev` to read an earlier statement revision, a skill version or a retained entity contribution.
+For an entity contribution, the result shows the entity with that contribution's description.
+An earlier in-place revision whose content was replaced is unavailable.
+A merged entity retains its own identity and `merged_into` value.
+Lookup applies no expiry or ranking filter and returns no derivation links.
+
+Pass `origin` to check that an identifier belongs to the expected store.
+A different origin, a missing or forgotten revision, a draft skill and an unreadable memory all give the same `NotFoundError`.
+A grant for run counts or transcripts alone gives no access to the user's personal memory through lookup.
+
 == Facts your code writes
 
 `add_fact` adds a new statement every time it is called, unless it is given the id of a fact already stored, with the same values: then it returns that fact and changes nothing, and with other values it refuses.

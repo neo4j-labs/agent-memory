@@ -3,7 +3,7 @@
 
 include::partial$unreleased.adoc[]
 
-Calls that read or write memory take a `Scope`, and their queries filter on its user, so they never read or change another user's items.
+Calls that read or write memory take a `Scope`. Agents are off by default, so calls use the user partition unless you enable `agents.enabled`.
 `flush()` also accepts `None` to process every user's pending messages; with a `Scope`, it processes only that user, conversation, or the shared items.
 The `Tool` nodes are the other exception to user partitioning: there is one per tool name, shared by every user.
 A scope is a small, frozen value: create one per user, or per user and conversation, and pass it to each call.
@@ -12,6 +12,13 @@ xref:explanation/scope-and-isolation.adoc[] explains the design.
 include::partial$generated/api-scope.adoc[tag=Scope.head]
 
 Pass a `Scope` object: a plain string where a scope is expected raises `AttributeError`.
+
+Use `agent_id` and `team_id` only with agents enabled. They select the acting agent and the destination of a team write.
+A program scope can read the team it names. Session reads depend on grants.
+
+include::partial$generated/api-scope.adoc[tag=Scope.agent]
+
+include::partial$generated/api-scope.adoc[tag=Scope.workspace]
 
 include::partial$generated/api-scope.adoc[tag=Scope.shared]
 
@@ -30,6 +37,8 @@ include::partial$generated/api-scope.adoc[tag=Principal.head]
 include::partial$generated/api-scope.adoc[tag=Grant.head]
 
 include::partial$generated/api-scope.adoc[tag=SessionContext.head]
+
+include::partial$grant-sets.adoc[]
 
 == What each call does with `conversation_id`
 
@@ -58,7 +67,7 @@ Message ids, which callers gave before these rules, are held to the same length 
 == The shared scope
 
 `Scope("")`, with an empty `user_id`, is the shared scope.
-Items written in it are stored with no user at all, and only a shared scope reads them: a search in `Scope("alice")` does not find them, and a search in `Scope("")` finds nothing of Alice's.
+With agents enabled it reads workspace memory only. The remaining examples use the default configuration, with agents off. In this mode only a shared scope reads the shared partition: a search in `Scope("alice")` does not find them, and a search in `Scope("")` finds nothing of Alice's.
 `forget(Scope(""))` deletes every item stored with no user.
 Retention never applies to the shared scope, and `memory.retention` refuses it.
 

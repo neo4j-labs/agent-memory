@@ -2,7 +2,7 @@
 [NOTE]
 .Known limit: some reads still grow with the whole database
 ====
-For a user's scope, `short_term.list_sessions()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()` and `forget()` find the user's conversations, messages, traces, statements, entities, communities, skills, entity paths, reflections and aliases through the user's index, on Neo4j and on embedded Relate, so what they read grows with that user's memory.
+With agents off, the default, for a user's scope, `short_term.list_sessions()`, `reasoning.list_traces()`, `reasoning.get_tool_stats()` and `forget()` find the user's conversations, messages, traces, statements, entities, communities, skills, entity paths, reflections and aliases through the user's index, on Neo4j and on embedded Relate, so what they read grows with that user's memory.
 Two cases still read every node of a label, whoever it belongs to:
 
 * *The shared scope.* No index serves "no user", so listing, counting and forgetting with `Scope("")` read every user's conversations, messages or traces and keep the shared ones.

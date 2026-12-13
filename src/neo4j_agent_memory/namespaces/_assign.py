@@ -1,0 +1,99 @@
+"""Move only memories supported entirely by the reassigned runs."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import TYPE_CHECKING, Any, Sequence
+
+from neo4j_agent_memory import _identity, keys, queries as Q
+from neo4j_agent_memory.errors import NotFoundError
+from neo4j_agent_memory.forgetting import withdrawal_op
+from neo4j_agent_memory.namespaces._ids import required_id
+from neo4j_agent_memory.namespaces.agents import agent_record, workspace
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.contributions import reassign
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+
+Op = tuple[str, dict[str, Any]]
+
+
+async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: list[str]) -> list[Op]:
+    """Plan all changes before committing. Shared support always wins over a direct link."""
+    ops: list[Op] = []
+    selected = set(ids)
+    for label in ("Statement", "Entity", "Observation", "Reflection", "Skill"):
+        # A statement may have a direct conversation and explicit grounding as
+        # well. Reflections can reach runs through observations, skills through
+        # their version and traces. Keep links to runs left with another agent.
+        rows = await memory._read(
+            f"MATCH (n:{label} {{space: $space}}) "
+            "OPTIONAL MATCH (n)-[:EXTRACTED_FROM|GROUNDED_IN|DISTILLED_FROM|HAS_VERSION*1..3]->(x) "
+            "OPTIONAL MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(n) "
+            "RETURN n.id AS id, n.identifier AS identifier, n.rev AS rev, n.key AS key, "
+            "labels(n) AS kinds, n.conversationId AS direct, "
+            "collect(DISTINCT c.id) AS conversations, collect(DISTINCT x.conversationId) AS sources",
+            {"space": "agent:" + previous},
+        )
+        for row in rows:
+            support = set(row["conversations"]) | set(row["sources"])
+            if row["direct"]:
+                support.add(row["direct"])
+            if not support or not support <= selected:
+                continue
+            kind = next((k for k in row["kinds"] if k in ("Fact", "Preference", "Decision", "Rule")), label)
+            params = {**keys.mint("assign", scope=scope), "id": row["id"], "old": "agent:" + previous,
+                      "agentId": agent, "space": "agent:" + agent, "now": memory._now()}
+            if row["identifier"] and row["rev"]:
+                ops.append(withdrawal_op(memory, identifier=row["identifier"], rev=row["rev"], space=params["old"],
+                                         by=params["stamp"]["principalId"], by_kind=params["stamp"]["principalKind"]))
+            if label == "Entity" and row["key"]:
+                new_key = keys._key_part("a:" + agent) + "|" + row["key"].partition("|")[2]
+                found = await memory._read("MATCH (e:Entity {key: $key}) RETURN e.id AS id", {"key": new_key})
+                if found:
+                    args = {**params, **Scope("").params(), "sourceId": row["id"], "targetId": found[0]["id"],
+                            "canonicalName": None}
+                    ops.extend([(Q.ENTITY_MERGE, args), (Q.ENTITY_MERGE_REPOINT, args)])
+                    continue
+                params["newKey"] = new_key
+            text = (f"MATCH (n:{label} {{id: $id}}) WHERE n.space = $old "
+                    + _identity.update("n", kind, changed="true")
+                    + "SET n.space = $space, n.agentId = $agentId")
+            if "newKey" in params:
+                text += ", n.key = $newKey"
+            ops.append((text, params))
+    return ops
+
+
+async def assign(memory: Memory, scope: Scope, conversation_ids: Sequence[str], agent_id: str) -> int:
+    workspace(scope)
+    required_id(agent_id, "agent_id")
+    if isinstance(conversation_ids, (str, bytes)):
+        raise TypeError("conversation_ids must be a sequence of ids")
+    ids = list(dict.fromkeys(required_id(cid, "conversation_id") for cid in conversation_ids))
+    memory._writable()
+    async with memory._serial("workbench:agents"):
+        agent = await agent_record(memory, agent_id)
+        if not agent or agent["status"] != "active":
+            raise NotFoundError(f"unknown active agent {agent_id}")
+        rows = await memory._read(
+            "UNWIND $ids AS id MATCH (c:Conversation {id: id}) WHERE c.userId IS NOT NULL AND NOT c.userId IN $excluded "
+            "RETURN c.id AS id, c.agentId AS agent",
+            {"ids": ids, "excluded": sorted(await memory._forget.excluded_users())},
+        )
+        missing = set(ids).difference(r["id"] for r in rows)
+        if missing:
+            raise NotFoundError(f"unknown runs {sorted(missing)}")
+        by_agent = defaultdict(list)
+        for row in rows:
+            if row["agent"] != agent_id:
+                by_agent[row["agent"] or ""].append(row["id"])
+        ops = await reassign(memory, by_agent, agent_id, scope=scope)
+        for previous, run_ids in by_agent.items():
+            ops.extend(await _moves(memory, scope, previous, agent_id, run_ids))
+        if by_agent:
+            ops.append((Q.Workbench.ASSIGN, {"ids": ids, "agentId": agent_id}))
+            await memory._write_metadata(ops)
+        return sum(map(len, by_agent.values()))

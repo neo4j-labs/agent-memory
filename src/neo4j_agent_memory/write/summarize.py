@@ -218,7 +218,11 @@ class SummarizeStage:
             if len(page) < PAGE:
                 break
             page = await _pending(memory, conversation.id, (page[-1].index, page[-1].id))
-        out.extend(_Stretch(w, True) for w in builder.finish())
+        close = memory.config.agents.enabled and await memory._read(
+            "MATCH (c:Conversation {id: $conversationId}) WHERE c.summarizeRequestedAt IS NOT NULL RETURN c.id AS id",
+            {"conversationId": conversation.id},
+        )
+        out.extend(_Stretch(w, not close) for w in builder.finish())
         return out
 
     async def resolve_unit(self, run: Any, unit: Any, after: tuple[int, str] | None, through: tuple[int, str]) -> Any:
@@ -257,7 +261,7 @@ class SummarizeStage:
                 if stretch.open:
                     memo.add((oid, w.last.id, self.prompt))
                 continue
-            written.append({**mint(), "id": oid, "props": {
+            written.append({**mint("summarize", self.prompt, run.model), "id": oid, "props": {
                 "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                 "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                 "embedding": vector}})
@@ -265,8 +269,18 @@ class SummarizeStage:
             deleted += [i for i, row in existing.items() if row.get("startIndex") is not None and i not in expected
                         and i not in deleted]
         ops: list[tuple[str, dict[str, Any]]] = []
+        if memory.config.agents.enabled and stretches and not stretches[-1].open:
+            ops.append(("MATCH (c:Conversation {id: $conversationId}) REMOVE c.summarizeRequestedAt",
+                        {"conversationId": conversation.id}))
         if deleted:
             ops.append((Q.OBSERVATIONS_DELETE, {"conversationId": conversation.id, "observationIds": sorted(deleted)}))
+        if memory.config.agents.enabled:
+            from neo4j_agent_memory.write.contributions import agent_of
+
+            agent = await agent_of(memory, conversation.id)
+            placement = {"space": "agent:" + agent, "agentId": agent, "userId": conversation.user_id}
+            for row in written:
+                row["props"].update(placement)
         if written:
             ops.append((Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": now}))
         current = {i: row for i, row in existing.items() if i not in deleted}
@@ -275,6 +289,8 @@ class SummarizeStage:
         reflection_ops = []
         if "conversation" in config.levels:
             reflection_ops = await self._reflection(run, conversation.id, sorted(current.values(), key=lambda r: (r["startIndex"] if isinstance(r.get("startIndex"), int) else -1, r["id"])))
+            if memory.config.agents.enabled and reflection_ops:
+                reflection_ops[0][1]["props"].update(placement)
             ops += reflection_ops
         if ops and not await run.write_for_user(conversation.user_id or "", ops):
             return False
@@ -323,7 +339,7 @@ class SummarizeStage:
         props = {"content": text, "sourceObsIds": [o["id"] for o in observations], "embedding": vector, "inputKey": key,
                  "startTime": min((o["startTime"] for o in observations if o.get("startTime")), default=None),
                  "endTime": max((o["endTime"] for o in observations if o.get("endTime")), default=None)}
-        params = {**mint(), "conversationId": conversation_id, "reflectionId": rid, "props": props, "now": run.memory._now()}
+        params = {**mint("summarize", self.prompt, run.model), "conversationId": conversation_id, "reflectionId": rid, "props": props, "now": run.memory._now()}
         return [(Q.REFLECTION_WRITE, params), (Q.REFLECTIONS_SUPERSEDE, params)]
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
@@ -349,10 +365,16 @@ class SummarizeStage:
         for s, text, vector in zip(chosen, replies, vectors):
             if text:
                 w = s.window
-                written.append({**mint(), "id": self._observation_id(conversation.id, s), "props": {
+                written.append({**mint("summarize", self.prompt, run.model), "id": self._observation_id(conversation.id, s), "props": {
                     "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                     "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                     "embedding": vector}})
+        if memory.config.agents.enabled and written:
+            from neo4j_agent_memory.write.contributions import agent_of
+
+            agent = await agent_of(memory, conversation.id)
+            for row in written:
+                row["props"].update(space="agent:" + agent, agentId=agent, userId=conversation.user_id)
         if written and await run.write_for_user(scope.user_id, [
             (Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": memory._now()})
         ]):
@@ -366,6 +388,18 @@ class SummarizeStage:
             return
         memory = run.memory
         selection = run.selection
+        if memory.config.agents.enabled:
+            from neo4j_agent_memory.write.contributions import agent_of
+
+            conversations = await memory._read(
+                selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), selection.params())
+            agents = {await agent_of(memory, c["id"]) for c in conversations}
+            for agent in sorted(agents):
+                space = "agent:" + agent
+                prior = await memory._read(Q.AGENT_REFLECTIONS, {"space": space})
+                plan = await self._plan(run, space, {r["id"]: r for r in prior})
+                await self._apply(run, plan)
+            return
         stored: dict[str, list[dict[str, Any]]] = {}
         reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
         for row in await memory._read(reflections, selection.params()):
@@ -386,8 +420,13 @@ class SummarizeStage:
     async def _plan(self, run: Any, user: str, stored: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         """What one user's user-level reflections should be; their calls made concurrently."""
         memory, config = run.memory, self.config
-        starts = await memory._read(Q.CONVERSATION_STARTS, {"userId": user})
-        nodes = await memory._read(Q.SUMMARY_NODES_USER, {"userId": user})
+        if memory.config.agents.enabled:
+            params = {"agentId": user.removeprefix("agent:"), "space": user}
+            starts = await memory._read(Q.AGENT_CONVERSATION_STARTS, params)
+            nodes = await memory._read(Q.AGENT_SUMMARIES, params)
+        else:
+            starts = await memory._read(Q.CONVERSATION_STARTS, {"userId": user})
+            nodes = await memory._read(Q.SUMMARY_NODES_USER, {"userId": user})
         by_conversation: dict[str, list[dict[str, Any]]] = {}
         for row in nodes:
             by_conversation.setdefault(row["conversationId"], []).append(row)
@@ -419,6 +458,7 @@ class SummarizeStage:
             period = {"id": rid, "kind": "period", "inputs": group, "inputKey": key,
                       "startTime": min((g["startTime"] for g in group if g.get("startTime")), default=None),
                       "endTime": max((g["endTime"] for g in group if g.get("endTime")), default=None)}
+            period["owners"] = {g["userId"] for g in group if g.get("userId")}
             known = stored.get(rid)
             if known is not None and known.get("inputKey") == key:
                 period["content"] = known.get("content") or ""
@@ -436,6 +476,7 @@ class SummarizeStage:
             recurring = {"id": rid, "kind": "recurring", "inputs": inputs, "inputKey": key,
                          "startTime": min((i["startTime"] for i in inputs if i.get("startTime")), default=None),
                          "endTime": max((i["endTime"] for i in inputs if i.get("endTime")), default=None)}
+            recurring["owners"] = set().union(*(p["owners"] for p in periods[-config.recurring_max_periods:]))
             wanted.add(rid)
             known = stored.get(rid)
             if known is None or known.get("inputKey") != key:
@@ -469,8 +510,17 @@ class SummarizeStage:
                      "inputKey": reflection["inputKey"], "sourceIds": sources, "startTime": reflection["startTime"],
                      "endTime": reflection["endTime"], "updatedAt": now}
             base = {"reflectionId": reflection["id"]}
+            if memory.config.agents.enabled:
+                owners = reflection["owners"]
+                props.update(space=plan["user"], agentId=plan["user"].removeprefix("agent:"),
+                             userId=next(iter(owners)) if len(owners) == 1 else None)
+                grounded = {**base, "space": plan["user"], "sourceIds": sources}
+                ops += [(Q.USER_REFLECTION_WRITE, {**mint("summarize", self.prompt, run.model), **base, "props": props, "now": now}),
+                        (Q.USER_REFLECTION_GROUNDING_CLEAR, base),
+                        (Q.AGENT_REFLECTION_GROUNDING, grounded)]
+                continue
             grounded = {**base, "userId": plan["user"], "sourceIds": sources}
-            ops += [(Q.USER_REFLECTION_WRITE, {**mint(), **base, "props": props, "now": now}),
+            ops += [(Q.USER_REFLECTION_WRITE, {**mint("summarize", self.prompt, run.model), **base, "props": props, "now": now}),
                     (Q.USER_REFLECTION_GROUNDING_CLEAR, base),
                     (Q.USER_REFLECTION_GROUNDED_IN_REFLECTIONS, grounded),
                     (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, grounded)]

@@ -23,7 +23,7 @@ class ForgetStep:
             return ""
         # The transactional skill match already yields versions alongside
         # their owner. In a bounded job only the children are safe to erase
-        # until the owner's last version (and pending head) is gone.
+        # while any revision or concurrent head remains.
         if self.versions:
             return (f"OPTIONAL MATCH ({self.target})-[:EARLIER_REVISION|HAS_VERSION]->(prior) "
                     f"WHERE prior:MemoryRevision OR prior:SkillVersion "
@@ -41,13 +41,22 @@ class ForgetStep:
             return self._statement(delete_with_revisions(self.target))
         return self._statement(self.action)
 
+    def _batch(self) -> str:
+        order = f" ORDER BY {self.target}.id" if self.revisions else ""
+        return self._before_limit() + f"WITH {self.target}{order} LIMIT $batchNodes "
+
     @cached_property
     def bounded(self) -> str:
-        return self._statement(self._before_limit() + f"WITH {self.target} LIMIT $batchNodes {self.action}")
+        return self._statement(self._batch() + self.action)
 
     @cached_property
     def remaining(self) -> str:
-        return self._statement(self._before_limit() + f"WITH {self.target} LIMIT $batchNodes RETURN count({self.target}) AS n")
+        refs = ""
+        if self.revisions:
+            v = self.target
+            refs = (f", collect(CASE WHEN {v}.identifier IS NOT NULL AND NOT {v}:MemoryRevision THEN "
+                    f"{{identifier: {v}.identifier, space: {v}.space}} END) AS refs")
+        return self._statement(self._batch() + f"RETURN count({self.target}) AS n" + refs)
 
 
 def delete_with_revisions(target: str) -> str:

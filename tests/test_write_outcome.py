@@ -109,7 +109,7 @@ def test_the_values_and_their_checks():
     assert {k for k in flat if k.startswith("outcome.")} == {
         "outcome.enabled", "outcome.model", "outcome.prompt", "outcome.conversations", "outcome.roles",
         "outcome.min_messages", "outcome.rejudge_growth", "outcome.input_chars", "outcome.max_message_chars",
-        "outcome.max_reason_chars", "outcome.max_items"}
+        "outcome.max_reason_chars", "outcome.max_items", "outcome.runs", "outcome.criteria_prompt"}
     assert MemoryConfig().with_values({"outcome.conversations": True}).outcome.conversations  # read, judge none
     for bad in ({"outcome.prompt": "outcome-v9"}, {"outcome.rejudge_growth": -0.1},
                 {"outcome.min_messages": 0}, {"outcome.roles": ["robot"]}, {"outcome.model": ""}):
@@ -670,11 +670,11 @@ def test_outcome_v2_is_a_name_never_the_default_and_outcome_v1_is_unchanged():
     assert CONVERSATION_PROMPT == {"outcome-v1": "outcome-v1", "outcome-v2": "outcome-v1", "outcome-v3": "outcome-v1"}
     # The reply and its check are one for both prompts, as before.
     assert _sha(json.dumps(Judged.model_json_schema(), sort_keys=True)) == JUDGED_SCHEMA_SHA256
-    # No new configuration value: the default configuration, and so its hash, is unchanged.
+    # Include the independent run judge in the current configuration inventory.
     assert {k for k in MemoryConfig().to_dict() if k.startswith("outcome.")} == {
         "outcome.enabled", "outcome.model", "outcome.prompt", "outcome.conversations", "outcome.roles",
         "outcome.min_messages", "outcome.rejudge_growth", "outcome.input_chars", "outcome.max_message_chars",
-        "outcome.max_reason_chars", "outcome.max_items"}
+        "outcome.max_reason_chars", "outcome.max_items", "outcome.runs", "outcome.criteria_prompt"}
 
 
 def test_outcome_v2_judges_conduct_with_the_score_kept_and_relies_on_the_record():

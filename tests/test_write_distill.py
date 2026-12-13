@@ -450,6 +450,8 @@ async def test_statements_are_user_level_and_keep_their_conversation(store):
     await memory.remember(Scope("u1", conversation_id="c2"), turns(1, prefix="second"))
     await memory.remember(Scope("u2", conversation_id="c3"), turns(1, prefix="third"))
     await memory.flush()
+    assert await store.read("MATCH (s:Statement) RETURN DISTINCT s.stage AS stage, s.prompt AS prompt, s.model AS model",
+                            {}) == [{"stage": "distill", "prompt": "distill-v1", "model": "fake-model"}]
     found = await memory.long_term.search_facts(Scope("u1"), "message trip", limit=10)
     assert sorted((f.conversation_id, f.text) for f in found.items()) == [
         ("c1", "The user said: first message 0 about the trip"), ("c2", "The user said: second message 0 about the trip")]
@@ -626,11 +628,12 @@ def test_distill_versions_differ_only_in_rules_6_and_9():
 def test_distill_v2_is_a_built_in_name_and_v1_stays_the_default():
     from neo4j_agent_memory.config import DISTILL_PROMPTS
 
-    assert DISTILL_PROMPTS == ("distill-v1", "distill-v2")
+    assert DISTILL_PROMPTS == ("distill-v1", "distill-v2", "distill-v3")
     assert MemoryConfig().distill.prompt == "distill-v1"
     assert ON.with_values({"distill.prompt": "distill-v2"}).distill.prompt == "distill-v2"
+    assert ON.with_values({"distill.prompt": "distill-v3"}).distill.prompt == "distill-v3"
     with pytest.raises(ConfigError):
-        ON.with_values({"distill.prompt": "distill-v3"})
+        ON.with_values({"distill.prompt": "distill-v4"})
 
 
 def _words(text: str) -> list[str]:

@@ -76,6 +76,8 @@ One kind of entry holds what a change alters in stored data (schema draft change
 
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Mapping
@@ -86,7 +88,7 @@ RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "ou
                         "write_stages"})
 
 
-def _unchanged(params: Mapping[str, Any]) -> dict[str, Any]:
+def _unchanged(params: Mapping[str, Any], variant: str = "") -> dict[str, Any]:
     return dict(params)
 
 
@@ -97,11 +99,11 @@ class Replacement:
     new: tuple[str, ...]
     recordings: frozenset[str]
     added: Mapping[str, Any] = field(default_factory=dict)
-    rewrite: Callable[[Mapping[str, Any]], dict[str, Any]] = _unchanged
+    rewrite: Callable[[Mapping[str, Any], str], dict[str, Any]] = _unchanged
 
     def __post_init__(self) -> None:
         assert self.recordings <= RECORDINGS, self.recordings - RECORDINGS
-        assert self.new != (self.old,)  # a statement kept is listed with what it is now sent with
+        assert self.new != (self.old,) or self.rewrite is not _unchanged or self.added
 
 
 # ADR 0228: the read path's fulltext legs return the index's page size with their rows.
@@ -164,7 +166,7 @@ _ALIAS_IDS = {pair: alias for pair, alias, _ in _ALIASES}
 _ALIAS_USER = "u1"
 
 
-def _alias_rows(params: Mapping[str, Any]) -> dict[str, Any]:
+def _alias_rows(params: Mapping[str, Any], variant: str = "") -> dict[str, Any]:
     """RESOLVE_ALIASES_WRITE's recorded `norms` as the rows it is sent now, each with its alias id."""
     rows = [{"id": _ALIAS_IDS[(params["targetId"], norm)], "norm": norm} for norm in params["norms"]]
     return {**{key: value for key, value in params.items() if key != "norms"}, "rows": rows}
@@ -198,7 +200,7 @@ _RECORDED_OUTCOME_CONVERSATIONS = (
 )
 
 
-def _over_fetched(params: Mapping[str, Any]) -> dict[str, Any]:
+def _over_fetched(params: Mapping[str, Any], variant: str = "") -> dict[str, Any]:
     """A message vector leg's recorded parameters, with the $fetch it is sent now."""
     return {**params, "fetch": params["k"] * _RECORDED_OVERFETCH}
 
@@ -224,7 +226,7 @@ def _message_ids(params: Mapping[str, Any]) -> list[str]:
     return [row["id"] for row in params["messages"]]
 
 
-def _with_message_ids(params: Mapping[str, Any]) -> dict[str, Any]:
+def _with_message_ids(params: Mapping[str, Any], variant: str = "") -> dict[str, Any]:
     return {**params, "ids": _message_ids(params)}
 
 # Every other search ordered by score alone gains the same final keys (older first), which
@@ -263,7 +265,300 @@ _MESSAGE_VECTOR_LEGS = (
 )
 _MESSAGE_LEGS = (*_MESSAGE_VECTOR_LEGS, _MESSAGE_FULLTEXT_SEARCH, Q.MESSAGE_FULLTEXT_PAGED)
 
+
+_MINTED = {"identifier": "<identifier>", "rev": "<rev>"}
+
+
+_JUDGED = "4cfa7885-59d1-57dc-80c6-1430962e2055"
+_ADDED_ENTITY = "b11c8660-6715-5e89-9072-d49ffb1c9dab"
+
+
+def _stamp(stage: str, variant: str, *, judged: bool = False) -> dict:
+    """A fixture's prompt choices are fixed, including two extractors on identical data."""
+    prompts = {
+        "extract": ("graphrag-core-properties" if variant.startswith("properties/") else
+                    "graphrag-core" if variant == "general" else "extract-v1"),
+        "learn": "skills-v2" if variant.startswith("rules/") else "skills-v1",
+        "resolve": "judge-v2" if judged else None,
+        "distill": "distill-v1",
+        "summarize": "summarize-v1",
+    }
+    prompt = prompts.get(stage)
+    return {"stage": stage, "prompt": prompt, "model": "fake-model" if prompt else None,
+            "principalId": None, "principalKind": None}
+
+
+def _mint_rows(field: str, stage: str):
+    def rewrite(params, variant=""):
+        def stamp(row):
+            if stage != "fact":
+                return _stamp(stage, variant)
+            if row["props"].get("kind") == "property":
+                return _stamp("extract", variant)
+            return _stamp("distill" if "messageIndex" in row["props"] else "explicit", variant)
+
+        return {**params, field: [{**row, **_MINTED, "stamp": stamp(row)} for row in params[field]]}
+
+    return rewrite
+
+
+def _resolve(params, variant=""):
+    return {**params, **_MINTED, "stamp": _stamp("resolve", variant, judged=params["targetId"] == _JUDGED)}
+
+
+# Historical statements before public identity and revision history.
+_OLD_DELETE_SCOPE_STATEMENTS = (
+    'MATCH (s:Statement) WHERE (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND '
+    '($conversationId IS NULL OR s.conversationId = $conversationId) DETACH DELETE s'
+)
+_OLD_DELETE_SCOPE_ENTITIES = (
+    'MATCH (e:Entity) WHERE $conversationId IS NULL AND (e.userId = $userId OR ($userId IS NULL AND '
+    'e.userId IS NULL)) DETACH DELETE e'
+)
+_OLD_ENTITIES_WRITE = (
+    'UNWIND $entities AS row MERGE (e:Entity {key: row.key}) ON CREATE SET e.id = row.id, e.name = '
+    'row.name, e.canonicalName = row.name, e.normName = row.normName, e.type = row.type, e.userId = '
+    '$userId, e.workspaceId = $workspaceId, e.createdAt = $now WITH e, row WHERE (e.userId = $userId OR '
+    '($userId IS NULL AND e.userId IS NULL)) OPTIONAL MATCH (t:Entity {id: e.mergedInto}) WHERE (t.userId '
+    '= $userId OR ($userId IS NULL AND t.userId IS NULL)) WITH row, coalesce(t, e) AS live SET '
+    'live.updatedAt = $now, live.description = coalesce(row.description, live.description), live.embedding '
+    '= CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding ELSE '
+    'row.embedding END, live.aliases = CASE WHEN row.name = live.name OR row.name IN '
+    'coalesce(live.aliases, []) THEN live.aliases ELSE coalesce(live.aliases, []) + row.name END'
+)
+_OLD_ENTITY_BY_KEY = (
+    'MATCH (e:Entity {key: $key}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) '
+    'RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS '
+    'canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, '
+    'e.updatedAt AS updatedAt, e.mergedInto AS mergedInto'
+)
+_OLD_ENTITY_BY_ID = (
+    'MATCH (e:Entity {id: $entityId}) WHERE (e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) '
+    'RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS description, e.canonicalName AS '
+    'canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS userId, e.createdAt AS createdAt, '
+    'e.updatedAt AS updatedAt, e.mergedInto AS mergedInto'
+)
+_OLD_ENTITY_MERGE = (
+    'MATCH (s:Entity {id: $sourceId}), (t:Entity {id: $targetId}) WHERE (s.userId = $userId OR ($userId IS '
+    'NULL AND s.userId IS NULL)) AND (t.userId = $userId OR ($userId IS NULL AND t.userId IS NULL)) AND '
+    's.mergedInto IS NULL AND t.mergedInto IS NULL SET s.mergedInto = t.id, s.mergedAt = $now, t.updatedAt '
+    '= $now, t.canonicalName = coalesce($canonicalName, t.canonicalName), t.aliases = reduce(acc = [], a '
+    'IN coalesce(t.aliases, []) + [s.name] + coalesce(s.aliases, []) | CASE WHEN a = t.name OR a IN acc '
+    'THEN acc ELSE acc + a END)'
+)
+_OLD_FACTS_WRITE = (
+    'UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Fact, s.userId = $userId '
+    'WITH s, row WHERE s:Fact AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) SET s += '
+    'row.props'
+)
+_OLD_PREFERENCES_WRITE = (
+    'UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Preference, s.userId = '
+    '$userId WITH s, row WHERE s:Preference AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS '
+    'NULL)) SET s += row.props'
+)
+_OLD_STATEMENTS_BY_ID = (
+    'MATCH (s:Statement) WHERE s.id IN $ids AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS '
+    'NULL)) RETURN s.id AS id, labels(s) AS labels, s.userId AS userId, s.conversationId AS '
+    'conversationId, s.text AS text, s.subject AS subject, s.predicate AS predicate, s.object AS object, '
+    's.category AS category, s.preference AS preference, s.context AS context, s.kind AS kind, s.saidAt AS '
+    'saidAt'
+)
+_OLD_DECISIONS_WRITE = (
+    'UNWIND $statements AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Decision, s.userId = '
+    '$userId WITH s, row WHERE s:Decision AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS '
+    'NULL)) SET s += row.props'
+)
+_OLD_ENTITIES_EXTRACT_WRITE = (
+    'UNWIND $entities AS row MERGE (e:Entity {key: row.key}) ON CREATE SET e.id = row.id, e.name = '
+    'row.name, e.canonicalName = row.name, e.normName = row.normName, e.type = row.type, e.userId = '
+    "$userId, e.workspaceId = $workspaceId, e.createdAt = $now, e.origin = 'extract' WITH e, row WHERE "
+    '(e.userId = $userId OR ($userId IS NULL AND e.userId IS NULL)) SET e.updatedAt = $now, e.description '
+    '= coalesce(e.description, row.description), e.embedding = CASE WHEN row.embedding IS NULL THEN '
+    'e.embedding ELSE row.embedding END, e.aliases = CASE WHEN row.name = e.name OR row.name IN '
+    'coalesce(e.aliases, []) THEN e.aliases ELSE coalesce(e.aliases, []) + row.name END'
+)
+_OLD_RESOLVE_TARGET_DESCRIPTION = (
+    'MATCH (t:Entity {id: $targetId}) WHERE (t.userId = $userId OR ($userId IS NULL AND t.userId IS NULL)) '
+    'AND t.description IS NULL SET t.description = $description, t.embedding = coalesce($embedding, '
+    't.embedding), t.updatedAt = $now'
+)
+_OLD_CONTEXT_ENTITIES = (
+    'MATCH (e:Entity) WHERE e.id IN $entityIds AND (e.userId = $userId OR ($userId IS NULL AND e.userId IS '
+    'NULL)) AND e.mergedInto IS NULL RETURN e.id AS id, e.name AS name, e.type AS type, e.description AS '
+    'description, e.canonicalName AS canonicalName, e.aliases AS aliases, e.key AS key, e.userId AS '
+    'userId, e.createdAt AS createdAt, e.updatedAt AS updatedAt, e.mergedInto AS mergedInto, e.normName AS '
+    'normName, e.mentionCount AS mentionCount'
+)
+_OLD_OBSERVATION_WRITE = (
+    'MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: '
+    'row.id}) ON CREATE SET o.conversationId = c.id, o.createdAt = $now WITH c, o, row WHERE '
+    'o.conversationId = c.id SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)'
+)
+_OLD_DELETE_SCOPE_SUMMARIES = (
+    'MATCH (c:Conversation) WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId IS NULL)) AND '
+    '($conversationId IS NULL OR c.id = $conversationId) MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) '
+    'WITH DISTINCT x DETACH DELETE x'
+)
+_OLD_CLEAR_SCOPE_COMMUNITY_SUMMARIES = (
+    'MATCH (c:Community) WHERE $conversationId IS NOT NULL AND $conversationFound AND (c.userId = $userId '
+    'OR ($userId IS NULL AND c.userId IS NULL)) REMOVE c.name, c.summary, c.summaryInputHash, '
+    'c.summaryPrompt, c.summaryModel, c.summarizedAt, c.summaryFailures, c.summaryError'
+)
+_OLD_SKILL_WRITE = (
+    "UNWIND $skills AS row MERGE (sk:Skill {id: row.id}) ON CREATE SET sk.origin = 'learn', sk.userId = "
+    '$userId, sk.workspaceId = $workspaceId, sk.createdAt = $now, sk.leaderTraceId = row.leaderTraceId '
+    "WITH sk, row WHERE sk.origin = 'learn' AND (sk.userId = $userId OR ($userId IS NULL AND sk.userId IS "
+    'NULL)) SET sk += row.props, sk.updatedAt = $now'
+)
+_OLD_SKILL_VERSION_WRITE = (
+    "MATCH (sk:Skill {id: $skillId}) WHERE sk.origin = 'learn' AND (sk.userId = $userId OR ($userId IS "
+    'NULL AND sk.userId IS NULL)) MERGE (sv:SkillVersion {id: $versionId}) ON CREATE SET sv.skillId = '
+    'sk.id WITH sk, sv WHERE sv.skillId = sk.id SET sv += $version MERGE (sk)-[:HAS_VERSION]->(sv)'
+)
+_OLD_RULES_WRITE = (
+    'UNWIND $rules AS row MERGE (s:Statement {id: row.id}) ON CREATE SET s:Rule, s.userId = $userId, '
+    's.text = row.text, s.category = row.category, s.saidAt = row.saidAt, s.createdAt = $now WITH s, row '
+    'WHERE s:Rule AND (s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) SET s.embedding = '
+    'row.embedding, s.updatedAt = $now'
+)
+_OLD_DELETE_SCOPE_SKILLS = (
+    "MATCH (sk:Skill) WHERE sk.origin = 'learn' AND (sk.userId = $userId OR ($userId IS NULL AND sk.userId "
+    'IS NULL)) AND ($conversationId IS NULL OR EXISTS { MATCH '
+    '(sk)-[:HAS_VERSION]->(:SkillVersion)-[:DISTILLED_FROM]->(rt:ReasoningTrace) WHERE rt.conversationId = '
+    '$conversationId AND (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS NULL)) }) OPTIONAL '
+    'MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS '
+    'doomed UNWIND doomed AS n DETACH DELETE n'
+)
+_OLD_FORGET_CONVERSATION_RULES = (
+    'MATCH (s:Statement)-[:GROUNDED_IN]->(x) WHERE $conversationId IS NOT NULL AND (s.userId = $userId OR '
+    '($userId IS NULL AND s.userId IS NULL)) AND s:Rule AND x.conversationId = $conversationId WITH '
+    'DISTINCT s WHERE NOT EXISTS { MATCH (s)-[:GROUNDED_IN]->(y) WHERE y.conversationId IS NULL OR '
+    'y.conversationId <> $conversationId } DETACH DELETE s'
+)
+_OLD_FORGET_DRAWN_USER_REFLECTIONS = (
+    'MATCH (c:Conversation) WHERE $conversationId IS NOT NULL AND (c.userId = $userId OR ($userId IS NULL '
+    'AND c.userId IS NULL)) AND c.id = $conversationId MATCH '
+    '(c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x)<-[:GROUNDED_IN*1..2]-(r:Reflection) WHERE r.conversationId '
+    'IS NULL AND r.userId IS NOT NULL AND r.userId = c.userId WITH DISTINCT r DETACH DELETE r'
+)
+
+_OLD_TRACE_WRITE = (
+    'MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = '
+    '$workspaceId, c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId '
+    'IS NULL AND c.userId IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) '
+    'MERGE (rt:ReasoningTrace {id: $traceId}) ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId '
+    'WITH c, rt WHERE rt.conversationId = c.id SET rt += $trace MERGE (c)-[:HAS_TRACE]->(rt)'
+)
+_OLD_STEP_WRITE = (
+    'MATCH (rt:ReasoningTrace {id: $traceId}) WHERE (rt.userId = $userId OR ($userId IS NULL AND rt.userId IS '
+    'NULL)) MATCH (c:Conversation {id: rt.conversationId}) OPTIONAL MATCH (rt)-[:HAS_STEP]->(prev:AgentStep) '
+    'WITH rt, c, coalesce(max(prev.stepNumber), 0) + 1 AS n MERGE (s:AgentStep {id: $stepId}) ON CREATE SET '
+    's.stepNumber = n, s.traceId = rt.id, s.conversationId = rt.conversationId WITH rt, c, s WHERE s.traceId = '
+    'rt.id SET s += $step, rt.updatedAt = $now MERGE (rt)-[h:HAS_STEP]->(s) ON CREATE SET h.order = '
+    's.stepNumber MERGE (c)-[:HAS_STEP]->(s)'
+)
+_OLD_TOOL_CALL_WRITE = (
+    'MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep {id: $stepId}) WHERE (rt.userId = $userId OR ($userId '
+    'IS NULL AND rt.userId IS NULL)) MERGE (tc:ToolCall {id: $toolCallId}) ON CREATE SET tc.stepId = s.id, '
+    'tc.conversationId = s.conversationId WITH s, tc WHERE tc.stepId = s.id SET tc += $toolCall MERGE '
+    '(s)-[:USED_TOOL]->(tc) MERGE (t:Tool {toolName: tc.toolName}) ON CREATE SET t.name = tc.toolName, '
+    't.createdAt = $now SET t.lastUsedAt = $now MERGE (tc)-[:INSTANCE_OF]->(t)'
+)
+_OLD_RELATIONSHIPS_WRITE = (
+    'UNWIND $relationships AS row MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) WHERE '
+    '(s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND (t.userId = $userId OR ($userId IS '
+    'NULL AND t.userId IS NULL)) AND s.mergedInto IS NULL AND t.mergedInto IS NULL MERGE '
+    '(s)-[r:$(row.type)]->(t) ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method SET r '
+    '+= row.props, r.lastSeenAt = $now'
+)
+_OLD_EXTRACTED_RELATIONSHIPS_WRITE = (
+    'UNWIND $relationships AS row MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) WHERE '
+    '(s.userId = $userId OR ($userId IS NULL AND s.userId IS NULL)) AND (t.userId = $userId OR ($userId IS '
+    'NULL AND t.userId IS NULL)) AND s.mergedInto IS NULL AND t.mergedInto IS NULL MERGE '
+    '(s)-[r:$(row.type)]->(t) ON CREATE SET r.id = row.id, r.firstSeenAt = row.seenAt, r.method = row.method '
+    'SET r.lastSeenAt = CASE WHEN r.lastSeenAt IS NULL OR row.seenAt > r.lastSeenAt THEN row.seenAt ELSE '
+    'r.lastSeenAt END, r.sourceMessages = reduce(acc = coalesce(r.sourceMessages, []), x IN row.sourceMessages '
+    '| CASE WHEN x IN acc THEN acc ELSE acc + x END)'
+)
+_OLD_STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES = (
+    'MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) RETURN s.id AS id, '
+    'm.id AS messageId, s.text AS text, s.subject AS subject, s.object AS object ORDER BY id, messageId'
+)
+_OLD_SKILL_COMPONENTS_WRITE = (
+    'UNWIND $components AS row MATCH (sv:SkillVersion {id: $versionId}) MERGE (sc:SkillComponent {id: row.id}) '
+    'ON CREATE SET sc.skillVersionId = sv.id SET sc += row.props MERGE (sv)-[:HAS_COMPONENT]->(sc)'
+)
+_OLD_SKILL_STEPS_WRITE = (
+    'UNWIND $steps AS row MATCH (sv:SkillVersion {id: $versionId}) MERGE (st:SkillStep {id: row.id}) ON CREATE '
+    'SET st.skillVersionId = sv.id SET st += row.props MERGE (sv)-[:HAS_STEP]->(st)'
+)
+
 RECORDING_STATEMENTS: tuple[Replacement, ...] = (
+    Replacement("spaces", _OLD_TRACE_WRITE, (Q.TRACE_WRITE,),
+                frozenset({"reasoning"})),
+    Replacement("spaces", _OLD_STEP_WRITE, (Q.STEP_WRITE,),
+                frozenset({"reasoning"})),
+    Replacement("spaces", _OLD_TOOL_CALL_WRITE, (Q.TOOL_CALL_WRITE,),
+                frozenset({"reasoning"})),
+    Replacement("spaces", _OLD_RELATIONSHIPS_WRITE, (Q.RELATIONSHIPS_WRITE,),
+                frozenset({"default", "key_scope", "write_stages"})),
+    Replacement("spaces", _OLD_EXTRACTED_RELATIONSHIPS_WRITE, (Q.EXTRACTED_RELATIONSHIPS_WRITE,),
+                frozenset({"key_scope", "write_stages"})),
+    Replacement("spaces", _OLD_STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES, (Q.STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES,),
+                frozenset({"write_stages"})),
+    Replacement("spaces", _OLD_SKILL_COMPONENTS_WRITE, (Q.SKILL_COMPONENTS_WRITE,),
+                frozenset({"learn_judged"})),
+    Replacement("spaces", _OLD_SKILL_STEPS_WRITE, (Q.SKILL_STEPS_WRITE,),
+                frozenset({"learn_judged"})),
+    # These use the same parameters as the write they accompany.
+    Replacement("identity", Q.ENTITY_EXPLICIT_WRITE, (Q.ENTITY_EXPLICIT_WRITE,),
+                frozenset({"key_scope"}), rewrite=_mint_rows("entities", "explicit")),
+    Replacement("identity", Q.ENTITY_MERGE_REPOINT, (Q.ENTITY_MERGE_REPOINT,),
+                frozenset({"key_scope", "write_stages"}), rewrite=_resolve),
+    Replacement("identity", _OLD_DELETE_SCOPE_STATEMENTS, (Q.DELETE_SCOPE_STATEMENTS,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_DELETE_SCOPE_ENTITIES, (Q.DELETE_SCOPE_ENTITIES,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_ENTITIES_WRITE, (Q.ENTITIES_WRITE,),
+                frozenset({'default', 'key_scope'}), rewrite=_mint_rows("entities", "explicit")),
+    Replacement("identity", _OLD_ENTITY_BY_KEY, (Q.ENTITY_BY_KEY,),
+                frozenset({'default', 'key_scope'})),
+    Replacement("identity", _OLD_ENTITY_BY_ID, (Q.ENTITY_BY_ID,),
+                frozenset({'default'})),
+    Replacement("identity", _OLD_ENTITY_MERGE, (Q.ENTITY_MERGE,),
+                frozenset({'key_scope', 'write_stages'}), rewrite=_resolve),
+    Replacement("identity", _OLD_FACTS_WRITE, (Q.FACTS_WRITE,),
+                frozenset({'default', 'key_scope', 'outcome_off', 'write_stages'}), rewrite=_mint_rows("statements", "fact")),
+    Replacement("identity", _OLD_PREFERENCES_WRITE, (Q.PREFERENCES_WRITE,),
+                frozenset({'default'}), rewrite=_mint_rows("statements", "explicit")),
+    Replacement("identity", _OLD_STATEMENTS_BY_ID, (Q.STATEMENTS_BY_ID,),
+                frozenset({'default'})),
+    Replacement("identity", _OLD_DECISIONS_WRITE, (Q.DECISIONS_WRITE,),
+                frozenset({'learn_judged'}), rewrite=_mint_rows("statements", "learn")),
+    Replacement("identity", _OLD_ENTITIES_EXTRACT_WRITE, (Q.ENTITIES_EXTRACT_WRITE,),
+                frozenset({'key_scope', 'write_stages'}), rewrite=_mint_rows("entities", "extract")),
+    Replacement("identity", _OLD_RESOLVE_TARGET_DESCRIPTION, (Q.RESOLVE_TARGET_DESCRIPTION,),
+                frozenset({'key_scope'}), rewrite=_resolve),
+    Replacement("identity", _OLD_CONTEXT_ENTITIES, (Q.CONTEXT_ENTITIES,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_OBSERVATION_WRITE, (Q.OBSERVATION_WRITE,),
+                frozenset({'outcome_off'}), rewrite=_mint_rows("observations", "summarize")),
+    Replacement("identity", _OLD_DELETE_SCOPE_SUMMARIES, (Q.DELETE_SCOPE_SUMMARIES,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_CLEAR_SCOPE_COMMUNITY_SUMMARIES, (Q.CLEAR_SCOPE_COMMUNITY_SUMMARIES,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_SKILL_WRITE, (Q.SKILL_WRITE,),
+                frozenset({'learn_judged'}), rewrite=_mint_rows("skills", "learn")),
+    Replacement("identity", _OLD_SKILL_VERSION_WRITE, (Q.SKILL_VERSION_WRITE,),
+                frozenset({'learn_judged'})),
+    Replacement("identity", _OLD_RULES_WRITE, (Q.RULES_WRITE,),
+                frozenset({'learn_judged'}), rewrite=_mint_rows("rules", "learn")),
+    Replacement("identity", _OLD_DELETE_SCOPE_SKILLS, (Q.DELETE_SCOPE_SKILLS,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_FORGET_CONVERSATION_RULES, (Q.FORGET_CONVERSATION_RULES,),
+                frozenset({'key_scope'})),
+    Replacement("identity", _OLD_FORGET_DRAWN_USER_REFLECTIONS, (Q.FORGET_DRAWN_USER_REFLECTIONS,),
+                frozenset({'key_scope'})),
     Replacement("0228", _MESSAGE_FULLTEXT_SEARCH, (Q.MESSAGE_FULLTEXT_PAGED,), _READ_PATH),
     Replacement("0228", _STATEMENT_FULLTEXT_SEARCH, (Q.STATEMENT_FULLTEXT_PAGED,), frozenset({"default"})),
     Replacement("0228", _ENTITY_FULLTEXT_SEARCH, (Q.ENTITY_FULLTEXT_PAGED,), frozenset({"default", "key_scope"})),
@@ -355,7 +650,7 @@ def _summarize_forget_job(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # One separate indexed job read at the entry to every public read or write.
-_FORGET_JOB_READ = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
+_FORGET_JOB_READ = Q.FORGET_JOB
 
 
 # The facts and preferences the default recording stores, in conversation c1 of user u1, which
@@ -403,20 +698,7 @@ _ENTITY_MERGE_TARGET = (
 _CONVERSATION_OWNER = (
     "OPTIONAL MATCH (c:Conversation {id: $conversationId}) RETURN c IS NOT NULL AS found, c.userId AS owner"
 )
-_CONVERSATION_ENSURE = (
-    "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, "
-    "c.createdAt = $now, c.updatedAt = $now"
-)
-
-
-# start_trace's write, which the reasoning recording holds twice, unchanged.
-_TRACE_WRITE = (
-    "MERGE (c:Conversation {id: $conversationId}) ON CREATE SET c.userId = $userId, c.workspaceId = $workspaceId, "
-    "c.sessionId = $sessionId, c.createdAt = $now WITH c WHERE (c.userId = $userId OR ($userId IS NULL AND c.userId "
-    "IS NULL)) SET c.updatedAt = $now, c.sessionId = coalesce(c.sessionId, $sessionId) MERGE (rt:ReasoningTrace {id: "
-    "$traceId}) ON CREATE SET rt.conversationId = c.id, rt.userId = c.userId WITH c, rt WHERE rt.conversationId = "
-    "c.id SET rt += $trace MERGE (c)-[:HAS_TRACE]->(rt)"
-)
+_CONVERSATION_ENSURE = Q.CONVERSATION_ENSURE
 
 
 def _conversation_of(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -431,15 +713,15 @@ def _conversation_of(params: Mapping[str, Any]) -> dict[str, Any]:
 RECORDING_BEFORE: tuple[Before, ...] = (
     Before("batched-forget", _MESSAGES_WRITE, _FORGET_JOB_READ, Placed.READ, _REMEMBERED, _forget_job),
     Before("batched-forget", _ENTITIES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default", "key_scope"}), _forget_job),
-    Before("batched-forget", Q.ENTITY_BY_ID, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job, first=True),
+    Before("batched-forget", _OLD_ENTITY_BY_ID, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job, first=True),
     Before("batched-forget", _FACTS_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
     Before("batched-forget", _PREFERENCES_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"default"}), _forget_job),
-    Before("batched-forget", _TRACE_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", _OLD_TRACE_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
     Before("batched-forget", Q.TRACE_GET, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job, occurrence=5),
     Before("batched-forget", Q.TRACES_LIST, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
     Before("batched-forget", _TOOL_STATS, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("batched-forget", Q.STEP_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
-    Before("batched-forget", Q.TOOL_CALL_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", _OLD_STEP_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
+    Before("batched-forget", _OLD_TOOL_CALL_WRITE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
     Before("batched-forget", Q.TRACE_COMPLETE, _FORGET_JOB_READ, Placed.READ, frozenset({"reasoning"}), _forget_job),
     Before("batched-forget", _MESSAGE_VECTOR_SEARCH.format(where="m.userId = $userId AND m.conversationId = $conversationId"),
            _FORGET_JOB_READ, Placed.READ, frozenset({"default", "outcome_off", "reasoning", "traces"}), _forget_job),
@@ -485,10 +767,10 @@ RECORDING_BEFORE: tuple[Before, ...] = (
            frozenset({"outcome_v1"}), _outcome_forget_job),
     Before("flush-write-barrier", Q.OUTCOME_CONVERSATION_WRITE, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_v1"}), _outcome_forget_job),
-    Before("flush-write-barrier", Q.OBSERVATION_WRITE, _FORGET_JOB_READ, Placed.READ,
+    Before("flush-write-barrier", _OLD_OBSERVATION_WRITE, _FORGET_JOB_READ, Placed.READ,
            frozenset({"outcome_off"}), _summarize_forget_job),
     *(Before("flush-write-barrier", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
-      for recorded in (Q.SKILL_WRITE, Q.SKILLS_ARCHIVE, Q.PRECEDENTS_WRITE)),
+      for recorded in (_OLD_SKILL_WRITE, Q.SKILLS_ARCHIVE, Q.PRECEDENTS_WRITE)),
     *(Before("batched-forget", recorded, _FORGET_JOB_READ, Placed.READ, frozenset({"learn_judged"}), _forget_job)
       for recorded in (Q.LEARN_TRACES_USER, Q.LEARN_TRACES_SHARED,
                        Q.LEARN_TRACES_JUDGED_USER, Q.LEARN_TRACES_JUDGED_SHARED)),
@@ -496,7 +778,7 @@ RECORDING_BEFORE: tuple[Before, ...] = (
            lambda p: {**_conversation_of(p), "ids": _message_ids(p)}),
     Before("0255", _ENTITIES_WRITE, _ENTITY_MERGE_TARGET, Placed.READ, frozenset({"default", "key_scope"}),
            lambda p: {**_scope_of(p), "key": p["entities"][0]["key"]}),
-    Before("0255", _TRACE_WRITE, _CONVERSATION_OWNER, Placed.READ, frozenset({"reasoning"}), _conversation_of),
+    Before("0255", _OLD_TRACE_WRITE, _CONVERSATION_OWNER, Placed.READ, frozenset({"reasoning"}), _conversation_of),
     *(Before("0248", recorded, _CONVERSATION_OWNER, Placed.READ, frozenset({"default"}), _conversation_of)
       for recorded in (_FACTS_WRITE, _PREFERENCES_WRITE)),
     *(Before("0248", recorded, _CONVERSATION_ENSURE, Placed.BATCHED, frozenset({"default"}), _ensure)
@@ -621,7 +903,34 @@ RECORDING_ADDED: tuple[Added, ...] = (
     )),
 )
 
+_ORIGIN = {"id": "store", "workspaceId": "", "origin": "store:recorded"}
 RECORDING_STORE: tuple[StoredNode, ...] = (
+    *(StoredNode("erasure", name, (part, "nodes"), {
+         "forgottenAt": {"$datetime": at}, "id": "<tombstoneId>", "identifier": "<identifier>",
+         "origin": "store:recorded", "reason": "user_request", "space": space,
+     }, ("Tombstone",)) for name, part, at, space in (
+        ("default", "after_conversation_delete", "2026-11-26T09:00:08+00:00", "user:alice"),
+        ("default", "after_user_delete", "2026-11-26T09:00:08+00:00", "user:alice"),
+        ("default", "after_user_delete", "2026-11-26T09:00:09+00:00", "user:alice"),
+        ("key_scope", "properties/judge-on/after_forget", "2026-04-06T09:00:15+00:00", "user:u1"),
+    ) for _ in range(2)),
+    *(StoredNode("erasure", name, ("after_user_delete", "nodes"), {
+         "erasedAt": {"$datetime": at}, "erasureReason": "user_request", "id": "forget:alice", "workspaceId": "",
+    }) for name, at in (("default", "2026-11-26T09:00:09+00:00"), ("reasoning", "2026-11-26T09:00:10+00:00"))),
+    StoredNode("identity", "default", ('after_conversation_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "default", ('after_user_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "default", ('before_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "reasoning", ('after_conversation_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "reasoning", ('after_user_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "reasoning", ('before_delete', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('properties/judge-on/after_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('properties/judge-on/before_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('schema-free/judge-off/after_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('schema-free/judge-off/before_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('schema-free/judge-on/after_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "key_scope", ('schema-free/judge-on/before_forget', 'nodes'), _ORIGIN),
+    StoredNode("identity", "write_stages", ('general', 'store', 'nodes'), _ORIGIN),
+    StoredNode("identity", "write_stages", ('schema_free', 'store', 'nodes'), _ORIGIN),
     StoredNode("0235", "key_scope", ('properties/judge-on/after_forget', 'nodes'),
                _record('evidence:extract', 'fake-model', '2026-04-06T09:00:13+00:00')),
     StoredNode("0235", "key_scope", ('properties/judge-on/after_forget', 'nodes'),
@@ -679,6 +988,7 @@ class Changed:
     recordings: frozenset[str]
     before: Mapping[str, Any]
     after: Mapping[str, Any]
+    variant: str | None = None
 
     def __post_init__(self) -> None:
         assert self.recordings <= RECORDINGS and self.before != self.after, self
@@ -701,14 +1011,164 @@ def _alias_of(entity: str, alias: str | None) -> Mapping[str, Any]:
 
 _STORE_DUMPS = frozenset({"default", "reasoning", "key_scope", "write_stages"})
 
-# ADR 0241: the schema record of a store setup() makes is at version 2, draft 3. ADR 0250: each alias
+# (recording, id, stored update or assertion time) -> (revision time, [has parent]).
+# A merge or description edit replaces the first revision. A touch does not.
+_REVISIONS = {
+    ("default", "6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca", "2026-11-26T09:00:03+00:00"):
+        ("2026-11-26T09:00:03+00:00",),
+    ("default", "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058", "2026-11-26T09:00:04+00:00"):
+        ("2026-11-26T09:00:04+00:00",),
+    ("default", "fixed-000", "2026-11-26T09:00:06+00:00"):
+        ("2026-11-26T09:00:06+00:00",),
+    ("default", "fixed-001", "2026-11-26T09:00:07+00:00"):
+        ("2026-11-26T09:00:07+00:00",),
+    ("key_scope", "0760c1b1-aa2d-5962-96ab-6ae751dc50a3", "2026-04-06T09:02:00+00:00"):
+        ("2026-04-06T09:02:00+00:00",),
+    ("key_scope", "0f1e6ab6-da24-51c4-9b2e-1d21e24abbe5", "2026-04-06T09:00:06+00:00"):
+        ("2026-04-06T09:00:06+00:00", True,),
+    ("key_scope", "2b9d0383-a02b-5534-a357-b154b4939317", "2026-04-06T09:00:00+00:00"):
+        ("2026-04-06T09:00:00+00:00",),
+    ("key_scope", "3e06298a-5f70-5764-b192-7cf0d44b8588", "2026-04-06T09:00:12+00:00"):
+        ("2026-04-06T09:00:02+00:00",),
+    ("key_scope", "413e926e-4030-5e3d-8212-37960269ffba", "2026-04-06T09:00:04+00:00"):
+        ("2026-04-06T09:00:04+00:00",),
+    ("key_scope", "43a1683e-d960-5a1f-95ae-1763039242f6", "2026-04-06T09:00:06+00:00"):
+        ("2026-04-06T09:00:06+00:00", True,),
+    ("key_scope", "4cfa7885-59d1-57dc-80c6-1430962e2055", "2026-04-06T09:00:14+00:00"):
+        ("2026-04-06T09:00:04+00:00",),
+    ("key_scope", "4cfa7885-59d1-57dc-80c6-1430962e2055", "2026-04-06T09:00:15+00:00"):
+        ("2026-04-06T09:00:10+00:00", True,),
+    ("key_scope", "6975c38c-75cd-5768-9180-4ad622bb8c21", "2026-04-06T09:00:02+00:00"):
+        ("2026-04-06T09:00:02+00:00",),
+    ("key_scope", "7b491e73-4008-566a-8b3e-0703e9321614", "2026-04-06T09:03:00+00:00"):
+        ("2026-04-06T09:03:00+00:00",),
+    ("key_scope", "90bdc41f-d827-5ef2-85ff-04db5ddb82ce", "2026-04-06T09:00:04+00:00"):
+        ("2026-04-06T09:00:04+00:00",),
+    ("key_scope", "955ae8da-cd3f-5117-beff-a6472eaa2cef", "2026-04-06T09:00:02+00:00"):
+        ("2026-04-06T09:00:02+00:00",),
+    ("key_scope", "9a2215ad-cd6d-583f-ba79-3c52823cc2a5", "2026-04-06T09:00:02+00:00"):
+        ("2026-04-06T09:00:02+00:00",),
+    ("key_scope", "b11c8660-6715-5e89-9072-d49ffb1c9dab", "2026-04-06T09:00:12+00:00"):
+        ("2026-04-06T09:00:10+00:00",),
+    ("key_scope", "b11c8660-6715-5e89-9072-d49ffb1c9dab", "2026-04-06T09:00:14+00:00"):
+        ("2026-04-06T09:00:12+00:00", True,),
+    ("key_scope", "b11c8660-6715-5e89-9072-d49ffb1c9dab", "2026-04-06T09:00:15+00:00"):
+        ("2026-04-06T09:00:13+00:00", True,),
+    ("key_scope", "d34a5a68-f562-5638-a1ad-62d5facbfbd7", "2026-04-06T09:01:00+00:00"):
+        ("2026-04-06T09:01:00+00:00",),
+    ("key_scope", "da8f100c-01e6-581a-ad89-00e6f50014e0", "2026-04-06T09:00:14+00:00"):
+        ("2026-04-06T09:00:04+00:00",),
+    ("key_scope", "da8f100c-01e6-581a-ad89-00e6f50014e0", "2026-04-06T09:00:15+00:00"):
+        ("2026-04-06T09:00:04+00:00",),
+    ("write_stages", "2b9ffe0b-cab3-597f-941f-ccb2dad906e4", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "3e06298a-5f70-5764-b192-7cf0d44b8588", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "3e0a1756-9c3a-5f36-a394-00e83d6e229e", "2023-05-10T10:00:00+00:00"):
+        ("2023-05-10T10:00:00+00:00",),
+    ("write_stages", "43a1683e-d960-5a1f-95ae-1763039242f6", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00", True,),
+    ("write_stages", "4de1bbc1-5673-59e7-b3fa-4981d835d307", "2023-05-10T11:00:00+00:00"):
+        ("2023-05-10T11:00:00+00:00",),
+    ("write_stages", "54e820fb-5b18-5b6c-a9c6-e5dee13d18bf", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "63231adb-2fdd-5a7d-96db-aea690212fd1", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "6975c38c-75cd-5768-9180-4ad622bb8c21", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "80061a54-4021-59e0-9622-990e1718622d", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "80d969a8-5918-54b6-8eb1-df859c24830b", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "8cc4f42f-6cbd-5164-9cd8-ad32bcdce478", "2023-05-10T15:00:00+00:00"):
+        ("2023-05-10T15:00:00+00:00",),
+    ("write_stages", "955ae8da-cd3f-5117-beff-a6472eaa2cef", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "96f029f1-2264-53b6-b3ac-339a18276a36", "2023-05-10T13:00:00+00:00"):
+        ("2023-05-10T13:00:00+00:00",),
+    ("write_stages", "c503951f-2ce8-59d2-9342-59abc82af0a3", "2023-05-10T14:00:00+00:00"):
+        ("2023-05-10T14:00:00+00:00",),
+    ("write_stages", "d62513f5-9d1b-5439-8704-2b58f413050d", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "e7dea8ac-2192-5c72-abde-e9c71554997e", "2023-05-10T09:00:00+00:00"):
+        ("2023-05-10T09:00:00+00:00",),
+    ("write_stages", "ecffa4df-0e1f-5490-82e2-5a8f6028ee08", "2023-05-10T12:00:00+00:00"):
+        ("2023-05-10T12:00:00+00:00",),
+    ("write_stages", "f3f511c7-9f46-570e-a6ea-8a5d0c21202e", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+    ("write_stages", "fff75cf0-0ebb-598f-ab35-746adfee415e", "2030-01-01T00:00:00+00:00"):
+        ("2030-01-01T00:00:00+00:00",),
+}
+
+
+def _identity_changes():
+    """Add only the routing, revision and writer fields that changed in these fixtures."""
+    from pathlib import Path
+
+    files = {"default": "off_means_unchanged", "reasoning": "off_means_unchanged_reasoning",
+             "key_scope": "key_scope_off_unchanged",
+             "write_stages": "write_stages_unchanged"}
+    loaded = {}
+    seen = set()
+    for entry in RECORDING_STORE:
+        if entry.adr != "identity" or entry.recording not in files:
+            continue
+        source = Path(__file__).parents[1] / "fixtures" / (files[entry.recording] + ".json")
+        if source not in loaded:
+            loaded[source] = json.loads(source.read_text())
+        dump = loaded[source]
+        if entry.recording == "key_scope":
+            dump = dump["RelateStore"]
+        for key in entry.path[:-1]:
+            dump = dump[key]
+        spaces = {n["props"].get("id"): "user:" + n["props"]["userId"] if n["props"].get("userId") else "org:"
+                  for n in dump["nodes"]}
+        for node in (*dump["nodes"], *dump["relationships"]):
+            props = node["props"]
+            stamp = props.get("updatedAt") or props.get("saidAt")
+            key = (entry.recording, props.get("id"), stamp and stamp["$datetime"])
+            labels = node.get("labels", [])
+            space = spaces.get(props.get("id"))
+            variant = None
+            if key in _REVISIONS:
+                at, *parent = _REVISIONS[key]
+                extra = {**_MINTED, "revAt": {"$datetime": at}, "space": space}
+                if parent:
+                    extra["parentRevs"] = ["<rev>"]
+                if entry.recording == "default" or props["id"] == _ADDED_ENTITY:
+                    stage = "explicit"
+                elif "Entity" in labels:
+                    stage = "resolve" if props.get("aliases") else "extract"
+                    if entry.recording == "write_stages" and stage == "extract":
+                        variant = entry.path[0]
+                else:
+                    stage = "extract" if props.get("kind") == "property" else "distill"
+                writer = _stamp(stage, entry.path[0], judged=props["id"] == _JUDGED)
+                extra.update({k: v for k, v in writer.items() if v is not None})
+                adr = "identity"
+            elif labels and labels[0] in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
+                extra = {"space": spaces[props["conversationId"]] if props.get("conversationId") else space}
+                adr = "spaces"
+            elif node.get("type") in ("LIVES_IN", "KNOWS"):
+                extra = {"space": spaces[node["aid"]]}
+                adr = "spaces"
+            else:
+                continue
+            unique = (entry.recording, variant, json.dumps(node, sort_keys=True))
+            if unique not in seen:
+                seen.add(unique)
+                yield Changed(adr, frozenset({entry.recording}), node, {**node, "props": {**props, **extra}}, variant)
+
+
+# ADR 0241: the schema record of a store setup() makes is at version 2, draft 16. ADR 0250: each alias
 # holds its id and its entity's userId, so its ALIAS_OF relationship is dumped with the alias's id.
 RECORDING_CHANGED: tuple[Changed, ...] = (
+    *_identity_changes(),
     Changed("0241", _STORE_DUMPS - {"write_stages"}, _schema_record("fixed-embedder", schemaVersion=1),
-            _schema_record("fixed-embedder", schemaDraft=3, schemaVersion=2)),
+            _schema_record("fixed-embedder", schemaDraft=16, schemaVersion=2)),
     Changed("0241", frozenset({"write_stages"}), _schema_record("test-embedder", schemaVersion=1),
-            _schema_record("test-embedder", schemaDraft=3, schemaVersion=2)),
-    *(Changed("0250", stored, _alias(entity, norm), _alias(entity, norm, id=alias, userId=_ALIAS_USER))
+            _schema_record("test-embedder", schemaDraft=16, schemaVersion=2)),
+    *(Changed("0250", stored, _alias(entity, norm), _alias(entity, norm, id=alias, userId=_ALIAS_USER, space="user:" + _ALIAS_USER))
       for (entity, norm), alias, stored in _ALIASES),
     *(Changed("0250", stored, _alias_of(entity, None), _alias_of(entity, alias))
       for (entity, _), alias, stored in _ALIASES),

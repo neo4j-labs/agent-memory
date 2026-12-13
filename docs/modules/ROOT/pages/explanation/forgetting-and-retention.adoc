@@ -11,14 +11,15 @@ This page explains both, and what each leaves behind.
 
 == Forgetting: deleting at your request
 
-Three methods delete:
+Deletion can target different records.
 
+* `forget_memory` removes a memory by public identifier, optionally limited to a single revision.
 * `forget` with a scope that names a conversation deletes that conversation and everything recorded in it;
 * `forget` with a scope that names only a user deletes all of that user's memory;
 * `delete_message` deletes one message and what was derived from it alone.
 
 `clear_session` is `forget` for a conversation, under another name.
-`forget` with the shared scope deletes every item stored with no user.
+With agents off, `forget` with the shared scope deletes the shared partition. With agents on, this scope is refused.
 
 === What forgetting a conversation removes, and what it keeps
 
@@ -36,10 +37,30 @@ live-cypher::example$cypher/forgetting-and-retention-conversation.cypher[]
 
 === What forgetting a user removes, and what it keeps
 
-Forgetting a user removes everything that carries the user's id or hangs from something that does: conversations, messages, traces, steps, tool calls, entities with their aliases and relationships, statements, summaries, groups of entities, learned skills, and the results of the graph analyses.
+Forgetting a user removes that user's personal content, including conversations, messages, traces, steps, tool calls, entities with their aliases and relationships, statements, summaries, groups of entities, learned skills, and the results of the graph analyses.
 
 It keeps the `Tool` nodes, one per tool name, which every user's tool calls share.
 A tool name your agent used stays in the database after every user who used it is forgotten.
+
+[#shared-erasure]
+=== How deletion affects shared memory
+
+A caller deleting a conversation or message through a session needs `forget` on the user's space and read access to the relevant content.
+Erasure follows the content into agent, team and workspace spaces even when the caller has no separate `forget` grant there.
+This differs from section 4.4 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft], which leaves erasure pending in spaces the caller cannot erase.
+
+* The library removes statements and summaries supported only by the forgotten content. A reviewer releasing a statement from its user binding does not change its sources.
+* A statement with other support stays. An agent statement left with evidence from one user becomes bound to that user. The same rule applies to agent reflections.
+* Forgetting a user removes workspace entities that depended only on that user's conversations and have no explicit contribution left. A conversation or message deletion keeps the entities. The library recounts mentions, removes forgotten messages from relationship sources and chooses the displayed description from the remaining contributions. Removing a contribution from a retained entity leaves a tombstone for that revision.
+* A skill derived exclusively from forgotten runs goes with them. A skill supported by other runs keeps its text and loses the forgotten grounding.
+* A deleted run takes its verdicts with it. Each run set loses the membership and counts the erased member.
+
+[NOTE]
+.Known limit
+====
+Removing a source link does not rewrite retained text.
+A shared fact, entity description, reflection or skill distilled from several runs can still contain something the forgotten user said.
+====
 
 === Deleting one message
 
@@ -61,7 +82,16 @@ Because the graph links what was derived to what it was derived from, deletion c
 
 === What remains after forgetting
 
-Forgetting acts on the store.
+The store keeps tombstones and whole-user erasure records indefinitely.
+The erasure record retains the user's id, time, reason and caller when known.
+Tombstones for personal memories keep the local space key containing that user's id.
+A withdrawal records that a revision left a space and prevents restoring it there. The memory can still exist elsewhere.
+A wipe leaves these records and the store origin intact.
+
+The library cannot reconstruct records for deletions made before these records existed.
+Restoring an older graph snapshot requires the later records from the same store, as described in xref:how-to/snapshot-restore.adoc[].
+Opening a copied Relate file bypasses the graph restore checks.
+
 It does not reach copies: snapshots or backups you made, exports, logs your application wrote, caches of model calls you configured, or what your model and embedding providers received and keep.
 An erasure obligation has to cover those separately.
 

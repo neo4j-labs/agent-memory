@@ -1,0 +1,72 @@
+= Measure agent runs
+:description: Compute run success, daily trends, tool problems and missed criteria from recorded conversations.
+
+include::partial$unreleased.adoc[]
+
+Set `agents.enabled` to use these methods.
+Use an agent scope for numbers across the agent's users.
+Use a workspace scope for text as well, optionally narrowing it with `agent_id`.
+An empty agent id selects Unassigned.
+A user scope with an agent id measures that agent's runs for that user.
+
+== Measure success over time
+
+[source,python]
+----
+include::example$workbench/agent_run_aggregates.py[tags=run]
+----
+
+[source,text]
+----
+include::example$workbench/agent_run_aggregates.out[]
+----
+
+A conversation is a run.
+It is complete when it has a completion time.
+Success rate divides completed successes by completed successes and failures, leaving out unknown outcomes.
+The result is `None` with no known outcomes.
+`open_run` reports whether any run is unfinished.
+`last_started_at` is the latest start time.
+
+`daily()` groups starts by local calendar day, including days with no starts.
+Each point counts runs, successes, failures and tokens, and gives mean steps and tool failure rate.
+The trailing rate divides successes by known outcomes over the window ending that day, including earlier days outside the displayed range.
+Pass `window` to override `runs.daily_window`, which defaults to three.
+
+`markers()` shows criteria changes, skill publications and ontology activations.
+Criteria edits create markers automatically.
+Use a workspace scope and `add_marker()` to register a publication or activation.
+Keep labels free of run content.
+
+== Inspect processing and tools
+
+`stats()` counts runs by extraction state and reports mean steps and tool calls across all runs.
+A run with any verdict counts as judged.
+The average score uses only xref:how-to/judge-runs.adoc[effective verdicts] that have a score.
+`unmet_criteria()` counts distinct runs per missed criterion and returns their ids.
+Only revisions belonging to the current agent count.
+
+`tool_usage()` reports calls, failures, the failure share and average recorded duration by tool name.
+It checks names against expected tools, treating all tools as expected for Unassigned.
+Every status other than success counts as a failure in the rate, including pending and cancelled calls.
+`reasoning.get_tool_stats()` excludes those two statuses from its failure count.
+The rate is `None` without calls.
+
+`tool_gaps()` counts failures and errors together, timeouts separately, and successes with empty answers.
+Empty answers include an empty object or string and, by default, objects containing `found: false` or an `error` key.
+Use `runs.empty_answer_keys` to change the keys.
+Tools with problems appear in decreasing problem count, with the affected run ids.
+When empty answers equal or exceed failures and timeouts combined the diagnosis is `missing_or_unspecific`, otherwise `unreliable`.
+Only a reader of run text sees output snippets.
+
+== Inspect the underlying text
+
+A workspace reader can count the most frequent step actions with `step_vocabulary()`.
+`similar()` compares query terms with the task or first user message, kind and mentioned workspace entities.
+It ranks independently of outcome.
+Filtering its results by success can leave fewer than `k` runs.
+
+`observations()` returns observations with their run ids.
+By default it classifies a negative recorded outcome or a verdict other than success as `bad`.
+Other observations, including those without runs, are `good`.
+Pass `classify=False` to skip classification.

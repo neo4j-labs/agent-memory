@@ -1,0 +1,173 @@
+"""On-demand skill distillation. Only the worker reads the selected runs."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import AsyncExitStack
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Sequence
+
+from neo4j_agent_memory import keys
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.models import StageReport
+from neo4j_agent_memory.namespaces.skills import _load_job
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write import learn
+from neo4j_agent_memory.write.families import Family, LearnTrace
+from neo4j_agent_memory.write.runner import check_stages
+from neo4j_agent_memory.write.stage_run import StageRun
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+
+class SkillsStage(learn.LearnStage):
+    name = "skills"
+
+
+def _progress(job_id: str, stage: str, **props: Any):
+    return Q.WorkbenchSkills.PROGRESS, {"id": job_id, "props": {"stage": stage, **props}}
+
+
+async def _select(memory: Memory, job: dict) -> list[str]:
+    ids = job.get("conversationIds")
+    limit = job["maxRuns"]
+    if ids:
+        selected = await memory._read(Q.WorkbenchSkills.SELECT_IDS, {
+            "ids": ids, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
+        })
+        eligible = {row["id"] for row in selected}
+        return [cid for cid in ids if cid in eligible][:limit]
+    selected = await memory._read(Q.WorkbenchSkills.SELECT, {"agentId": job["agentId"], "limit": limit})
+    return [row["id"] for row in selected]
+
+
+async def _family(memory: Memory, ids: list[str], job: dict) -> tuple[Family, set[str]]:
+    # Re-check held-out membership before reading any of the trace text.
+    rows = await memory._read(Q.WorkbenchSkills.TRACES, {
+        "ids": ids, "agentId": job["agentId"], "workspace": job.get("workspaceSelection", False),
+    })
+    traces = {}
+    users = {}
+    excluded = await memory._forget.excluded_users()
+    for row in rows:
+        if (row["userId"] or "") in excluded:
+            continue
+        trace = LearnTrace(row["id"], row["conversationId"], row["task"] or "", None, row["success"],
+                           row["outcome"], row["startedAt"], row["completedAt"])
+        traces[trace.id] = trace
+        users.setdefault(row["userId"], []).append(trace.id)
+    for user, trace_ids in users.items():
+        for step in await memory._read(Q.TRACES_STEPS, {"ids": trace_ids, "userId": user}):
+            traces[step["traceKey"]].steps.append(step)
+    return Family(list(traces.values())), {user or "" for user in users}
+
+
+def _lint(done: learn.Distilled, selected: list[str], threshold: float):
+    """A dependency precedes the current step in every conversation grounding it."""
+    conversations = {trace.id: trace.conversation_id for trace in done.plan.family.traces}
+    order = {id(ref): tuple(map(int, key.split("."))) for key, ref in done.rendered.refs.items()}
+    sources = []
+    for step in done.result.steps:
+        positions: dict[str, list[tuple]] = {}
+        for ref in step.sources:
+            positions.setdefault(conversations[ref.trace_id], []).append(order[id(ref)])
+        sources.append(positions)
+    warnings = []
+    metrics = []
+    for i, positions in enumerate(sources):
+        coverage = len(positions) / len(selected)
+        if coverage < threshold:
+            warnings.append(f"Step {i + 1} has coverage {coverage:.0%}, below {threshold:.0%}.")
+        earlier = [j for j, other in enumerate(sources) if i != j and
+                   all(cid in other and max(other[cid]) < min(calls) for cid, calls in positions.items())]
+        metrics.append({"coverage": coverage, "dependsOn": earlier})
+    supported = set().union(*(set(positions) for positions in sources))
+    if len(supported) < len(sources):
+        warnings.append("Fewer runs ground this draft than it has steps.")
+    return metrics, warnings, len(supported) / len(selected)
+
+
+async def _draft(run: StageRun, job: dict, selected: list[str], done: learn.Distilled):
+    memory = run.memory
+    agent, job_id = job["agentId"], job["id"]
+    if job.get("name"):
+        done.result.name = job["name"]
+        done.skill_embedding, = await run.embed([learn.signature_text(done.result)])
+    metrics, warnings, coverage = _lint(done, selected, memory.config.skills.coverage_min)
+    # Use exactly the same step, component and grounding ids and links as learn.
+    ops = await learn._family_ops(run, done, Scope.agent(agent), job_id, memory._now(), job_id=job_id)
+    writes = []
+    for query, params in ops:
+        if query == Q.SKILL_WRITE:
+            query = Q.WorkbenchSkills.DRAFT
+            skill, = params["skills"]
+            skill.update(keys.mint("skills", run.stage.prompt, run.model))
+            skill["props"].update(space="agent:" + agent, agentId=agent, driftStatus="unknown")
+            for key in ("status", "publishedVersionId", "retiredAt", "retiredReason"):
+                skill["props"].pop(key, None)
+            sid = skill["id"]
+        elif query == Q.SKILL_VERSION_WRITE:
+            query = Q.WorkbenchSkills.VERSION
+            params["version"].update(coverage=coverage, qualityWarnings=warnings, agentId=agent, publishedAt=None)
+        elif query == Q.SKILL_STEPS_WRITE:
+            for step, values in zip(params["steps"], metrics):
+                step["props"].update(agentId=agent, **values)
+        elif query == Q.SKILL_COMPONENTS_WRITE:
+            for component in params["components"]:
+                component["props"]["agentId"] = agent
+        elif query == Q.SKILL_MEMBERS_WRITE:
+            query = Q.WorkbenchSkills.MEMBERS
+        writes.append((query, params))
+    writes.append(_progress(job_id, "done", skillId=sid))
+    return writes
+
+
+async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str]) -> StageReport:
+    """Run each requested job once. Stage errors are codes, never model or transcript text."""
+    if isinstance(job_ids, (str, bytes)) or not job_ids:
+        raise ValueError("the skills stage needs job ids")
+    memory._writable()
+    config = replace(memory.config.learn, decisions=False, rules=False, grounding=True)
+    stage = SkillsStage(config)
+    check_stages(memory, [stage])
+    run = StageRun(memory, stage, asyncio.Semaphore(1))
+    for job_id in job_ids:
+        async with memory._forget.flush(), memory._flush_lock():
+            job = await _load_job(memory, scope, job_id)
+            if job["stage"] in ("failed", "done"):
+                continue
+            run.windows += 1
+            before = run.written.copy()
+            try:
+                selected = await _select(memory, job)
+                await memory._write_metadata([_progress(job_id, "grounding", conversationIds=selected)])
+                family, users = await _family(memory, selected, job)
+                if not family.traces:
+                    await memory._write_metadata([_progress(job_id, "failed", error="no_completed_traces")])
+                    run.failed.append("no_completed_traces")
+                    continue
+                await memory._write_metadata([_progress(job_id, "deriving")])
+                done = await learn._distil(run, learn.Plan(family, None, True), config, Scope.agent(job["agentId"]))
+                await memory._write_metadata([_progress(job_id, "linting")])
+                if not done.result.usable:
+                    await memory._write_metadata([_progress(job_id, "failed", error="no_grounded_skill")])
+                    run.failed.append("no_grounded_skill")
+                    continue
+                ops = await _draft(run, job, selected, done)
+                # A batch erase runs outside the flush lock. Protect the final
+                # check and commit for every source user, never the model call.
+                async with AsyncExitStack() as stack:
+                    for user in sorted(users):
+                        await stack.enter_async_context(memory._serial(f"forget:{user}"))
+                    if users & await memory._forget.excluded_users():
+                        run.written = before
+                        await memory._write_metadata([_progress(job_id, "failed", error="source_erased")])
+                        run.failed.append("source_erased")
+                        continue
+                    await memory._write_metadata(ops)
+            except Exception as error:
+                run.written = before
+                await memory._write_metadata([_progress(job_id, "failed", error=type(error).__name__)])
+                run.failed.append(type(error).__name__)
+    return run.report()

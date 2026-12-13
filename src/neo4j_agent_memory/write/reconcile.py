@@ -280,10 +280,14 @@ class ReconcileStage:
         memory = run.memory
         params = {"conversationId": unit.conversation.id, "afterIndex": after[0] if after else None,
                   "afterId": after[1] if after else None, "throughIndex": through[0], "throughId": through[1]}
-        news = _distinct([Item(dict(row)) for row in await memory._read(Q.RECONCILE_WORK, params)])
+        query = Q.RECONCILE_SPACE_WORK if memory.config.agents.enabled else Q.RECONCILE_WORK
+        news = _distinct([Item(dict(row)) for row in await memory._read(query, params)])
         if not news:
             return None
         scope = run.scope(unit.conversation)
+        if memory.config.agents.enabled:
+            rows = await memory._read(Q.STAGE_CURSORS, {"stage": self.name})
+            return await self._per_space(run, scope, news, {r["conversationId"]: r for r in rows})
         await self._repair(run, scope)
         # Read at the start of every unit, so a conversation finished earlier in
         # this pass counts as processed.
@@ -295,12 +299,27 @@ class ReconcileStage:
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
         """For `run_stage`: the statements derived from these messages, as one unit; every
         other statement of the user counts as processed (the caller keeps its own record)."""
-        rows = await run.memory._read(Q.RECONCILE_WORK_OF_MESSAGES,
+        query = Q.RECONCILE_SPACE_MESSAGES if run.memory.config.agents.enabled else Q.RECONCILE_WORK_OF_MESSAGES
+        rows = await run.memory._read(query,
                                       {"userId": scope.params()["userId"], "messageIds": list(message_ids)})
         news = _distinct([Item(dict(row)) for row in rows])
+        if news and run.memory.config.agents.enabled:
+            return await self._per_space(run, scope, news, None)
         if news:
             await self._repair(run, scope)
             await self.reconcile(run, scope, news, None)
+
+    async def _per_space(self, run: Any, original: Scope, news: Sequence[Item], cursors: Any) -> None:
+        from neo4j_agent_memory.write.space_graph import StatementRun
+
+        bound = StatementRun(run, original.user_id)
+        groups: dict[str, list[Item]] = {}
+        for item in news:
+            groups.setdefault(item.row["space"], []).append(item)
+        for space, group in groups.items():
+            scope = Scope(space)
+            await self._repair(bound, scope)
+            await self.reconcile(bound, scope, group, cursors)
 
     async def _repair(self, run: Any, scope: Scope) -> None:
         """Once per user per flush, `validUntil` recomputed where what closed it is gone."""

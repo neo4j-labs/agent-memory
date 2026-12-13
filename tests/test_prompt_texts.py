@@ -10,6 +10,7 @@ from neo4j_graphrag.generation.prompts import ERExtractionTemplate
 
 from neo4j_agent_memory import config
 from neo4j_agent_memory.write.communities import PROMPTS as COMMUNITY_PROMPTS
+from neo4j_agent_memory.write.criteria import PROMPT as CRITERIA_PROMPT
 from neo4j_agent_memory.write.distill import PROMPTS as DISTILL_PROMPTS
 from neo4j_agent_memory.write.extract import PROMPTS as EXTRACT_PROMPTS
 from neo4j_agent_memory.write.graphrag_extract import CORE_TEMPLATE
@@ -21,6 +22,8 @@ from neo4j_agent_memory.write.summarize import PROMPT_SETS as SUMMARIZE_PROMPTS
 
 # summarize-v1 names a set of four prompts, so each member has its own suffixed entry.
 PROMPT_DIGESTS = {
+    "distill-v3": "3e128f2e4e72781630a602607293645e59bf64c08a87c19170d87c561abfc167",
+    "outcome-criteria-v1": "d426c62631c0b950f86debefae22b637f64d38f4cb9c5ef5840fcbb287fdb82a",
     "distill-v1": "4c2898db352438f111f7e96363626fa358e15745bf9da2ffa5b0ff8f8b910366",
     "distill-v2": "9d03ec7e6af189670f44788b8848bb7cb7870b0c424a7211e610413d09932cf6",
     "extract-v1": "a4adbd0d301c7b8080efa4bd2e99741e591d36f8dd16f15d94b8d71649b5b607",
@@ -56,6 +59,8 @@ ONTOLOGY_DIGESTS = {
 PROMPT_GROUPS = (
     pytest.param({"distill-v1": DISTILL_PROMPTS["distill-v1"]}, id="distill-v1"),
     pytest.param({"distill-v2": DISTILL_PROMPTS["distill-v2"]}, id="distill-v2"),
+    pytest.param({"distill-v3": DISTILL_PROMPTS["distill-v3"]}, id="distill-v3"),
+    pytest.param({"outcome-criteria-v1": CRITERIA_PROMPT}, id="outcome-criteria-v1"),
     pytest.param({"extract-v1": EXTRACT_PROMPTS["extract-v1"]}, id="extract-v1"),
     pytest.param({"core": CORE_TEMPLATE}, id="core"),
     pytest.param({"graphrag": ERExtractionTemplate().template}, id="graphrag"),
@@ -91,6 +96,7 @@ def test_every_configured_prompt_name_has_a_digest():
         *config.RECONCILE_PROMPTS,
         *config.SUMMARIZE_PROMPTS,
         *config.OUTCOME_PROMPTS,
+        config.OutcomeConfig().criteria_prompt,
         *config.COMMUNITY_PROMPTS,
         *config.LEARN_PROMPTS,
     )

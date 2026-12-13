@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 7,
+  "schemaDraft": 16,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -11,6 +11,104 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "judgeRequestedAt",
+          "type": "ZONED DATETIME",
+          "present": "when requested",
+          "always": false,
+          "about": "Latest request to assess this run."
+        },
+        {
+          "name": "judgeFailures",
+          "type": "INTEGER",
+          "present": "on failure",
+          "always": false,
+          "about": "Counted attempts for this request."
+        },
+        {
+          "name": "judgeError",
+          "type": "STRING",
+          "present": "after giving up",
+          "always": false,
+          "about": "Reason the run could not be judged."
+        },
+        {
+          "name": "task",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Task given to the run."
+        },
+        {
+          "name": "outcome",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Reported result."
+        },
+        {
+          "name": "success",
+          "type": "BOOLEAN",
+          "present": "when recorded",
+          "always": false,
+          "about": "Whether the run succeeded."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "The calling application's run type."
+        },
+        {
+          "name": "subject",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "What the run concerns."
+        },
+        {
+          "name": "startedAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Run start, defaulting to conversation creation."
+        },
+        {
+          "name": "completedAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Latest completion time."
+        },
+        {
+          "name": "durationMs",
+          "type": "INTEGER",
+          "present": "when recorded",
+          "always": false,
+          "about": "Elapsed milliseconds."
+        },
+        {
+          "name": "tokenCount",
+          "type": "INTEGER",
+          "present": "when recorded",
+          "always": false,
+          "about": "Total message tokens."
+        },
+        {
+          "name": "summarizeRequestedAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Close the open summary window after completion."
+        },
+        {
+          "name": "formerAgentId",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Agent retired from this run."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -161,6 +259,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "afterStepId",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Step immediately preceding this message."
+        },
+        {
+          "name": "tokenCount",
+          "type": "INTEGER",
+          "present": "when recorded",
+          "always": false,
+          "about": "Number of tokens reported by the caller."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -333,6 +445,48 @@
       "extends": null,
       "properties": [
         {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -342,9 +496,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "conflictId",
@@ -591,6 +745,48 @@
       "extends": null,
       "properties": [
         {
+          "name": "erasedAt",
+          "type": "ZONED DATETIME",
+          "present": "after a whole-user erasure",
+          "always": false,
+          "about": "Reject caller-supplied writes older than this cutoff."
+        },
+        {
+          "name": "erasureReason",
+          "type": "STRING",
+          "present": "after a whole-user erasure",
+          "always": false,
+          "about": "The reason code for erasure."
+        },
+        {
+          "name": "erasedBy",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "The requester id."
+        },
+        {
+          "name": "erasedByKind",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "The requester kind."
+        },
+        {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "on a typed extraction cursor with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for the last window."
+        },
+        {
+          "name": "used",
+          "type": "INTEGER",
+          "present": "on a quota record",
+          "always": false,
+          "about": "Items written by the agent on that UTC date, for `quota:<date>:<agent>`."
+        },
+        {
           "name": "origin",
           "type": "STRING",
           "present": "on the store record",
@@ -616,7 +812,7 @@
           "type": "INTEGER",
           "present": "on a pending forget job",
           "always": false,
-          "about": "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and removed when forget finishes."
+          "about": "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes."
         },
         {
           "name": "schemaVersion",
@@ -1201,6 +1397,48 @@
       "extends": null,
       "properties": [
         {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1379,6 +1617,48 @@
       "extends": null,
       "properties": [
         {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1529,6 +1809,83 @@
       "extends": null,
       "properties": [
         {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "driftStatus",
+          "type": "STRING",
+          "present": "on requested skills",
+          "always": false,
+          "about": "The latest result, `unknown`, `fresh` or `stale`."
+        },
+        {
+          "name": "driftReason",
+          "type": "STRING",
+          "present": "when stale",
+          "always": false,
+          "about": "Code for why a tool needs review."
+        },
+        {
+          "name": "publishedAt",
+          "type": "ZONED DATETIME",
+          "present": "after publication or withdrawal",
+          "always": false,
+          "about": "When publication last changed."
+        },
+        {
+          "name": "publishedBy",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Who changed publication."
+        },
+        {
+          "name": "publishedByKind",
+          "type": "STRING",
+          "present": "for a session",
+          "always": false,
+          "about": "The principal's kind."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1636,9 +1993,9 @@
         {
           "name": "status",
           "type": "STRING",
-          "present": "always",
-          "always": true,
-          "about": "`published`, or `archived` once retired."
+          "present": "after learning or a publication decision",
+          "always": false,
+          "about": "`published`, `unpublished` or `archived`. Absent on a new draft."
         },
         {
           "name": "latestVersionId",
@@ -1707,6 +2064,62 @@
       "extends": null,
       "properties": [
         {
+          "name": "emptied",
+          "type": "BOOLEAN",
+          "present": "after erasure",
+          "always": false,
+          "about": "Content was erased from this revision."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "When this revision was written."
+        },
+        {
+          "name": "coverage",
+          "type": "FLOAT",
+          "present": "on requested skills",
+          "always": false,
+          "about": "Share of selected runs grounding at least one step."
+        },
+        {
+          "name": "qualityWarnings",
+          "type": "LIST<STRING>",
+          "present": "on requested skills",
+          "always": false,
+          "about": "Warnings from coverage and support checks."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1772,8 +2185,8 @@
         {
           "name": "publishedAt",
           "type": "ZONED DATETIME",
-          "present": "always",
-          "always": true,
+          "present": "when published",
+          "always": false,
           "about": "When it was published."
         },
         {
@@ -1849,6 +2262,27 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "coverage",
+          "type": "FLOAT",
+          "present": "on requested skills",
+          "always": false,
+          "about": "Share of selected runs grounding the step."
+        },
+        {
+          "name": "dependsOn",
+          "type": "LIST<INTEGER>",
+          "present": "on requested skills",
+          "always": false,
+          "about": "Positions of the steps whose evidence precedes this one in each supporting run."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -1937,6 +2371,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -1989,12 +2430,83 @@
     },
     {
       "name": "DistillationRun",
-      "about": "A record of the hosted service's skill distillation.",
-      "written": "",
-      "writtenByLibrary": false,
+      "about": "One requested skill distillation job.",
+      "written": "By `skills.distill()` and the `skills` stage with agents enabled.",
+      "writtenByLibrary": true,
       "writtenByDefault": false,
       "extends": null,
-      "properties": []
+      "properties": [
+        {
+          "name": "workspaceSelection",
+          "type": "BOOLEAN",
+          "present": "on requested skills",
+          "always": false,
+          "about": "Whether the requester could select explicit runs from other agents."
+        },
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The job id."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Current stage or terminal state, `done` or `failed`."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Owner of the draft, empty for Unassigned."
+        },
+        {
+          "name": "conversationIds",
+          "type": "LIST<STRING>",
+          "present": "when given or selected",
+          "always": false,
+          "about": "Requested runs, replaced by the selected runs after selection."
+        },
+        {
+          "name": "maxRuns",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Maximum selected runs."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "when given",
+          "always": false,
+          "about": "Requested skill name."
+        },
+        {
+          "name": "skillId",
+          "type": "STRING",
+          "present": "on success",
+          "always": false,
+          "about": "Id of the draft."
+        },
+        {
+          "name": "error",
+          "type": "STRING",
+          "present": "on failure",
+          "always": false,
+          "about": "Error code without model or run text."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Request time."
+        }
+      ]
     },
     {
       "name": "Statement",
@@ -2004,6 +2516,62 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "releasedAt",
+          "type": "ZONED DATETIME",
+          "present": "after release",
+          "always": false,
+          "about": "When a reviewer cleared this statement's user binding."
+        },
+        {
+          "name": "releasedBy",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "Who approved the release."
+        },
+        {
+          "name": "releasedByKind",
+          "type": "STRING",
+          "present": "for a session",
+          "always": false,
+          "about": "The principal's kind."
+        },
         {
           "name": "space",
           "type": "STRING",
@@ -2405,6 +2973,48 @@
       "extends": null,
       "properties": [
         {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -2576,6 +3186,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "on agent-owned results",
+          "always": false,
+          "about": "The agent owning this result, empty for Unassigned."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -2676,6 +3293,55 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "on an emptied head",
+          "always": false,
+          "about": "The original space of the erased revision."
+        },
+        {
+          "name": "emptied",
+          "type": "BOOLEAN",
+          "present": "after erasure",
+          "always": false,
+          "about": "Content was erased from this revision."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -2908,6 +3574,750 @@
           "about": "The procedure as Markdown."
         }
       ]
+    },
+    {
+      "name": "Ontology",
+      "about": "A named extraction schema with numbered revisions.",
+      "written": "When a workspace member creates the ontology.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The permanent ontology id."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Display name."
+        },
+        {
+          "name": "source",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Where the schema came from."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Creation time."
+        },
+        {
+          "name": "workspaceDefault",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "Whether unassigned runs use the latest revision."
+        }
+      ]
+    },
+    {
+      "name": "OntologyRevision",
+      "about": "One immutable GraphSchema.",
+      "written": "When the ontology is created or revised.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The id to assign to an agent."
+        },
+        {
+          "name": "ontologyId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The ontology it belongs to."
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "A sequence number starting at one within this ontology."
+        },
+        {
+          "name": "schema",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "GraphSchema JSON."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the revision was stored."
+        },
+        {
+          "name": "createdBy",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "Who created the revision."
+        },
+        {
+          "name": "createdByKind",
+          "type": "STRING",
+          "present": "for a session",
+          "always": false,
+          "about": "The principal's kind."
+        }
+      ]
+    },
+    {
+      "name": "Agent",
+      "about": "An agent registered in this workspace.",
+      "written": "By the agents namespace.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Stable agent id."
+        },
+        {
+          "name": "workspaceId",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Workspace supplied by the application."
+        },
+        {
+          "name": "slug",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Short name."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Display name."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Purpose."
+        },
+        {
+          "name": "domain",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Business area."
+        },
+        {
+          "name": "framework",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Agent framework."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Active or deleted."
+        },
+        {
+          "name": "deletedAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Retirement time."
+        },
+        {
+          "name": "judgeOnComplete",
+          "type": "BOOLEAN",
+          "present": "when recorded",
+          "always": false,
+          "about": "Request a judgement upon completion."
+        },
+        {
+          "name": "expectedTools",
+          "type": "LIST<STRING>",
+          "present": "when recorded",
+          "always": false,
+          "about": "Expected tool names."
+        },
+        {
+          "name": "criteriaRevision",
+          "type": "INTEGER",
+          "present": "when recorded",
+          "always": false,
+          "about": "Current criteria revision number."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Creation time."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Last change."
+        }
+      ]
+    },
+    {
+      "name": "CriteriaRevision",
+      "about": "An immutable set of success criteria.",
+      "written": "When an agent's criteria change.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Revision key."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Agent using these criteria."
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "present": "when recorded",
+          "always": false,
+          "about": "Number within this agent."
+        },
+        {
+          "name": "criteria",
+          "type": "LIST<STRING>",
+          "present": "when recorded",
+          "always": false,
+          "about": "Ordered success criteria."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Creation time."
+        },
+        {
+          "name": "createdBy",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Author."
+        },
+        {
+          "name": "createdByKind",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Author kind."
+        }
+      ]
+    },
+    {
+      "name": "Marker",
+      "about": "A change on an agent's timeline.",
+      "written": "When criteria change.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Unique marker id."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Agent affected."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Change type."
+        },
+        {
+          "name": "label",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Display text."
+        },
+        {
+          "name": "at",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Time marked."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "Creation time."
+        }
+      ]
+    },
+    {
+      "name": "EntityContribution",
+      "about": "One agent's version of the description of a workspace entity.",
+      "written": "When extraction or an explicit write supplies a description with agents enabled.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "when the writer is known",
+          "always": false,
+          "about": "The stage or operation that wrote this revision."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The name of the prompt used."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a model-assisted write",
+          "always": false,
+          "about": "The model used with that prompt."
+        },
+        {
+          "name": "principalId",
+          "type": "STRING",
+          "present": "when the caller is recorded",
+          "always": false,
+          "about": "The session principal id or the optional writer id supplied by the program."
+        },
+        {
+          "name": "principalKind",
+          "type": "STRING",
+          "present": "on a write attributed to a session principal",
+          "always": false,
+          "about": "The principal kind recorded by the application."
+        },
+        {
+          "name": "revAt",
+          "type": "ZONED DATETIME",
+          "present": "when a write time is known",
+          "always": false,
+          "about": "When this revision was written."
+        },
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the entity id and agent."
+        },
+        {
+          "name": "entityId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Id of the workspace entity."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The source agent, empty for Unassigned."
+        },
+        {
+          "name": "source",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Extracted (`extract`) or supplied by `add_entity()` (`explicit`)."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The text this agent supplied."
+        },
+        {
+          "name": "runIds",
+          "type": "LIST<STRING>",
+          "present": "always",
+          "always": true,
+          "about": "Distinct supporting conversation ids, empty on explicit writes."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When this agent first contributed."
+        },
+        {
+          "name": "updatedAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When this contribution last changed."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The contribution's revision."
+        },
+        {
+          "name": "parentRevs",
+          "type": "LIST<STRING>",
+          "present": "after an edit",
+          "always": false,
+          "about": "The previous revision of this contribution."
+        }
+      ]
+    },
+    {
+      "name": "Tombstone",
+      "about": "A record that the identifier or revision is retired.",
+      "written": "When a memory is forgotten.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique key derived from the store and the affected memory."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id."
+        },
+        {
+          "name": "origin",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Store origin."
+        },
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Space affected."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "when specific to a revision",
+          "always": false,
+          "about": "The affected revision."
+        },
+        {
+          "name": "forgottenAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Time of the operation."
+        },
+        {
+          "name": "forgottenBy",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "Requester id."
+        },
+        {
+          "name": "forgottenByKind",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "Requester kind."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "The erasure reason code."
+        }
+      ]
+    },
+    {
+      "name": "Withdrawal",
+      "about": "The revision left this space without being erased.",
+      "written": "When a memory is withdrawn.",
+      "writtenByLibrary": true,
+      "writtenByDefault": true,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique key derived from the store and the affected memory."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public memory id."
+        },
+        {
+          "name": "origin",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Store origin."
+        },
+        {
+          "name": "space",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Space affected."
+        },
+        {
+          "name": "rev",
+          "type": "STRING",
+          "present": "when specific to a revision",
+          "always": false,
+          "about": "The affected revision."
+        },
+        {
+          "name": "withdrawnAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Time of the operation."
+        },
+        {
+          "name": "withdrawnBy",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "Requester id."
+        },
+        {
+          "name": "withdrawnByKind",
+          "type": "STRING",
+          "present": "if known",
+          "always": false,
+          "about": "Requester kind."
+        }
+      ]
+    },
+    {
+      "name": "Verdict",
+      "about": "One human or model assessment of a run.",
+      "written": "When a person records a verdict or a run judgement finishes.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique verdict id."
+        },
+        {
+          "name": "source",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Human or judge."
+        },
+        {
+          "name": "value",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Success, partial, failure or cannot tell."
+        },
+        {
+          "name": "score",
+          "type": "FLOAT",
+          "present": "when scored",
+          "always": false,
+          "about": "Fraction of the request completed."
+        },
+        {
+          "name": "rationale",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "Reason for this verdict."
+        },
+        {
+          "name": "criteria",
+          "type": "STRING",
+          "present": "on a judge verdict",
+          "always": false,
+          "about": "JSON list with criterion text, result and note."
+        },
+        {
+          "name": "criteriaRevisionId",
+          "type": "STRING",
+          "present": "when the agent has criteria",
+          "always": false,
+          "about": "Criteria revision used by the judge."
+        },
+        {
+          "name": "model",
+          "type": "STRING",
+          "present": "on a judge verdict",
+          "always": false,
+          "about": "Judge model."
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "present": "on a judge verdict",
+          "always": false,
+          "about": "Judge prompt name."
+        },
+        {
+          "name": "by",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "Person who recorded the verdict."
+        },
+        {
+          "name": "byKind",
+          "type": "STRING",
+          "present": "for a session",
+          "always": false,
+          "about": "Kind of the recording principal."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Time the judgement was recorded."
+        }
+      ]
+    },
+    {
+      "name": "RunSet",
+      "about": "A frozen set of runs from one agent.",
+      "written": "When a member or agent creates a set.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique set id."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Original agent."
+        },
+        {
+          "name": "name",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Display name."
+        },
+        {
+          "name": "description",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "Purpose of the set."
+        },
+        {
+          "name": "filter",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "How the caller selected runs."
+        },
+        {
+          "name": "heldOut",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "Exclude these runs from skill distillation."
+        },
+        {
+          "name": "erasedMembers",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Number of erased runs."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "Creation time."
+        }
+      ]
     }
   ],
   "relationshipTypes": [
@@ -3062,13 +4472,37 @@
     },
     {
       "name": "INFLUENCED",
-      "about": "Part of the hosted service's trace model.",
-      "written": "",
-      "writtenByLibrary": false,
+      "about": "A step used an entity.",
+      "written": "When a step names an entity or extraction finds it in tool call data.",
+      "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
-      "ends": [],
-      "properties": []
+      "ends": [
+        {
+          "from": [
+            "AgentStep"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "source",
+          "type": "STRING",
+          "present": "when recorded",
+          "always": false,
+          "about": "Caller or extraction."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "when recorded",
+          "always": false,
+          "about": "When the link was recorded."
+        }
+      ]
     },
     {
       "name": "MENTIONS",
@@ -3119,7 +4553,7 @@
     {
       "name": "SAME_AS",
       "about": "Entity resolution's decision on two entities: confirmed the same, rejected, or pending.",
-      "written": "By the resolve stage while `resolve.enabled` is on.",
+      "written": "By the resolve stage and by a reviewer.",
       "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
@@ -3134,6 +4568,20 @@
         }
       ],
       "properties": [
+        {
+          "name": "reviewReason",
+          "type": "STRING",
+          "present": "when supplied",
+          "always": false,
+          "about": "The reviewer's reason for the decision."
+        },
+        {
+          "name": "reviewedByKind",
+          "type": "STRING",
+          "present": "for a session",
+          "always": false,
+          "about": "The reviewer's principal kind."
+        },
         {
           "name": "status",
           "type": "STRING",
@@ -3282,6 +4730,12 @@
           "to": [
             "Reflection"
           ]
+        },
+        {
+          "from": [
+            "Reflection"
+          ],
+          "to": []
         },
         {
           "from": [
@@ -3494,6 +4948,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3503,9 +4964,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "predicate",
@@ -3570,6 +5031,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3579,9 +5047,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3639,6 +5107,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3648,9 +5123,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3708,6 +5183,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3717,9 +5199,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3777,6 +5259,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3786,9 +5275,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3846,6 +5335,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3855,9 +5351,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3915,6 +5411,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3924,9 +5427,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -3984,6 +5487,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -3993,9 +5503,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -4053,6 +5563,13 @@
       ],
       "properties": [
         {
+          "name": "ontologyRevision",
+          "type": "STRING",
+          "present": "after typed extraction with agents enabled",
+          "always": false,
+          "about": "The ontology revision used for this extraction."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "always",
@@ -4062,9 +5579,9 @@
         {
           "name": "createdByAgent",
           "type": "STRING",
-          "present": "when the writer names an agent",
+          "present": "on explicit creation with agents enabled",
           "always": false,
-          "about": "The agent that first created the item."
+          "about": "The agent that first created the item, or the empty string for Unassigned."
         },
         {
           "name": "id",
@@ -4221,12 +5738,21 @@
     },
     {
       "name": "RESTATES",
-      "about": "Listed in the schema and read by the salience and retention steps; no code writes it.",
-      "written": "",
-      "writtenByLibrary": false,
+      "about": "Two statements of one agent express the same fact or decision.",
+      "written": "When different users supply corroborating messages for an agent statement.",
+      "writtenByLibrary": true,
       "writtenByDefault": false,
       "configurable": false,
-      "ends": [],
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
       "properties": []
     },
     {
@@ -4682,6 +6208,128 @@
         }
       ],
       "properties": []
+    },
+    {
+      "name": "HAS_REVISION",
+      "about": "An ontology has this revision.",
+      "written": "When a revision is created.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Ontology"
+          ],
+          "to": [
+            "OntologyRevision"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "USES_ONTOLOGY",
+      "about": "An agent is pinned to this revision.",
+      "written": "When a workspace member assigns the revision to the agent.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Agent"
+          ],
+          "to": [
+            "OntologyRevision"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_CRITERIA",
+      "about": "An agent points to each revision of its success criteria.",
+      "written": "When a revision is created.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Agent"
+          ],
+          "to": [
+            "CriteriaRevision"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "CONTRIBUTES_TO",
+      "about": "The entity this contribution describes.",
+      "written": "With each contribution.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "EntityContribution"
+          ],
+          "to": [
+            "Entity"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "HAS_VERDICT",
+      "about": "An assessment of a run.",
+      "written": "When a verdict is appended.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Conversation"
+          ],
+          "to": [
+            "Verdict"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "INCLUDES",
+      "about": "A run selected when the set was created.",
+      "written": "Once per run at set creation.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "RunSet"
+          ],
+          "to": [
+            "Conversation"
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique membership id."
+        }
+      ]
     }
   ],
   "indexes": [
@@ -5417,6 +7065,102 @@
       "writtenByLibrary": true
     },
     {
+      "name": "idx_conversation_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reasoningtrace_space",
+      "type": "range",
+      "entity": "node",
+      "on": "ReasoningTrace",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_message_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Message",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_statement_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Statement",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_entity_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Entity",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_reflection_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Reflection",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_community_space",
+      "type": "range",
+      "entity": "node",
+      "on": "Community",
+      "properties": [
+        "space"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_tombstone_identifier",
+      "type": "range",
+      "entity": "node",
+      "on": "Tombstone",
+      "properties": [
+        "identifier"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
       "name": "idx_community_user",
       "type": "range",
       "entity": "node",
@@ -5670,6 +7414,105 @@
       "type": "uniqueness",
       "entity": "node",
       "on": "Alias",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "ontology_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Ontology",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "ontologyrevision_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "OntologyRevision",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "agent_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Agent",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "criteriarevision_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "CriteriaRevision",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "marker_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Marker",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "entitycontribution_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "EntityContribution",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "tombstone_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Tombstone",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "withdrawal_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Withdrawal",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "verdict_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Verdict",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "runset_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "RunSet",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "includes_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "INCLUDES",
       "properties": [
         "id"
       ]

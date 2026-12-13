@@ -164,10 +164,10 @@ async def test_forgetting_a_conversation_and_then_the_user_over_every_enabled_st
     assert await count(store, "MATCH (s:Statement) WHERE s.validUntil IS NOT NULL AND NOT EXISTS "
                               "{ MATCH (s)-[r:SUPERSEDED_BY]->(:Statement) WHERE r.closed = true } RETURN count(s) AS n") == 0
     await memory.forget(U)
-    # Forgetting the user leaves nothing of theirs: only the shared tool registry and the
-    # schema's own record are kept.
+    # The shared registry and content-free deletion records survive the erasure.
     assert await count(store, "MATCH (n) WHERE n.userId = 'u1' RETURN count(n) AS n") == 0
-    assert await labels_left(store) == ["PipelineMeta", "Tool"]
+    assert await labels_left(store) == ["PipelineMeta", "Tombstone", "Tool"]
+    assert await count(store, "MATCH (p:PipelineMeta {id:'forget:u1'}) WHERE p.erasedAt IS NOT NULL RETURN count(p) AS n") == 1
     assert await count(store, "MATCH (p:PipelineMeta) WHERE p.stage IS NOT NULL RETURN count(p) AS n") == 0
 
 

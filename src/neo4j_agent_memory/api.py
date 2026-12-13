@@ -85,6 +85,7 @@ class ReasoningAPI(Protocol):
         observation: str | None = None,
         step_id: str | None = None,
         created_at: datetime | None = None,
+        influenced: Sequence[str] = (),
     ) -> Step: ...
 
     async def record_tool_call(
@@ -135,7 +136,7 @@ class MemoryAPI(Protocol):
 
     async def recall_traces(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context: ...
 
-    async def forget(self, scope: Scope) -> None: ...
+    async def forget(self, scope: Scope, *, reason: str = "user_request", by: str | None = None) -> None: ...
 
 
 # --- Sync: the same calls, what neo4j_agent_memory.sync.SyncMemory satisfies -------------
@@ -168,6 +169,7 @@ class SyncReasoningAPI(Protocol):
         observation: str | None = None,
         step_id: str | None = None,
         created_at: datetime | None = None,
+        influenced: Sequence[str] = (),
     ) -> Step: ...
 
     def record_tool_call(
@@ -217,7 +219,7 @@ class SyncMemoryAPI(Protocol):
 
     def recall_traces(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context: ...
 
-    def forget(self, scope: Scope) -> None: ...
+    def forget(self, scope: Scope, *, reason: str = "user_request", by: str | None = None) -> None: ...
 
 
 # --- Telling the two apart ------------------------------------------------------------
@@ -262,6 +264,6 @@ def _bind(memory: Any, scope: Scope | SessionContext, *, user_read: bool = False
     if isinstance(scope, SessionContext):
         session = _session(memory, scope)
         return (session._user_reads if user_read else session), ()
-    if user_read:
-        scope = Scope(scope.user_id, workspace_id=scope.workspace_id)
+    if user_read and not scope._wide:
+        scope = Scope(scope.user_id, workspace_id=scope.workspace_id, agent_id=scope.agent_id, team_id=scope.team_id)
     return memory, (scope,)

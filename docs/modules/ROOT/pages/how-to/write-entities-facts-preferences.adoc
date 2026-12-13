@@ -21,7 +21,10 @@ include::example$write-entities-facts-preferences/entities.py[tags=entities]
 The type is any string you choose; no fixed list applies to entities you write.
 If you also turn on the extract write stage, use the names in its list, xref:reference/configuration.adoc#config-extract[`extract.entity_types`] (by default `person`, `organization`, `location`, `event`, `object` and `concept`), so that the entities you write and the ones it extracts land on the same nodes.
 
-The entity's `key` is its user, its type in lower case and its name normalised, and its `id` is derived from the key, so the same user, type and name always give the same id.
+By default, the entity's `key` combines its user, its type in lower case and its normalised name.
+With agents enabled, new entities use the workspace key prefix `w:|` in place of the user.
+An existing key retains its stored id.
+See <<_contribute_to_a_shared_entity>> for how agents update a description.
 
 == Write the same entity again
 
@@ -35,7 +38,8 @@ include::example$write-entities-facts-preferences/entities.py[tags=same-entity]
 
 So "lisbon" with type "Location" is the Lisbon entity, and "TAP Air Portugal Inc." is TAP Air Portugal.
 A spelling that differs from the entity's name is added to its `aliases`, exactly as you passed it.
-A new description replaces the old one; a call without one keeps it.
+By default a new description replaces the old one.
+Omitting the description keeps it.
 The same name with another type is another entity, and a name that normalises to nothing, such as "...", raises `ValueError`.
 
 To join two entities that are the same thing under different names, call `merge_duplicate_entities(scope, source_id, target_id)`: the target gains the source's relationships and names, and a later `add_entity` with the source's name updates the target.
@@ -127,12 +131,30 @@ The same id with other values, or an id that names a statement of another kind (
 A fact that changes, such as a new budget, is a second fact: both stay current, because marking the earlier one as replaced takes the reconciliation write stage, which covers only statements a model distilled from messages.
 See xref:explanation/changing-facts.adoc[].
 
+== Contribute to a shared entity
+
+With `agents.enabled`, `add_entity()` stores a description for the calling agent.
+A later description by that agent replaces just its own version.
+The returned entity shows the chosen description, which can come from another agent.
+Run support, effective verdicts and time determine that choice, as described in xref:explanation/memory-model.adoc[].
+An explicit description has no supporting runs.
+A change to the chosen text updates the entity embedding.
+
+== Limit daily writes
+
+Set `agents.max_items_per_day` to limit the number of agent-level statements and entity contributions per agent per UTC day.
+Unassigned writes share their own counter.
+A replacement counts, as does each statement a stage commits when rerun.
+Replaying an unchanged contribution or an explicit fact with the same `statement_id` consumes nothing.
+An over-limit write raises `QuotaError`.
+For a stage, the whole window stays pending and `flush()` reports the error in `ProcessingError`.
+
 == Pitfalls
 
 * *Two spellings of one relationship name.* Only allowed names are converted to upper case with underscores. Other names are only lower-cased, so "TRAVELS_TO" and "travels to" are stored as two relationships, with the predicates `travels_to` and `travels to`. Use one spelling.
 * *Names with spaces around them.* An alias is kept exactly as passed, spaces included. Strip names before you write them.
-* *Entities of another user.* Both ends of a relationship must be live entities of the scope's user: another user's entity raises `NotFoundError`, and an entity merged into another raises `ValueError` naming the one to use.
-* *The shared scope.* A scope whose user is the empty string writes to memory shared by every user of the database. See xref:how-to/scope-memory.adoc[].
+* *Relationship endpoints.* Both entities must be live and in the user's space by default, or the workspace with agents enabled. A missing entity raises `NotFoundError`. A merged-away entity raises `ValueError` naming the one to use.
+* *The shared scope.* A scope whose user is the empty string writes to shared memory by default. With agents on, it cannot write facts or preferences without a user. See xref:how-to/scope-memory.adoc[].
 * *A conversation in the scope.* A fact or preference written with a conversation in its scope records it, and creates the conversation when it does not exist yet; a conversation of another user raises `ScopeError` and nothing is written.
 * *With an embedder*, each write embeds its text: an entity's name and description, a fact's or preference's text.
 

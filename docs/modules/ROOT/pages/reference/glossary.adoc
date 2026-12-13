@@ -133,6 +133,9 @@ A `LegReport` says whether each leg ran, was skipped and why, or was switched of
 The library's main object: it holds a <<glossary-store,store>>, a configuration, and optionally an embedder and a language model, and offers the verbs (`remember()`, `search()`, `context()`, `flush()`, `forget()` and others) and the <<glossary-namespace,namespaces>>.
 In prose, "memory" also means what is stored for a user.
 
+[[glossary-merged-away-entity]]merged-away entity (`Entity.mergedInto`)::
+An entity that was merged into another: it is kept, with `mergedInto` set to the id of the entity it was merged into, and entity search, `get_entity_by_name()` and `get_related_entities()` skip it; `get_entity()` still returns it by id.
+
 [[glossary-message]]message (`Message`)::
 One turn of a conversation, with a role (`user`, `assistant`, `system` or `tool`), its text and optional metadata.
 Stored with `remember()` or `short_term.add_messages()`.
@@ -237,8 +240,8 @@ Search can leave superseded facts and preferences out (`search.exclude_supersede
 [[glossary-tenant]]tenant::
 A customer or group of users that an application keeps apart from the others, for example in a database of its own; the library itself knows only users (xref:explanation/scope-and-isolation.adoc[]).
 
-[[glossary-tombstone]]tombstone (`Entity.mergedInto`)::
-An entity that was merged into another: it is kept, with `mergedInto` set to the id of the entity it was merged into, and entity search, `get_entity_by_name()` and `get_related_entities()` skip it; `get_entity()` still returns it by id.
+[[glossary-tombstone]]tombstone (`Tombstone`)::
+A record that a memory or revision was forgotten. It holds its public identifier and deletion metadata, including the local space, without the memory's content. See xref:how-to/forget-and-delete.adoc[].
 
 [[glossary-token-budget]]token budget (`context.token_budget`, the `token_budget` argument of `context()`)::
 The most tokens a context may hold, estimated at about {chars-per-token} characters a token.

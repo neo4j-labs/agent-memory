@@ -137,7 +137,8 @@ Other return types raise `TypeError`, as does using a session with a memory that
 The default `read="user"` retrieves context across the user's conversations. Messages and traces go to the conversation identified by `session_id`.
 Pass the same context to `save_messages()` and `load_history()`.
 Message ids use the same user and conversation as an equivalent scope with no workspace id.
-Each run gets its own copy of the capability, so concurrent runs of one agent share nothing.
+Each run gets its own copy of the capability.
+`MemoryCapability` calls the function once at the start of the run and uses that binding for context, tools, messages and traces.
 
 include::partial$known-limits/shared-scope.adoc[]
 

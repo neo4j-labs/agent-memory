@@ -96,6 +96,10 @@ include::partial$generated/api-memory.adoc[tag=Memory.flush]
 
 include::partial$known-limits/flush-whole-store.adoc[]
 
+include::partial$generated/api-memory.adoc[tag=Memory.lookup]
+
+See xref:explanation/changing-facts.adoc#lookup[Reading a revision] for how conflicts and permission checks affect this call.
+
 include::partial$generated/api-memory.adoc[tag=Memory.search]
 
 Searching one user's messages, and listing the legs that did not run:
@@ -138,6 +142,12 @@ include::partial$generated/api-memory.adoc[tag=Memory.recall_procedures]
 
 include::partial$generated/api-memory.adoc[tag=Memory.recall_traces]
 
+include::partial$generated/api-memory.adoc[tag=Memory.counts]
+
+include::partial$generated/api-memory.adoc[tag=Memory.wipe]
+
+include::partial$generated/api-memory.adoc[tag=Memory.forget_memory]
+
 include::partial$generated/api-memory.adoc[tag=Memory.forget]
 
 While a whole-user forget job is pending, every public read for that user returns its specified empty result and every public write raises `ScopeError` before writing.
@@ -153,7 +163,8 @@ include::partial$generated/api-memory.adoc[tag=Memory.close]
 The public `neo4j_agent_memory.engine` module holds the coroutine functions for reclaiming forget jobs, running or resetting one write stage and running one after-pass analysis.
 Importing `neo4j_agent_memory` does not load it; import the module explicitly.
 Each function takes a writable `Memory` and raises `ReadOnlyError` when that memory is read-only.
-For `run_stage()` and `run_analysis()`, model and output failures raise `ProcessingError` from the original error, with a one-stage `FlushResult` on the error.
+Model and output failures in message stages and analyses raise `ProcessingError` with a one-stage `FlushResult`.
+The xref:how-to/distill-skills.adoc[skills stage] records failures on the job and lists them in the stage report.
 xref:how-to/flush.adoc#_run_or_reset_one_stage_directly[] shows the stage functions in a tested example.
 
 include::partial$generated/api-memory.adoc[tag=engine.reclaim]

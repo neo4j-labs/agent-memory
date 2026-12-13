@@ -75,12 +75,12 @@ _RESTORE = ("snapshot_nodes_write", "snapshot_relationships_write", "SNAPSHOT_CU
 
 def schema_labels() -> tuple[str, ...]:
     return (*v1.NAMS_LABELS, *v1.CORE_LABELS, v1.RULE_LABEL, v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL,
-            current.MEMORY_REVISION_LABEL)
+            current.MEMORY_REVISION_LABEL, *current.WORKBENCH_LABELS)
 
 
 def schema_relationship_types() -> tuple[str, ...]:
     types = (*v1.NAMS_RELATIONSHIP_TYPES, *v1.CORE_RELATIONSHIP_TYPES, v1.IN_COMMUNITY, v1.STRUCT_SIMILAR, v1.THROUGH,
-             v1.SUGGESTED_RELATION, current.EARLIER_REVISION, *ENTITY_RELATIONS)
+             v1.SUGGESTED_RELATION, current.EARLIER_REVISION, *current.WORKBENCH_RELATIONSHIPS, *ENTITY_RELATIONS)
     return tuple(dict.fromkeys(types))
 
 

@@ -40,7 +40,8 @@ def archive_statement(variable: str, kind: str, changed: str) -> str:
     distinction separately. The snapshot key combines a fixed-width UUID
     and an opaque revision, as a revision alone is unique only per memory.
     """
-    fields = ("identifier", "rev", "parentRevs", "revAt", "saidAt", *_STATEMENTS[kind])
+    fields = ("identifier", "rev", "parentRevs", "revAt", "saidAt",
+              *keys.STAMP_PROPERTIES, *_STATEMENTS[kind])
     props = ", ".join(f"{'preferenceKind' if p == 'kind' else p}: {variable}.{p}" for p in fields)
     return (
         f" FOREACH (_ IN CASE WHEN {variable}.rev IS NOT NULL AND ({changed}) THEN [1] ELSE [] END | "
@@ -91,8 +92,10 @@ def _write_revision(kind: str, *, replace: bool, retiring: bool) -> str:
         if kind == "Skill":
             query += (
                 "OPTIONAL MATCH (m)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id = m.latestVersionId "
-                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, rev: $props.rev, "
-                "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt}) "
+                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, space: m.space, rev: $props.rev, "
+                "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt, revAt: $props.revAt, "
+                "stage: $props.stage, prompt: $props.prompt, model: $props.model, "
+                "principalId: $props.principalId, principalKind: $props.principalKind}) "
                 "FOREACH (_ IN CASE WHEN v IS NULL THEN [] ELSE [1] END | CREATE (sv)-[:SUPERSEDES]->(v)) "
                 "SET m.latestVersionId = sv.id, m.publishedVersionId = CASE WHEN m.status = 'published' "
                 "THEN sv.id ELSE m.publishedVersionId END "
@@ -145,12 +148,37 @@ async def revise(memory: Memory, kind: str, identifier: str, revision: Mapping[s
         raise ValueError("parentRevs must be distinct non-empty revisions other than rev")
     content = revision["content"] if isinstance(revision.get("content"), Mapping) else revision
     values = {p: content[p] for p in _CONTENT[kind] if p in content}
+    # Absent fields clear the previous writer. Do not treat stamps in the
+    # content map as trusted metadata from the receiving protocol.
+    values.update({p: revision.get(p) for p in keys.STAMP_PROPERTIES})
 
+    from neo4j_agent_memory.forgetting import forgotten
     async with memory._serial(f"revision:{identifier}"):
+        if await forgotten(memory, [(identifier, rev)]):
+            return "forgotten"
         while True:
             rows = await memory._read(_read_history(kind), {"identifier": identifier})
             if not rows:
-                raise NotFoundError(f"no {kind} with identifier {identifier}")
+                emptied = await memory._read(
+                    "MATCH (r:MemoryRevision {identifier:$identifier}) WHERE r.head=true AND r.emptied=true "
+                    "AND r.kind=$kind AND r.rev IN $parents RETURN r.space AS space, r.rev AS rev",
+                    {"kind": kind, "identifier": identifier, "parents": list(parents)})
+                if not emptied:
+                    raise NotFoundError(f"no {kind} with identifier {identifier}")
+                space = emptied[0]["space"]
+                prop = {"user": "userId", "agent": "agentId", "team": "teamId"}.get(space.partition(":")[0])
+                now = revision.get("revAt") or memory._now()
+                owner = {prop: space.partition(":")[2]} if prop else {}
+                labels = f"Statement:{kind}" if kind in _STATEMENTS else kind
+                props = {**values, **owner, "id": keys.new_id(), "space": space, "identifier": identifier,
+                         "createdAt": now, "saidAt": now, "revAt": now, "rev": rev, "parentRevs": list(parents)}
+                if kind == "Entity":
+                    props["key"] = keys.derived_id("revived", identifier)
+                await memory._write_metadata([(
+                    "MATCH (r:MemoryRevision {identifier:$identifier, rev:$old}) WHERE r.head=true "
+                    f"CREATE (m:{labels}) SET m += $props, r.head=false CREATE (m)-[:EARLIER_REVISION]->(r)",
+                    {"identifier": identifier, "old": emptied[0]["rev"], "props": props})])
+                return "applied"
             row = rows[0]
             if not row["rev"]:
                 raise StoreError("cannot revise a memory that lacks a current revision")

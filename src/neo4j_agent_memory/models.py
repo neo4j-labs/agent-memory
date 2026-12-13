@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, fields
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Any, Mapping, Sequence
+from typing import Any, Generic, Mapping, Sequence, TypeVar
+
+from neo4j_agent_memory.scope import Principal
 
 
 def camel(name: str) -> str:
@@ -103,13 +105,16 @@ class Conversation:
     judged_model: str | None = None
     judged_prompt: str | None = None
     judged_message_count: int | None = None
+    agent_id: str | None = None
+    effective_verdict: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any], messages: tuple[Message, ...] = (),
                  judgement: Mapping[str, Any] | None = None) -> Conversation:
         """`judgement`: a current row of `queries.CONVERSATION_JUDGEMENTS`, or None."""
         judged = judgement or {}
-        return _from_row(cls, row, messages=messages, judged_verdict=judged.get("verdict"),
+        return _from_row(cls, row, messages=messages, agent_id=row.get("agentId"), judged_verdict=judged.get("verdict"),
+                         effective_verdict=judged.get("effectiveVerdict"),
                          judged_score=judged.get("score"), judged_reason=judged.get("reason"),
                          judged_at=judged.get("judgedAt"), judged_model=judged.get("model"),
                          judged_prompt=judged.get("prompt"), judged_message_count=judged.get("messageCount"))
@@ -231,6 +236,83 @@ class Decision:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Rule:
+    id: str
+    text: str
+    category: str | None
+    said_at: datetime
+    user_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    id: str
+    content: str
+    conversation_id: str
+    start_time: datetime | None
+    end_time: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Reflection:
+    id: str
+    content: str
+    conversation_id: str | None
+    kind: str | None
+    superseded_by_id: str | None
+    created_at: datetime
+    updated_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Community:
+    id: str
+    name: str
+    summary: str | None
+    size: int
+    user_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Skill:
+    id: str
+    name: str
+    description: str | None
+    status: str
+    version: str | None
+    skill_md: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Provenance:
+    """The writer of one revision. A program can supply an id without a kind."""
+
+    stage: str | None
+    prompt: str | None
+    model: str | None
+    principal: Principal | None
+    user_id: str | None
+    agent_id: str | None
+    principal_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LookupResult:
+    """One readable revision of the requested memory, without derivation links."""
+
+    identifier: str
+    rev: str
+    parent_revs: tuple[str, ...]
+    rev_at: datetime | None
+    origin: str
+    space: str | None
+    conflict: str | None
+    provenance: Provenance
+    item: Fact | Preference | Decision | Rule | Entity | Observation | Reflection | Community | Skill
+
+
 class ToolCallStatus(StrEnum):
     """How a recorded tool call ended; stored as its value."""
 
@@ -336,6 +418,7 @@ class Hit:
     id: str
     item: Message | Fact | Preference | Decision | Entity | Trace
     scores: dict[str, float]
+    conflict_id: str | None = None
 
     @property
     def legs(self) -> tuple[str, ...]:
@@ -391,6 +474,7 @@ class ContextLine:
     sources: tuple[str, ...]
     kind: str = "message"
     whole: bool = True
+    conflict_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,3 +576,310 @@ class Retained:
     retrievals: int
     retrieved_at: datetime | None
     conversation_id: str | None
+
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True, slots=True)
+class Page(Generic[_T]):
+    items: tuple[_T, ...]
+    next: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptItem:
+    kind: str
+    created_at: datetime
+    message: Message | None = None
+    step: Step | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    id: str
+    user_id: str
+    agent_id: str
+    started_at: datetime
+    completed_at: datetime | None
+    duration_ms: int | None
+    token_count: int
+    message_count: int
+    step_count: int
+    tool_call_count: int
+    success: bool | None
+    extraction_state: dict[str, str]
+    kind: str | None = None
+    subject: str | None = None
+    task: str | None = None
+    outcome: str | None = None
+    first_user_message: str | None = None
+    effective_verdict: str | None = None
+    verdict_score: float | None = None
+    verdict_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Run(RunSummary):
+    transcript: tuple[TranscriptItem, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Agent:
+    id: str
+    name: str
+    description: str | None
+    workspace_id: str | None
+    slug: str | None
+    domain: str | None
+    framework: str | None
+    status: str
+    deleted_at: datetime | None
+    judge_on_complete: bool
+    expected_tools: tuple[str, ...]
+    criteria_revision: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CriteriaRevision:
+    id: str
+    agent_id: str
+    revision: int
+    criteria: tuple[str, ...]
+    created_at: datetime
+    created_by: str | None
+    created_by_kind: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewItem:
+    id: str
+    kind: str
+    source_id: str
+    target_id: str
+    source_name: str
+    target_name: str
+    entity_type: str
+    similarity: float
+    method: str | None
+    evidence: str | None
+    status: str
+    reason: str | None
+    decided_by: str | None
+    decided_at: datetime | None
+    created_at: datetime
+    target_type: str
+    decided_by_kind: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseResult:
+    released: tuple[str, ...]
+    skipped: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OntologyRevision:
+    id: str
+    ontology_id: str
+    revision: int
+    schema: str
+    created_at: datetime
+    created_by: str | None
+    created_by_kind: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Ontology:
+    id: str
+    name: str
+    source: str
+    created_at: datetime
+    workspace_default: bool
+    latest_revision: OntologyRevision
+
+
+@dataclass(frozen=True, slots=True)
+class DistillJob:
+    id: str
+    stage: str
+    skill_id: str | None
+    error: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SkillInfo:
+    id: str
+    agent_id: str
+    space: str
+    status: str
+    version: str
+    step_count: int
+    coverage: float
+    drift_status: str
+    drift_reason: str | None
+    name: str | None
+    description: str | None
+    steps: tuple[str, ...]
+    quality_warnings: tuple[str, ...]
+    grounding: tuple[str, ...]
+    published_at: datetime | None
+    published_by: str | None
+    published_by_kind: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CriterionResult:
+    criterion: str
+    met: bool
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    id: str
+    source: str
+    value: str
+    score: float | None
+    rationale: str | None
+    criteria: tuple[CriterionResult, ...]
+    criteria_revision_id: str | None
+    model: str | None
+    prompt: str | None
+    by: str | None
+    by_kind: str | None
+    created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, Any]) -> Verdict:
+        criteria = tuple(CriterionResult(**item) for item in json.loads(row.get("criteria") or "[]"))
+        return cls(row["id"], row["source"], row["value"], row.get("score"), row.get("rationale"), criteria,
+                   row.get("criteriaRevisionId"), row.get("model"), row.get("prompt"), row.get("by"),
+                   row.get("byKind"), row["createdAt"])
+
+
+@dataclass(frozen=True, slots=True)
+class Counts:
+    """Workspace inventory. Multi-label nodes count once under each label."""
+
+    nodes: int
+    relationships: int
+    indexes: int
+    by_label: dict[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentStats:
+    runs: int
+    in_progress: int
+    completed: int
+    succeeded: int
+    failed: int
+    success_rate: float | None
+    average_steps: float
+    average_tool_calls: float
+    tool_failure_rate: float | None
+    judged: int
+    average_score: float | None
+    extraction_counts: dict[str, int]
+    open_run: bool
+    last_started_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class DayPoint:
+    day: date
+    runs: int
+    succeeded: int
+    failed: int
+    average_steps: float
+    tool_failure_rate: float | None
+    tokens: int
+    success_rate: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Marker:
+    id: str
+    agent_id: str
+    kind: str
+    label: str
+    at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUsage:
+    name: str
+    calls: int
+    failures: int
+    failure_share: float
+    average_duration_ms: float | None
+    expected: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ToolGap:
+    name: str
+    successes: int
+    failures: int
+    timeouts: int
+    empty_answers: int
+    diagnosis: str
+    run_ids: tuple[str, ...]
+    snippets: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UnmetCriterion:
+    criterion: str
+    runs: int
+    run_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RunObservation:
+    id: str
+    run_id: str | None
+    content: str
+    classification: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RunSet:
+    id: str
+    agent_id: str
+    name: str
+    description: str | None
+    created_at: datetime
+    filter: str | None
+    held_out: bool
+    conversation_ids: tuple[str, ...]
+    held_elsewhere: int
+    erased_members: int
+
+
+@dataclass(frozen=True, slots=True)
+class RunSetMetrics:
+    runs: int
+    completed: int
+    succeeded: int
+    failed: int
+    success_rate: float | None
+    average_steps: float
+    average_tool_calls: float
+    tool_failure_rate: float | None
+    average_duration_ms: float | None
+    average_tokens: float
+    judged: int
+    average_score: float | None
+    verdicts: dict[str, int]
+    held_elsewhere: int
+    erased: int
+
+
+@dataclass(frozen=True, slots=True)
+class RunSetComparison:
+    left: RunSetMetrics
+    right: RunSetMetrics
+    delta: RunSetMetrics

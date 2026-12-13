@@ -111,7 +111,11 @@ async def test_a_replay_returns_the_stored_record_and_changes_nothing(store, cal
     memory.store.calls.clear()
     assert await call.same(memory) == first[call.name]
     assert writes(memory) == []
-    assert len([call for call in memory.store.calls if call[1] != Q.FORGET_JOB]) == 1
+    # Replaying a caller-supplied timestamp also checks the erasure cutoff.
+    reads = [row[1] for row in memory.store.calls if row[1] != Q.FORGET_JOB]
+    if call.name not in ("add_fact", "add_preference"):
+        assert reads.pop(0) == Q.FORGET_ADMISSION
+    assert len(reads) == 1
     assert memory.embedder.texts == embedded  # nothing embedded again
     assert await dump(store) == before
 

@@ -105,7 +105,8 @@ def _public_coroutine_methods(obj: Any) -> set[str]:
     return {n for n in dir(obj) if not n.startswith("_") and inspect.iscoroutinefunction(getattr(obj, n, None))}
 
 
-def test_every_namespace_of_memory_is_wrapped_by_the_facade():
+@pytest.mark.parametrize("enabled", (False, True))
+def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled):
     """Each namespace object of `Memory` is a real attribute of the facade whose coroutine methods
     are synchronous (ADR 0109, point 2). The facade's list of
     namespaces (`_NAMESPACES` in sync.py) is kept by hand, and `memory.retention` (ADR 0114) was
@@ -118,12 +119,17 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade():
     hold one, and the facade returns those as they are. No list of names is written here."""
     from neo4j_agent_memory.sync import _SyncNamespace
 
-    memory = Memory(_NoDatabase(), config=CONFIG)
+    from neo4j_agent_memory import ConfigError
+    memory = Memory(_NoDatabase(), config=CONFIG.with_values({"agents.enabled": enabled}))
     namespaces = set()
     for name in dir(memory):
         if name.startswith("_"):
             continue
-        value = getattr(memory, name)
+        try:
+            value = getattr(memory, name)
+        except ConfigError:
+            assert not enabled
+            continue
         if callable(value) or not hasattr(value, "__dict__"):
             continue
         if any(held is memory for held in vars(value).values()):
@@ -446,9 +452,10 @@ def test_asyncio_run_per_call_is_what_the_facade_avoids(tmp_path):
 
 def test_session_uses_the_facades_loop_and_lifetime(sync):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
     from neo4j_agent_memory.sync import SyncMemorySession
 
-    session = sync.session(SessionContext("c1", "u1", "", "store:example", Principal("u1", "human")))
+    session = sync.session(SessionContext("c1", "u1", "", sync.memory.origin, Principal("u1", "human"), grants_user("u1")))
     assert isinstance(session, SyncMemorySession)
     assert not hasattr(session, "close") and not hasattr(session, "setup")
     [stored] = session.remember([{"role": "user", "content": "Lisbon"}])

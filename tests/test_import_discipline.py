@@ -38,6 +38,16 @@ async def main():
     # The same through the Memory API, with no embedder and no LLM.
     memory = Memory(await RelateStore.open(os.path.join(tempfile.mkdtemp(), "memory.rl")), config=config)
     try:
+        for name in ("agents", "runs", "verdicts", "run_sets", "skills", "review", "ontologies"):
+            try:
+                getattr(memory, name)
+            except neo4j_agent_memory.ConfigError:
+                pass
+            else:
+                raise AssertionError(f"{name} should be unavailable with agents disabled")
+            assert "neo4j_agent_memory.namespaces." + name not in sys.modules
+        assert "neo4j_agent_memory.namespaces.aggregates" not in sys.modules
+        assert "neo4j_agent_memory.write.skills" not in sys.modules
         await memory.setup()
         scope = Scope("u1", conversation_id="c1")
         await memory.remember(scope, [{"role": "user", "content": "budget note"}])

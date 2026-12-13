@@ -58,7 +58,8 @@ A string such as `kinds="fact"` raises `TypeError`; an unknown kind raises `Valu
 == Search one conversation
 
 A scope with a `conversation_id` limits the *messages* searched to that conversation.
-Facts, preferences, entities and traces belong to the user, not to a conversation, so they are searched across all the user's conversations whatever the scope:
+With agents off, the default, a search for facts, preferences, entities or traces covers the user's conversations.
+With agents on, the conversation also limits traces. Facts, preferences and entities can come from all the caller's readable spaces.
 
 [source,python]
 ----
@@ -72,11 +73,38 @@ include::example$search/search_conversation.out[]
 
 The second half of the output is `result.legs`, described next.
 
+== Search across spaces
+
+Set `agents.enabled` to `True` to include agent, team and workspace memory.
+Use `kinds` to ask only for kinds the caller can read.
+For example, the default search includes messages, so for an agent's wide scope select facts, preferences or entities explicitly.
+An unreadable kind raises `VisibilityError` before the search.
+An unreadable item simply does not appear.
+
+This standalone example uses a temporary store and three facts about Lisbon.
+
+[source,python]
+----
+include::example$search/search_spaces.py[]
+----
+
+[source,text]
+----
+include::example$search/search_spaces.out[]
+----
+
+The planner sees Alice's recommendation while serving Alice.
+Its wide scope cannot see the recommendation because it is still bound to her.
+The workbench member can see bound agent facts and team facts. Alice's personal fact remains private.
+A workspace search for messages covers all users' runs.
+Through a session the grants decide which spaces to include.
+See xref:explanation/scope-and-isolation.adoc#level-read-costs[how many vector searches each scope needs].
+
 == Read a result
 
 `search()` returns a `SearchResult`:
 
-`hits`:: The hits, a tuple of `Hit`. Each has `kind`, `id`, `item` (a `Message`, `Fact`, `Preference`, `Entity` or `Trace`), `scores` (a dictionary from each leg that found the item to that leg's score) and `legs` (the names of those legs).
+`hits`:: The hits, a tuple of `Hit`. Each has `kind`, `id`, `item` (a `Message`, `Fact`, `Preference`, `Entity` or `Trace`), `scores` (a dictionary from each leg that found the item to that leg's score) and `legs` (the names of those legs). With agents enabled, `conflict_id` identifies an unresolved revision conflict on a hit. Otherwise it is `None`.
 `items()`:: The items alone, in the order of the hits.
 `legs`:: One `LegReport` per kind and leg: `kind`, `leg`, `status`, `hits`, `reason`, `thresholded`, `crowded` (the leg may have missed matches) and `cut` (its query was cut to the most terms its index accepts).
 `skipped()`:: The reports whose status is not `ran`.
@@ -234,7 +262,7 @@ include::partial$known-limits/long-queries.adoc[]
 
 include::partial$known-limits/argument-order.adoc[]
 
-A scope whose `user_id` is the empty string is the shared scope: it searches only the items stored with no user, never all users' items.
+With agents off, `Scope("")` searches only the items stored with no user. With agents on, it searches only workspace memory.
 
 [source,python]
 ----
