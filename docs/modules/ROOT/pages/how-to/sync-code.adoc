@@ -3,7 +3,7 @@
 
 include::partial$unreleased.adoc[]
 
-Every method of `Memory` is a coroutine.
+The storage and retrieval methods of `Memory` are coroutines.
 Use this guide when the code that needs the memory is synchronous: a script, a command-line tool, a view of a synchronous web framework, a worker thread.
 `SyncMemory`, from `neo4j_agent_memory.sync`, wraps a `Memory` and gives you every call of it as a plain function, with the same parameters and the same results.
 The package's top level does not import it: import it from its module.
@@ -44,7 +44,11 @@ An error a call raises reaches you with its own type, as it would from the async
 
 == Know what it wraps
 
-The wrapper writes out the top-level calls of `Memory` with the same signatures: `setup()`, `remember()`, `flush()`, `search()`, `context()`, `learn()`, `recall_procedures()`, `recall_traces()` and `forget()`.
+Pass a xref:reference/scope.adoc[`SessionContext`] to `memory.session()` to bind a conversation.
+The returned `SyncMemorySession` uses the same loop and thread as the wrapper.
+Close the wrapper when you have finished with all its sessions.
+
+The wrapper writes out the top-level calls of `Memory` with the same signatures: `session()`, `setup()`, `remember()`, `flush()`, `search()`, `context()`, `learn()`, `recall_procedures()`, `recall_traces()` and `forget()`.
 Each of the four namespaces, `short_term`, `long_term`, `reasoning` and `retention`, is wrapped when the wrapper is made, with every coroutine method made synchronous.
 Any other attribute of the memory, such as `config`, `store` or `read_only`, is passed through as it is.
 This script prints what the wrapper wraps in your installed version:

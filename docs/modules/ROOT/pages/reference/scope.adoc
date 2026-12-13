@@ -17,6 +17,20 @@ include::partial$generated/api-scope.adoc[tag=Scope.shared]
 
 include::partial$generated/api-scope.adoc[tag=Scope.params]
 
+== Session calls
+
+The application passes a `SessionContext` once to `memory.session()` and receives a `MemorySession`.
+It offers the scoped methods on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] with the same arguments and results, except that the session supplies the scope and session id.
+Passing a `Scope` or a keyword named `scope`, `user_id`, `agent_id`, `space`, `team_id`, `session_id` or `by` raises `ValueError` before the store is accessed.
+The session uses its user's conversation. This narrows `flush()` and `forget()` to the conversation and means `learn()` raises `ValueError` because it requires a scope without a conversation.
+The application keeps responsibility for setup and closing the memory.
+
+include::partial$generated/api-scope.adoc[tag=Principal.head]
+
+include::partial$generated/api-scope.adoc[tag=Grant.head]
+
+include::partial$generated/api-scope.adoc[tag=SessionContext.head]
+
 == What each call does with `conversation_id`
 
 What belongs to a conversation (messages, traces and their steps, decisions recorded in it) and what belongs to the user (entities, relationships, facts, preferences, skills) decides how a call uses the scope.

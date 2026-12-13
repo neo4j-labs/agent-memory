@@ -49,6 +49,14 @@ StoreError = "The store declares a `read_only` that is not a bool."
 TypeError = "`store` does not have the `GraphStore` methods."
 ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
 
+["Memory.session"]
+text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`. See xref:reference/scope.adoc[Scope and sessions]."
+returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope` and `session_id` from those calls."
+["Memory.session".params]
+context = "The `SessionContext` supplied by your application."
+["Memory.session".raises]
+TypeError = "`context` is not a `SessionContext`."
+
 ["Memory.setup"]
 text = "Creates the schema (constraints and indexes) on an empty store, or checks that the store's schema is the one this version uses. Call it once after creating the `Memory`, before any other call."
 returns = "What the store holds: its schema version, its embedding model and dimensions, and whether the schema was `created` or `verified`."
@@ -858,6 +866,40 @@ text = "`True` for the shared scope, whose `user_id` is `''`."
 text = "The scope as query parameters, under the property names the graph stores: `userId` (`None` for the shared scope), `conversationId` and `workspaceId`. Useful for your own Cypher queries."
 returns = "A new dictionary."
 
+[Principal]
+text = "The person or program your application authenticated."
+[Principal.fields]
+id = "A non-empty identifier supplied by the application."
+kind = "One of `human`, `agent` and `system`."
+[Principal.raises]
+TypeError = "A field has the wrong type."
+ValueError = "An empty id or an unknown kind."
+
+[Grant]
+text = "A permission issued by the application. The session carries grants but does not enforce them yet."
+[Grant.fields]
+space = "A non-empty space key or pattern."
+permission = "One of `read`, `write`, `forget` and `share`."
+part = "An optional non-empty string naming the part of the space to which the grant applies."
+[Grant.raises]
+TypeError = "A field has the wrong type."
+ValueError = "An empty string or an unknown permission."
+
+[SessionContext]
+text = "The identity and conversation your application binds with `memory.session()`. The application supplies the principal and decides who may act for the user."
+[SessionContext.fields]
+session_id = "The non-empty conversation id."
+user_id = "The end user. The empty string selects shared memory."
+agent_id = "The agent, or an empty string for no agent. Must match the principal's id for an agent principal."
+origin = "A non-empty name for the store. The application must ensure it names the right store."
+principal = "The person or program acting for the user."
+grants = "The principal's grants. A tuple or list is copied to a tuple, keeping the first occurrence of each grant."
+team_id = "An optional non-empty team id. Carried on the context only."
+consent = "An optional declaration of consent. Kept on this context only."
+[SessionContext.raises]
+TypeError = "A field has the wrong type, including a non-grant in `grants`."
+ValueError = "A required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent."
+
 # --- Results ---------------------------------------------------------------------------------
 
 [Message]
@@ -1460,14 +1502,14 @@ scope = "Bound by your program. The write tools write into the scope's conversat
 returns = "The tool's result as a dictionary, or `{\"error\": \"<ErrorName>: <message>\"}` for a mistake the model can correct: an unknown or missing argument, a wrong type, an id outside the scope, or a read-only memory. Every error the library raises itself, and every `ValueError` and `TypeError`, comes back this way; an error of the database engine (such as a lost connection) or of the embedder is not turned into a result and reaches your code."
 ["tools.call_tool".params]
 memory = "An asynchronous memory: a `Memory`, or another object with the same coroutines."
-scope = "Whose memory the tool works on."
+scope = "The `Scope` or `SessionContext` your program binds."
 name = "The tool's name, as the model gave it."
 arguments = "The tool's arguments, as the model gave them. An optional argument given as `null` counts as not given."
 read = "`user` or `conversation`: what the read tools read."
 token_budget = "The token budget of `memory_context`. `None`: the configuration's."
 ["tools.call_tool".raises]
 ValueError = "Your program's mistake, not the model's: no tool has that name, `read` is not `user` or `conversation`, or a write tool is called with a scope that has no `conversation_id`. Errors the model can correct come back as a result instead."
-TypeError = "`memory` is not an asynchronous memory, or lacks the call the tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+TypeError = "`memory` is not an asynchronous memory, or lacks the call the tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method."
 
 ["tools.call_tool_sync"]
 text = "Runs one memory tool over a synchronous memory, such as the one `neo4j_agent_memory.sync.SyncMemory` gives. Otherwise as `call_tool()`."
@@ -1475,14 +1517,14 @@ scope = "As `call_tool()`."
 returns = "As `call_tool()`."
 ["tools.call_tool_sync".params]
 memory = "A synchronous memory, whose methods return results rather than coroutines."
-scope = "Whose memory the tool works on."
+scope = "The `Scope` or `SessionContext` your program binds."
 name = "The tool's name, as the model gave it."
 arguments = "The tool's arguments, as the model gave them."
 read = "`user` or `conversation`: what the read tools read."
 token_budget = "The token budget of `memory_context`. `None`: the configuration's."
 ["tools.call_tool_sync".raises]
 ValueError = "As `call_tool()`."
-TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method."
 
 ["tools.default_tools"]
 text = "The names of the memory tools to offer over a memory, checked. `memory_tools()` and the framework adapters choose their tools with it."
@@ -1500,13 +1542,13 @@ scope = "As `call_tool()`."
 returns = "One `Tool` per name in `include`, in that order."
 ["tools.memory_tools".params]
 memory = "A synchronous memory, such as the one `neo4j_agent_memory.sync.SyncMemory` gives."
-scope = "Whose memory the tools work on."
+scope = "The `Scope` or `SessionContext` your program binds."
 include = "The tools to make, by name; any of the eight. `None`: the default list for this memory, `MEMORY_TOOLS` less `memory_recall_traces` when the memory's `embedder` is `None`. A sequence, `MEMORY_TOOLS` itself included, is taken as written."
 read = "`user` or `conversation`: what the read tools read."
 token_budget = "The token budget of `memory_context`. `None`: the configuration's."
 ["tools.memory_tools".raises]
 ValueError = "`include` is empty, is a string, names a tool twice or names no tool; `read` is not `user` or `conversation`; or a write tool is included with a scope that has no `conversation_id`."
-TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or `scope` is not a `Scope`."
+TypeError = "`memory` is not a synchronous memory, or lacks a call a requested tool makes (such as `recall_traces`), or the binding is invalid. A `SessionContext` requires a memory with a `session()` method."
 
 ["tools.render_hit"]
 text = "The text `memory_search` returns for one search hit, with white space collapsed: a message as `[YYYY-MM-DD, role] content` (the date in UTC), a fact as its sentence, a preference as `preference (category)`, an entity as `name (type): description`, a trace as `task -> outcome`."

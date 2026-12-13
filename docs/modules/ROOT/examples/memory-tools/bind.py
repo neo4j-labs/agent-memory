@@ -25,6 +25,17 @@ async def main() -> None:
         everywhere = await call_tool(memory, scope, name, arguments)  # read="user", the default
         here = await call_tool(memory, scope, name, arguments, read="conversation")
         # end::bind[]
+
+        # tag::session[]
+        from neo4j_agent_memory import Principal, SessionContext
+
+        context = SessionContext(
+            session_id="restaurants", user_id="alice", agent_id="",
+            origin="store:trips", principal=Principal("alice", "human"),
+        )
+        result = await call_tool(memory, context, name, arguments)
+        # end::session[]
+        assert result == everywhere
         for label, result in (("read='user'", everywhere), ("read='conversation'", here)):
             print(label)
             for hit in result["results"]:

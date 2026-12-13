@@ -146,6 +146,43 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 
 // end::Memory.attributes[]
 
+// tag::Memory.session[]
+[#api-memory-session]
+=== `session()`
+
+[source,python]
+----
+def memory.session(context: SessionContext) -> MemorySession
+----
+
+Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`. See xref:reference/scope.adoc[Scope and sessions].
+
+.Parameters of `session()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+context+`
+|`+SessionContext+`
+|required
+|The `SessionContext` supplied by your application.
+
+|===
+
+*Returns* `+MemorySession+`. A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope` and `session_id` from those calls.
+
+.Errors `session()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|`context` is not a `SessionContext`.
+
+|===
+
+// end::Memory.session[]
+
 // tag::Memory.setup[]
 [#api-memory-setup]
 === `setup()`
