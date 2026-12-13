@@ -1,1 +1,1 @@
-run = ["refresh.py"]
+run = ["refresh.py", "deliver.py"]

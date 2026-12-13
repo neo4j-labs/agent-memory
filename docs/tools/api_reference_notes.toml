@@ -75,6 +75,7 @@ TypeError = "`context` is not a `SessionContext`."
 text = "Creates the schema (constraints and indexes) on an empty store, or checks that the store's schema is the one this version uses. Call it once after creating the `Memory`, before any other call."
 returns = "What the store holds: its schema version, its embedding model and dimensions, and whether the schema was `created` or `verified`."
 ["Memory.setup".raises]
+LocalStoreError = "The local cache has conflicting slice records."
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "The `Memory` is read-only and the store is empty, so the schema would have to be written."
 UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at another draft of this version, which is rebuilt rather than migrated."

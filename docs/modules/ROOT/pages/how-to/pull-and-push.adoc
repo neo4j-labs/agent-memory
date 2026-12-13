@@ -1,4 +1,4 @@
-= Refresh a local store
+= Pull a slice and push offline work
 :description: Export one agent's selection on a server and apply the file to an embedded Relate store.
 
 include::partial$unreleased.adoc[]
@@ -46,6 +46,69 @@ A cache cannot authorize writes on the server.
 Use the agent and users in the slice.
 Appending messages to a pulled conversation is allowed.
 Changing a pulled message, writing at team or workspace level, recording a human verdict or making a review decision locally is refused.
+
+== Send offline work
+
+Set `outbox.enabled` on the local store before the first write that needs to reach the server.
+Turning the switch on later cannot recover earlier operations.
+This example uses two embedded databases in the same process.
+To connect to an HTTP server instead, use xref:how-to/connect-hosted-service.adoc[`NamsRemote`] with a server-issued key.
+
+[source,python]
+----
+include::example$local-stores/deliver.py[]
+----
+
+[source,text]
+----
+include::example$local-stores/deliver.out[]
+----
+
+Each supported operation and its journal entry commit together.
+The journal records messages, facts, preferences, decisions, relationships, traces, steps, tool calls, run starts and completions.
+The journal also records message deletion, forgetting a conversation and forgetting a memory by identifier.
+It preserves the ids and times chosen offline.
+Derived results of a flush stay on the cache.
+An agent cannot queue a system message, a human verdict, a skill publication, a review decision, an agent configuration change or a team or workspace statement.
+
+Use `await cache.outbox.push(remote)` to deliver pending operations without refreshing the cache.
+A pull pushes first and requests a complete replacement, including ids that local work depends on.
+After a transport failure the client can send the same entries again.
+The reply includes counts in `applied`, `duplicate`, `rejected` and `blocked`.
+Inspect `failures` for the operations requiring attention.
+Avoid logging the arguments, which can include personal text.
+
+== Handle rejected work
+
+`await cache.outbox.rejected()` lists rejected and blocked entries in order.
+A rejected entry failed a server check.
+A blocked entry was behind a failed operation and was never attempted.
+The cache hides affected nodes from normal reads.
+
+* For `forbidden`, check the authenticated agent's current grants and user binding.
+* For `invalid`, check the operation, clock and age. The server normally rejects events over 30 days old or more than 300 seconds ahead of its clock.
+* For `forgotten`, respect the server's deletion. An inaccessible memory and an identifier the server never held both yield `unknown_identifier`, so the reply cannot disclose a private deletion.
+* For `conflict` or `stale`, inspect the current server revision before deciding whether a new edit is appropriate.
+
+After correcting a permission, call `await cache.outbox.retry(ids)` with the affected journal entry ids, including any blocked dependants.
+Then push again.
+To abandon failed entries and their local nodes permanently, use `await cache.outbox.discard(ids)`.
+
+An offline forget removes the local copy immediately.
+Its return value says nothing about the server's decision.
+If the server rejects it, the client removes that operation's provisional tombstones and the next authorized pull can restore the server copy.
+Forgetting a memory created only in the local journal removes its pending writes and keeps a local tombstone.
+
+== Expired caches
+
+A slice lasts seven days by default.
+The library checks the local clock at setup and before use.
+After expiry, reads raise `LocalStoreError`.
+Push outstanding work and apply a fresh slice to resume reading.
+Inspect the report even after a successful refresh, especially after a long period offline.
+
+Refreshing, discarding failed work and purging an expired cache are local maintenance operations.
+They produce no tombstones and never delete the server's copy.
 
 include::partial$known-limits/personal-data-on-disk.adoc[]
 

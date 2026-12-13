@@ -49,6 +49,23 @@ Both kinds cover the slice lifetime plus a day for differences between clocks.
 Whole-user erasure records cover only named users, however old the records are.
 The cache keeps these records across refreshes and refuses older or expired files.
 
+== Why a push can fail after a local write
+
+The local slice describes a past decision about who could read the data.
+The server checks the authenticated principal and current grants again when receiving journal entries.
+It validates times and identifiers and checks deletion records before replay.
+A retry uses the original operation id.
+The server records a digest in the same transaction as the accepted write to recognize a repeated request.
+The client keeps acknowledged arguments until the next refresh.
+
+A local memory begins with the cache's origin.
+Replay preserves its public identifier on the server under the server's origin.
+After the next pull, exact lookup of that copy uses the server's origin.
+
+An expired store evicts pulled and locally derived data and clears acknowledged journal entries.
+It keeps the deletion records and the pending journal so a pull can try those operations before downloading fresh data.
+An expired file outside the application's control can still expose its contents.
+
 include::partial$known-limits/personal-data-on-disk.adoc[]
 
 For a complete working example, see xref:how-to/pull-and-push.adoc[].

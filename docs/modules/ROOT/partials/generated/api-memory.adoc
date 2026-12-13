@@ -248,6 +248,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddingmismatcherror[`EmbeddingMismatchError`]
 |`embedding.dimensions` differs from the store's vector indexes, or `embedding.model` differs from the model the store recorded.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local cache has conflicting slice records.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only and the store is empty, so the schema would have to be written.
 
