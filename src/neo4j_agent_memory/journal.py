@@ -222,6 +222,33 @@ async def _references(memory: Memory, args: dict) -> dict[str, str]:
     return refs
 
 
+async def _forget_prior_decision(memory: Memory, identifier: str, rev: str) -> list:
+    """Remove an unsent edit without deleting later edits or uploading the forgotten text."""
+    rows = await memory._read(
+        "MATCH (j:JournalEntry {identifier:$identifier, op:'reasoning.record_decision'}) "
+        "RETURN j.id AS id, j.args AS args, j.state AS state", {"identifier": identifier})
+    edits = [(row, json.loads(row["args"])) for row in rows]
+    forgotten = [(row, args) for row, args in edits if args["rev"] == rev]
+    children = [(row, args) for row, args in edits if rev in args["parentRevs"]]
+    if not forgotten or not children or any(
+            row["state"] in ("applied", "duplicate") for row, _ in [*forgotten, *children]):
+        return []  # A delivered revision needs an ordinary server-side forget.
+
+    # Local decision edits form a single chain. When the root goes, its
+    # surviving child becomes the create under the same public identifier.
+    parents = forgotten[0][1]["parentRevs"]
+    changes = [dict(id=row["id"], args=dumps(dict(args, parentRevs=parents))) for row, args in children]
+    versions = {"identifier": identifier, "revs": [args["rev"] for _, args in children], "parents": parents}
+    return [
+        ("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) DELETE j",
+         {"ids": [row["id"] for row, _ in forgotten]}),
+        ("UNWIND $changes AS change MATCH (j:JournalEntry {id:change.id}) "
+         "SET j.args=change.args, j.createdHere=$created", {"changes": changes, "created": not parents}),
+        ("MATCH (n:Statement {identifier:$identifier}) WHERE n.rev IN $revs SET n.parentRevs=$parents", versions),
+        ("MATCH (n:MemoryRevision {identifier:$identifier}) WHERE n.rev IN $revs SET n.parentRevs=$parents", versions),
+    ]
+
+
 async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[list, bool]:
     """Set each provisional tombstone's true origin before the deletion is submitted."""
     from neo4j_agent_memory.slices import record
@@ -229,8 +256,11 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
     source = await record(memory)
     identifier = pending.args.get("identifier")
     local_only = False
+    reparent = []
     if pending.operation == "forget_memory":
-        local_only = bool(await memory._read(
+        if rev := pending.args.get("rev"):
+            reparent = await _forget_prior_decision(memory, identifier, rev)
+        local_only = bool(reparent) or bool(await memory._read(
             "MATCH (j:JournalEntry {identifier:$identifier}) WHERE j.state IN ['pending','rejected','blocked'] "
             "AND j.createdHere=true RETURN j.id AS id LIMIT 1", {"identifier": identifier}))
     out = []
@@ -249,7 +279,9 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
             mark = query if local_only else query + ", t.provisionalEntry=$entry"
             out.append((mark, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)],
                                "entry": pending.id}))
-    if local_only:
+    if reparent:
+        out.extend(reparent)
+    elif local_only:
         out.append(("MATCH (j:JournalEntry {identifier:$identifier}) DETACH DELETE j", {"identifier": identifier}))
     elif pending.operation == "forget":
         out.append(("MATCH (j:JournalEntry {conversationId:$id}) DETACH DELETE j",

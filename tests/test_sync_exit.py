@@ -654,23 +654,23 @@ async def test_agent_fact_keeps_identity_and_adopts_server_origin(sync):
 async def test_scored_workspace_fact_leaves_an_unrelated_agents_slice(sync, erase):
     from test_curation_proposals import W, evidence, scripted as curator
 
-    memory = await curator(sync.server.store, sync.server.config, clock=sync.clock)
-    await evidence(memory, "sam", "a")
-    await evidence(memory, "lee", "b")
+    memory = await curator(sync.server.store, sync.server.config, clock=sync.clock,
+                           extra={"curation.promote_at": 0.6})
+    await evidence(memory, "sam", "a", verdict="success")
+    await evidence(memory, "lee", "b", verdict="success")
     await memory.flush()
-    [proposal] = await memory.review.pending(W, kind="promotion")
-    assert proposal.score == pytest.approx(0.48)
-    await memory.review.decide(W, proposal.id, "promote", by="desk reviewer")
     [row] = await memory.store.read(
-        "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier", {"id": proposal.item_id})
+        "MATCH (p:Proposal {status:'promoted', rule:'score'})-[:PROPOSES]->(s:Statement {space:'org:'}) "
+        "RETURN s.id AS id, s.identifier AS identifier, p.score AS score", {})
+    assert row["score"] == pytest.approx(0.68)
     identifier = row["identifier"]
     await sync.local.slices.pull(sync.remote, users=["sam"])
     [published] = await sync.local.lookup(A, identifier)
     assert published.space == "org:" and published.origin == sync.server.origin
     if erase:
-        await memory.curation.remove(W, [proposal.item_id])
+        await memory.curation.remove(W, [row["id"]])
     else:
-        await memory.curation.demote(W, [proposal.item_id], reason="New evidence")
+        await memory.curation.demote(W, [row["id"]], reason="New evidence")
         [restored] = await memory.lookup(W, identifier)
         assert restored.space == "agent:a"
     sync.clock.now += timedelta(minutes=2)

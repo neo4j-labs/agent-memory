@@ -135,7 +135,7 @@ An example group is a folder `modules/ROOT/examples/<group>/`, usually named aft
 
 3. Record its output: `uv run python tests/test_docs_examples.py --record <group>` (from the repository root; with no group named it records every group). Review the `.out` diff like code.
 4. Include the file and its `.out` in the page.
-5. Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.py tests/test_docs_site.py`, in an environment synced with `uv sync --extra relate --extra tck` (the `conformance-kit` group imports the kit).
+5. Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.py tests/test_docs_site.py`, in an environment synced with `uv sync --extra relate --extra tck --extra nams --extra server` (the examples use the compliance kit, HTTP client and in-process test server).
 
 `group.toml` takes seven keys: `run` (required), `backend` (`"relate"`, the default, or `"neo4j"`), `models` and `stand_in` (both for model-backed groups), `helpers`, modules the scripts import from their folder (`from tools import search_hotels`) that are compiled but not run, `uses`, files of another group that the reader keeps beside these scripts, and `requires`, for a group that uses a framework adapter (see "Add an example that uses a framework adapter" below). Any other key is an error.
 
@@ -318,7 +318,7 @@ What the graph does not hold, because the library cannot write it without a mode
 ## Before a pull request
 
 ```bash
-uv sync --extra relate --extra tck   # the conformance-kit example imports the kit, which the `tck` extra installs
+uv sync --extra relate --extra tck --extra nams --extra server   # the conformance-kit example imports the kit, which the `tck` extra installs
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q tests/test_docs_examples.py tests/test_docs_site.py \
   tests/test_docs_api_reference.py tests/test_docs_schema_reference.py
 cd docs && npm run build && npm run test:browser
