@@ -5,7 +5,9 @@ include::partial$unreleased.adoc[]
 
 Every call that returns stored memory returns one of these records.
 Read a frozen dataclass's fields as attributes.
-Import slice records from `neo4j_agent_memory.slices` and the other records below from `neo4j_agent_memory`.
+Import `SliceBudget` and `SliceInfo` from `neo4j_agent_memory.slices`.
+Import `JournalEntry` and `PushReport` from `neo4j_agent_memory.outbox`.
+The other records below are available from `neo4j_agent_memory`.
 Python names are in snake case, where the graph stores the same values under camel-case property names (`conversation_id` is stored as `conversationId`); xref:reference/graph-schema.adoc[] lists the stored names.
 
 Times are timezone-aware `datetime` values, on Neo4j and on Relate alike.
@@ -19,6 +21,10 @@ The tables are generated from the code.
 include::partial$generated/api-results.adoc[tag=SliceBudget]
 
 include::partial$generated/api-results.adoc[tag=SliceInfo]
+
+include::partial$generated/api-results.adoc[tag=JournalEntry]
+
+include::partial$generated/api-results.adoc[tag=PushReport]
 
 == Lookup and provenance
 
@@ -178,7 +184,3 @@ include::partial$generated/api-results.adoc[tag=RunSet]
 include::partial$generated/api-results.adoc[tag=RunSetMetrics]
 
 include::partial$generated/api-results.adoc[tag=RunSetComparison]
-
-include::partial$generated/api-results.adoc[tag=JournalEntry]
-
-include::partial$generated/api-results.adoc[tag=PushReport]

@@ -105,10 +105,14 @@ def _public_coroutine_methods(obj: Any) -> set[str]:
     return {n for n in dir(obj) if not n.startswith("_") and inspect.iscoroutinefunction(getattr(obj, n, None))}
 
 
-@pytest.mark.parametrize("enabled, local, outbox", (
-    (False, False, False), (True, False, False), (True, True, False), (True, True, True),
+@pytest.mark.parametrize("enabled, curation, local, outbox", (
+    (False, False, False, False),
+    (True, False, False, False),
+    (True, True, False, False),
+    (True, False, True, False),
+    (True, False, True, True),
 ))
-def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, local, outbox):
+def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, curation, local, outbox):
     """Each namespace object of `Memory` is a real attribute of the facade whose coroutine methods
     are synchronous (ADR 0109, point 2). The facade's list of
     namespaces (`_NAMESPACES` in sync.py) is kept by hand, and `memory.retention` (ADR 0114) was
@@ -123,7 +127,8 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, local, outb
 
     from neo4j_agent_memory import ConfigError
     memory = Memory(_NoDatabase(), config=CONFIG.with_values({
-        "agents.enabled": enabled, "local.enabled": local, "outbox.enabled": outbox,
+        "agents.enabled": enabled, "curation.enabled": curation,
+        "local.enabled": local, "outbox.enabled": outbox,
     }))
     namespaces = set()
     for name in dir(memory):
@@ -132,7 +137,7 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, local, outb
         try:
             value = getattr(memory, name)
         except ConfigError:
-            assert not enabled or (name == "outbox" and not outbox)
+            assert not enabled or (name == "outbox" and not outbox) or (name == "curation" and not curation)
             continue
         if callable(value) or not hasattr(value, "__dict__"):
             continue

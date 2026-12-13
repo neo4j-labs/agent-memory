@@ -100,6 +100,8 @@ class SyncMemory:
                 and getattr(getattr(config, "outbox", None), "enabled", False)):
             namespaces = (*namespaces, "outbox")
         for name in namespaces:
+            if name == "curation" and not memory.config.curation.enabled:
+                continue
             target = getattr(memory, name, None)
             if target is not None:
                 setattr(self, name, _SyncNamespace(target, self))

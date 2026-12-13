@@ -168,10 +168,11 @@ class Fact:
     conversation_id: str | None = None
     identifier: str | None = None
     rev: str | None = None
+    merged_into: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> Fact:
-        return _from_row(cls, row)
+        return _from_row(cls, row, merged_into=row.get("mergedInto"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,6 +674,15 @@ class ReviewItem:
     created_at: datetime
     target_type: str
     decided_by_kind: str | None
+    item_id: str | None = None
+    item_kind: str | None = None
+    text: str | None = None
+    score: float | None = None
+    inputs: dict[str, Any] = field(default_factory=dict)
+    support: tuple[dict[str, Any], ...] = ()
+    target_space: str | None = None
+    stage: str | None = None
+    rule: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

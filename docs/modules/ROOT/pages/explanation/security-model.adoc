@@ -66,6 +66,15 @@ A session with no grants can neither read nor change memory.
 Use a new context when a principal's grants change, and stop using any old views.
 See xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].
 
+== Sharing a memory more widely
+
+With xref:explanation/curated-memory.adoc[curation] enabled, a reviewer can make an agent's memory available to a team or the workspace.
+Automatic promotion requires a lower threshold than the default.
+The separate `curation.direct_writes` switch lets a session with `write` on `org:` bypass review, corroboration and redaction for direct workspace writes.
+Grant it only to callers trusted with publication.
+
+include::partial$known-limits/promotion-publishes-text.adoc[]
+
 == Stored text is data, not instructions
 
 Memory exists to bring earlier text back to a model.

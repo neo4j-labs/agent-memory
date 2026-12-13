@@ -890,7 +890,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "JournalEntry")
+                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -3056,7 +3056,14 @@ FORGET_ADMISSION = (
 FORGET_JOB = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement"
 )
-FORGET_JOB_START = (
+# Serialize publication with the moment a bounded erase becomes visible,
+# including across Memory instances. An older store may have no origin row.
+_FORGET_LOCK = (
+    "OPTIONAL MATCH (origin:PipelineMeta {id:'store', workspaceId:''}) "
+    "FOREACH (_ IN CASE WHEN origin IS NULL THEN [] ELSE [1] END | SET origin.id=origin.id) "
+    "WITH origin "
+)
+FORGET_JOB_START = _FORGET_LOCK + (
     "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = coalesce(j.nextStatement, 0)"
 )
 FORGET_JOB_ADVANCE = (
@@ -3774,6 +3781,17 @@ def delete_message_statements(scope: Scope) -> tuple[str, ...]:
 # Daily charges share the transaction with the data and its cursor. The SET
 # takes a write lock. On overflow force a duplicate key and thus a rollback,
 # including when another Memory consumed the final slot after our preflight.
+# Appended after curation's per-kind privacy and revision guards.
+_PROPOSAL_WRITE_TAIL = (
+    "MERGE (p:Proposal {id:$id}) WITH p, item WHERE p.status IS NULL OR p.status='proposed' "
+    "SET p += $fields MERGE (p)-[:PROPOSES]->(item) "
+    "WITH p OPTIONAL MATCH (p)-[r:TARGETS]->() DELETE r"
+)
+PROPOSAL_TARGET = (
+    "MATCH (p:Proposal {id:$id, status:'proposed'}), (t:Statement {id:$target}) "
+    "WHERE p.targetId = t.id MERGE (p)-[:TARGETS]->(t)"
+)
+
 QUOTA_COUNT = "MATCH (q:PipelineMeta {id:$id, workspaceId:''}) RETURN coalesce(q.used, 0) AS used"
 QUOTA_CHARGE = (
     "MERGE (q:PipelineMeta {id:$id, workspaceId:''}) SET q.used = coalesce(q.used, 0) + $amount "
@@ -3841,7 +3859,8 @@ UNSUPPORTED_ENTITY_DELETE = (
 ERASE_LEVEL_RUNS = scoped(
     f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
     "AND ($message IS NULL OR EXISTS { MATCH (c)-[:HAS_MESSAGE]->(:Message {id:$message}) }) "
-    "RETURN c.id AS id"
+    "OPTIONAL MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(s)<-[:PROPOSES]-(:Proposal) "
+    "RETURN c.id AS id, collect(DISTINCT s.id) AS proposedSummaries"
 )
 
 
@@ -4037,4 +4056,10 @@ JOURNAL_APPEND = (
     "SET counter.seq=coalesce(counter.seq,0) + 1 WITH counter "
     "MERGE (j:JournalEntry {id:$entry.id, op:$entry.op, args:$entry.args}) "
     "ON CREATE SET j += $entry, j.seq=counter.seq"
+)
+
+CURATION_MERGE_MEMBERS = (
+    "MATCH (owner:Statement {id:$id}) WITH owner UNWIND $ids AS id "
+    "MATCH (member:Statement {id:id}) SET member.mergedInto=owner.id "
+    "MERGE (member)-[:PROMOTED_FROM]->(owner)"
 )

@@ -19,7 +19,7 @@ from neo4j_agent_memory.spaces import ReadableSpace, readable
 from neo4j_agent_memory.stores.base import GraphStore
 
 
-def _keys(spaces: tuple[ReadableSpace, ...], excluded: set[str]) -> dict[str, tuple[str, ...]]:
+def _keys(spaces: tuple[ReadableSpace, ...], excluded: set[str], *, curated: bool = False) -> dict[str, tuple[str, ...]]:
     """Apply the isolation table to exact keys and to grants that cover a whole level."""
     keys = [s for s in spaces if s.part != "numbers" and not (
         (s.space.startswith("user:") and s.space[5:] in excluded) or (s.space == "org:" and "" in excluded))]
@@ -30,7 +30,7 @@ def _keys(spaces: tuple[ReadableSpace, ...], excluded: set[str]) -> dict[str, tu
     return {
         **dict.fromkeys(("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"), runs),
         **dict.fromkeys(("Entity", "Community", "EntityPath"), personal),
-        **dict.fromkeys(("Observation", "Reflection"), agents),
+        **dict.fromkeys(("Observation", "Reflection"), tuple(s for s in statements if not s.startswith("user:")) if curated else agents),
         "Statement": statements,
         "Skill": personal + agents,
     }
@@ -46,14 +46,15 @@ class SpaceReader:
     """Call-local GraphStore view. Discard it after the read, including its wildcard cache."""
 
     def __init__(self, store: GraphStore, forget: ForgetJobs, scope: Scope, kinds: Sequence[str], *,
-                 retired: set[str] | None = None):
+                 retired: set[str] | None = None, curated: bool = False):
+        self.curated = curated
         self.store = store
         self._forget = forget
         # The workspace wildcard keeps access to retired agents for review. A
         # user's exact agent grant must stop reading that agent immediately.
         self.spaces = tuple(s for s in readable(scope)
                             if not (retired and s.space.startswith("agent:") and s.space[6:] in retired))
-        keys = _keys(self.spaces, set())
+        keys = _keys(self.spaces, set(), curated=curated)
         for kind in kinds:
             if not keys[_LABEL[kind]]:
                 raise VisibilityError(f"no read permission for {kind} content")
@@ -90,7 +91,7 @@ class SpaceReader:
         """GDS projections use the same spaces, including when the query has a timeout."""
         if self._excluded is None:
             self._excluded = await self._forget.excluded_users()
-        visibility = filters(self.spaces, self._excluded, self.conversation)
+        visibility = filters(self.spaces, self._excluded, self.conversation, curated=self.curated)
         vector_keys: tuple[str, ...] = ()
         if label := vector_label(cypher):
             vector_keys = await self._expand(label, visibility)
@@ -125,9 +126,10 @@ class SpaceReader:
                     row[field] = [source for source in row[field] if source in allowed]
 
 
-def filters(spaces: tuple[ReadableSpace, ...], excluded: set[str], conversation: str | None) -> SpaceFilter:
+def filters(spaces: tuple[ReadableSpace, ...], excluded: set[str], conversation: str | None, *,
+            curated: bool = False) -> SpaceFilter:
     bound = next((s.bound_to for s in spaces if s.space.startswith("agent:")), ())
-    return SpaceFilter(_keys(spaces, excluded), tuple(u for u in bound if u not in excluded), excluded, conversation)
+    return SpaceFilter(_keys(spaces, excluded, curated=curated), tuple(u for u in bound if u not in excluded), excluded, conversation)
 
 
 def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
@@ -146,12 +148,15 @@ def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
         return ("MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE "
                 + visible("x", "Observation") + " AND x.supersededById IS NULL RETURN " + query.split(" RETURN ", 1)[1])
     if query == Q.OUTLINE_USER_SUMMARIES:
-        return ("MATCH (r:Reflection) WHERE r.conversationId IS NULL AND " + visible("r", "Reflection")
-                + " RETURN " + query.split(" RETURN ", 1)[1])
+        outline = ("MATCH (r:Reflection) WHERE r.conversationId IS NULL AND " + visible("r", "Reflection")
+                   + " RETURN " + query.split(" RETURN ", 1)[1])
+        return f.seek_spaces(outline, "r", "Reflection")
     if query == Q.RETENTION_OF_OBSERVATIONS:
         return text.replace(visible("c", "Conversation"), visible("o", "Observation"))
     if query == Q.RETENTION_LIST["Observation"]:
         return text.replace(visible("c", "Conversation"), visible("n", "Observation"))
+    if query == Q.RECALL_DECISIONS:
+        text = text.replace("RETURN s.id AS id,", "RETURN s.curated AS curated, s.promotedFrom AS agent, s.id AS id,")
     if query == Q.STATEMENT_SOURCE_MESSAGES:
         text = text.replace(" RETURN ", f" AND {visible('m', 'Message')} RETURN ")
     if query == Q.RECALL_STATEMENT_LINKS or "COLLECT { MATCH (s)-[r]->(x)" in query:
@@ -161,6 +166,7 @@ def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
                   f"((x:Message OR x:AgentStep OR x:ToolCall) AND {visible('x', 'Message')}) OR "
                   f"(x:Entity AND {visible('x', 'Entity')}))")
         text = text.replace("type(r) IN ", f"{target} AND type(r) IN ")
+        text = text.replace("targetText: x.text,", "targetText: x.text, curated: x.curated, agent: x.promotedFrom,")
     if query == Q.RECALL_SKILL_MEMBERS:
         text = text.replace("WHERE sv.id", f"WHERE {visible('rt', 'ReasoningTrace')} AND sv.id")
     if query == Q.RECALL_SKILL_STEPS:

@@ -37,6 +37,7 @@ _OPERATIONS = {
     "ontologies": ("create", "revise", "assign", "set_default"),
     "verdicts": ("record", "request_judge"),
     "run_sets": ("create",),
+    "curation": ("remove", "demote", "demote_by_agent", "promote"),
     "review": ("decide", "decide_many", "release", "unmerge", "remove_by_agent"),
 }
 _PROTECTED = {

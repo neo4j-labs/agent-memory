@@ -40,7 +40,7 @@ async def _winner(memory: Memory, contributions: Sequence[Mapping[str, Any]]) ->
 
 
 async def prepare(
-    memory: Memory, rows: list[dict[str, Any]], agent: str, now: datetime, *, run_id: str | None = None,
+    memory: Memory, rows: list[dict[str, Any]], agent: str, now: datetime, *, run_id: str | None = None, admin: bool = False,
 ) -> list[Op]:
     """Replace each proposed description with the chosen one before embedding it.
 
@@ -51,23 +51,26 @@ async def prepare(
     for row in rows:
         found = await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": row["key"]})
         stored = found[0] if found else {}
-        contributions = {c["agentId"]: c for c in stored.get("contributions", ())}
+        # Administrator descriptions and Unassigned use different contribution
+        # identities even though neither has a named agent.
+        contributions = {(c["agentId"], c["source"] == "admin"): c for c in stored.get("contributions", ())}
         if stored:
             row["id"] = stored["id"]
             row["canonical"] = stored["name"]
-        previous = contributions.get(agent, {})
+        previous = contributions.get((agent, admin), {})
         if row.get("description") is not None:
             support = sorted({*(previous.get("runIds") or ()), run_id}) if run_id else []
-            source = "extract" if run_id else "explicit"
+            source = "admin" if admin else "extract" if run_id else "explicit"
             if (previous.get("description"), previous.get("source"), previous.get("runIds")) != (
                 row["description"], source, support
             ):
                 item = {
-                    "id": keys.derived_id("entity-contribution", row["id"], agent), "agentId": agent,
+                    "id": keys.derived_id("admin-contribution" if admin else "entity-contribution", row["id"], agent),
+                    "agentId": agent,
                     "source": source, "description": row["description"], "runIds": support,
                     "updatedAt": now, "rev": keys.new_rev(), "stamp": row["stamp"],
                 }
-                contributions[agent] = item
+                contributions[(agent, admin)] = item
                 writes.append({"key": stored.get("key", row["key"]), **item})
         if contributions:
             row["description"] = await _winner(memory, list(contributions.values()))
@@ -100,7 +103,8 @@ async def remove(memory: Memory, agent: str, *, since: datetime | None = None) -
     removed = 0
     async for key, entity in _entities(memory, agent):
         contributions = entity["contributions"]
-        ids = [c["id"] for c in contributions if c["agentId"] == agent and (since is None or c["updatedAt"] >= since)]
+        ids = [c["id"] for c in contributions if c["source"] != "admin" and c["agentId"] == agent
+               and (since is None or c["updatedAt"] >= since)]
         if not ids:
             continue
         remaining = [c for c in contributions if c["id"] not in ids]
@@ -124,7 +128,8 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
             if key in seen:
                 continue
             seen.add(key)
-            remaining = {c["agentId"]: c for c in entity["contributions"]}
+            admins = [c for c in entity["contributions"] if c["source"] == "admin"]
+            remaining = {c["agentId"]: c for c in entity["contributions"] if c["source"] != "admin"}
             moving = [remaining.pop(agent) for agent, ids in selected.items()
                       if (old := remaining.get(agent)) and old["source"] == "extract"
                       and old["runIds"] and set(old["runIds"]) <= ids]
@@ -144,7 +149,7 @@ async def reassign(memory: Memory, moves: Mapping[str, Sequence[str]], new_agent
                 ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": obsolete}))
                 combined.update(keys.mint("assign", scope=scope))
                 ops.append((Q.CONTRIBUTIONS_WRITE, {"contributions": [combined], "now": memory._now()}))
-            ops.extend(await _choice(memory, key, entity, [*remaining.values(), combined]))
+            ops.extend(await _choice(memory, key, entity, [*admins, *remaining.values(), combined]))
     return ops
 
 

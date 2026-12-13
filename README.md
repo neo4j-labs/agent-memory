@@ -101,6 +101,8 @@ With agents on, `Scope("")` reads only the workspace's shared memory. `Scope.age
 
 With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
 
+With `agents.enabled` and `curation.enabled`, `flush()` compares agent memories across runs. Inspect `memory.review.pending(Scope.workspace(), kind="promotion")` and pass the proposal id to `review.decide` with `"promote"` or `"reject"`. The default threshold of 1.01 keeps every promotion under human review. Promotion widens access to the item's content. A domain fact can still contain personal details. Configure `curation.redact` to process text before publication and skill drafts before storage. Direct workspace writes require a separate switch, `curation.direct_writes`, and a session needs `write` on `org:`. They bypass review and redaction.
+
 Request draft skills with `memory.skills.distill(Scope.agent("a"))` and run the job with `engine.run_stage(memory, "skills", Scope.agent("a"), [job.id])`. Check `memory.skills.job` for progress. A workspace reviewer can inspect the draft with `memory.skills.get` and `memory.skills.list`, then call `publish` with an `agent` or `workspace` audience. Only published skills appear in `memory.skills.recall`. `check_drift` checks later tool results. `unpublish` stops recall. The [skill guide](docs/modules/ROOT/pages/how-to/distill-skills.adoc) describes the grants and selection rules. `learn()` requires agents to be disabled.
 
 ### Sessions
@@ -195,6 +197,8 @@ The default configuration stores explicit writes. Enable processing, optional co
 | `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
 | | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
+| | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
+| | Embedded caches use `local.enabled` with `agents.enabled`. Sending offline writes also requires `outbox.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
 
 The values on the right are built and tested with fake models; none is on in `MemoryConfig`'s defaults. One class runs a stage whatever these values say: `MemoryEntityResolver` (under "With neo4j-graphrag").
@@ -281,7 +285,7 @@ Import `neo4j_agent_memory.engine` explicitly for these coroutine functions. Eac
 
 | Call | Returns | What it does |
 |---|---|---|
-| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs a message stage over explicit messages in one conversation without moving a cursor. The outcome stage cannot run this way. For `"skills"`, pass the agent scope and the distillation job ids. |
+| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs a message stage over explicit messages in one conversation without moving a cursor. The outcome stage cannot run this way. For `"skills"`, pass the agent scope and the distillation job ids. For `"curation"`, pass the scope to reconsider with no message ids. |
 | `reset_stage(memory, stage, scope)` | `int` | Deletes the named stage's cursors in a conversation, user or shared scope, and returns how many were deleted. |
 | `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled analysis with the same scope and currentness rules as `flush()`. Pass a scope without a conversation. With agents on, graph analyses cover workspace entities and agent statements. |
 | `reclaim(memory)` | `int` | Finishes every pending whole-user forget job and returns how many it finished. |
@@ -332,13 +336,14 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.runs` | `stats`, `daily`, `markers`, `add_marker`, `tool_usage`, `tool_gaps`, `unmet_criteria`, `step_vocabulary`, `similar`, `observations` | A wide agent reader gets numbers, tool names and criteria. Reading actions, run text or observations requires access to the runs' text. |
 | `memory.verdicts` | `record`, `request_judge`, `list`, `effective`, `state` | A human verdict requires share permission on the run's user space. Enable `outcome.runs` for `flush()` to process requested judgements. |
 | `memory.run_sets` | `create`, `list`, `get`, `compare`, `export` | Freeze ids from one agent. A comparison uses the current surviving runs. JSON Lines export requires text access to every member. |
-| `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
+| `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release`, `remove_by_agent` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
+| `memory.curation` | `promote`, `demote`, `remove`, `demote_by_agent` | [Manage shared memory](docs/modules/ROOT/pages/how-to/curate-organizational-memory.adoc) with `curation.enabled`. Pass internal item ids. |
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
 | `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
 ### Offline work
 
-An application can keep a scoped, expiring copy in a separate embedded Relate store.
+An application can [pull a slice and push offline work](docs/modules/ROOT/pages/how-to/pull-and-push.adoc) with a separate embedded Relate store. The [local store guide](docs/modules/ROOT/pages/explanation/local-stores-and-sync.adoc) explains what a slice includes and how refresh and expiry affect it.
 Enable `agents.enabled` on both stores. On the cache, also set `local.enabled` and, before writing anything you want to send, `outbox.enabled`.
 The server can use either backend. A local store has a separate origin. Keep the database and slice files on protected storage because they can contain personal text.
 
@@ -361,8 +366,11 @@ All results are frozen dataclasses.
 | Type | Returned by | Main fields |
 |---|---|---|
 | `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
+| `SliceInfo` from `neo4j_agent_memory.slices` | `slices.export` on a session, `slices.apply`, `slices.pull` | Origin, selected spaces and users, lifetime, record counts, withdrawn ids and any preceding push report |
+| `PushReport` from `neo4j_agent_memory.outbox` | `outbox.push` | Counts of applied, duplicate, rejected and blocked operations, plus the failed entries |
+| `JournalEntry` from `neo4j_agent_memory.outbox` | `outbox.rejected`, `PushReport.failures` | Operation id, sequence, scope, arguments, timestamp, state and rejection reason |
 | `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
-| `ReviewItem`, `ReleaseResult` | `review` | Candidate pair and decision, or released and skipped ids |
+| `ReviewItem`, `ReleaseResult` | `review` | Entity match or promotion proposal and decision, or released and skipped ids |
 | `Ontology`, `OntologyRevision` | `ontologies` | Schema, revision number and author |
 | `DistillJob`, `SkillInfo` | `skills` | Job status or skill version, space, coverage, drift and visible steps |
 | `Run`, `RunSummary`, `TranscriptItem`, `Page` | `runs` | Conversation id and agent, start and completion, transcript, counts, stage states, verdict and continuation cursor |
@@ -388,6 +396,8 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
 | `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
+| `LocalStoreError` | A slice fails validation, the local cache has expired or a local operation is outside its scope. |
+| `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |
 | `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
 | `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
 | `NotFoundError` (also a `LookupError`) | A call refers to a trace, step, entity or decision that does not exist in the scope. |
@@ -401,7 +411,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `curation`, `slices`, `local`, `outbox`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python

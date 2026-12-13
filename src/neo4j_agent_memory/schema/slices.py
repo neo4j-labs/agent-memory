@@ -47,7 +47,7 @@ LABELS = {
                   "agentId teamId boundUserId conflictId rev parentRevs identifier revAt id userId "
                   "conversationId text saidAt embedding validUntil salience structEmbedding retention "
                   "retentionReason retentionPolicy retentionSince retentionDecidedAt retentionTouchedAt "
-                  "retentionRetrievedAt retentionRetrievals curated promotedAt promotedFrom promotedTeam").split(),
+                  "retentionRetrievedAt retentionRetrievals mergedInto curated promotedAt promotedFrom promotedTeam").split(),
     "Fact": "subject predicate object denial eventDate messageIndex kind".split(),
     "Preference": "category preference kind context".split(),
     "Decision": ("updatedAt chosen alternatives reason outcome status traceId effectiveDate origin "

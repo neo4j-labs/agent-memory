@@ -324,7 +324,7 @@ class ReasoningMemory:
         on first use, and one of another scope is refused before anything is written."""
         self._m._writable()
         space = scope._statement_space(self._m.config, level)
-        placement = scope._statement_properties(space)
+        placement = scope._statement_properties(space) if self._m.config.agents.enabled else {}
         chosen = _text_arg(chosen, "chosen")
         if not chosen:
             raise ValueError("chosen must be a non-empty string")

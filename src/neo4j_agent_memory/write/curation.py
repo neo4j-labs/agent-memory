@@ -1,0 +1,622 @@
+"""Compare agent memories across spaces. Only this stage can create a proposal.
+
+Evidence is read through the sources, never inferred from the number of votes
+or the number of copies. The queue keeps counts, never transcript text.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections import Counter, defaultdict
+from contextlib import AsyncExitStack, nullcontext
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Sequence
+
+from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory.namespaces.verdicts import choose, history
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.distill import speaker_reference
+from neo4j_agent_memory.write.llm import UserForgotten
+from neo4j_agent_memory.write.reconcile_candidates import Item, Lane, Pair
+from neo4j_agent_memory.write.stage_run import StageRun
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.config import CurationConfig
+    from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.models import StageReport
+    from neo4j_agent_memory.write.flush_budget import FlushBudget
+
+
+# Counts are capped independently. An adverse verdict never subtracts corroboration.
+COUNTS = (("agents", 0.35, 3), ("users", 0.25, 3), ("runs", 0.20, 5))
+VERDICT_WEIGHT = 0.20
+LABELS = {"fact": "Statement", "decision": "Statement", "observation": "Observation", "reflection": "Reflection"}
+
+
+def _support(items: Sequence[dict]) -> dict:
+    return {"kind": items[0]["kind"], "supportIds": [i["id"] for i in items],
+            "supportRevs": [i["rev"] for i in items],
+            # Ephemeral. If an erasure already detached a source, abandon this
+            # score instead of publishing the evidence counted before the cut.
+            "_users": {s["user"] for i in items for s in i.get("sources", ()) if s["user"]}}
+
+
+async def _owners(memory: Memory, proposal: dict) -> set[str] | None:
+    """Resolve the exact support revisions to their users, without copying those users to the queue.
+
+    A released statement may have no binding. A curated fact also depends on
+    its merged members. A period reflection can reach multiple users via
+    conversation summaries or another period reflection.
+    """
+    ids = proposal["supportIds"]
+    revs = proposal["supportRevs"]
+    if not ids or len(ids) != len(revs):
+        return None
+    label = LABELS[proposal["kind"]]
+    rows = await memory._read(
+        f"UNWIND $ids AS id MATCH (n:{label} {{id:id}})<-[:PROMOTED_FROM*0..1]-(item:{label}) "
+        "OPTIONAL MATCH (direct:Conversation {id:item.conversationId}) "
+        "OPTIONAL MATCH (item)-[:EXTRACTED_FROM|GROUNDED_IN*1..2]->(source) "
+        "OPTIONAL MATCH (c:Conversation {id:source.conversationId}) "
+        "RETURN n.id AS id, n.rev AS rev, item.boundUserId AS bound, item.userId AS owner, "
+        "direct.userId AS direct, collect(DISTINCT c.userId) AS users", {"ids": ids})
+    if {r["id"]: r["rev"] for r in rows} != dict(zip(ids, revs)):
+        return None
+    users = {user for r in rows for user in (r["bound"], r["owner"], r["direct"], *r["users"]) if user}
+    return users if users.issuperset(proposal.get("_users", ())) else None
+
+
+async def admitted(memory: Memory, proposal: dict) -> bool:
+    """Check before sending a group's text to a hook, model or reviewer."""
+    proposal = await _dependencies(memory, proposal)
+    if proposal is None:
+        return False
+    users = await _owners(memory, proposal)
+    return users is not None and (not users or await _jobs(memory, users) is not None)
+
+
+async def _excluded(memory: Memory) -> set[str]:
+    # A different worker can have started a bounded job even if this one
+    # has single-transaction erasure configured.
+    if memory._forget.batch_nodes is None:
+        return {r["id"].removeprefix("forget:") for r in await memory._read(Q.FORGET_JOBS, {})}
+    return await memory._forget.excluded_users()
+
+
+# The check runs in the same transaction as the proposal or move. A stale
+# batch deliberately violates uniqueness, as QUOTA_CHARGE does, rolling
+# back the edits without storing a new record for any of the source users.
+_CHECK_JOBS = Q._FORGET_LOCK + (
+    "UNWIND $jobs AS row OPTIONAL MATCH (j:PipelineMeta {id:row.id, workspaceId:''}) "
+    "FOREACH (_ IN CASE WHEN j.nextStatement IS NOT NULL OR NOT "
+    "coalesce(j.erasedAt=row.erasedAt, j.erasedAt IS NULL AND row.erasedAt IS NULL) THEN [1] ELSE [] END | "
+    "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
+)
+
+
+async def _jobs(memory: Memory, users: set[str]) -> list[dict] | None:
+    rows = await memory._read(
+        "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
+        "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending "
+        "ORDER BY id", {"ids": ["forget:" + u for u in sorted(users)]})
+    if any(r["pending"] is not None for r in rows) or any(memory._forget.interrupted(u) for u in users):
+        return None
+    return rows
+
+
+async def commit(memory: Memory, proposal: dict, ops: Sequence[tuple[str, dict]]) -> bool:
+    """Admit this entire batch, including any quota charge, for all its contributors.
+
+    Hold only the short commit boundary. Whole-user erasure acquires these
+    same locks before erasing cross-level support. A model or hook never
+    holds a lock that could block a user's forget.
+    """
+    proposal = await _dependencies(memory, proposal)
+    if proposal is None:
+        return False
+    users = await _owners(memory, proposal)
+    if users is None:
+        return False
+    async with AsyncExitStack() as stack:
+        for user in sorted(users):
+            await stack.enter_async_context(memory._serial("forget:" + user))
+        jobs = await _jobs(memory, users) if users else []
+        if jobs is None or users != await _owners(memory, proposal):
+            return False
+        # A second worker can erase a contribution between the admission
+        # read and this batch. Never spend quota for a missing revision.
+        revisions = [{"id": i, "rev": rev} for i, rev in zip(proposal["supportIds"], proposal["supportRevs"])]
+        label = LABELS[proposal["kind"]]
+        comparisons = _comparison_ids(proposal)
+        # Reconciliation can close a fact without changing its content revision.
+        guard = "AND (NOT n.id IN $compared OR (" + _CURATED + ")) " if comparisons else ""
+        check = (
+            f"UNWIND $revisions AS row MATCH (n:{label} {{id:row.id}}) WHERE n.rev=row.rev " + guard +
+            "WITH count(n) AS found FOREACH (_ IN CASE WHEN found=size($revisions) THEN [] ELSE [1] END | "
+            "CREATE (:PipelineMeta {id:'store', workspaceId:''}))"
+        )
+        try:
+            params = {"revisions": revisions, "compared": sorted(comparisons)}
+            await memory._write_metadata([(_CHECK_JOBS, {"jobs": jobs}), (check, params), *ops])
+        except Exception:
+            if (users and await _jobs(memory, users) != jobs) or users != await _owners(memory, proposal):
+                return False
+            if comparisons and (await _comparisons(memory, comparisons)).keys() != comparisons:
+                return False
+            raise
+    return True
+
+
+def score(inputs: dict) -> float:
+    base = sum(weight * min(inputs[key] / limit, 1) for key, weight, limit in COUNTS)
+    return base + VERDICT_WEIGHT * max(inputs["verdict_balance"], 0)
+
+
+def equivalence(item: dict) -> tuple | None:
+    """Workspace entity ids, normalised relation and object, and polarity."""
+    if item["kind"] != "fact" or not item.get("subject"):
+        return None
+    relation = keys.sanitise_relation(item.get("predicate") or "")
+    value = keys.normalise_name(item.get("object") or "")
+    if not relation or not value:
+        return None
+    entities = item.get("entities", {})
+    matches = [eid for eid, names in entities.items() if value in names]
+    obj = ("entity", matches[0]) if len(matches) == 1 else ("text", value)
+    return tuple(sorted(entities)), relation, obj, bool(item.get("denial"))
+
+
+def _inputs(items: Sequence[dict], verdicts: dict[str, str | None]) -> dict:
+    """Only a message from a conversation establishes the user behind an item."""
+    agents = set()
+    users = set()
+    runs = set()
+    trusted = True
+    support = []
+    for item in items:
+        agent = item.get("promotedFrom") or item.get("agentId")
+        if agent:
+            agents.add(agent)
+        own = set()
+        if not item.get("sources"):
+            trusted = False
+        for source in item.get("sources", ()):
+            if source["role"] not in ("user", "assistant") or source["agent"] != agent:
+                trusted = False
+            if source["user"]:
+                users.add(source["user"])
+            own.add(source["run"])
+        runs.update(own)
+        support.append({"id": item["id"], "agent_id": agent, "runs": len(own),
+                        "verdicts": dict(Counter(verdicts.get(cid) or "none" for cid in own))})
+    balance = sum((verdicts.get(cid) == "success") - (verdicts.get(cid) == "failure") for cid in runs)
+    return {"agents": len(agents), "agent_ids": sorted(agents), "users": len(users), "runs": len(runs),
+            "verdict_balance": balance / len(runs) if runs else 0.0, "trusted": int(trusted),
+            "contradicts_curated": 0, "support": support, "blocked": []}
+
+
+async def _evidence(memory: Memory, items: dict[str, dict], *, excluding_runs: Sequence[str] = (),
+                    excluding_message: str | None = None, hidden: set[str] | None = None) -> dict:
+    """Promotions never store a transcript, individual user ids, or verdict rationale."""
+    rows = await memory._read(
+        "UNWIND $ids AS id MATCH (s:Statement {id:id})-[:EXTRACTED_FROM]->(m:Message)"
+        "<-[:HAS_MESSAGE]-(c:Conversation) RETURN s.id AS id, m.role AS role, c.id AS run, "
+        "c.userId AS user, c.agentId AS agent, m.id AS message", {"ids": list(items)})
+    affected = set()
+    runs = set()
+    for row in rows:
+        if row["run"] in excluding_runs or row["message"] == excluding_message:
+            affected.add(row["id"])
+            continue
+        items[row["id"]].setdefault("sources", []).append(row)
+        if hidden and row["user"] in hidden:
+            # Preserve grouping so the surviving subset cannot independently
+            # promote this item. Do not retrieve the user's verdicts.
+            items[row["id"]]["_hidden"] = True
+            continue
+        runs.add(row["run"])
+    for item_id in affected:
+        if not items[item_id].get("sources"):
+            del items[item_id]
+    records = await history(memory, sorted(runs))
+    return {cid: verdict.value if (verdict := choose(entries)) else None for cid, entries in records.items()}
+
+
+async def recount(memory: Memory, support_ids: Sequence[str], *, excluding_runs: Sequence[str] = (),
+                  excluding_message: str | None = None, proposal: dict | None = None) -> tuple[list[str], dict]:
+    """Rebuild the support totals after erasure, including surviving merged members."""
+    items = {}
+    for label in ("Statement", "Observation", "Reflection"):
+        rows = await memory._read(
+            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN n.id AS id, "
+            "n.agentId AS agentId, n.promotedFrom AS promotedFrom, n.conversationId AS conversationId",
+            {"ids": list(support_ids)})
+        items.update((row["id"], row) for row in rows
+                     if label == "Statement" or row["conversationId"] not in excluding_runs)
+    verdicts = await _evidence(memory, items, excluding_runs=excluding_runs, excluding_message=excluding_message)
+    ids = [i for i in support_ids if i in items]
+    inputs = _inputs([items[i] for i in ids], verdicts)
+    if proposal and proposal["status"] in ("proposed", "rejected"):
+        # An erasure changes corroboration. It does not reconcile the
+        # remaining claim against the workspace or resolve a contradiction.
+        inputs["contradicts_curated"] = int(bool(proposal.get("supersedesId")))
+        previous = json.loads(proposal["inputs"]).get("blocked", ())
+        inputs["blocked"] = [b for b in previous if b in ("structured_fact", "about", "sources")]
+        _support_blocks(inputs)
+        if "daily_cap" in previous and not inputs["blocked"]:
+            inputs["blocked"].append("daily_cap")
+    return ids, inputs
+
+
+# Distill v3 turns about_speaker into a personal space at write time. The
+# checks here also protect legacy and explicit data and run again at creation.
+_LIVE = "n.mergedInto IS NULL AND n.validUntil IS NULL AND n.supersededById IS NULL "
+_PRIVATE = "n.space = 'agent:' + n.agentId AND " + _LIVE
+_CURATED = "n:Fact AND n.space='org:' AND n.curated=true AND " + _LIVE
+_STATEMENT = (
+    "(n:Fact OR n:Decision) AND NOT n:Preference AND n.userId IS NULL "
+    "AND NOT coalesce(n.aboutSpeaker, false) AND NOT coalesce(n.kind,'') IN ['preference','instruction'] "
+    "AND NOT toLower(trim(coalesce(n.subject,''))) IN ['user','the user'] "
+    "AND NOT toLower(trim(coalesce(n.object,''))) IN ['user','the user'] "
+    "AND NOT EXISTS { MATCH (n)-[:ABOUT]->(e:Entity) WHERE "
+    "toLower(trim(e.type)) = 'person' AND toLower(trim(coalesce(e.normName,e.name))) = 'user' } "
+)
+
+
+def proposable(item: dict) -> bool:
+    """Mirror the query guard for normalised spellings and linked speaker entities."""
+    if item["kind"] in ("observation", "reflection"):
+        return item.get("reviewText") is not None
+    if item["kind"] not in ("fact", "decision") or item.get("aboutSpeaker"):
+        return False
+    return not any(speaker_reference(item.get(key)) for key in ("subject", "object"))
+
+
+async def _catalogue(memory: Memory) -> tuple[dict[str, dict], list[dict]]:
+    """Read only agent-level statements and live, curated workspace facts."""
+    rows = await memory._read(
+        "MATCH (n:Statement) WHERE (" + _PRIVATE + "AND " + _STATEMENT + ") OR "
+        "(" + _CURATED + ") "
+        "RETURN n.id AS id, n.rev AS rev, n.space AS space, n.agentId AS agentId, n.boundUserId AS bound, "
+        "n.conversationId AS conversationId, n.subject AS subject, n.predicate AS predicate, n.object AS object, "
+        "n.denial AS denial, n.conflictId AS conflictId, labels(n) AS labels, n.saidAt AS saidAt, n.text AS text", {})
+    items = {}
+    for row in rows:
+        row["kind"] = "fact" if "Fact" in row["labels"] else "decision"
+        row["entities"] = {}
+        items[row["id"]] = row
+    for row in await memory._read(
+        "UNWIND $ids AS id MATCH (n:Statement {id:id})-[:ABOUT]->(e:Entity {space:'org:'}) "
+        "RETURN id, e.id AS entity, e.name AS name, e.normName AS norm, e.aliases AS aliases", {"ids": list(items)}
+    ):
+        names = {keys.normalise_name(name) for name in [row["name"], row["norm"], *(row["aliases"] or ())] if name}
+        items[row["id"]]["entities"][row["entity"]] = names
+    curated = [row for row in items.values() if row["space"] == "org:"]
+    candidates = {i: row for i, row in items.items() if row["space"] != "org:" and proposable(row)}
+    return candidates, curated
+
+
+def _comparison_ids(proposal: dict) -> set[str]:
+    return {proposal[key] for key in ("targetId", "supersedesId") if proposal.get(key)}
+
+
+async def _comparisons(memory: Memory, ids: set[str]) -> dict[str, str]:
+    if not ids:
+        return {}
+    rows = await memory._read(
+        "UNWIND $ids AS id MATCH (n:Statement {id:id}) WHERE " + _CURATED +
+        "RETURN n.id AS id, n.rev AS rev", {"ids": sorted(ids)})
+    return {r["id"]: r["rev"] for r in rows}
+
+
+async def _dependencies(memory: Memory, proposal: dict) -> dict | None:
+    """Guard each comparison like an input without counting it as corroboration."""
+    ids = _comparison_ids(proposal)
+    if not ids:
+        return proposal
+    compared = await _comparisons(memory, ids)
+    if proposal["kind"] != "fact" or compared.keys() != ids:
+        return None
+    return dict(proposal, supportIds=[*proposal["supportIds"], *compared],
+                supportRevs=[*proposal["supportRevs"], *compared.values()])
+
+
+async def _summaries(memory: Memory, scope: Scope | None) -> list[dict]:
+    redact = memory.config.curation.redact
+    if redact is None:
+        return []
+    summaries = []
+    for label in ("Observation", "Reflection"):
+        rows = await memory._read(
+            f"MATCH (n:{label}) WHERE " + _PRIVATE +
+            "RETURN n.id AS id, n.rev AS rev, n.agentId AS agentId, n.content AS content, "
+            "n.userId AS bound, n.conversationId AS conversationId", {})
+        for row in rows:
+            if not _selected(scope, row):
+                continue
+            row["kind"] = label.lower()
+            if not await admitted(memory, _support([row])):
+                continue
+            text = redact(row.pop("content"))
+            if not isinstance(text, str):
+                raise TypeError("curation.redact must return text")
+            row["reviewText"] = text
+            if proposable(row):
+                summaries.append(row)
+    return summaries
+
+
+def _selected(scope: Scope | None, item: dict) -> bool:
+    """A scoped flush selects the groups to reconsider, never part of their evidence."""
+    if scope is None or scope._wide == "workspace":
+        return True
+    if scope.agent_id is not None and scope.agent_id != item["agentId"]:
+        return False
+    if scope.conversation_id is not None:
+        return item["conversationId"] == scope.conversation_id
+    if scope.user_id:
+        return item["bound"] == scope.user_id or any(s["user"] == scope.user_id for s in item.get("sources", ()))
+    return scope._wide == "agent"
+
+
+def _group_key(item: dict) -> tuple:
+    key = equivalence(item)
+    if not key or not item["entities"] or not item.get("sources"):
+        return ("single", item["id"])
+    return key
+
+
+def _charged(items: Sequence[dict], inputs: dict) -> list[str]:
+    return inputs["agent_ids"]
+
+
+def _quota_id(now: datetime, agent: str) -> str:
+    return f"curation:{now.astimezone(timezone.utc).date().isoformat()}:{agent}"
+
+
+def charges(memory: Memory, proposal: dict, now: datetime) -> list[tuple[str, dict]]:
+    """The quota constraint rolls back the whole move if a concurrent writer wins."""
+    return [(Q.QUOTA_CHARGE, dict(id=_quota_id(now, agent), limit=memory.config.curation.max_auto_per_agent_per_day,
+                                  amount=1)) for agent in sorted(proposal["autoAgents"])]
+
+
+async def _today(memory: Memory, agents: Sequence[str]) -> Counter:
+    """Only a committed automatic move spends the allowance, even if later demoted."""
+    now = memory._now()
+    rows = await memory._read(
+        "UNWIND $ids AS id MATCH (q:PipelineMeta {id:id.key, workspaceId:''}) "
+        "RETURN id.agent AS agent, q.used AS used",
+        {"ids": [dict(key=_quota_id(now, a), agent=a) for a in agents]})
+    return Counter({row["agent"]: row["used"] for row in rows})
+
+
+def _support_blocks(inputs: dict) -> None:
+    blocked = inputs["blocked"]
+    for key in ("agents", "users"):
+        if inputs[key] < 2:
+            blocked.append(key)
+    if not inputs["trusted"]:
+        blocked.append("trusted")
+    if inputs["contradicts_curated"]:
+        blocked.append("contradicts_curated")
+
+
+def _band(items: Sequence[dict], inputs: dict, config: CurationConfig, spent: Counter) -> str | None:
+    item = items[0]
+    blocked = inputs["blocked"]
+    if not equivalence(item):
+        blocked.append("structured_fact")
+    elif not item["entities"] or not item.get("sources"):
+        blocked.append("about" if not item["entities"] else "sources")
+    elif score(inputs) < config.review_at:
+        return None
+    _support_blocks(inputs)
+    if score(inputs) >= config.promote_at and not blocked:
+        if all(spent[agent] < config.max_auto_per_agent_per_day for agent in _charged(items, inputs)):
+            return "promote"
+        blocked.append("daily_cap")
+    return "review"
+
+
+async def _targets(run: StageRun, items: Sequence[dict], curated: Sequence[dict]) -> tuple[str | None, str | None]:
+    """Ask reconciliation for its decisions, without writing links or closing any fact."""
+    from neo4j_agent_memory.write.reconcile import ReconcileStage
+
+    key = equivalence(items[0])
+    if key is None:
+        return None, None
+    pairs = []
+    compared = []
+    target = contrary = None
+    for other in curated:
+        other_key = equivalence(other)
+        if key == other_key:
+            target = other["id"]
+            compared.append(other)
+        elif other_key and key[:-1] == other_key[:-1]:
+            contrary = other["id"]
+            compared.append(other)
+        else:
+            for item in items:
+                if Item(item).slot()[:2] == Item(other).slot()[:2]:
+                    pairs.append(Pair(Item(item), Item(other), Lane("slot")))
+                    compared.append(other)
+    # Dropping a hidden contradiction would make an automatic promotion
+    # appear safe. Skip the comparison and the proposal together instead.
+    if not compared:
+        return None, None
+    group = _support([*items, *compared])
+    users = await _owners(run.memory, group)
+    if users is None or (users and await _jobs(run.memory, users) is None):
+        raise UserForgotten("curation")
+    if not contrary and pairs and run.memory.config.reconcile.enabled:
+        stage = ReconcileStage(run.memory)
+        inner = StageRun(run.memory, stage, run.semaphore, budget=run.budget)
+
+        def interrupted() -> bool:
+            # The judge may queue several calls or retry an earlier one.
+            if any(run.memory._forget.interrupted(user) for user in users):
+                raise UserForgotten("curation")
+            return False
+
+        try:
+            with inner.user_work(min(users), abandoned=interrupted) if users else nullcontext():
+                decisions = await stage._decide(inner, pairs)
+        finally:
+            run.absorb(inner)
+        if not await admitted(run.memory, group):
+            raise UserForgotten("curation")
+        if decisions:
+            contrary = decisions[0].pair.candidate.id
+    return target, contrary
+
+
+async def _write(memory: Memory, proposal: dict, items: Sequence[dict]) -> bool:
+    """Recheck every member and its revision before letting the queue reference it."""
+    label = LABELS[proposal["kind"]]
+    guard = _STATEMENT if label == "Statement" else "$redacted"
+    query = (
+        f"UNWIND $members AS member MATCH (n:{label} {{id:member.id}}) "
+        "WHERE n.rev = member.rev AND " + _PRIVATE + "AND " + guard +
+        " WITH count(n) AS found WHERE found = size($members) "
+        f"MATCH (item:{label} {{id:$item}}) " + Q._PROPOSAL_WRITE_TAIL
+    )
+    params = dict(members=[{"id": item["id"], "rev": item["rev"]} for item in items],
+                  redacted=memory.config.curation.redact is not None and "reviewText" in proposal,
+                  item=proposal["itemId"], id=proposal["id"], fields=proposal)
+    ops = [(query, params)]
+    if proposal["targetId"]:
+        ops.append((Q.PROPOSAL_TARGET, dict(id=proposal["id"], target=proposal["targetId"])))
+    group = dict(_support(items), targetId=proposal["targetId"], supersedesId=proposal["supersedesId"])
+    if not await commit(memory, group, ops):
+        return False
+    return bool(await memory._read(
+        "MATCH (p:Proposal {id:$id}) WHERE p.status='proposed' AND p.inputs=$inputs "
+        "AND p.supportRevs=$revs RETURN p.id AS id",
+        {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"]}))
+
+
+async def current(memory: Memory, proposals: Sequence[dict]) -> list[dict]:
+    """A decision covers exactly the versions the reviewer saw, including other agents' support."""
+    valid = set()
+    for label in dict.fromkeys(LABELS.values()):
+        ids = {i for p in proposals if LABELS[p["kind"]] == label for i in p["supportIds"]}
+        if not ids or (label != "Statement" and memory.config.curation.redact is None):
+            continue
+        guard = _STATEMENT if label == "Statement" else "true"
+        rows = await memory._read(
+            f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WHERE " + _PRIVATE + "AND " + guard +
+            " RETURN n.id AS id, n.rev AS rev", {"ids": sorted(ids)})
+        valid.update((label, row["id"], row["rev"]) for row in rows)
+    compared = await _comparisons(memory, {i for p in proposals for i in _comparison_ids(p)})
+    excluded = await _excluded(memory)
+    return [p for p in proposals if p["supportIds"] and len(p.get("supportRevs", ())) == len(p["supportIds"])
+            and all((LABELS[p["kind"]], i, rev) in valid for i, rev in zip(p["supportIds"], p["supportRevs"]))
+            and _comparison_ids(p) <= compared.keys()
+            and (not excluded or await admitted(memory, p))]
+
+
+async def _discard(memory: Memory, proposal: dict) -> None:
+    """Only an undecided row may disappear. Never overwrite a completed decision."""
+    await memory._write_metadata([(
+        "MATCH (p:Proposal {id:$id, status:'proposed'}) DETACH DELETE p", {"id": proposal["id"]})])
+
+
+class _Stage:
+    name = "curation"
+    calls_model = False
+
+
+async def execute(memory: Memory, scope: Scope | None, budget: FlushBudget | None = None) -> StageReport:
+    """Consider each equivalent set once. Callers hold the flush lock."""
+    run = StageRun(memory, _Stage(), asyncio.Semaphore(1), budget=budget)
+    if not run.checkpoint():
+        return run.report()
+    config = memory.config.curation
+    candidates, curated = await _catalogue(memory)
+    verdicts = await _evidence(memory, candidates, hidden=await _excluded(memory))
+    groups = defaultdict(list)
+    for item in [*candidates.values(), *await _summaries(memory, scope)]:
+        groups[_group_key(item)].append(item)
+    rows = await memory._read(
+        "MATCH (p:Proposal) WHERE p.status IN ['proposed','rejected'] RETURN properties(p) AS proposal "
+        "ORDER BY p.createdAt, p.status DESC, p.id", {})
+    pending = {row["proposal"]["itemId"]: row["proposal"] for row in rows}
+    agents = sorted({item["agentId"] for item in candidates.values()})
+    spent = await _today(memory, agents)
+    for items in groups.values():
+        if not any(_selected(scope, item) for item in items):
+            continue
+        if not run.checkpoint():
+            break
+        if any(item.get("_hidden") for item in items) or not await admitted(memory, _support(items)):
+            run.drop("the user is being forgotten")
+            continue
+        # Keep a stable representative if more agents corroborate an existing proposal.
+        items.sort(key=lambda item: (item["id"] not in pending, item["agentId"], item["id"]))
+        head = items[0]
+        previous = pending.get(head["id"])
+        for item in items[1:]:
+            if item["id"] in pending:
+                await _discard(memory, pending[item["id"]])
+        inputs = _inputs(items, verdicts)
+        value = score(inputs)
+        if previous and previous["status"] == "rejected" and abs(previous["score"] - value) <= config.reopen_delta:
+            continue
+        try:
+            target, contrary = await _targets(run, items, curated)
+        except UserForgotten:
+            run.drop("the user is being forgotten")
+            continue
+        inputs["contradicts_curated"] = int(contrary is not None)
+        band = _band(items, inputs, config, spent)
+        if band is None:
+            if previous:
+                await _discard(memory, previous)
+            continue
+        if previous and previous["status"] == "rejected":
+            previous = None  # preserve the previous reviewer's decision
+        revs = [item["rev"] for item in items]
+        if previous and (previous.get("supportRevs") != revs or previous.get("targetId") != target
+                         or previous.get("supersedesId") != contrary or previous.get("reviewText") != head.get("reviewText")):
+            await _discard(memory, previous)
+            previous = None  # a stale review id cannot approve a changed item
+        proposal = dict(
+            id=previous["id"] if previous else keys.new_id(), kind=head["kind"], itemId=head["id"],
+            agentId=head["agentId"], supportIds=[item["id"] for item in items], supportRevs=revs,
+            score=value, inputs=json.dumps(inputs, sort_keys=True), targetSpace="org:", stage="curation",
+            band=band, status="proposed", createdAt=previous["createdAt"] if previous else memory._now(),
+            targetId=target, supersedesId=contrary,
+        )
+        if "reviewText" in head:
+            proposal["reviewText"] = head["reviewText"]
+        if not previous or any(previous.get(k) != v for k, v in proposal.items()):
+            if not await _write(memory, proposal, items):
+                continue
+            run.count("proposals")
+        if band == "promote":
+            from neo4j_agent_memory.namespaces.curation import move
+
+            proposal["autoAgents"] = _charged(items, inputs)
+            try:
+                await move(memory, Scope.workspace(), proposal, target="org:", reason=None, by=None, automatic=True)
+            except ValueError:
+                # A failed hook or unresolved heads leave the item for human review.
+                run.drop("review")
+                continue
+            except Exception:
+                # The atomic charge failed if another writer just consumed the last slot.
+                spent = await _today(memory, agents)
+                if all(spent[a] < config.max_auto_per_agent_per_day for a in proposal["autoAgents"]):
+                    raise
+                inputs["blocked"].append("daily_cap")
+                await memory._write_metadata([(
+                    "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p.band='review', p.inputs=$inputs",
+                    dict(id=proposal["id"], inputs=json.dumps(inputs, sort_keys=True)))])
+                continue
+            spent.update(proposal["autoAgents"])
+            run.count("promoted")
+            if not target:
+                curated.append(head)
+    return run.report()

@@ -86,7 +86,7 @@ ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
-WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry")
+WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
     "conversationId", "identifier", "createdHere",
@@ -100,6 +100,16 @@ ADDED_PROPERTIES["Verdict"] = (
     "id", "source", "value", "score", "rationale", "criteria", "criteriaRevisionId",
     "model", "prompt", "by", "byKind", "createdAt",
 )
+WORKBENCH_RELATIONSHIPS += ("PROPOSES", "TARGETS", "PROMOTED_FROM")
+ADDED_PROPERTIES["Proposal"] = (
+    "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
+    "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
+    "supportRevs", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
+)
+for _label in ("Statement", "Observation", "Reflection"):
+    ADDED_PROPERTIES[_label] += ("curated", "promotedAt", "promotedFrom")
+ADDED_PROPERTIES["Statement"] += ("mergedInto",)
+ADDED_PROPERTIES["SkillVersion"] += ("redacted",)
 ADDED_PROPERTIES["RunSet"] = ("id", "agentId", "name", "description", "createdAt", "filter", "heldOut", "erasedMembers")
 ADDED_PROPERTIES["INCLUDES"] = ("id",)
 ADDED_PROPERTIES["GROUNDED_IN"] = ("id",)

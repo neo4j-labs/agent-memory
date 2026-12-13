@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
-from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError
+from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, sanitise_relation, mint
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
@@ -35,7 +35,15 @@ class LongTermMemory:
     def _allowed(self) -> tuple[str, ...]:
         return self._m.config.long_term.allowed_relations
 
-    async def add_entity(self, scope: Scope, name: str, entity_type: str, *, description: str | None = None, by: str | None = None) -> Entity:
+    def _workspace_write(self, scope: Scope) -> bool:
+        """Keep trusted program calls subject to the same workspace opt-in as sessions."""
+        admin = self._m.config.agents.enabled and scope.shared and not scope.agent_id
+        if admin and not self._m.config.curation.direct_writes:
+            raise VisibilityError("workspace writes require curation.direct_writes")
+        return admin
+
+    async def add_entity(self, scope: Scope, name: str, entity_type: str, *,
+                         description: str | None = None, by: str | None = None) -> Entity:
         """With agents enabled, create or replace the calling agent's contribution.
         The returned entity shows the chosen description, possibly another agent's.
 
@@ -51,6 +59,7 @@ class LongTermMemory:
         name are separate until resolution's judge finds evidence that they are
         this one (ADR 0154)."""
         self._m._writable()
+        admin = self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             level = "workspace" if self._m.config.agents.enabled else None
             key_level, domain = await self._m._entity_key_spec(scope, workspace=level is not None)
@@ -77,7 +86,7 @@ class LongTermMemory:
                     from neo4j_agent_memory.write.contributions import prepare
 
                     now = self._m._now()
-                    contributions = await prepare(self._m, [row], agent or "", now)
+                    contributions = await prepare(self._m, [row], agent or "", now, admin=admin)
                     canonical = row.pop("canonical", name)
                     text = f"{canonical}: {row['description']}" if row["description"] else canonical
                 row["embedding"] = (await self._m._embed([text]))[0]
@@ -144,6 +153,7 @@ class LongTermMemory:
         """A typed edge when the type is on `long_term.allowed_relations`,
         otherwise RELATED_TO with the name in `predicate`."""
         self._m._writable()
+        self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             agent = scope.agent_id
             if self._m.config.agents.enabled:
@@ -202,6 +212,7 @@ class LongTermMemory:
         """Merge source into target: the target gains the source's relationships
         and names. The merged-away entity points to the target via `mergedInto`."""
         self._m._writable()
+        self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             writer = scope
             if self._m.config.agents.enabled:
@@ -313,7 +324,7 @@ class LongTermMemory:
         another scope is refused before anything is written."""
         self._m._writable()
         space = scope._statement_space(self._m.config, level, preference=rule is PREFERENCE)
-        placement = scope._statement_properties(space)
+        placement = scope._statement_properties(space) if self._m.config.agents.enabled else {}
         statement_id = caller_id(statement_id, "statement_id")
         async with self._m._scoped_write(scope) as commit:
             given = {**props, "conversationId": scope.conversation_id}

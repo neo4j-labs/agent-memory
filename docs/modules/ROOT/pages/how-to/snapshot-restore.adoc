@@ -157,6 +157,10 @@ It excludes revisions kept in place with their content erased.
 Before importing text, recovery combines the tombstones, withdrawals and whole-user erasure records from the backup, target and supplied source.
 It skips retired memories, old or undated data of erased users and relationships to skipped nodes.
 It empties forgotten historical revisions and rechecks the evidence for shared memories.
+When a deletion changes a proposal's evidence or removes the item it compares against, recovery omits that proposal and its review text.
+Unrelated proposals survive.
+The next curation run can score the remaining evidence again.
+A curated fact can survive when another merged member still supports it.
 For example, if only one user's runs still support an agent fact, recovery binds it to that user.
 An unsupported skill version loses its content even if another version still has evidence.
 

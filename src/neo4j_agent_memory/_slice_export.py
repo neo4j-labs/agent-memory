@@ -74,7 +74,7 @@ class _Selection:
         labels = sorted(row["labels"])
         label = Q.primary_label(labels)
         props = row["props"]
-        if set(labels) - LABELS.keys() or props.get("mergedInto"):
+        if set(labels) - LABELS.keys() or "mergedInto" in props:
             return
         if label == "Statement" and props["space"] == "org:" and not props.get("curated"):
             return

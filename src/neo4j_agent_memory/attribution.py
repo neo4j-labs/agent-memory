@@ -45,7 +45,7 @@ async def attributed(memory: Memory, scope: Scope, agent_id: str) -> list[dict[s
     if not any(s.space in ("agent:" + agent_id, "agent:*") and s.part is None for s in spaces):
         return []
     excluded = await memory._forget.excluded_users()
-    view = filters(spaces, excluded, scope.conversation_id)
+    view = filters(spaces, excluded, scope.conversation_id, curated=memory.config.curation.enabled)
     found = {}
     for label, path in (*_PATHS, ("Entity", "")):
         if path:

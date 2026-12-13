@@ -27,7 +27,7 @@ REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "i
 KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
-KEY_CONSTRAINTS |= {"journalentry_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+KEY_CONSTRAINTS |= {"journalentry_id", "proposal_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
 REPEATING = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, "RELATED_TO", "THROUGH", "GROUNDED_IN")
 KEY_CONSTRAINTS |= {f"rel_{kind.lower()}_id" for kind in REPEATING}
 KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
@@ -48,7 +48,7 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
-        "Verdict", "RunSet", "JournalEntry", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
+        "Verdict", "RunSet", "JournalEntry", "Proposal", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS

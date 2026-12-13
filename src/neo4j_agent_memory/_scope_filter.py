@@ -203,7 +203,7 @@ class SpaceFilter:
         self.params["boundUsers"] = list(self.bound)
         return f"({value} IS NULL OR {value} IN $boundUsers)"
 
-    def visible(self, var: str, label: str) -> str:
+    def visible(self, var: str, label: str, *, exact: bool = False) -> str:
         """Union of the readable keys, applied after a fulltext index or in an ordinary MATCH."""
         tests = []
         for space in self.keys[label]:
@@ -214,8 +214,13 @@ class SpaceFilter:
                 test += f" AND NOT {var}.space IN $pendingSpaces"
             if space.startswith("agent:") and (binding := self._binding(var, label)):
                 test += " AND " + binding
+            if label in ("Observation", "Reflection") and space.startswith(("org:", "team:")):
+                test += f" AND {var}.curated = true"
             tests.append(test)
-        return "(" + (" OR ".join(tests) or "false") + ")"
+        union = "(" + (" OR ".join(tests) or "false") + ")"
+        if label == "Statement" and not exact:
+            return f"({union} AND {var}.mergedInto IS NULL)"
+        return union
 
     def _vector(self, vector: re.Match[str], keys: tuple[str, ...]) -> str:
         """One equality per readable key. The outer ORDER BY breaks ties across all branches."""
@@ -229,6 +234,10 @@ class SpaceFilter:
                       f"WHERE {where} LIMIT $fetch) SCORE AS score ")
             if key.startswith("agent:") and (binding := self._binding(var, label)):
                 branch += f"WITH {var}, score WHERE {binding} "
+            if label in ("Observation", "Reflection") and key.startswith(("org:", "team:")):
+                branch += f"WITH {var}, score WHERE {var}.curated = true "
+            if label == "Statement":
+                branch += f"WITH {var}, score WHERE {var}.mergedInto IS NULL "
             branches.append(branch + f"RETURN {var}, score")
         return "CYPHER 25 CALL () { " + " UNION ALL ".join(branches) + f" }} WITH {var}, score "
 

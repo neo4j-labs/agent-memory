@@ -104,7 +104,7 @@ def _node(h: dict, node: dict) -> tuple[str, str]:
             require(p.get("status") == "published", "draft skill")
         if label == "Statement" and space == "org:":
             require(p.get("curated") is True, "uncurated workspace statement")
-        require(not p.get("mergedInto"), "merged member")
+        require("mergedInto" not in p, "merged member")
     elif label in ("Agent", "CriteriaRevision"):
         require(p["id" if label == "Agent" else "agentId"] == h["agent"], "another agent's record")
     return label, node["key"]

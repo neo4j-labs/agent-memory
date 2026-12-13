@@ -244,7 +244,21 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             raise ValueError("rev must be a non-empty string")
         if await forgotten(memory, [(identifier, rev)]):
             return
+        if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
+            # Retire the entire promoted group even after curation is switched off.
+            from neo4j_agent_memory.namespaces.curation import remove_group
+
+            await remove_group(memory, [dict(props, label=label)], context, status="removed")
+            return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
+        if (label in ("Statement", "Observation", "Reflection")
+                and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
+            # A review row can hold a redacted summary or name an unmerged
+            # supporter with no graph link. Forget those copies in this batch.
+            from neo4j_agent_memory._erase_levels import _proposals
+
+            gone = {props["id"]}
+            ops.extend(await _proposals(memory, gone, gone, gone, [], None, scope.user_id, context))
         ops.append(record_op([{**props, "revision": rev}], **context))
         await memory._write_metadata(ops)
 

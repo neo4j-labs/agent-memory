@@ -41,8 +41,8 @@ def heads(label: str) -> str:
             "WHERE r.head = true RETURN properties(r) AS props ORDER BY r.rev")
 
 
-def _visible(label: str, f: SpaceFilter) -> str:
-    condition = f.visible("n", label)
+def _visible(label: str, f: SpaceFilter, *, exact: bool = False) -> str:
+    condition = f.visible("n", label, exact=exact)
     if f.conversation and label in ("Observation", "Reflection"):
         condition += (" AND (n.conversationId IS NULL OR n.conversationId = $conversationId)" if label == "Reflection"
                       else " AND n.conversationId = $conversationId")
@@ -67,7 +67,7 @@ def empty_head(f: SpaceFilter) -> str:
 
 def match(label: str, f: SpaceFilter) -> str:
     """A constrained seek, then a permission check. No joins to sources."""
-    query = f"MATCH (n:{label} {{identifier:$identifier}}) WHERE {_visible(label, f)}"
+    query = f"MATCH (n:{label} {{identifier:$identifier}}) WHERE {_visible(label, f, exact=True)}"
     if label == "Skill":
         # Drafts are a workbench-only view, even for a workspace reviewer.
         # A job writes no status. Withdrawal then records 'unpublished'.
@@ -83,7 +83,8 @@ def match(label: str, f: SpaceFilter) -> str:
 async def visibility(memory: Memory, scope: Scope) -> SpaceFilter:
     if memory.config.agents.enabled:
         reader = SpaceReader(memory.store, memory._forget, scope, (), retired=memory._retired_agents)
-        return filters(reader.spaces, await memory._forget.excluded_users(), reader.conversation)
+        return filters(reader.spaces, await memory._forget.excluded_users(), reader.conversation,
+                       curated=memory.config.curation.enabled)
     # Without agents the single partition also owns summaries and skills.
     spaces = readable(scope, enabled=False)
     keys = tuple(s.space for s in spaces if s.part is None)
@@ -132,7 +133,7 @@ def _item(kind: str, p: dict[str, Any]) -> Fact | Preference | Decision | Rule |
     get = p.get
     if kind == "Fact":
         return Fact(p["id"], get("subject"), get("predicate"), get("object"), get("text"), get("saidAt"),
-                    get("userId"), get("conversationId"), p["identifier"], p["rev"])
+                    get("userId"), get("conversationId"), p["identifier"], p["rev"], get("mergedInto"))
     if kind == "Preference":
         return Preference(p["id"], get("category"), get("preference"), get("saidAt"), get("context"),
                           get("kind") or "preference", get("userId"), get("conversationId"), p["identifier"], p["rev"])
@@ -239,42 +240,78 @@ async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | No
 
 
 def conflicts(label: str, f: SpaceFilter) -> str:
-    """Look up ids already rendered in context, without changing the lines or token counts."""
+    """Resolve conflict and publication marks under the same read filter as the item."""
     return (f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WITH n WHERE {f.visible('n', label)} "
-            "AND n.conflictId IS NOT NULL RETURN n.id AS id, n.conflictId AS conflict")
+            "AND (n.conflictId IS NOT NULL OR n.curated=true) RETURN n.id AS id, n.conflictId AS conflict, "
+            "n.curated AS curated, n.promotedFrom AS agent")
+
+
+def publication(agent: str | None) -> str:
+    """Keep the entire provenance marker on one line, even for untrusted agent names."""
+    from neo4j_agent_memory._quote import quote_line
+
+    return quote_line(f"(curated, promoted from agent {agent})" if agent else "(curated)")
 
 
 async def annotate(memory: Memory, scope: Scope, context: Context) -> Context:
     from dataclasses import replace
 
-    # A line's first source is its memory. In a contradiction both of the
-    # opening ids are statements, followed by their source messages.
-    kinds = {"statement": ("Statement",), "contradiction": ("Statement",), "entity": ("Entity",),
-             "community": ("Community",), "summary": ("Observation", "Reflection")}
+    from neo4j_agent_memory.model_calls import estimate_tokens
+
+    def sources(line: ContextLine):
+        # Statements may also be rendered in an entity's supporting facts.
+        if line.kind == "entity":
+            yield "Entity", line.sources[:1]
+            yield "Statement", line.sources[1:]
+        elif line.kind == "summary":
+            yield "Observation", line.sources[:1]
+            yield "Reflection", line.sources[:1]
+        elif line.kind in ("statement", "contradiction"):
+            yield "Statement", line.sources[:2 if line.kind == "contradiction" else 1]
+        elif line.kind == "community":
+            yield "Community", line.sources[:1]
+
     shown: dict[str, set[str]] = {}
     for section in context.sections:
         for line in section.lines:
-            for label in kinds.get(line.kind, ()):
-                shown.setdefault(label, set()).update(line.sources[:2 if line.kind == "contradiction" else 1])
+            for label, ids in sources(line):
+                if ids:
+                    shown.setdefault(label, set()).update(ids)
     if not shown:
         return context
     f = await visibility(memory, scope)
-    found: dict[tuple[str, str], str] = {}
+    found = {}
     for label, ids in shown.items():
         if not f.keys[label]:
             continue
         query = conflicts(label, f)
         rows = await memory._read(query, _used(query, {**f.params, "ids": sorted(ids)}))
-        found.update({(label, row["id"]): row["conflict"] for row in rows})
+        found.update({(label, row["id"]): row for row in rows})
     if not found:
         return context
 
-    def flagged(line: ContextLine) -> ContextLine:
-        for label in kinds.get(line.kind, ()):
-            for key in line.sources[:2 if line.kind == "contradiction" else 1]:
-                if conflict := found.get((label, key)):
-                    return replace(line, conflict_id=conflict)
-        return line
-
-    return replace(context, sections=tuple(replace(section, lines=tuple(map(flagged, section.lines)))
-                                           for section in context.sections))
+    # Spend available headroom on provenance. If it cannot fit, omit the
+    # complete curated line instead of stripping its mark or clipping the id.
+    remaining = context.token_budget
+    size = len(context.text)
+    sections = []
+    for section in context.sections:
+        lines = []
+        for line in section.lines:
+            matches = [found[label, i] for label, ids in sources(line) for i in ids if (label, i) in found]
+            conflict = next((m["conflict"] for m in matches if m["conflict"]), None)
+            marks = dict.fromkeys(publication(m["agent"]) for m in matches if m["curated"])
+            if marks:
+                suffix = " " + " ".join(marks)
+                if remaining is not None and size + len(suffix) > remaining * 4:
+                    size -= len(line.text)
+                    continue
+                size += len(suffix)
+                line = replace(line, text=line.text + suffix)
+            lines.append(replace(line, conflict_id=conflict) if conflict else line)
+        if lines:
+            sections.append(replace(section, lines=tuple(lines)))
+    if all(s.name == "guidance" for s in sections):
+        sections = []
+    text = "\n\n".join(section.text for section in sections)
+    return replace(context, sections=tuple(sections), text=text, tokens=estimate_tokens(text))
