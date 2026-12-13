@@ -269,6 +269,30 @@ def test_every_included_api_tag_exists():
     assert not missing, missing
 
 
+def test_every_generated_api_entry_is_published_once():
+    """Count a class include as publishing all its nested headings and methods."""
+    partials = {name: _tagged(text) for name, text in GEN.render().items()}
+    counts = {(name, key): 0 for name, tags in partials.items()
+              for key, body in tags.items() if "// tag::" not in body}
+    include = re.compile(r"^include::partial\$generated/(api-[a-z-]+\.adoc)\[tags?=([^\]]+)\]", re.M)
+    for page in (PAGES / "reference").rglob("*.adoc"):
+        for name, selection in include.findall(page.read_text(encoding="utf-8")):
+            tags = partials[name]
+            included = set()
+            for part in selection.split(";"):
+                key = part.strip().lstrip("!")
+                children = set(tags) if key in ("*", "**") else {key, *_tagged(tags[key])}
+                if part.strip().startswith("!"):
+                    included.difference_update(children)
+                else:
+                    included.update(children)
+            for key in included:
+                if (name, key) in counts:
+                    counts[name, key] += 1
+    wrong = {f"{name}[tag={key}]": count for (name, key), count in counts.items() if count != 1}
+    assert not wrong, wrong
+
+
 def test_raises_follows_an_error_raised_through_a_variable(tmp_path):
     """`raise error`, where `error` holds a caught or a constructed exception, counts as raising
     what it can hold; a call through an object the package does not define is not followed
