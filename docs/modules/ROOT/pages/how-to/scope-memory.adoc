@@ -33,6 +33,7 @@ The ids come from the scope or application session. The `level` argument only ch
 * For a personal fact, preference or decision, omit `level` or pass `level="personal"`.
 * To store a fact or decision for the agent, pass `level="agent"`. The statement remains bound to Alice. Agent-level preferences raise `ValueError`.
 * To share a statement with the support team, pass `level="team"`. Team preferences are allowed. A session needs write access to `team:support`, and the team must be named by its `team_id`.
+A team writer without write permission on the user’s space can store a team statement without creating a personal conversation. Linking a decision to a personal source requires full read access to that user’s space.
 * Direct statement writes at `level="workspace"` raise `VisibilityError`. New entities and their relationships are automatically shared across this workspace.
 
 If a conversation already names an agent, specify the same agent or omit it to join the run. Naming another agent raises `ScopeError`.

@@ -253,6 +253,8 @@ and preserve membership ids on copy. Workspaces with agents off need no data rew
 ### Draft 16 (2026-12-12)
 
 Distillation jobs record the requested conversations, agent and stage.
-Skills record drift and publication metadata. Versions and steps record coverage,
+Skills record drift and publication metadata. On leaving the workspace, a skill
+adds its old revision to `withdrawnRevs`. Preserve these ids so recovery can
+distinguish a later publication from a stale copy. Versions and steps record coverage,
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.

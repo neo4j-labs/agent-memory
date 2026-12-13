@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.forgetting import Op, record_op, remove_ops
+from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, remove_ops
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
@@ -64,14 +64,40 @@ def _support(label: str, path: str) -> str:
     )
 
 
+async def _retain_skill(memory: Memory, row: dict, left: list, removed: list, context: dict) -> list[Op]:
+    """Version grounding is independent. A sibling version cannot keep erased text alive."""
+    counts = {source["version"]: 0 for source in removed}
+    for source in left:
+        if source["version"] in counts:
+            counts[source["version"]] += 1
+    ops: list[Op] = []
+    kept = [{"id": key, "count": count} for key, count in counts.items() if count]
+    if kept:
+        ops.append(("UNWIND $counts AS row MATCH (v:SkillVersion {id:row.id}) SET v.memberCount=row.count",
+                    {"counts": kept}))
+    lost = [key for key, count in counts.items() if not count]
+    if lost:
+        versions = await memory._read(
+            "MATCH (s:Skill {identifier:$identifier})-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id IN $lost "
+            "RETURN properties(s) AS skill, properties(v) AS version",
+            {"identifier": row["identifier"], "lost": lost},
+        )
+        for record in versions:
+            skill, version = record["skill"], record["version"]
+            ops.extend([
+                ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(part) DETACH DELETE part",
+                 {"id": version["id"]}),
+                ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": version["id"], "props": emptied(version)}),
+            ])
+            if skill.get("latestVersionId") == version["id"]:
+                ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
+                            {"identifier": row["identifier"], "props": archived_skill(skill)}))
+            if version.get("rev"):
+                ops.append(record_op([{**row, "revision": version["rev"]}], **context))
+    return ops
+
+
 def _retained(label: str, row: dict, left: list, removed: list, runs: list[str], *, message: str | None) -> list[Op]:
-    if label == "Skill":
-        # A retained version must report the number of remaining traces,
-        # even when its last matching trace disappears from this version.
-        counts = [{"id": key, "count": sum(s["version"] == key for s in left)}
-                  for key in sorted({s["version"] for s in removed})]
-        return [("UNWIND $counts AS row MATCH (v:SkillVersion {id:row.id}) SET v.memberCount=row.count",
-                 {"counts": counts})] if counts else []
     changes = []
     params = {"identifier": row["identifier"]}
     if row["space"].startswith("agent:"):
@@ -87,8 +113,9 @@ def _retained(label: str, row: dict, left: list, removed: list, runs: list[str],
     ops = []
     if changes:
         ops.append((f"MATCH (n:{label} {{identifier:$identifier}}) SET " + ", ".join(changes), params))
-    if label == "Statement" and removed:
-        # Older text can retain a source even after its evidence link is cut.
+    if label == "Statement":
+        # A direct conversation or a former user binding can be the only
+        # surviving link to the owner of older, ungrounded text.
         ops.append(("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
                     "WHERE r.head=false DETACH DELETE r", {"identifier": row["identifier"]}))
     return ops
@@ -182,8 +209,11 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                 continue
             if not left:
                 batches.append(_drop(label, row, context))
-            elif ops := _retained(label, row, left, removed, runs, message=message):
-                batches.append(ops)
+            else:
+                ops = (await _retain_skill(memory, row, left, removed, context) if label == "Skill" else
+                       _retained(label, row, left, removed, runs, message=message))
+                if ops:
+                    batches.append(ops)
     if message is None:
         space = "user:" + scope.user_id if scope.user_id else "org:"
         # An emptied primary no longer has a node under its old memory label.

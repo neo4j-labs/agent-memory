@@ -92,3 +92,59 @@ async def test_team_erasure_trims_only_unsupported_content(memory):
         "RETURN s.id AS id, s.boundUserId AS bound, m.id AS support", {}) == [
             dict(id=shared.id, bound=None, support="msg-v")]
     assert [t.identifier async for t in tombstones(m, spaces=["team:north"])] == [single.identifier]
+
+
+@pytest.mark.parametrize("separate", [False, True])
+async def test_competing_decision_ids_cannot_move_between_teams(memory, monkeypatch, separate):
+    import asyncio
+
+    from neo4j_agent_memory import ScopeError
+
+    # Two independent clients can observe a free id before either commits.
+    # Within one Memory all callers share its statement lock.
+    other = memory
+    if separate:
+        other = Memory(memory.store, Embedder(), memory.config)
+        await other.setup()
+        barrier = asyncio.Barrier(2)
+        for client in (memory, other):
+            read = client.reasoning._recorded_decision
+
+            async def overlap(*args, read=read):
+                result = await read(*args)
+                if result is None:
+                    await barrier.wait()
+                return result
+
+            monkeypatch.setattr(client.reasoning, "_recorded_decision", overlap)
+
+    writers = {key: session(m, grants_team_writer(key), key) for key, m in (("north", memory), ("south", other))}
+    results = await asyncio.gather(*(
+        view.reasoning.record_decision(decision_id="route", chosen=team, level="team")
+        for team, view in writers.items()
+    ), return_exceptions=True)
+    assert sum(isinstance(r, ScopeError) for r in results) == 1, results
+    for (team, view), result in zip(writers.items(), results):
+        if isinstance(result, ScopeError):
+            with pytest.raises(NotFoundError):
+                await view.reasoning.set_decision_outcome("route", "failed")
+        else:
+            assert result.chosen == team and result.conversation_id is None
+            changed = await view.reasoning.set_decision_outcome("route", "confirmed")
+            assert changed.identifier == result.identifier and changed.chosen == team
+            repeated = await view.reasoning.record_decision(decision_id="route", chosen=team, level="team")
+            assert repeated.identifier == result.identifier
+            assert (await view.lookup(result.identifier))[0].item.chosen == team
+    assert not await memory.store.read("MATCH (c:Conversation) RETURN c.id AS id", {})
+
+
+async def test_team_only_statement_writes_leave_personal_runs_alone(memory):
+    view = session(memory, grants_team_writer("north"), "north")
+    for item in (await view.long_term.add_fact("rail", "beats", "road", level="team"),
+                 await view.long_term.add_preference("routing", "rail", level="team")):
+        assert item.conversation_id is None
+    with pytest.raises(VisibilityError):
+        await view.reasoning.record_decision(chosen="rail", level="team", based_on=["personal"])
+    with pytest.raises(VisibilityError):
+        await view.reasoning.record_decision(chosen="rail", level="team", entities=["org"])
+    assert not await memory.store.read("MATCH (c:Conversation) RETURN c.id AS id", {})

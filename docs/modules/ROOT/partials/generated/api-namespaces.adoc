@@ -1029,7 +1029,7 @@ Stores a fact as a subject, a predicate and an object, with a sentence made of t
 
 A coroutine: call it with `await`.
 
-*Scope.* The fact belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist.
+*Scope.* The default destination is personal. With agents enabled, the agent and team levels are also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
 
 .Parameters of `add_fact()`
 [cols="2,3,2,6",options="header"]
@@ -1136,7 +1136,7 @@ Stores a preference of the user, in a category. Without `statement_id`, every ca
 
 A coroutine: call it with `await`.
 
-*Scope.* The preference belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist.
+*Scope.* The default destination is personal. With agents enabled, the team level is also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
 
 .Parameters of `add_preference()`
 [cols="2,3,2,6",options="header"]
@@ -2005,7 +2005,7 @@ Records a decision of the user: what was chosen, over what, why, and what it res
 
 A coroutine: call it with `await`.
 
-*Scope.* The decision belongs to the scope's user; it is recorded in the trace's conversation when `trace_id` is given, otherwise in the scope's, which is created if it does not exist.
+*Scope.* The default destination is personal. With agents enabled, a caller may also select agent or team. The trace determines the conversation when supplied. Otherwise the decision uses the scope’s conversation. A session without user write access cannot create a conversation.
 
 *Needs.* Nothing. With an embedder, the decision's text is embedded.
 
@@ -2121,7 +2121,7 @@ A coroutine: call it with `await`.
 |`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The scope cannot write at the requested level.
+|The session cannot write to the destination or read a supplied source.
 
 |===
 
@@ -2146,7 +2146,7 @@ Sets the outcome of a decision recorded with `record_decision()`, which is often
 
 A coroutine: call it with `await`.
 
-*Scope.* The decision must be one the scope's user recorded.
+*Scope.* The caller must have write access to the destination of the recorded decision.
 
 .Parameters of `set_decision_outcome()`
 [cols="2,3,2,6",options="header"]

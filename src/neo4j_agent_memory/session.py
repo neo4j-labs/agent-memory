@@ -155,6 +155,12 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
     if name in ("add_fact", "add_preference", "record_decision"):
         key = scope._statement_space(config, supplied.get("level"), preference=name == "add_preference")
         check(scope, "write", key)
+        if scope._agents_enabled and name == "record_decision":
+            if any(supplied.get(k) for k in ("based_on", "trace_id", "rules", "precedent")):
+                if not any(s.space in (user, "user:*") and s.part is None for s in readable(scope)):
+                    raise VisibilityError("full user read required to link a decision to personal sources")
+            if supplied.get("entities"):
+                check(scope, "read", "org:")
     elif name in ("add_entity", "add_relationship", "merge_duplicate_entities"):
         if scope.agent_id and _allows(scope._session, "write", "agent:" + scope.agent_id):
             return
@@ -195,7 +201,13 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
             _authorize(scope, config, fn.__name__, supplied)
         if fn.__name__ == "start_trace":
             supplied["session_id"] = scope._session.session_id
-        return await fn(scope=scope, **supplied)
+        # A team writer may have no access to the end user's run. Store
+        # the shared statement without creating or attaching that run.
+        target_scope = scope
+        if (scope._agents_enabled and fn.__name__ in ("add_fact", "add_preference", "record_decision")
+                and not _allows(scope._session, "write", "user:" + scope.user_id)):
+            target_scope = replace(scope, conversation_id=None)
+        return await fn(scope=target_scope, **supplied)
 
     call.__name__ = fn.__name__
     call.__signature__ = signature  # type: ignore[attr-defined]

@@ -1865,6 +1865,13 @@
           "about": "When publication last changed."
         },
         {
+          "name": "withdrawnRevs",
+          "type": "LIST<STRING>",
+          "present": "after leaving the workspace",
+          "always": false,
+          "about": "Workspace revisions this skill left before a later publication. Restore checks these ids against withdrawal records."
+        },
+        {
           "name": "publishedBy",
           "type": "STRING",
           "present": "when recorded",

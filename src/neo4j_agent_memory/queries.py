@@ -3208,11 +3208,13 @@ DECISION_EXPLICIT_PRECEDENT_WRITE = scoped(
     f"WHERE d:Decision AND p:Decision AND {_in_user('d')} AND {_in_user('p')} "
     "MERGE (d)-[r:HAS_PRECEDENT]->(p) SET r.method = 'explicit', r.score = null"
 )
-DECISIONS_BY_ID = scoped(
-    f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} "
+_DECISION_ROW = (
     "RETURN s.id AS id, s.text AS text, s.chosen AS chosen, s.alternatives AS alternatives, s.saidAt AS saidAt, "
     "s.reason AS reason, s.outcome AS outcome, s.status AS status, s.conversationId AS conversationId, "
     "s.userId AS userId, s.traceId AS traceId, s.origin AS origin, s.identifier AS identifier, s.rev AS rev ORDER BY id"
+)
+DECISIONS_BY_ID = scoped(
+    f"MATCH (s:Statement) WHERE s.id IN $ids AND s:Decision AND {_in_user('s')} " + _DECISION_ROW
 )
 # Their precedents and rules, as flat rows joined in Python (Decision.from_row).
 DECISION_LINKS = scoped(
@@ -3801,6 +3803,38 @@ ERASE_LEVEL_RUNS = scoped(
 )
 
 
+class PlacedDecision:
+    """Pin every write and its read-back to the same public identity.
+
+    When two Memory instances both saw a free id, only one candidate
+    identifier can satisfy Statement.id uniqueness. The losing transaction
+    rolls back before it can replace links or a different space's content.
+    """
+
+    EXISTING = DECISION_EXISTING.replace("RETURN labels(s)", "RETURN s.identifier AS identifier, labels(s)")
+    RECORD = scoped(
+        "MERGE (d:Statement {id:$id, identifier:$identifier, space:$space}) "
+        "ON CREATE SET d:Decision, d.userId = $userId, d.saidAt = $now "
+        f"WITH d WHERE {_RECORDABLE_D} {identity.update('d', 'Decision')}SET d += $props"
+    )
+    OUTCOME = scoped(
+        f"MATCH (d:Statement {{identifier:$identifier}}) WITH d WHERE d.id = $id AND d.space = $space AND {_RECORDABLE_D} "
+        + identity.update("d", "Decision", changed=identity.differs("d.outcome", "$outcome"))
+        + "SET d.outcome = $outcome, d.updatedAt = $now"
+    )
+    _OWNER = (
+        "MATCH (s:Statement {identifier:$identifier}) WITH s WHERE s:Decision AND s.id = $id AND s.space = $space "
+        "AND (s.boundUserId IS NULL OR s.boundUserId = $boundUserId) "
+    )
+    READ = _OWNER + _DECISION_ROW
+    LINKS = _OWNER + (
+        "MATCH (s)-[r]->(x:Statement) WHERE x.space = $personalSpace "
+        "AND type(r) IN ['HAS_PRECEDENT', 'GOVERNED_BY'] "
+        "RETURN s.id AS decisionId, type(r) AS type, x.id AS targetId, r.method AS method, r.score AS score "
+        "ORDER BY decisionId, type, targetId"
+    )
+
+
 class Workbench:
     """Statements for agent records, run metadata and step influences."""
 
@@ -3927,6 +3961,10 @@ class WorkbenchSkills:
     PUBLISH = (
         "MATCH (sk:Skill {id:$id}) "
         + identity.update("sk", "Skill", changed=identity.differs("sk.space", "$space")) +
+        # The next publication will name the departure as its direct parent.
+        # Retain the withdrawn workspace revision too for snapshot recovery.
+        "FOREACH (_ IN CASE WHEN sk.space = 'org:' AND $space <> 'org:' AND previousRev IS NOT NULL "
+        "THEN [1] ELSE [] END | SET sk.withdrawnRevs = coalesce(sk.withdrawnRevs, []) + [previousRev]) "
         "SET sk.space = $space, sk.status = $status, sk.publishedBy = $by, sk.publishedByKind = $byKind, "
         "sk.publishedAt = $now, sk.updatedAt = $now, "
         "sk.publishedVersionId = CASE WHEN $status = 'published' THEN sk.latestVersionId ELSE null END "

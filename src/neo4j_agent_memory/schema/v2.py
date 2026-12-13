@@ -120,7 +120,9 @@ ADDED_PROPERTIES["Entity"] += ("ontologyRevision",)
 for _kind in (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, v1.NAMS_FALLBACK_RELATION):
     ADDED_PROPERTIES[_kind] = (*ADDED_PROPERTIES.get(_kind, ()), "ontologyRevision")
 ADDED_PROPERTIES["PipelineMeta"] += ("ontologyRevision",)
-ADDED_PROPERTIES["Skill"] += ("driftStatus", "driftReason", "publishedBy", "publishedByKind", "publishedAt")
+ADDED_PROPERTIES["Skill"] += (
+    "driftStatus", "driftReason", "publishedBy", "publishedByKind", "publishedAt", "withdrawnRevs",
+)
 ADDED_PROPERTIES["SkillVersion"] += ("qualityWarnings", "coverage")
 ADDED_PROPERTIES["SkillStep"] += ("dependsOn", "coverage")
 ADDED_PROPERTIES["DistillationRun"] = (

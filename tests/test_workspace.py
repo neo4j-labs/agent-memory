@@ -3,6 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import ConfigError, IdConflictError, Memory, ReadOnlyError, Scope, VisibilityError
+from neo4j_agent_memory import forgetting, queries as Q
 from neo4j_agent_memory.write.graphrag_extract import schema_text
 from support.recording import dump
 
@@ -54,7 +55,12 @@ async def test_inventory_and_bounded_wipe(store, config, monkeypatch):
         with pytest.raises(RuntimeError, match="simulated interruption"):
             await m.wipe(W)
     assert (await m.counts(W)).nodes == before.nodes - 2
+    # An interrupted whole-user forget must end with a durable erasure
+    # record, even when the last batch is cleared by a workspace wipe.
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:u"})
     deleted = await m.wipe(W)
+    assert "u" in await forgetting.erasures(m, ["u"])
+    assert not await m._forget.excluded_users()
     after = await m.counts(W)
     assert deleted == before.nodes - 2 - after.nodes
     assert set(after.by_label) == {"Agent", "CriteriaRevision", "Ontology", "OntologyRevision"}

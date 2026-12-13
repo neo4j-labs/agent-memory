@@ -421,6 +421,7 @@ principalKind = { type = "STRING", present = "on a write attributed to a session
 driftStatus = { type = "STRING", present = "on requested skills", about = "The latest result, `unknown`, `fresh` or `stale`." }
 driftReason = { type = "STRING", present = "when stale", about = "Code for why a tool needs review." }
 publishedAt = { type = "ZONED DATETIME", present = "after publication or withdrawal", about = "When publication last changed." }
+withdrawnRevs = { type = "LIST<STRING>", present = "after leaving the workspace", about = "Workspace revisions this skill left before a later publication. Restore checks these ids against withdrawal records." }
 publishedBy = { type = "STRING", present = "when recorded", about = "Who changed publication." }
 publishedByKind = { type = "STRING", present = "for a session", about = "The principal's kind." }
 agentId = { type = "STRING", present = "on agent-owned results", about = "The agent owning this result, empty for Unassigned." }

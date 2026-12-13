@@ -1557,6 +1557,11 @@ Written: By `learn()` while `learn.enabled` is on.
 |after publication or withdrawal
 |When publication last changed.
 
+|`withdrawnRevs`
+|LIST<STRING>
+|after leaving the workspace
+|Workspace revisions this skill left before a later publication. Restore checks these ids against withdrawal records.
+
 |`publishedBy`
 |STRING
 |when recorded

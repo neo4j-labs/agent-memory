@@ -148,6 +148,8 @@ The restore combines those erasure records with those in the target and in the f
 It skips retired memories, old data of erased users and relationships to skipped nodes.
 It empties forgotten historical revisions.
 A withdrawn revision stays out of its former space unless the restored revision explicitly supersedes it.
+A skill records each revision withdrawn from the workspace.
+When you publish it there again, recovery can restore that later publication even if the timestamps are identical.
 If the order is unknown the restore skips the item.
 Inspect `SnapshotInfo.skipped` for the total number of skipped nodes and relationships.
 

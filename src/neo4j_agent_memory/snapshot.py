@@ -321,6 +321,88 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     return await _count(store, Q.SNAPSHOT_COUNT_NODES), await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)
 
 
+_NodeKey = tuple[str, str]
+
+
+class _Grounding:
+    """Index only source ids and access metadata while planning an older snapshot.
+
+    An erasure may leave an item intact but change who can read it. Reconstruct
+    the surviving support before importing text, including on a partial restore.
+    """
+
+    def __init__(self) -> None:
+        self.users: dict[str, str | None] = {}
+        self.runs: dict[_NodeKey, str] = {}
+        self.spaces: dict[_NodeKey, str] = {}
+        self.sources: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
+        self.peers: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
+        self.history: set[_NodeKey] = set()
+
+    def node(self, key: _NodeKey, props: dict) -> None:
+        label, identifier = key
+        if label == "Conversation":
+            self.users[identifier] = props.get("userId")
+        if run := props.get("conversationId"):
+            self.runs[key] = run
+        if label in ("Statement", "Reflection", "SkillVersion"):
+            self.spaces[key] = props.get("space", "")
+        if label == "MemoryRevision" and props.get("head") is False:
+            self.history.add(key)
+
+    def edge(self, start: _NodeKey, kind: str, end: _NodeKey) -> None:
+        if (start[0] in ("Statement", "Reflection", "SkillVersion")
+                and kind in ("EXTRACTED_FROM", "GROUNDED_IN", "DISTILLED_FROM")):
+            self.sources[start].add(end)
+        elif kind == "RESTATES":
+            self.peers[start].add(end)
+            self.peers[end].add(start)
+        elif start[0] == "Conversation" and kind in ("HAS_MESSAGE", "HAS_TRACE", "HAS_OBSERVATION", "HAS_REFLECTION"):
+            self.runs[end] = start[1]
+
+    def repair(self, ledger: _Ledger, children: dict[_NodeKey, list[_NodeKey]]) -> None:
+        gone = {key for label, key in ledger.skip if label == "Conversation"}
+        if not gone:
+            return
+        for key, space in self.spaces.items():
+            if key in ledger.skip or space.startswith("user:"):
+                continue
+            label, _ = key
+            sources = set(self.sources.get(key, ()))
+            if label == "Statement":
+                # Corroboration is through another statement in the same space.
+                for peer in self.peers.get(key, ()):
+                    if self.spaces.get(peer) == space:
+                        sources.update(self.sources.get(peer, ()))
+            if label == "Reflection":
+                # A recurring reflection rests on periods, then on conversation summaries.
+                for period in tuple(sources):
+                    sources.update(self.sources.get(period, ()))
+            support = {self.runs[s] for s in sources if self.runs.get(s) in self.users}
+            lost_direct = self.runs.get(key) in gone
+            if not lost_direct and support.isdisjoint(gone):
+                continue
+            remaining = support - gone
+            if label == "SkillVersion":
+                if remaining:
+                    ledger.updates[key]["memberCount"] = sum(self.runs.get(s) in remaining for s in sources)
+                else:
+                    ledger.empty.add(key)
+                continue
+            if not remaining:
+                ledger.skip.add(key)
+                continue
+            if lost_direct:
+                ledger.updates[key]["conversationId"] = None
+            if space.startswith("agent:"):
+                owners = {self.users.get(run) for run in remaining}
+                field = "userId" if label == "Reflection" else "boundUserId"
+                ledger.updates[key][field] = next(iter(owners)) if len(owners) == 1 else None
+            if label == "Statement":
+                # Live erasure prunes historical text with no independent provenance.
+                ledger.skip.update(self.history.intersection(children.get(key, ())))
+
+
 class _Ledger:
     """Combine deletion evidence before importing any content. Origin mismatches fail closed."""
 
@@ -332,6 +414,7 @@ class _Ledger:
         self.empty: set[tuple[str, str]] = set()
         self.rechoose: set[tuple[str, str]] = set()
         self.archive: set[tuple[str, str]] = set()
+        self.updates: dict[_NodeKey, dict] = defaultdict(dict)
         self.links = 0
         self.extra = 0
 
@@ -381,9 +464,12 @@ class _Ledger:
         # Do not leave owned child nodes (such as an alias or a skill step) orphaned.
         children = defaultdict(list)
         owners, versions, parent = {}, {}, {}
+        grounding = _Grounding() if self.erased else None
         for row in _records(source):
             if row.get("t") == "rel":
                 a, b = (row["sourceLabel"], row["source"]), (row["targetLabel"], row["target"])
+                if grounding:
+                    grounding.edge(a, row["type"], b)
                 if row["type"] == "HAS_VERSION":
                     parent[b] = a
                 elif row["type"] == "CONTRIBUTES_TO":
@@ -402,6 +488,8 @@ class _Ledger:
                 continue
             key = (label, row["key"])
             p = _decode(row["props"])
+            if grounding:
+                grounding.node(key, p)
             identifier, rev = p.get("identifier"), p.get("rev")
             if label in ("Entity", "Skill"):
                 owners[key] = identifier, p.get("latestVersionId")
@@ -417,8 +505,12 @@ class _Ledger:
                 else:
                     self.skip.add(key)
             left = withdrawals.get((identifier, p.get("space")))
-            if left and (rev in left or not left.issubset(p.get("parentRevs") or ())):
-                self.skip.add(key)
+            if left:
+                superseded = set(p.get("parentRevs") or ())
+                if label == "Skill" and p.get("space") == "org:" and p.get("status") == "published":
+                    superseded.update(p.get("withdrawnRevs") or ())
+                if not rev or rev in left or not left.issubset(superseded):
+                    self.skip.add(key)
             owner = p.get("userId") or p.get("boundUserId")
             if owner is None and p.get("space") == "org:":
                 owner = ""
@@ -426,6 +518,8 @@ class _Ledger:
                 when = p.get("createdAt") or p.get("saidAt") or p.get("revAt")
                 if when is None or when < self.erased[owner]["erasedAt"]:
                     self.skip.add(key)
+        if grounding:
+            grounding.repair(self, children)
         # Contributions and skill versions store the revision, but the identifier lives
         # on the other end of the ownership relationship. Edges may precede either node.
         for child, rev in versions.items():
@@ -433,7 +527,8 @@ class _Ledger:
             if owner not in owners or owner in self.skip:
                 continue
             identifier, latest = owners[owner]
-            if (identifier, rev) not in retired and not (owner in self.archive and child[1] == latest):
+            if (child not in self.empty and (identifier, rev) not in retired
+                    and not (owner in self.archive and child[1] == latest)):
                 continue
             if child[0] == "EntityContribution":
                 self.skip.add(child)
@@ -462,7 +557,14 @@ class _Ledger:
     def properties(self, key: tuple[str, str], props: dict) -> dict:
         if key in self.empty:
             from neo4j_agent_memory.forgetting import emptied
-            return emptied(props)
+            shell = emptied(props)
+            if key[0] == "MemoryRevision" and props.get("head") and props.get("emptied"):
+                # An emptied primary still authorizes reads of surviving revisions.
+                # Keep the same guards as forgetting._revision_ops.
+                for field in ("boundUserId", "userId", "conversationId", "conflictId"):
+                    if field in props:
+                        shell[field] = props[field]
+            return shell
         if key in self.rechoose:
             # Never import the deleted contributor's materialized text or its vector,
             # even if recovery stops before the surviving description is selected.
@@ -471,6 +573,11 @@ class _Ledger:
         if key in self.archive:
             from neo4j_agent_memory.forgetting import archived_skill
             return archived_skill(props)
+        for name, value in self.updates.get(key, {}).items():
+            if value is None:
+                props.pop(name, None)
+            else:
+                props[name] = value
         return self.clean_sources(props)
 
     async def reselect(self, store: GraphStore) -> None:

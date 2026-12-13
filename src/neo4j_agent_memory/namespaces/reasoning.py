@@ -28,7 +28,7 @@ from neo4j_agent_memory.namespaces._ids import (
     STEP, TOOL_CALL, TRACE, IdKind, RecordIO, Values, caller_id, check_held, required_id, write_once,
 )
 from neo4j_agent_memory.schema.v1 import RULE_LABEL
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -335,7 +335,10 @@ class ReasoningMemory:
         based_on, entities, rules = (_list_arg(v, n) for v, n in ((based_on, "based_on"), (entities, "entities"), (rules, "rules")))
         if precedent is not None and precedent == decision_id:
             raise ValueError("a decision cannot be its own precedent")
-        async with self._m._scoped_write(scope) as commit:
+        supplied_id = decision_id is not None
+        decision_id = decision_id or keys.new_id()
+        placed = self._m.config.agents.enabled
+        async with self._m._serial(f"statement:{decision_id}"), self._m._scoped_write(scope) as commit:
             if text is None:
                 text = "Chose " + chosen
                 if alternatives:
@@ -344,10 +347,7 @@ class ReasoningMemory:
                     text += " because " + reason
                 text += "."
 
-            if decision_id is None:
-                decision_id = keys.new_id()
-            else:
-                await self._recorded_decision(scope, decision_id, space)  # free, or one this scope recorded
+            held = await self._recorded_decision(scope, decision_id, space) if supplied_id else None
             grounding = await self._owned_sources(scope, decision_id, based_on)
             await self._owned_entities(Scope("") if self._m.config.agents.enabled else scope, entities)
             await self._owned_statements(scope, rules, RULE_LABEL, "is not a policy rule")
@@ -377,9 +377,15 @@ class ReasoningMemory:
             if placement:
                 user["userId"] = None
             one = {**user, "id": decision_id}
+            candidate = keys.mint("explicit", scope=scope, by=by)
+            if placed:
+                candidate["space"] = space
+                if held:
+                    candidate["identifier"] = held["identifier"]
+            record = Q.PlacedDecision.RECORD if placed else Q.DECISION_RECORD
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
-                (Q.DECISION_RECORD, {**keys.mint("explicit", scope=scope, by=by), **one, "now": now, "props": props}),
+                (record, {**candidate, **one, "now": now, "props": props}),
                 (Q.DECISION_UNLINK_OWN, one),
                 (Q.DECISION_UNLINK_FOLLOWERS, one),
             ]
@@ -392,8 +398,17 @@ class ReasoningMemory:
                 ops.append((Q.DECISION_RULES_WRITE, {"links": [{"decisionId": decision_id, "ruleId": r} for r in rules]}))
             if precedent is not None:
                 ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
-            await commit(ops)
-            found = await self._decisions(scope, [decision_id], space)
+            try:
+                await commit(ops)
+            except Exception:
+                if placed and supplied_id:
+                    # Recheck a concurrent claim under the ordinary ownership
+                    # rules. Never return a driver's constraint detail to the loser.
+                    winner = await self._recorded_decision(scope, decision_id, space)
+                    if winner and winner["identifier"] != candidate["identifier"]:
+                        raise ScopeError(f"decision id {decision_id} was claimed concurrently") from None
+                raise
+            found = await self._decisions(scope, [decision_id], space, candidate["identifier"] if placed else None)
             if not found:
                 raise ScopeError(f"decision {decision_id} was not written")
             return found[0]
@@ -405,7 +420,7 @@ class ReasoningMemory:
         unknown one: both raise NotFoundError."""
         self._m._writable()
         decision_id, outcome = required_id(decision_id, "decision_id"), _text_arg(outcome, "outcome")
-        async with self._m._scoped_write(scope) as commit:
+        async with self._m._serial(f"statement:{decision_id}"), self._m._scoped_write(scope) as commit:
             missing = NotFoundError(f"no decision {decision_id} in this scope")
             try:
                 found = await self._recorded_decision(scope, decision_id)
@@ -418,8 +433,14 @@ class ReasoningMemory:
                 params["userId"] = None
             if found["space"] and found["space"].startswith("agent:"):
                 params["quotaAgent"] = scope.agent_id
-            await commit([(Q.DECISION_OUTCOME_SET, params)])
-            return (await self._decisions(scope, [decision_id], found["space"]))[0]
+            identifier = found.get("identifier")
+            if identifier:
+                params.update(identifier=identifier, space=found["space"])
+            await commit([(Q.PlacedDecision.OUTCOME if identifier else Q.DECISION_OUTCOME_SET, params)])
+            result = await self._decisions(scope, [decision_id], found["space"], identifier)
+            if not result:
+                raise missing
+            return result[0]
 
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:
         """Past decisions of the scope's user near this situation (ADR 0098): the
@@ -432,18 +453,27 @@ class ReasoningMemory:
         check_count(k, "k")
         return await self._m._search("decision", situation, scope, limit=k)
 
-    async def _decisions(self, scope: Scope, ids: Sequence[str], space: str | None = None) -> list[Decision]:
-        if not ids:
-            return []
-        params = {**scope.params(), "ids": list(ids)}
-        if space and scope._statement_properties(space):
-            params["userId"] = None
-        rows = await self._m._read(Q.DECISIONS_BY_ID, params)
+    async def _decisions(self, scope: Scope, ids: Sequence[str], space: str | None = None,
+                         identifier: str | None = None) -> list[Decision]:
+        if identifier is not None:
+            params = {"id": ids[0], "identifier": identifier, "space": space, "boundUserId": scope.user_id}
+            rows = await self._m._read(Q.PlacedDecision.READ, params)
+            personal = "user:" + scope.user_id
+            if isinstance(scope, _SessionScope):
+                from neo4j_agent_memory.spaces import readable
+
+                if not any(s.space in (personal, "user:*") and s.part is None for s in readable(scope)):
+                    return [Decision.from_row(row) for row in rows]
+            query = Q.PlacedDecision.LINKS
+            params["personalSpace"] = personal
+        else:
+            params = {**scope.params(), "ids": list(ids)}
+            rows = await self._m._read(Q.DECISIONS_BY_ID, params)
+            query = Q.DECISION_LINKS
         links: dict[str, list[dict[str, Any]]] = {}
-        for link in await self._m._read(Q.DECISION_LINKS, params):
+        for link in await self._m._read(query, params):
             links.setdefault(link["decisionId"], []).append(link)
-        by_id = {row["id"]: Decision.from_row(row, links.get(row["id"], ())) for row in rows}
-        return [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
+        return [Decision.from_row(row, links.get(row["id"], ())) for row in rows]
 
     async def _recorded_decision(
         self, scope: Scope, decision_id: str, space: str | None = None,
@@ -451,7 +481,8 @@ class ReasoningMemory:
         """The stored row of the decision this scope recorded under `decision_id`, or None when
         the id is free. Raises for an id that names anything else: another user's statement, a
         statement of another kind, or a decision a write stage wrote."""
-        rows = await self._m._read(Q.DECISION_EXISTING, {"id": decision_id})
+        query = Q.PlacedDecision.EXISTING if self._m.config.agents.enabled else Q.DECISION_EXISTING
+        rows = await self._m._read(query, {"id": decision_id})
         if not rows:
             return None
         row = rows[0]

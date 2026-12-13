@@ -107,6 +107,47 @@ async def test_parallel_heads_share_a_conflict_until_resolved(memory):
     assert joint.conflict is None and joint.rev == "joint" and joint.item.chosen == "taxi"
 
 
+@pytest.mark.parametrize("copy", ["latest", "stale", "unknown"])
+async def test_restore_knows_which_workspace_withdrawals_a_skill_superseded(store, config, tmp_path, copy):
+    memory = await setup(store, config)
+    for cid in ("first", "second"):
+        await run(memory, cid)
+    agent = Scope.agent("a")
+    sid = await finish(memory, agent, await memory.skills.distill(agent))
+    # Deliberately tie every publication and withdrawal timestamp.
+    memory = Memory(store, config=memory.config, clock=lambda: datetime(2026, 12, 1, tzinfo=timezone.utc))
+    await memory.setup()
+    await memory.skills.publish(W, sid, audience="workspace")
+    row, = await store.read("MATCH (s:Skill {id:$id}) RETURN s.identifier AS key", {"id": sid})
+    key = row["key"]
+    source = tmp_path / "workspace.jsonl"
+    for cycle in range(2):
+        if copy == "stale" and cycle == 1:
+            await snapshot_graph(store, source)
+        await memory.skills.unpublish(W, sid)
+        step, = await store.read("MATCH (s:Skill {id:$id}) RETURN s.rev AS rev", {"id": sid})
+        await memory.skills.publish(W, sid, audience="workspace")
+        current, = await memory.lookup(W, key)
+        assert current.parent_revs == (step["rev"],)
+    if copy != "stale":
+        await snapshot_graph(store, source)
+    if copy == "unknown":
+        await forgetting.write_withdrawal(memory, identifier=key, rev="unrelated", space="org:")
+
+    await memory.wipe(W, keep_workbench=False)
+    await restore_graph(store, source)
+    marks = await store.read("MATCH (w:Withdrawal {identifier:$key}) RETURN w.rev AS rev", {"key": key})
+    assert len(marks) == (3 if copy == "unknown" else 2)
+    if copy == "latest":
+        restored, = await memory.lookup(W, key)
+        assert restored == current
+        assert (await memory.skills.get(W, sid)).status == "published"
+    else:
+        with pytest.raises(NotFoundError):
+            await memory.lookup(W, key)
+        assert not await store.read("MATCH (v:SkillVersion) RETURN v.id AS id", {})
+
+
 async def test_withdrawals_leave_content_and_prevent_stale_publication(store, config, tmp_path):
     m = await setup(store, config)
     agent = Scope.agent("a")

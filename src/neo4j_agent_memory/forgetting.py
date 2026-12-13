@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.errors import NotFoundError
+from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
 from neo4j_agent_memory.spaces import check
 
@@ -192,22 +192,54 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
     raise ValueError("rev is not held or a parent of a held revision")
 
 
+async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
+    """Only acknowledge repeats in a space the caller can read and forget.
+
+    A revision tombstone alone says nothing about visibility of its owner.
+    For those repeats the caller must still find the owner or its empty head.
+    """
+    from neo4j_agent_memory._lookup import visibility
+    from neo4j_agent_memory.search import _used
+
+    f = await visibility(memory, scope)
+    # Statements cover all four full-memory spaces, excluding run-only reads.
+    query = ("MATCH (t:Tombstone {identifier:$identifier}) WHERE t.rev IS NULL AND "
+             + f.visible("t", "Statement") + " RETURN t.space AS space")
+    rows = await memory._read(query, _used(query, {**f.params, "identifier": identifier}))
+    if not rows:
+        return False
+    if isinstance(scope, _SessionScope):
+        try:
+            check(scope, "forget", rows[0]["space"])
+        except VisibilityError:
+            return False
+    return True
+
+
 async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason: str,
                         rev: str | None, by: str | None) -> None:
     from neo4j_agent_memory._lookup import find_memory
 
     memory._writable()
     scope._check_enabled(memory.config)
+    if not isinstance(identifier, str):
+        raise TypeError("identifier must be a string")
+    try:
+        identifier.encode("utf-8")
+    except UnicodeError:
+        raise NotFoundError(f"no memory {identifier!r}") from None
     context = await deletion_context(memory, scope, reason, by)
     async with memory._flush_lock(), memory._serial("revision:" + identifier):
         try:
             label, props = await find_memory(memory, scope, identifier)
         except NotFoundError:
-            if await forgotten(memory, [(identifier, rev)]):
+            if await _retired_here(memory, scope, identifier):
                 return
             raise
         if isinstance(scope, _SessionScope):
             check(scope, "forget", props["space"])
+        if rev is not None and (not isinstance(rev, str) or not rev):
+            raise ValueError("rev must be a non-empty string")
         if await forgotten(memory, [(identifier, rev)]):
             return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)

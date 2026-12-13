@@ -31,6 +31,9 @@ def space_reads() -> dict[str, str]:
 def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
     yield from run_targets()
+    for name in ("EXISTING", "RECORD", "OUTCOME", "READ", "LINKS"):
+        text = getattr(Q.PlacedDecision, name)
+        yield f"PLACED_DECISION_{name}", "as written", text, sample_params(name, text, {"personalSpace": "user:u1"})
     for name in ("CORROBORATE_STATEMENTS", "ENTITY_CONTRIBUTIONS", "CONTRIBUTIONS_WRITE", "CONTRIBUTION_ENTITIES",
                  "CONTRIBUTIONS_DELETE", "CONTRIBUTION_CHOICE", "UNSUPPORTED_ENTITY_DELETE"):
         text = getattr(Q, name)

@@ -153,3 +153,26 @@ async def test_old_snapshot_cannot_republish_erased_skill_content(store, config,
     assert not await store.read(
         "MATCH (s:Skill)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.emptied IS NULL OR "
         "v.skillMd IS NOT NULL OR s.name IS NOT NULL OR s.description IS NOT NULL RETURN s.id AS id", {})
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_repeat_forget_respects_the_original_space(store, config, enabled):
+    m = Memory(store, config=config.with_values({"agents.enabled": enabled}))
+    await m.setup()
+
+    def session(user, grants):
+        return m.session(SessionContext("s", user, "", m.origin, Principal("editor", "human"), grants))
+
+    fact = await m.long_term.add_fact(Scope("u"), "toast", "is", "warm")
+    owner = session("u", spaces.grants_user("u"))
+    other = session("v", spaces.grants_user("v"))
+    member = session("u", spaces.grants_workspace())
+    for erased in (False, True):
+        for caller in (other, member):
+            with pytest.raises(NotFoundError, match="no memory"):
+                await caller.forget_memory(fact.identifier, reason="legal")
+        with pytest.raises(NotFoundError, match="no memory"):
+            await m.forget_memory(Scope("v"), fact.identifier, reason="legal")
+        await owner.forget_memory(fact.identifier, reason="error" if erased else "legal")
+    records = [t async for t in forgetting.tombstones(m, spaces=["user:u"])]
+    assert [(t.identifier, t.reason) for t in records] == [(fact.identifier, "legal")]

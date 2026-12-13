@@ -971,6 +971,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The scope requires agents to be enabled.
 
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget.
+
 |`TypeError`
 |The identifier or scope has the wrong type.
 
