@@ -114,6 +114,15 @@ class Memory:
         self.retention = RetentionMemory(self)  # ADR 0114; imports nothing until it is used
 
     @property
+    def slices(self):
+        """Export an authorized slice or refresh a local store from a slice file."""
+        if not self.config.agents.enabled:
+            raise ConfigError("slices requires agents.enabled")
+        from neo4j_agent_memory.slices import Slices
+
+        return Slices(self)
+
+    @property
     def review(self):
         """Review entity matches and release bound statements."""
         if not self.config.agents.enabled:

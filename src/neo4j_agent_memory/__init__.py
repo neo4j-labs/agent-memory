@@ -12,6 +12,7 @@ from neo4j_agent_memory.config import AnalyticsConfig, PathEmbeddingsConfig, Sal
 from neo4j_agent_memory.config import BetweennessConfig, LinkPredictionConfig
 from neo4j_agent_memory.config import LearnConfig, ProceduresConfig, SkillsConfig
 from neo4j_agent_memory.config import AgentsConfig, RetentionConfig, RunsConfig
+from neo4j_agent_memory.config import LocalConfig, SlicesConfig
 from neo4j_agent_memory.errors import (
     AgentMemoryError,
     AnalyticsUnavailableError,
@@ -24,6 +25,7 @@ from neo4j_agent_memory.errors import (
     ReadOnlyError,
     SchemaError,
     ScopeError,
+    LocalStoreError,
     VisibilityError,
     QuotaError,
     SnapshotError,
@@ -138,6 +140,9 @@ __all__ = [
     "Principal",
     "SessionContext",
     "ScopeError",
+    "LocalStoreError",
+    "LocalConfig",
+    "SlicesConfig",
     "VisibilityError",
     "QuotaError",
     "SearchConfig",

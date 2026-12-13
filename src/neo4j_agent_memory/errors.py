@@ -94,6 +94,10 @@ class AnalyticsUnavailableError(AgentMemoryError):
     """A job needs Graph Data Science and the store's database does not have it."""
 
 
+class LocalStoreError(AgentMemoryError):
+    """A local operation or a slice violated the cache's constraints."""
+
+
 class SnapshotError(AgentMemoryError):
     """A snapshot cannot be taken or restored: the store is in use, the target is
     not empty or has another schema, or the file is not a snapshot of this store."""

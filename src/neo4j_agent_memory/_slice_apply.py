@@ -1,0 +1,312 @@
+"""Validate an untrusted slice, then replace the cache atomically."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import datetime
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+from neo4j_agent_memory import forgetting, keys, queries as Q
+from neo4j_agent_memory._slice_format import (
+    COUNTS, SliceBudget, SliceInfo, encoded, info, read, require, string, timestamp,
+)
+from neo4j_agent_memory.errors import LocalStoreError
+from neo4j_agent_memory.schema import v1, v2
+from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
+from neo4j_agent_memory.slices import record
+from neo4j_agent_memory.stores.relate_store import RelateStore
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from neo4j_agent_memory.memory import Memory
+
+
+_OWNERS = set(v2.MEMORY_LABELS)
+_LEDGER = {
+    "tombstone": {"t", "identifier", "origin", "rev", "reason", "at"},
+    "withdrawal": {"t", "identifier", "origin", "rev", "space", "at"},
+    "erasure": {"t", "user", "reason", "at"},
+}
+_RUN_NODES = {"Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"}
+
+
+def _uuid(value: str) -> bool:
+    return isinstance(value, str) and str(UUID(value)) == value
+
+
+def _header(h: dict, local: dict | None, meta: list[dict], now: datetime) -> None:
+    allowed = {"format", "version", "meta", "origin", "agent", "users", "spaces", "sliceId", "issuedAt",
+               "expiresAt", "personalVectors", "complete", "budget", "budgetedBytes", "budgetedNodes",
+               *COUNTS.values()}
+    require(h.keys() == allowed, "unknown or missing slice header fields")
+    require(h["origin"].startswith("store:") and _uuid(h["origin"][6:]), "invalid server origin")
+    require(h["expiresAt"] > now, "expired slice")
+    if local:
+        require(h["origin"] == local["origin"] and h["agent"] == local["agent"], "wrong origin or agent")
+        require(h["sliceId"] != local["sliceId"] and h["issuedAt"] > local["issuedAt"], "repeated or older slice")
+    require(meta and h["meta"] == {k: meta[0][k] for k in v2.META_PROPERTIES},
+            "schema record mismatch or missing setup")
+    spaces = set(h["spaces"])
+    expected = {"org:", "agent:" + h["agent"], *("user:" + u for u in h["users"])}
+    require(expected <= spaces and all(s.startswith("team:") and string(s[5:]) for s in spaces - expected),
+            "invalid carried spaces")
+
+
+def _properties(props: dict, allowed: set, h: dict) -> None:
+    require(isinstance(props, dict) and props.keys() <= allowed, "unrecognized property")
+    for name, value in props.items():
+        if name.lower().endswith("embedding"):
+            require(isinstance(value, list) and len(value) == h["meta"]["embeddingDimensions"]
+                    and all(type(v) in (float, int) for v in value), "invalid embedding")
+            require(h["personalVectors"] or not props.get("space", "").startswith("user:"),
+                    "unexpected personal embedding")
+        values = value if isinstance(value, list) else [value]
+        require(all(isinstance(v, (str, bool, int, float, datetime)) for v in values), "invalid property value")
+
+
+def _node(h: dict, node: dict) -> tuple[str, str]:
+    require(node.keys() == {"t", "labels", "key", "props"}, "invalid node record")
+    labels = node["labels"]
+    require(isinstance(labels, list) and labels and set(labels) <= LABELS.keys(), "unknown slice label")
+    label = Q.primary_label(labels)
+    if label == "Statement":
+        require(len(labels) == 2 and len(set(labels) & {"Fact", "Preference", "Decision"}) == 1,
+                "invalid statement labels")
+    else:
+        require(len(labels) == 1 and label not in ("Fact", "Preference", "Decision"), "invalid node labels")
+    p = node["props"]
+    _properties(p, set().union(*(LABELS[l] for l in labels)), h)
+    require(string(node["key"]) and p[Q.snapshot_key(label)] == node["key"], "invalid node key")
+    if label in _OWNERS:
+        require(_uuid(p["identifier"]) and string(p["rev"]) and isinstance(p["parentRevs"], list)
+                and all(map(string, p["parentRevs"])), "invalid memory identifier or revision")
+    if label in v2.SPACE_LABELS:
+        space = p["space"]
+        require(space in h["spaces"], "node outside slice spaces")
+        if space.startswith("agent:"):
+            require(p["agentId"] == h["agent"], "wrong owning agent")
+            user = p.get("userId") if label in ("Observation", "Reflection") else p.get("boundUserId")
+            require(not user or user in h["users"], "agent item bound to an unnamed user")
+        elif space.startswith("team:"):
+            require(p["teamId"] == space[5:], "wrong team")
+        elif space.startswith("user:"):
+            if "userId" in LABELS[label]:
+                require(p.get("userId") == space[5:], "wrong user")
+        require(not p.get("boundUserId") or space.startswith("agent:"), "unexpected binding")
+        if label in _RUN_NODES:
+            require(space.startswith("user:") and p.get("agentId") == h["agent"], "wrong run owner")
+        if label == "Skill":
+            require(p.get("status") == "published", "draft skill")
+        require(not p.get("mergedInto"), "merged member")
+    elif label in ("Agent", "CriteriaRevision"):
+        require(p["id" if label == "Agent" else "agentId"] == h["agent"], "another agent's record")
+    return label, node["key"]
+
+
+def _link(r: dict, h: dict, nodes: dict, relations: set) -> tuple:
+    require(r.keys() == {"t", "sourceLabel", "source", "targetLabel", "target", "type", "props"},
+            "invalid relationship record")
+    source, target = (r["sourceLabel"], r["source"]), (r["targetLabel"], r["target"])
+    require(source in nodes and target in nodes, "dangling relationship")
+    kind = r["type"]
+    entity = kind in relations or kind == v1.NAMS_FALLBACK_RELATION
+    if entity:
+        require(source[0] == target[0] == "Entity", "invalid entity relation")
+    require(entity or kind in RELATIONSHIPS, "unknown relationship type")
+    allowed = RELATIONSHIPS.get(kind, RELATIONSHIPS["RELATED_TO"])
+    _properties(r["props"], set(allowed), h)
+    repeatable = entity or kind in getattr(v2, "REPEATABLE_RELATIONS", ())
+    rid = r["props"].get("id") if repeatable else None
+    require(not repeatable or string(rid), "missing repeatable relationship id")
+    return source, target, kind, rid
+
+
+def _ledger(h: dict, r: dict) -> None:
+    kind = r["t"]
+    require(set(r) == _LEDGER[kind] and timestamp(r["at"]), "malformed deletion record")
+    if kind != "withdrawal":
+        require(r["reason"] in forgetting.REASONS, "invalid deletion reason")
+    if kind == "erasure":
+        require(r["user"] in h["users"], "erasure of an unnamed user")
+        return
+    require(_uuid(r["identifier"]) and r["origin"] == h["origin"], "invalid deletion identity")
+    require(string(r["rev"]) or (kind == "tombstone" and r["rev"] is None), "invalid deletion revision")
+    if kind == "withdrawal":
+        require(r["space"] in h["spaces"] and r["space"].startswith(("org:", "team:")),
+                "withdrawal outside shared spaces")
+
+
+def _validate(h: dict, records: list[dict], relations: set) -> tuple[dict, dict, list[dict]]:
+    nodes, links, ledger = {}, {}, []
+    identities = set()
+    for r in records:
+        if r["t"] == "node":
+            key = _node(h, r)
+            require(key not in nodes, "duplicate node")
+            identifier = r["props"].get("identifier")
+            if identifier:
+                require(identifier not in identities, "duplicate memory identifier")
+                identities.add(identifier)
+            nodes[key] = r
+        elif r["t"] == "rel":
+            key = _link(r, h, nodes, relations)
+            require(key not in links, "duplicate relationship")
+            links[key] = r
+        elif r["t"] in _LEDGER:
+            _ledger(h, r)
+            ledger.append(r)
+    budget = SliceBudget(**h["budget"])
+    n = h["budgetedNodes"]
+    require(type(n) is int and 0 <= n <= min(len(nodes), budget.max_items), "slice exceeds node budget")
+    budgeted = set(list(nodes)[:n])
+    size = sum(len(encoded(nodes[k])) for k in budgeted)
+    size += sum(len(encoded(r)) for (a, b, _, _), r in links.items() if a in budgeted and b in budgeted)
+    require(size == h["budgetedBytes"] and size <= budget.max_bytes, "slice exceeds byte budget")
+    return nodes, links, ledger
+
+
+def _erased(props: dict, erased: dict) -> bool:
+    space = props.get("priorSpace") or props.get("space", "")
+    owner = space[5:] if space.startswith("user:") else props.get("boundUserId") or props.get("userId")
+    if owner not in erased:
+        return False
+    when = next((props[k] for k in ("createdAt", "saidAt", "revAt", "startedAt") if k in props), None)
+    return not timestamp(when) or when < erased[owner]
+
+
+async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dict]) -> tuple[list, set, dict]:
+    refs = {(p["identifier"], p["rev"]) for row in nodes.values()
+            if "identifier" in (p := row["props"])}
+    retired = await forgetting.forgotten(memory, refs)
+    erased = await forgetting.erasures(memory, header["users"])
+    rows = await memory.store.read(
+        "UNWIND $ids AS id MATCH (w:Withdrawal {identifier:id}) RETURN w.identifier AS id, w.rev AS rev, w.space AS space",
+        {"ids": [i for i, _ in refs]})
+    withdrawn = {(r["id"], r["rev"], r["space"]) for r in rows}
+    ops = []
+    for r in ledger:
+        if r["t"] == "tombstone":
+            retired.add((r["identifier"], r["rev"]))
+            ops.append(forgetting.record_op([dict(identifier=r["identifier"], revision=r["rev"], space=None)],
+                                            at=r["at"], reason=r["reason"], origin=r["origin"], by=None, by_kind=None))
+        elif r["t"] == "withdrawal":
+            withdrawn.add((r["identifier"], r["rev"], r["space"]))
+            props = dict(identifier=r["identifier"], rev=r["rev"], space=r["space"],
+                         origin=r["origin"], withdrawnAt=r["at"])
+            key = keys.derived_id("withdrawal", r["origin"], r["identifier"], r["space"], r["rev"])
+            ops.append((Q.WITHDRAWAL_RECORD, {"id": key, "props": props}))
+        elif r["user"] not in erased or erased[r["user"]] < r["at"]:
+            erased[r["user"]] = r["at"]
+            ops.append(("MERGE (n:PipelineMeta {id:$id, workspaceId:''}) "
+                        "SET n.erasedAt=$at, n.erasureReason=$reason",
+                        {"id": "forget:" + r["user"], "at": r["at"], "reason": r["reason"]}))
+    for row in nodes.values():
+        p = row["props"]
+        require(not _erased(p, erased), "node predates erasure")
+        if "identifier" in p:
+            i, rev = p["identifier"], p["rev"]
+            require((i, None) not in retired and (i, rev) not in retired, "tombstoned memory")
+            require((i, rev, p["space"]) not in withdrawn, "withdrawn memory")
+    return ops, retired, erased
+
+
+def _merge_links(links: dict) -> list:
+    groups = defaultdict(list)
+    for (a, b, kind, rid), r in links.items():
+        groups[a[0], b[0], rid is not None].append(r)
+    ops = []
+    for (source, target, repeatable), rows in groups.items():
+        # Only checked label constants enter query text. The type is always data.
+        query = Q.snapshot_relationships_write(source, target)
+        ident = " {id:row.props.id}" if repeatable else ""
+        query = query.replace("CREATE (a)-[r:$(row.type)]", f"MERGE (a)-[r:$(row.type){ident}]")
+        ops.append((query, {"rows": rows}))
+    return ops
+
+
+async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: set, erased: dict) -> tuple[list, list]:
+    """Keep unacknowledged local work. A missing cache entry alone is never a withdrawal."""
+    ops = []
+    discard = set()
+    journal = await memory.store.read("MATCH (j:JournalEntry) RETURN properties(j) AS entry", {})
+    for row in journal:
+        entry = row["entry"]
+        scope = json.loads(entry["scope"])
+        user = scope.get("user_id") or scope.get("userId")
+        if entry["state"] in ("applied", "duplicate") or (user in erased and entry["createdAt"] < erased[user]):
+            discard.add(entry["id"])
+    if discard:
+        ops.append(("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", {"ids": list(discard)}))
+    local = await memory.store.read(
+        "MATCH (n {syncState:'local'}) RETURN labels(n) AS labels, properties(n) AS props", {})
+    lost = set()
+    for row in local:
+        p = row["props"]
+        label = Q.primary_label(row["labels"])
+        key = Q.snapshot_key(label)
+        gone = (p.get("identifier"), None) in retired or (p.get("identifier"), p.get("rev")) in retired
+        if gone or _erased(p, erased) or p.get("journalId") in discard:
+            lost.add((label, p[key]))
+            if gone and p.get("identifier") and (p["identifier"], None) in retired:
+                ops.extend(forgetting.remove_ops(label, p["identifier"]))
+            else:
+                ops.append((f"MATCH (n:{label} {{{key}:$key}}) DETACH DELETE n", {"key": p[key]}))
+        else:
+            require((label, p[key]) not in nodes, "slice collides with unacknowledged local work")
+    withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
+    restore = {}
+    for outgoing in (True, False):
+        pattern = "-[r]->" if outgoing else "<-[r]-"
+        links = await memory.store.read(
+            "MATCH (l {syncState:'local'})" + pattern + "(p {syncState:'pulled'}) "
+            "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
+            "coalesce(p.id,p.toolName) AS pid, p.mergedInto AS survivor, p.identifier AS identifier, p.rev AS rev, "
+            "type(r) AS kind, properties(r) AS props", {})
+        for row in links:
+            local_key = Q.primary_label(row["source"]), row["lid"]
+            if local_key in lost:
+                continue
+            remote = Q.primary_label(row["target"]), row["survivor"] or row["pid"]
+            if remote in nodes:
+                a, b = (local_key, remote) if outgoing else (remote, local_key)
+                restore[a, b, row["kind"], row["props"].get("id")] = dict(
+                    source=a[1], target=b[1], type=row["kind"], props=row["props"])
+            elif (row["pid"] in withdrawn or (row["identifier"], None) in retired
+                  or (row["identifier"], row["rev"]) in retired):
+                label, key = local_key
+                ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
+                            "SET n.priorSpace=coalesce(n.priorSpace,n.space), n.space='quarantine:'", {"key": key}))
+    return ops, _merge_links(restore)
+
+
+async def refresh(memory: Memory, path: Path) -> SliceInfo:
+    require(isinstance(memory.store, RelateStore), "a local store requires embedded Relate")
+    h, rows = read(path)
+    now = memory._now()
+    try:
+        meta = await memory.store.read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
+        _header(h, await record(memory), meta, now)
+        nodes, links, ledger = _validate(h, rows, set(memory.config.long_term.allowed_relations))
+        ops, retired, erased = await _deletions(memory, h, nodes, ledger)
+        before, after = await _preserve(memory, rows, nodes, retired, erased)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        raise LocalStoreError("invalid slice field") from exc
+    ops += before
+    ops.append(("MATCH (n) WHERE n.syncState IN ['pulled','derived'] DETACH DELETE n", {}))
+    groups = defaultdict(list)
+    for (label, key), r in nodes.items():
+        props = dict(r["props"], syncState="pulled", pulledAt=now, sliceId=h["sliceId"])
+        groups[label, tuple(l for l in r["labels"] if l != label)].append({"key": key, "props": props})
+    for (label, extra), group in groups.items():
+        ops.append((Q.snapshot_nodes_write(label, extra), {"rows": group}))
+    ops.extend(_merge_links(links))
+    ops.extend(after)
+    fields = {k: h[k] for k in ("sliceId", "issuedAt", "expiresAt", "origin", "agent", "users", "spaces")}
+    ops.append(("MERGE (p:PipelineMeta {id:$id, workspaceId:''}) SET p += $fields",
+                {"id": "slice:" + h["agent"], "fields": fields}))
+    await memory.store.write_batch(ops)
+    path.unlink()
+    return info(h, rows)
