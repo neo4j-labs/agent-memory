@@ -75,25 +75,42 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return (1 + dot / (na * nb)) / 2 if na and nb else 0.0
 
 
-async def read(memory: Memory, scope: Scope, kinds: Sequence[str]) -> list[_Summary]:
+async def read(memory: Memory, scope: Scope, kinds: Sequence[str], embedding: Sequence[float] | None = None) -> list[_Summary]:
     """The scope user's summaries of the given kinds (two reads at most), from all of the
     user's conversations whatever the scope's conversation: summaries are user memory, as
     statements are."""
     user = scope.params()["userId"]
     cypher = Q.SUMMARY_NODES_SHARED if scope.shared else Q.SUMMARY_NODES_USER
     out: list[_Summary] = []
-    for row in await memory.store.read(cypher, {"userId": user}):
+    by_vector = memory.config.agents.enabled and embedding is not None
+    if by_vector:
+        from neo4j_agent_memory._scope_filter import SUMMARY_VECTORS
+        from neo4j_agent_memory.search import lookup_fetch
+
+        depth = max(memory.config.context.outline_max, memory.config.context.leg_depth)
+        params = {"embedding": list(embedding), "k": depth, "fetch": lookup_fetch(depth, memory.config)}
+        rows = []
+        for label, query in SUMMARY_VECTORS.items():
+            if label == "Observation" and "observation" not in kinds:
+                continue
+            if label == "Reflection" and not set(kinds) - {"observation"}:
+                continue
+            rows.extend(await memory.store.read(query, params))
+    else:
+        rows = await memory.store.read(cypher, {"userId": user})
+    for row in rows:
         labels = row.get("labels") or ()
         if "Observation" in labels:
             kind, sources = "observation", tuple(row.get("sourceMsgIds") or ())
         elif "Reflection" in labels:
-            kind, sources = "conversation", tuple(row.get("sourceObsIds") or ())
+            kind = row.get("kind") or "conversation"
+            sources = tuple(row.get("sourceObsIds") or row.get("sourceIds") or ())
         else:
             continue
         if kind in kinds and (row.get("content") or "").strip():
             out.append(_Summary(row["id"], kind, row["content"], row.get("startTime"), row.get("endTime"), sources,
                                 row.get("embedding")))
-    if not scope.shared and ({"period", "recurring"} & set(kinds)):
+    if not by_vector and (not scope.shared or memory.config.agents.enabled) and ({"period", "recurring"} & set(kinds)):
         for row in await memory.store.read(Q.OUTLINE_USER_SUMMARIES, {"userId": user}):
             if row.get("kind") in kinds and (row.get("content") or "").strip():
                 out.append(_Summary(row["id"], row["kind"], row["content"], row.get("startTime"), row.get("endTime"),

@@ -1,0 +1,62 @@
+= Record runs
+:description: Give a conversation a task, link a reply to a step and read the transcript through a scope or session.
+
+include::partial$unreleased.adoc[]
+
+A run is one conversation, including its messages and any reasoning traces.
+Set `agents.enabled` to use runs.
+The switch is off by default.
+A message or trace can start a run without a call to `runs.start()`.
+
+== Record a task and its result
+
+A user scope names the conversation and can give it an agent.
+Record the task, the steps and the result.
+Here the reply names the step it follows and supplies a token count.
+
+[source,python]
+----
+include::example$workbench/record_runs.py[tags=scope]
+----
+
+`runs.complete()` also works on its own.
+It stores the completion time and recalculates the duration on every call.
+Optional times must be timezone-aware.
+The start must precede or coincide with the first message.
+Completion cannot precede the start or the last message.
+When summarization is enabled, its next pass closes the current stretch of messages.
+
+Messages appear in conversation order.
+A step precedes the first message that names it in `after_step_id`.
+A step without such a link appears by time, with its tool calls.
+To record which entities informed a step, give `add_step()` their ids in `influenced`.
+
+== Record another run through a session
+
+The application's session determines the user, agent and conversation.
+The second run uses the same memory.
+
+[source,python]
+----
+include::example$workbench/record_runs.py[tags=session]
+----
+
+Together the examples print the first run's transcript order and tool count, then the second run's outcome.
+
+[source,text]
+----
+include::example$workbench/record_runs.out[]
+----
+
+Use `runs.get()` with a user scope naming the conversation or a workspace scope and `conversation_id`.
+With a session, omitting that argument reads the session's run.
+A session can read another run only with an appropriate grant.
+
+== Page through runs
+
+`runs.list()` returns the newest starts first.
+Pass `page.next` as `after` on the next call until it is `None`.
+A user sees their own runs across agents.
+An agent's wide reader sees ids, counts, status and times for that agent.
+A workspace member can read the text and filter by agent.
+See xref:how-to/manage-agents.adoc[] and xref:reference/namespaces.adoc#api-runs[the run methods].

@@ -9,6 +9,7 @@ import pytest
 from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeError
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
 from support.recording import RecordingStore
 
 
@@ -226,8 +227,10 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     config = MemoryConfig().with_values({"forget.batch_nodes": None})
     recording = RecordingStore(store)
     await Memory(recording, config=config).forget(Scope(user))
-    assert [call[0] for call in recording.calls] == ["read", "write_batch"]
-    assert [query for query, _ in recording.calls[-1][1]] == list(Q.forget_statements(Scope(user)))
+    assert all(call[0] == "read" for call in recording.calls[:-1])
+    assert recording.calls[-1][0] == "write_batch"
+    assert [query for query, _ in recording.calls[-1][1]] == [
+        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
 
@@ -255,6 +258,9 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
     await Memory(recording).forget(scope)
 
     *reads, batch = recording.calls
-    assert [call[1] for call in reads] == [Q.FORGET_JOB, Q.FORGET_CONVERSATION_FOUND, Q.META_READ, Q.FORGET_JOB]
+    assert all(call[0] == "read" for call in reads)
+    admission = (Q.FORGET_JOB, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
+    assert [call[1] for call in reads if call[1] in admission] == [*admission, Q.FORGET_JOB]
     assert batch[0] == "write_batch"
-    assert [query for query, _ in batch[1]] == list(Q.forget_statements(scope))
+    assert [query for query, _ in batch[1]] == [
+        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(scope)]

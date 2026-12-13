@@ -21,6 +21,10 @@ def trace_fulltext_outputs(recording: str, expected: Any) -> Any:
             continue
         part = expected[key]
         part.update({name: value for name, value in change["fields"].items() if name != "trace_step_ids"})
+        if "calls" in change["fields"]:
+            old = "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) RETURN j.nextStatement AS nextStatement"
+            part["calls"] = [["read", Q.FORGET_JOB, params] if query == old else [tag, query, params]
+                             for tag, query, params in change["fields"]["calls"]]
         if "trace_step_ids" in change["fields"]:
             read = next(call for call in part["calls"] if call[:2] == ["read", Q.TRACES_STEPS])
             read[2]["ids"] = change["fields"]["trace_step_ids"]

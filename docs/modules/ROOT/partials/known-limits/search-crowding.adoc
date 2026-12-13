@@ -4,9 +4,12 @@ include::partial$generated/search-context-numbers.adoc[]
 [NOTE]
 .Known limit: matches crowded out of a scoped search
 ====
-Several legs ask their index for more rows than they return and filter the rows afterwards: the fulltext legs of every kind, which keep only the scope's user and, for messages, the scope's conversation; the vector legs of facts, preferences, entities, traces and the decisions of `get_precedents()`, which keep only the kind asked for, its `category`, live (unmerged) entities or successful traces; and the vector leg over skills in `recall_procedures()`, which keeps only the user's published skills.
+Several legs ask their index for more rows than they return and filter the rows afterwards: the fulltext legs of every kind, which keep only readable items and apply conversation filters; the vector legs of facts, preferences, entities, traces and the decisions of `get_precedents()`, which keep only the kind asked for, its `category`, live (unmerged) entities or successful traces; and the vector leg over skills in `recall_procedures()`, which keeps only readable published skills.
 Each such leg reads `k` times `search.fulltext_overfetch` rows: {search-fetch-default} for `search()` with the defaults, and `context.leg_depth` times the overfetch, {context-fetch-default}, for the message legs of `context()`.
-When more rows than that rank above the item you want and fail a later filter, the leg returns none of them.
+With agents enabled, this vector fetch size applies separately to each readable space.
+A leg can lose matches to items in the same agent space that are bound to other users, because it checks user bindings after the vector search.
+Fulltext legs fetch across the entire index and count matches from all readable spaces together.
+When more rows than the fetch size rank above the item you want and fail a later filter, the leg returns none of them.
 
 A fulltext leg says when this may have happened: when it kept fewer than `k` rows although the index returned every row it asked for, its report has `crowded` set to `True` and a `reason` that says "possibly crowded", while its `status` stays `ran`.
 `SearchResult.crowded()` returns those reports (a `Context` has no such method: look for `crowded` in its `legs`); `skipped()` does not include them.
@@ -18,7 +21,7 @@ The other vector legs that filter after their index are not flagged and do not r
 
 The rows that crowd an item out need not belong to another user.
 In a store with a single user, a conversation-scoped search can lose a message to the same words in the user's other conversations, a search for facts can lose a fact to the user's own preferences, on the vector leg as on the fulltext one, and an entity search can lose to merged entities.
-Messages on the vector leg are not affected: their index filters by user and conversation itself.
+For messages the vector index checks the user or space and the conversation itself.
 
 Crowding needs no mistake on anyone's part, and it can be caused on purpose.
 In a store shared by users you do not trust, any user who can store messages can store enough text that matches another user's queries better than that user's own memory to keep that memory out of the other user's fulltext results, in `search()` and in `context()`.

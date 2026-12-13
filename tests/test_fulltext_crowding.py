@@ -279,3 +279,22 @@ async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
                           {"id": id, "props": {"userId": "u1", "text": "the same words", "saidAt": T0}})
     legs, _ = await run_legs(subject.store, subject.config, "the same words", Scope("u1"), "statement", 10, None)
     assert [row["id"] for row in dict(legs)[FULLTEXT]] == [id for id, _ in rows]
+
+
+async def test_crowding_applies_to_the_union_of_readable_spaces(store):
+    """A single fulltext page serves three levels, even with 500 competing users."""
+    cfg = config().with_values({"agents.enabled": True})
+    memory = Memory(store, config=cfg)
+    await memory.setup()
+    keys = ["user:alice", "agent:a", "org:"]
+    rows = [{"id": key, "space": key, "text": OWN, "saidAt": T0} for key in keys]
+    rows += [{"id": f"other-{i}", "space": f"user:other-{i}", "text": CROWD, "saidAt": T0} for i in range(500)]
+    await store.write("UNWIND $rows AS row CREATE (s:Statement:Fact) SET s += row, s.subject = 'city', "
+                      "s.predicate = 'IS', s.object = 'Lisbon'", {"rows": rows})
+    scope = Scope("alice", agent_id="a")
+    first = await memory.search(QUERY, scope, kinds=("fact",))
+    assert not first.hits and fulltext_report(first, "fact").crowded
+    deeper = Memory(store, config=cfg.with_values({"search.fulltext_max_fetch": 10000}))
+    result = await deeper.search(QUERY, scope, kinds=("fact",))
+    assert {hit.id for hit in result.hits} == set(keys)
+    assert not fulltext_report(result, "fact").crowded

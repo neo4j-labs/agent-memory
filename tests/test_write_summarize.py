@@ -220,6 +220,9 @@ async def test_conversation_reflection_incremental(store):
     await say(memory, "u", "c", 4)
     await memory.flush()
     [first] = await reflections(store)
+    for label in ("Observation", "Reflection"):
+        assert await store.read(f"MATCH (s:{label}) RETURN DISTINCT s.stage AS stage, s.prompt AS prompt, s.model AS model",
+                                {}) == [{"stage": "summarize", "prompt": "summarize-v1", "model": "fake-model"}]
     assert first["content"] == "Conversation of 2 stretches." and first["conversationId"] == "c"
     await say(memory, "u", "c", 4, start=4)
     await memory.flush()

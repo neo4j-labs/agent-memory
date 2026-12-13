@@ -40,7 +40,8 @@ def archive_statement(variable: str, kind: str, changed: str) -> str:
     distinction separately. The snapshot key combines a fixed-width UUID
     and an opaque revision, as a revision alone is unique only per memory.
     """
-    fields = ("identifier", "rev", "parentRevs", "revAt", "saidAt", *_STATEMENTS[kind])
+    fields = ("identifier", "rev", "parentRevs", "revAt", "saidAt",
+              *keys.STAMP_PROPERTIES, *_STATEMENTS[kind])
     props = ", ".join(f"{'preferenceKind' if p == 'kind' else p}: {variable}.{p}" for p in fields)
     return (
         f" FOREACH (_ IN CASE WHEN {variable}.rev IS NOT NULL AND ({changed}) THEN [1] ELSE [] END | "
@@ -91,8 +92,10 @@ def _write_revision(kind: str, *, replace: bool, retiring: bool) -> str:
         if kind == "Skill":
             query += (
                 "OPTIONAL MATCH (m)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id = m.latestVersionId "
-                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, rev: $props.rev, "
-                "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt}) "
+                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, space: m.space, rev: $props.rev, "
+                "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt, revAt: $props.revAt, "
+                "stage: $props.stage, prompt: $props.prompt, model: $props.model, "
+                "principalId: $props.principalId, principalKind: $props.principalKind}) "
                 "FOREACH (_ IN CASE WHEN v IS NULL THEN [] ELSE [1] END | CREATE (sv)-[:SUPERSEDES]->(v)) "
                 "SET m.latestVersionId = sv.id, m.publishedVersionId = CASE WHEN m.status = 'published' "
                 "THEN sv.id ELSE m.publishedVersionId END "
@@ -145,12 +148,18 @@ async def revise(memory: Memory, kind: str, identifier: str, revision: Mapping[s
         raise ValueError("parentRevs must be distinct non-empty revisions other than rev")
     content = revision["content"] if isinstance(revision.get("content"), Mapping) else revision
     values = {p: content[p] for p in _CONTENT[kind] if p in content}
+    # Absent fields clear the previous writer. Do not treat stamps in the
+    # content map as trusted metadata from the receiving protocol.
+    values.update({p: revision.get(p) for p in keys.STAMP_PROPERTIES})
 
+    from neo4j_agent_memory.forgetting import forgotten
     async with memory._serial(f"revision:{identifier}"):
+        if await forgotten(memory, [(identifier, rev)]):
+            return "forgotten"
         while True:
             rows = await memory._read(_read_history(kind), {"identifier": identifier})
             if not rows:
-                raise NotFoundError(f"no {kind} with identifier {identifier}")
+                return await _restore_head(memory, kind, identifier, rev, list(parents), values, revision.get("revAt"))
             row = rows[0]
             if not row["rev"]:
                 raise StoreError("cannot revise a memory that lacks a current revision")
@@ -184,3 +193,59 @@ async def revise(memory: Memory, kind: str, identifier: str, revision: Mapping[s
                 return "resolved" if resolved else "branched" if branched else "applied"
             if after and after[0]["rev"] == row["rev"] and set(after[0]["heads"]) == heads:
                 raise StoreError("revision write made no progress")
+
+
+async def _restore_head(memory: Memory, kind: str, identifier: str, rev: str, parents: list[str],
+                        values: dict[str, Any], at: Any) -> Outcome:
+    """Only a child of an emptied primary head can recreate the searchable record."""
+    rows = await memory._read(
+        "MATCH (r:MemoryRevision {identifier:$identifier}) WHERE r.head=true AND r.emptied=true "
+        "AND r.kind=$kind AND r.space IS NOT NULL AND r.rev IS NOT NULL "
+        "OPTIONAL MATCH (r)-[:EARLIER_REVISION]->(p:MemoryRevision) "
+        "RETURN properties(r) AS shell, collect(p.rev) AS held, collect(CASE WHEN p.head THEN p.rev END) AS heads",
+        {"kind": kind, "identifier": identifier})
+    if not rows:
+        raise NotFoundError(f"no {kind} with identifier {identifier}")
+    shell = rows[0]["shell"]
+    if rev in rows[0]["held"]:
+        return "held"
+    if rev in (shell.get("parentRevs") or ()):
+        return "stale"
+    if shell["rev"] not in parents:
+        raise NotFoundError(f"no {kind} with identifier {identifier}")
+    others = set(rows[0]["heads"])
+    resolved = bool(others) and others.issubset(parents)
+    space = shell["space"]
+    level, _, value = space.partition(":")
+    prop = {"user": "userId", "agent": "agentId", "team": "teamId"}.get(level)
+    now = at or memory._now()
+    owner = {k: shell[k] for k in ("boundUserId", "userId", "conversationId") if k in shell}
+    if prop:
+        owner[prop] = value
+    labels = f"Statement:{kind}" if kind in _STATEMENTS else kind
+    props = {**values, **owner, "id": keys.new_id(), "space": space, "identifier": identifier,
+             "createdAt": now, "revAt": now, "rev": rev, "parentRevs": parents}
+    if kind in _STATEMENTS:
+        props["saidAt"] = now
+    if kind == "Entity":
+        props["key"] = keys.derived_id("revived", identifier)
+    if others and not resolved:
+        props["conflictId"] = shell["conflictId"]
+    query = (
+        "MATCH (r:MemoryRevision {identifier:$identifier, rev:$old}) WHERE r.head=true "
+        f"CREATE (m:{labels}) SET m += $props, r.head=false "
+        "REMOVE r.space, r.boundUserId, r.conversationId, r.userId, r.conflictId "
+        "CREATE (m)-[:EARLIER_REVISION]->(r) WITH m,r "
+        "MATCH (r)-[edge:EARLIER_REVISION]->(prior:MemoryRevision) "
+        "DELETE edge CREATE (m)-[:EARLIER_REVISION]->(prior)"
+    )
+    ops = [(query, {"identifier": identifier, "old": shell["rev"], "props": props})]
+    retired = others.intersection(parents)
+    if retired:
+        action = ("SET old.head=false REMOVE old.conflictId" if kind in _STATEMENTS or kind == "Skill"
+                  else "DETACH DELETE old")
+        ops.append((_match(kind) + "MATCH (m)-[:EARLIER_REVISION]->(old:MemoryRevision) WHERE old.rev IN $retired "
+                    + action, {"identifier": identifier, "retired": sorted(retired)}))
+    async with memory._scoped_write(Scope(owner.get("userId") or owner.get("boundUserId") or "")) as commit:
+        await commit(ops)
+    return "resolved" if resolved else "applied"

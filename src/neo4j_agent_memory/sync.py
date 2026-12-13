@@ -20,12 +20,14 @@ import concurrent.futures
 import functools
 import inspect
 import threading
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence, TypeVar
 
 from neo4j_agent_memory.api import _session
 from neo4j_agent_memory.errors import StoreError
 from neo4j_agent_memory.scope import SessionContext
 from neo4j_agent_memory.search import DEFAULT_KINDS
+from neo4j_agent_memory.session import _WORKBENCH
 
 __all__ = ["SyncMemory", "SyncMemorySession"]
 
@@ -90,7 +92,9 @@ class SyncMemory:
         self._thread_id = self._thread.ident
         # Real attributes, not __getattr__ results: isinstance() against a runtime-checkable
         # protocol does not see __getattr__ members on Python 3.12 and later.
-        for name in _NAMESPACES:
+        agents = getattr(getattr(memory, "config", None), "agents", None)
+        namespaces = (*_NAMESPACES, *_WORKBENCH) if getattr(agents, "enabled", False) else _NAMESPACES
+        for name in namespaces:
             target = getattr(memory, name, None)
             if target is not None:
                 setattr(self, name, _SyncNamespace(target, self))
@@ -120,6 +124,9 @@ class SyncMemory:
     ) -> Any:
         return self._call(self._memory.search, query, scope, kinds=kinds, k=k, threshold=threshold)
 
+    def lookup(self, scope: Any, identifier: str, *, rev: str | None = None, origin: str | None = None) -> Any:
+        return self._call(self._memory.lookup, scope, identifier, rev=rev, origin=origin)
+
     def context(self, query: str, scope: Any, token_budget: int | None = None) -> Any:
         return self._call(self._memory.context, query, scope, token_budget)
 
@@ -133,8 +140,18 @@ class SyncMemory:
         # ADR 0143.
         return self._call(self._memory.recall_traces, task, scope, k, char_budget)
 
-    def forget(self, scope: Any) -> None:
-        return self._call(self._memory.forget, scope)
+    def counts(self, scope: Any) -> Any:
+        return self._call(self._memory.counts, scope)
+
+    def wipe(self, scope: Any, *, keep_workbench: bool = True) -> int:
+        return self._call(self._memory.wipe, scope, keep_workbench=keep_workbench)
+
+    def forget_memory(self, scope: Any, identifier: str, *, reason: str, rev: str | None = None,
+                      by: str | None = None) -> None:
+        return self._call(self._memory.forget_memory, scope, identifier, reason=reason, rev=rev, by=by)
+
+    def forget(self, scope: Any, *, reason: str = "user_request", by: str | None = None) -> None:
+        return self._call(self._memory.forget, scope, reason=reason, by=by)
 
     # --- Lifecycle ---------------------------------------------------------------------
 
@@ -230,6 +247,8 @@ def _sync_method(fn: Callable[..., Any], facade: SyncMemory) -> Callable[..., An
 
 
 def _wrap(attr: Any, facade: SyncMemory) -> Any:
+    if type(attr).__module__.startswith("neo4j_agent_memory.namespaces.") or isinstance(attr, SimpleNamespace):
+        return _SyncNamespace(attr, facade)
     return _sync_method(attr, facade) if _is_async(attr) else attr
 
 
@@ -262,6 +281,9 @@ class SyncMemorySession(_SyncNamespace):
 
     def __init__(self, session: Any, facade: SyncMemory) -> None:
         super().__init__(session, facade)
-        for name in _NAMESPACES:
-            setattr(self, name, _SyncNamespace(getattr(session, name), facade))
+        for name in (*_NAMESPACES, *_WORKBENCH):
+            if name in _NAMESPACES or name in vars(session):
+                setattr(self, name, _SyncNamespace(getattr(session, name), facade))
         self._user_reads = _SyncNamespace(session._user_reads, facade)
+        self._context = session._context
+        self._scope = session._scope

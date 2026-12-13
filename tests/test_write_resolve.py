@@ -809,6 +809,7 @@ async def test_a_merge_that_adds_an_alias_and_description_replaces_one_revision(
     result = await memory.flush()
     assert result.stage("resolve").written["merges"] == 1
     live = (await entities(memory))["Maria Lopez"]
+    assert live["stage"] == "resolve" and "model" not in live and "prompt" not in live
     assert live["description"] == "The dentist." and live["aliases"] == ["Maria López"]
     assert live["identifier"] == original.identifier and live["rev"] != original.rev
     assert live["parentRevs"] == [original.rev]

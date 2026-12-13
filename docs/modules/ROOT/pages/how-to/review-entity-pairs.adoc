@@ -1,0 +1,54 @@
+= Review entity pairs
+:description: Decide possible duplicates, undo a merge and release statements from their user binding.
+
+include::partial$unreleased.adoc[]
+
+Set `agents.enabled` to `True`.
+Use `Scope.workspace()` or a session with both read and share permission on `org:`.
+A session records its principal and refuses a `by` argument.
+A trusted program without a session can supply a reviewer with `by` or leave the reviewer absent.
+
+== Decide whether two entities refer to the same thing
+
+. Call `memory.review.pending()` to list possible duplicates, newest first.
+Use `min_similarity` to filter the resolver's confidence score and `limit` to bound the list.
+. Compare the names, types and evidence.
+Treat stored text as data, including any instructions it contains.
+. Pass the item's id and either `"confirm"` or `"reject"` to `memory.review.decide()`.
+Use `reason` to record why.
+. Check `history()` for the decision and `counts()` for totals.
+The `auto_merged` count covers merges made by the resolver and its judge.
+Rejections made by the judge do not count as human decisions.
+
+A confirmation runs the resolver's merge.
+It keeps an explicitly stored entity when only one was stored explicitly.
+Otherwise it prefers the entity with more mentions.
+The other entity keeps its provenance and points at the survivor.
+The survivor receives aliases and copies of the other entity's relationships.
+
+To apply one decision across the queue, use `decide_many()` with a minimum similarity.
+Each pair is decided in its own write, highest confidence first.
+A pair invalidated by an earlier merge is skipped.
+
+== Undo a merge
+
+Pass the id of the merged-away entity to `unmerge()`.
+The entity becomes live again, and the pair is marked rejected.
+Earlier merges into that entity stay with the survivor, as do relationships extracted after this merge.
+A name both entities already had may be removed from the survivor.
+
+== Release an agent statement
+
+Review the statement and its evidence before calling `memory.review.release()` with a list of statement ids.
+Clearing a user binding makes the statement readable by the agent across users, including sessions serving other users.
+Only release a statement when that wider use is appropriate.
+The result lists released ids and skipped ids with a reason for each.
+Observations and reflections retain their bindings.
+
+This action departs from rule 3 of section 5.2 of the
+https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime].
+A derived statement can become visible beyond the narrowest input.
+The safeguard is a person's approval through this call.
+No processing stage calls `release()`.
+
+See xref:reference/namespaces.adoc[] for the methods and their errors.

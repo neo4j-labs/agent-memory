@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from neo4j_agent_memory import _erase_levels as E
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.forgetting import transaction_target_queries
 
 # The statements with rows left when each recording forgets its whole user. Each gets a second
 # bounded execution, the zero-delete one that ends its loop; all the others get only that zero one.
@@ -118,4 +120,72 @@ def outcome_admission(calls: list[Any]) -> list[Any]:
                 out.append(["read", Q.FORGET_JOBS, {}])
                 selecting = False
         out.append(item)
+    return out
+
+def _marks(user: str, at: str) -> list[Any]:
+    return [Q.TOMBSTONE_RECORD, {"at": {"$datetime": at}, "reason": "user_request", "origin": "store:recorded",
+                    "by": None, "byKind": None,
+                    "rows": [{"identifier": "<identifier>", "rev": "<rev>", "tombstoneId": "<tombstoneId>",
+                              "space": "user:" + user} for _ in range(2)]}]
+
+
+def _dependencies(user: str, conversation: str | None):
+    scope = {"userId": user, "workspaceId": None, "conversationId": conversation}
+    run = conversation or "c2"
+    section = {"message": None, "runs": [run], "user": user, "whole": not conversation}
+    reads = [["read", Q.ERASE_LEVEL_RUNS, {**scope, "message": None}], ["read", E._ENTITIES, section],
+             ["read", E._support("Statement", "[:GROUNDED_IN|EXTRACTED_FROM]"), {}],
+             ["read", E._support("Reflection", "[:GROUNDED_IN*1..2]"), {}],
+             ["read", E._support("Skill", "[:HAS_VERSION|DISTILLED_FROM*2]"), {}],
+             ["read", E._EMPTY_HEADS, {"runs": [run], "whole": not conversation, "space": "user:" + user, "user": user}]]
+    writes = [[E._TRIM_RELATION_SOURCES, section], [E._SETS, {"id": run}], [E._VERDICTS, {"id": run}]]
+    return reads, writes
+
+
+def erasure_calls(calls: list[Any], recording: str, variant: str) -> list[Any]:
+    """The two explicitly dated message batches and fixed erasure workloads in W0."""
+    if recording not in {"default", "reasoning", "key_scope"}:
+        return calls
+    out = []
+    entities_deleted = False
+    for item in calls:
+        if not isinstance(item, list) or not item:
+            out.append(item)
+            continue
+        if item[0] == "read" and item[1] == Q.FORGET_JOB and len(out) < 6:
+            # The first message write supplies a timestamp, as do both in the key-scope fixture.
+            if len(out) == 0 and variant in {"calls", "properties/judge-on/flush-1", "schema-free/judge-on/flush-1",
+                                            "schema-free/judge-off/flush-1"} or (
+                recording == "key_scope" and variant.endswith("/flush-1") and len(out) == 5
+            ):
+                item = ["read", Q.FORGET_ADMISSION, item[2]]
+        if item[0] != "write_batch" or not item[1]:
+            out.append(item)
+            continue
+        ops = item[1]
+        query, params = ops[0]
+        if query == Q.DELETE_SCOPE_SKILL_STEPS and params.get("conversationId"):
+            user = params["userId"]
+            reads, writes = _dependencies(user, params["conversationId"])
+            guard = out.pop()
+            assert guard == job_lookup(user)
+            out.extend(reads)
+            out.extend(["read", q, p] for q, p in transaction_target_queries(ops))
+            out.append(guard)
+            ops = writes + ops
+            if recording == "default":
+                ops.append(_marks(user, "2026-11-26T09:00:08+00:00"))
+            if variant == "properties/judge-on/forget":
+                ops.append(_marks(user, "2026-04-06T09:00:15+00:00"))
+        elif query == Q.FORGET_JOB_START:
+            reads, writes = _dependencies("alice", None)
+            out.extend([item, *reads, ["write_batch", writes[:1]], ["write_batch", writes[1:]]])
+            continue
+        elif recording == "default" and not entities_deleted and query == bounded_forget_statement(Q.DELETE_SCOPE_ENTITIES):
+            ops = [*ops, _marks("alice", "2026-11-26T09:00:09+00:00")]
+            entities_deleted = True
+        elif query == Q.FORGET_JOB_DELETE:
+            at = "2026-11-26T09:00:09+00:00" if recording == "default" else "2026-11-26T09:00:10+00:00"
+            ops = [[query, {**params, "at": {"$datetime": at}, "reason": "user_request", "by": None, "byKind": None}]]
+        out.append(["write_batch", ops])
     return out

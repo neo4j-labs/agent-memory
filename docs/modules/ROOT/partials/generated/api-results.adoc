@@ -126,6 +126,14 @@ One conversation, with its messages when it was read with `get_conversation()`. 
 |`+int \| None+`
 |How many messages the judgement read, or `None`; compare it with `message_count`.
 
+|[[api-conversation-agent-id]]`agent_id`
+|`+str \| None+`
+|The assigned agent, or `None` for an unassigned conversation.
+
+|[[api-conversation-effective-verdict]]`effective_verdict`
+|`+str \| None+`
+|The effective verdict value with agents enabled, otherwise `None`.
+
 |===
 
 // end::Conversation.head[]
@@ -459,6 +467,319 @@ A decision: what was chosen over what, why, and what it rested on. Read the same
 // end::Decision.head[]
 // end::Decision[]
 
+// tag::Rule[]
+// tag::Rule.head[]
+[#api-rule]
+== `Rule`
+
+`Rule`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A learned rule.
+
+.Fields of `Rule`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-rule-id]]`id`
+|`+str+`
+|The rule's local id.
+
+|[[api-rule-text]]`text`
+|`+str+`
+|The rule text.
+
+|[[api-rule-category]]`category`
+|`+str \| None+`
+|Its topic, when known.
+
+|[[api-rule-said-at]]`said_at`
+|`+datetime+`
+|When it was stored.
+
+|[[api-rule-user-id]]`user_id`
+|`+str \| None+`
+|Its user, when present.
+
+|===
+
+// end::Rule.head[]
+// end::Rule[]
+
+// tag::Observation[]
+// tag::Observation.head[]
+[#api-observation]
+== `Observation`
+
+`Observation`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A summary of part of a conversation.
+
+.Fields of `Observation`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-observation-id]]`id`
+|`+str+`
+|The observation's local id.
+
+|[[api-observation-content]]`content`
+|`+str+`
+|The summary text.
+
+|[[api-observation-conversation-id]]`conversation_id`
+|`+str+`
+|The conversation it summarizes.
+
+|[[api-observation-start-time]]`start_time`
+|`+datetime \| None+`
+|The start of the summarized period.
+
+|[[api-observation-end-time]]`end_time`
+|`+datetime \| None+`
+|The end of the summarized period.
+
+|[[api-observation-created-at]]`created_at`
+|`+datetime+`
+|When the observation was created.
+
+|===
+
+// end::Observation.head[]
+// end::Observation[]
+
+// tag::Reflection[]
+// tag::Reflection.head[]
+[#api-reflection]
+== `Reflection`
+
+`Reflection`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A summary across observations or periods.
+
+.Fields of `Reflection`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-reflection-id]]`id`
+|`+str+`
+|The reflection's local id.
+
+|[[api-reflection-content]]`content`
+|`+str+`
+|The summary text.
+
+|[[api-reflection-conversation-id]]`conversation_id`
+|`+str \| None+`
+|The conversation, or `None` for a user-level reflection.
+
+|[[api-reflection-kind]]`kind`
+|`+str \| None+`
+|The reflection kind, when present.
+
+|[[api-reflection-superseded-by-id]]`superseded_by_id`
+|`+str \| None+`
+|The id of the reflection replacing this one, when known.
+
+|[[api-reflection-created-at]]`created_at`
+|`+datetime+`
+|When the reflection was created.
+
+|[[api-reflection-updated-at]]`updated_at`
+|`+datetime \| None+`
+|When it last changed, when known.
+
+|===
+
+// end::Reflection.head[]
+// end::Reflection[]
+
+// tag::Community[]
+// tag::Community.head[]
+[#api-community]
+== `Community`
+
+`Community`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A group of entities identified by the community analysis.
+
+.Fields of `Community`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-community-id]]`id`
+|`+str+`
+|The community's local id.
+
+|[[api-community-name]]`name`
+|`+str+`
+|The generated name, when available.
+
+|[[api-community-summary]]`summary`
+|`+str \| None+`
+|The generated summary, when available.
+
+|[[api-community-size]]`size`
+|`+int+`
+|The number of member entities.
+
+|[[api-community-user-id]]`user_id`
+|`+str \| None+`
+|The user it belongs to, when present.
+
+|===
+
+// end::Community.head[]
+// end::Community[]
+
+// tag::Skill[]
+// tag::Skill.head[]
+[#api-skill]
+== `Skill`
+
+`Skill`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A skill and the text of the requested version.
+
+.Fields of `Skill`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-skill-id]]`id`
+|`+str+`
+|The skill's local id.
+
+|[[api-skill-name]]`name`
+|`+str+`
+|The skill name.
+
+|[[api-skill-description]]`description`
+|`+str \| None+`
+|What the skill does.
+
+|[[api-skill-status]]`status`
+|`+str+`
+|Its publication status.
+
+|[[api-skill-version]]`version`
+|`+str \| None+`
+|The version string, when present.
+
+|[[api-skill-skill-md]]`skill_md`
+|`+str \| None+`
+|The Markdown body of this version, when present.
+
+|===
+
+// end::Skill.head[]
+// end::Skill[]
+
+// tag::Provenance[]
+// tag::Provenance.head[]
+[#api-provenance]
+== `Provenance`
+
+`Provenance`, from `neo4j_agent_memory`: a frozen dataclass.
+
+The writer of one revision. A missing value remains unknown.
+
+.Fields of `Provenance`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-provenance-stage]]`stage`
+|`+str \| None+`
+|The processing stage or operation that created the revision.
+
+|[[api-provenance-prompt]]`prompt`
+|`+str \| None+`
+|The prompt used, when a model made this decision.
+
+|[[api-provenance-model]]`model`
+|`+str \| None+`
+|The model used with that prompt.
+
+|[[api-provenance-principal]]`principal`
+|`+Principal \| None+`
+|The session principal, when both id and kind were recorded.
+
+|[[api-provenance-user-id]]`user_id`
+|`+str \| None+`
+|The user id held on the item, when present.
+
+|[[api-provenance-agent-id]]`agent_id`
+|`+str \| None+`
+|The agent id held on the item, when present.
+
+|[[api-provenance-principal-id]]`principal_id`
+|`+str \| None+`
+|The recorded principal id, including a program's optional `by` value.
+
+|===
+
+// end::Provenance.head[]
+// end::Provenance[]
+
+// tag::LookupResult[]
+// tag::LookupResult.head[]
+[#api-lookupresult]
+== `LookupResult`
+
+`LookupResult`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One readable revision of the requested memory.
+
+.Fields of `LookupResult`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-lookupresult-identifier]]`identifier`
+|`+str+`
+|The public identifier, stable across revisions.
+
+|[[api-lookupresult-rev]]`rev`
+|`+str+`
+|The revision returned.
+
+|[[api-lookupresult-parent-revs]]`parent_revs`
+|`+tuple[str, ...]+`
+|The revisions it directly replaces, empty for a first revision.
+
+|[[api-lookupresult-rev-at]]`rev_at`
+|`+datetime \| None+`
+|When this revision was written, when known.
+
+|[[api-lookupresult-origin]]`origin`
+|`+str+`
+|The origin of the store holding this memory.
+
+|[[api-lookupresult-space]]`space`
+|`+str \| None+`
+|The routing key with agents enabled, otherwise `None`.
+
+|[[api-lookupresult-conflict]]`conflict`
+|`+str \| None+`
+|A shared id for concurrent heads, or `None`.
+
+|[[api-lookupresult-provenance]]`provenance`
+|`+Provenance+`
+|The writer of this revision and the item's ownership fields.
+
+|[[api-lookupresult-item]]`item`
+|`+Fact \| Preference \| Decision \| Rule \| Entity \| Observation \| Reflection \| Community \| Skill+`
+|The stored memory projected into its public result type, without derivation links.
+
+|===
+
+// end::LookupResult.head[]
+// end::LookupResult[]
+
 // tag::ToolCallStatus[]
 // tag::ToolCallStatus.head[]
 [#api-toolcallstatus]
@@ -709,6 +1030,10 @@ One search result.
 |`+dict[str, float]+`
 |The score each leg that found it gave, keyed by leg name. A vector score is (1 + cosine) / 2 of the two embeddings, from 0 (opposite) through about 0.5 (unrelated) to 1 (identical). A fulltext score is the hit's reciprocal rank in its fulltext leg for that kind: 1 for the leg's first row, 1/2 for its second, and so on, counted after the `threshold` and retention filters and before the legs are merged and cut to `k`. It cannot be compared with a vector score or across searches.
 
+|[[api-hit-conflict-id]]`conflict_id`
+|`+str \| None+`
+|The unresolved conflict on this memory, or `None` if there is none.
+
 |===
 
 // end::Hit.head[]
@@ -879,6 +1204,10 @@ One rendered line of a context section, and the stored items behind it.
 |[[api-contextline-whole]]`whole`
 |`+bool+`
 |`False` when the line holds only an excerpt of its item.
+
+|[[api-contextline-conflict-id]]`conflict_id`
+|`+str \| None+`
+|With agents enabled, the conflict id of the memory rendered on this line, or `None`. It does not change the rendered text.
 
 |===
 
@@ -1218,6 +1547,1345 @@ One item's retention state, as `retention.archived()` lists it.
 
 // end::Retained.head[]
 // end::Retained[]
+
+// tag::Page[]
+// tag::Page.head[]
+[#api-page]
+== `Page`
+
+`Page`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A bounded page of results with an optional continuation cursor.
+
+.Fields of `Page`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-page-items]]`items`
+|`+tuple[_T, ...]+`
+|The entries in this page, in order.
+
+|[[api-page-next]]`next`
+|`+str \| None+`
+|Cursor to pass to the next call as `after`, or `None` at the end.
+
+|===
+
+// end::Page.head[]
+// end::Page[]
+
+// tag::TranscriptItem[]
+// tag::TranscriptItem.head[]
+[#api-transcriptitem]
+== `TranscriptItem`
+
+`TranscriptItem`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A message or reasoning step in a run.
+
+.Fields of `TranscriptItem`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-transcriptitem-kind]]`kind`
+|`+str+`
+|Either `message` or `step`.
+
+|[[api-transcriptitem-created-at]]`created_at`
+|`+datetime+`
+|When this record was created.
+
+|[[api-transcriptitem-message]]`message`
+|`+Message \| None+`
+|The message, for a message entry.
+
+|[[api-transcriptitem-step]]`step`
+|`+Step \| None+`
+|The step and its tool calls, for a step entry.
+
+|===
+
+// end::TranscriptItem.head[]
+// end::TranscriptItem[]
+
+// tag::RunSummary[]
+// tag::RunSummary.head[]
+[#api-runsummary]
+== `RunSummary`
+
+`RunSummary`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One run in a listing. A numbers-only grant omits the task, outcome, kind, subject and first user message.
+
+.Fields of `RunSummary`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-runsummary-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-runsummary-user-id]]`user_id`
+|`+str+`
+|The user whose conversation this is.
+
+|[[api-runsummary-agent-id]]`agent_id`
+|`+str+`
+|The agent id. An empty string denotes Unassigned.
+
+|[[api-runsummary-started-at]]`started_at`
+|`+datetime+`
+|Start time, defaulting to the conversation creation time.
+
+|[[api-runsummary-completed-at]]`completed_at`
+|`+datetime \| None+`
+|Last completion time, or `None` for an open run.
+
+|[[api-runsummary-duration-ms]]`duration_ms`
+|`+int \| None+`
+|Elapsed milliseconds from start to completion.
+
+|[[api-runsummary-token-count]]`token_count`
+|`+int+`
+|Sum of token counts supplied on messages.
+
+|[[api-runsummary-message-count]]`message_count`
+|`+int+`
+|Number of messages.
+
+|[[api-runsummary-step-count]]`step_count`
+|`+int+`
+|Total steps across the traces.
+
+|[[api-runsummary-tool-call-count]]`tool_call_count`
+|`+int+`
+|Total tool calls across the steps.
+
+|[[api-runsummary-success]]`success`
+|`+bool \| None+`
+|Recorded success, falling back to the latest completed trace.
+
+|[[api-runsummary-extraction-state]]`extraction_state`
+|`+dict[str, str]+`
+|Stage name to cursor state (`pending`, `error`, `partial` or `done`).
+
+|[[api-runsummary-kind]]`kind`
+|`+str \| None+`
+|The kind supplied by the application.
+
+|[[api-runsummary-subject]]`subject`
+|`+str \| None+`
+|Subject supplied by the application.
+
+|[[api-runsummary-task]]`task`
+|`+str \| None+`
+|The assigned task, falling back to the latest completed trace.
+
+|[[api-runsummary-outcome]]`outcome`
+|`+str \| None+`
+|The recorded outcome, falling back to the latest completed trace.
+
+|[[api-runsummary-first-user-message]]`first_user_message`
+|`+str \| None+`
+|Text of the first user message.
+
+|[[api-runsummary-effective-verdict]]`effective_verdict`
+|`+str \| None+`
+|Newest human verdict value, otherwise the newest conclusive model value.
+
+|[[api-runsummary-verdict-score]]`verdict_score`
+|`+float \| None+`
+|Score of the effective verdict, if any.
+
+|[[api-runsummary-verdict-count]]`verdict_count`
+|`+int+`
+|Number of human and model assessments.
+
+|===
+
+// end::RunSummary.head[]
+// end::RunSummary[]
+
+// tag::Run[]
+// tag::Run.head[]
+[#api-run]
+== `Run`
+
+`Run`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One conversation with its run details and full transcript.
+
+.Fields of `Run`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-run-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-run-user-id]]`user_id`
+|`+str+`
+|The user whose conversation this is.
+
+|[[api-run-agent-id]]`agent_id`
+|`+str+`
+|The agent id. An empty string denotes Unassigned.
+
+|[[api-run-started-at]]`started_at`
+|`+datetime+`
+|Start time, defaulting to the conversation creation time.
+
+|[[api-run-completed-at]]`completed_at`
+|`+datetime \| None+`
+|Last completion time, or `None` for an open run.
+
+|[[api-run-duration-ms]]`duration_ms`
+|`+int \| None+`
+|Elapsed milliseconds from start to completion.
+
+|[[api-run-token-count]]`token_count`
+|`+int+`
+|Sum of token counts supplied on messages.
+
+|[[api-run-message-count]]`message_count`
+|`+int+`
+|Number of messages.
+
+|[[api-run-step-count]]`step_count`
+|`+int+`
+|Total steps across the traces.
+
+|[[api-run-tool-call-count]]`tool_call_count`
+|`+int+`
+|Total tool calls across the steps.
+
+|[[api-run-success]]`success`
+|`+bool \| None+`
+|Recorded success, falling back to the latest completed trace.
+
+|[[api-run-extraction-state]]`extraction_state`
+|`+dict[str, str]+`
+|Stage name to cursor state (`pending`, `error`, `partial` or `done`).
+
+|[[api-run-kind]]`kind`
+|`+str \| None+`
+|The kind supplied by the application.
+
+|[[api-run-subject]]`subject`
+|`+str \| None+`
+|Subject supplied by the application.
+
+|[[api-run-task]]`task`
+|`+str \| None+`
+|The assigned task, falling back to the latest completed trace.
+
+|[[api-run-outcome]]`outcome`
+|`+str \| None+`
+|The recorded outcome, falling back to the latest completed trace.
+
+|[[api-run-first-user-message]]`first_user_message`
+|`+str \| None+`
+|Text of the first user message.
+
+|[[api-run-effective-verdict]]`effective_verdict`
+|`+str \| None+`
+|Newest human verdict value, otherwise the newest conclusive model value.
+
+|[[api-run-verdict-score]]`verdict_score`
+|`+float \| None+`
+|Score of the effective verdict, if any.
+
+|[[api-run-verdict-count]]`verdict_count`
+|`+int+`
+|Number of human and model assessments.
+
+|[[api-run-transcript]]`transcript`
+|`+tuple[TranscriptItem, ...]+`
+|The messages and steps interleaved in conversation order.
+
+|===
+
+// end::Run.head[]
+// end::Run[]
+
+// tag::Agent[]
+// tag::Agent.head[]
+[#api-agent]
+== `Agent`
+
+`Agent`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An active or retired agent. Its id remains reserved after retirement.
+
+.Fields of `Agent`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-agent-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-agent-name]]`name`
+|`+str+`
+|Display name.
+
+|[[api-agent-description]]`description`
+|`+str \| None+`
+|Description supplied at registration or update.
+
+|[[api-agent-workspace-id]]`workspace_id`
+|`+str \| None+`
+|Workspace id supplied by the application.
+
+|[[api-agent-slug]]`slug`
+|`+str \| None+`
+|Short name supplied by the application.
+
+|[[api-agent-domain]]`domain`
+|`+str \| None+`
+|Subject area.
+
+|[[api-agent-framework]]`framework`
+|`+str \| None+`
+|Agent runtime or framework.
+
+|[[api-agent-status]]`status`
+|`+str+`
+|Either `active` or `deleted`.
+
+|[[api-agent-deleted-at]]`deleted_at`
+|`+datetime \| None+`
+|When the agent was retired, if applicable.
+
+|[[api-agent-judge-on-complete]]`judge_on_complete`
+|`+bool+`
+|Whether completion requests an assessment.
+
+|[[api-agent-expected-tools]]`expected_tools`
+|`+tuple[str, ...]+`
+|Names of tools this agent expects to use.
+
+|[[api-agent-criteria-revision]]`criteria_revision`
+|`+int+`
+|Current revision number, zero before the first revision.
+
+|[[api-agent-created-at]]`created_at`
+|`+datetime+`
+|When this record was created.
+
+|[[api-agent-updated-at]]`updated_at`
+|`+datetime+`
+|When the record last changed.
+
+|===
+
+// end::Agent.head[]
+// end::Agent[]
+
+// tag::CriteriaRevision[]
+// tag::CriteriaRevision.head[]
+[#api-criteriarevision]
+== `CriteriaRevision`
+
+`CriteriaRevision`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One immutable version of an agent’s success criteria.
+
+.Fields of `CriteriaRevision`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-criteriarevision-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-criteriarevision-agent-id]]`agent_id`
+|`+str+`
+|The agent id. An empty string denotes Unassigned.
+
+|[[api-criteriarevision-revision]]`revision`
+|`+int+`
+|Revision number, starting at one.
+
+|[[api-criteriarevision-criteria]]`criteria`
+|`+tuple[str, ...]+`
+|Success criteria in the order supplied.
+
+|[[api-criteriarevision-created-at]]`created_at`
+|`+datetime+`
+|When this record was created.
+
+|[[api-criteriarevision-created-by]]`created_by`
+|`+str \| None+`
+|Editor supplied by the program or the session principal.
+
+|[[api-criteriarevision-created-by-kind]]`created_by_kind`
+|`+str \| None+`
+|Kind of the session principal, if present.
+
+|===
+
+// end::CriteriaRevision.head[]
+// end::CriteriaRevision[]
+
+// tag::ReviewItem[]
+// tag::ReviewItem.head[]
+[#api-reviewitem]
+== `ReviewItem`
+
+`ReviewItem`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A possible match between two entities or the decision made on that pair.
+
+.Fields of `ReviewItem`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-reviewitem-id]]`id`
+|`+str+`
+|Stable id derived from the ordered pair of entity ids.
+
+|[[api-reviewitem-kind]]`kind`
+|`+str+`
+|The string `entity_pair`.
+
+|[[api-reviewitem-source-id]]`source_id`
+|`+str+`
+|Id of the entity at the start of the review link.
+
+|[[api-reviewitem-target-id]]`target_id`
+|`+str+`
+|Id of the entity at the end of the link.
+
+|[[api-reviewitem-source-name]]`source_name`
+|`+str+`
+|Name of the source entity.
+
+|[[api-reviewitem-target-name]]`target_name`
+|`+str+`
+|Name of the target entity.
+
+|[[api-reviewitem-entity-type]]`entity_type`
+|`+str+`
+|Type of the source entity.
+
+|[[api-reviewitem-similarity]]`similarity`
+|`+float+`
+|The resolver's confidence from zero to one.
+
+|[[api-reviewitem-method]]`method`
+|`+str \| None+`
+|How the resolver found the match.
+
+|[[api-reviewitem-evidence]]`evidence`
+|`+str \| None+`
+|The resolver's evidence, when recorded.
+
+|[[api-reviewitem-status]]`status`
+|`+str+`
+|One of `pending`, `confirmed` and `rejected`.
+
+|[[api-reviewitem-reason]]`reason`
+|`+str \| None+`
+|The reviewer's reason, when provided.
+
+|[[api-reviewitem-decided-by]]`decided_by`
+|`+str \| None+`
+|The reviewer's id, the automatic decider or `None` when absent.
+
+|[[api-reviewitem-decided-at]]`decided_at`
+|`+datetime \| None+`
+|When the decision was recorded.
+
+|[[api-reviewitem-created-at]]`created_at`
+|`+datetime+`
+|When the pair first entered the queue.
+
+|[[api-reviewitem-target-type]]`target_type`
+|`+str+`
+|Type of the target entity.
+
+|[[api-reviewitem-decided-by-kind]]`decided_by_kind`
+|`+str \| None+`
+|The session principal's kind, when present.
+
+|===
+
+// end::ReviewItem.head[]
+// end::ReviewItem[]
+
+// tag::ReleaseResult[]
+// tag::ReleaseResult.head[]
+[#api-releaseresult]
+== `ReleaseResult`
+
+`ReleaseResult`, from `neo4j_agent_memory`: a frozen dataclass.
+
+What happened to each requested id during release.
+
+.Fields of `ReleaseResult`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-releaseresult-released]]`released`
+|`+tuple[str, ...]+`
+|Statement ids whose binding to one user was cleared.
+
+|[[api-releaseresult-skipped]]`skipped`
+|`+tuple[tuple[str, str], ...]+`
+|Pairs of id and reason. Each reason is `not_found`, `not_a_statement` or `not_bound`.
+
+|===
+
+// end::ReleaseResult.head[]
+// end::ReleaseResult[]
+
+// tag::OntologyRevision[]
+// tag::OntologyRevision.head[]
+[#api-ontologyrevision]
+== `OntologyRevision`
+
+`OntologyRevision`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An immutable version of a named extraction schema.
+
+.Fields of `OntologyRevision`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-ontologyrevision-id]]`id`
+|`+str+`
+|The id to pass when assigning this revision.
+
+|[[api-ontologyrevision-ontology-id]]`ontology_id`
+|`+str+`
+|The ontology this revision belongs to.
+
+|[[api-ontologyrevision-revision]]`revision`
+|`+int+`
+|Sequence number within that ontology, starting at one.
+
+|[[api-ontologyrevision-schema]]`schema`
+|`+str+`
+|The validated GraphSchema JSON text.
+
+|[[api-ontologyrevision-created-at]]`created_at`
+|`+datetime+`
+|When this revision was stored.
+
+|[[api-ontologyrevision-created-by]]`created_by`
+|`+str \| None+`
+|Who created it, when supplied.
+
+|[[api-ontologyrevision-created-by-kind]]`created_by_kind`
+|`+str \| None+`
+|The kind of the session principal, when present.
+
+|===
+
+// end::OntologyRevision.head[]
+// end::OntologyRevision[]
+
+// tag::Ontology[]
+// tag::Ontology.head[]
+[#api-ontology]
+== `Ontology`
+
+`Ontology`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An extraction schema with an immutable sequence of revisions.
+
+.Fields of `Ontology`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-ontology-id]]`id`
+|`+str+`
+|The ontology id supplied at creation.
+
+|[[api-ontology-name]]`name`
+|`+str+`
+|The display name.
+
+|[[api-ontology-source]]`source`
+|`+str+`
+|Where the schema came from.
+
+|[[api-ontology-created-at]]`created_at`
+|`+datetime+`
+|When the first revision was stored.
+
+|[[api-ontology-workspace-default]]`workspace_default`
+|`+bool+`
+|Whether this is the default for agents without a pinned revision.
+
+|[[api-ontology-latest-revision]]`latest_revision`
+|`+OntologyRevision+`
+|The most recent revision visible to this caller. An agent-wide reader sees the pinned revision.
+
+|===
+
+// end::Ontology.head[]
+// end::Ontology[]
+
+// tag::DistillJob[]
+// tag::DistillJob.head[]
+[#api-distilljob]
+== `DistillJob`
+
+`DistillJob`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A requested distillation, without skill text.
+
+.Fields of `DistillJob`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-distilljob-id]]`id`
+|`+str+`
+|The job id to pass to the skills stage and `skills.job()`.
+
+|[[api-distilljob-stage]]`stage`
+|`+str+`
+|One of `selecting`, `grounding`, `deriving`, `linting`, `done` and `failed`.
+
+|[[api-distilljob-skill-id]]`skill_id`
+|`+str \| None+`
+|The new draft's id after success, otherwise `None`.
+
+|[[api-distilljob-error]]`error`
+|`+str \| None+`
+|An error code after failure, otherwise `None`.
+
+|===
+
+// end::DistillJob.head[]
+// end::DistillJob[]
+
+// tag::SkillInfo[]
+// tag::SkillInfo.head[]
+[#api-skillinfo]
+== `SkillInfo`
+
+`SkillInfo`, from `neo4j_agent_memory`: a frozen dataclass.
+
+The current version of one skill, with restricted text omitted.
+
+.Fields of `SkillInfo`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-skillinfo-id]]`id`
+|`+str+`
+|The skill id.
+
+|[[api-skillinfo-agent-id]]`agent_id`
+|`+str+`
+|The owning agent, empty for Unassigned.
+
+|[[api-skillinfo-space]]`space`
+|`+str+`
+|The space where the current version is held.
+
+|[[api-skillinfo-status]]`status`
+|`+str+`
+|Draft, published or unpublished.
+
+|[[api-skillinfo-version]]`version`
+|`+str+`
+|The current version id.
+
+|[[api-skillinfo-step-count]]`step_count`
+|`+int+`
+|Count of retained steps.
+
+|[[api-skillinfo-coverage]]`coverage`
+|`+float+`
+|Share of selected runs grounding at least one step.
+
+|[[api-skillinfo-drift-status]]`drift_status`
+|`+str+`
+|Unknown until later tool calls are checked, then fresh or stale.
+
+|[[api-skillinfo-drift-reason]]`drift_reason`
+|`+str \| None+`
+|A code explaining why the skill is stale, otherwise `None`.
+
+|[[api-skillinfo-name]]`name`
+|`+str \| None+`
+|Skill name, or `None` when hidden.
+
+|[[api-skillinfo-description]]`description`
+|`+str \| None+`
+|What the procedure does, or `None` when hidden.
+
+|[[api-skillinfo-steps]]`steps`
+|`+tuple[str, ...]+`
+|Ordered step descriptions, empty when hidden.
+
+|[[api-skillinfo-quality-warnings]]`quality_warnings`
+|`+tuple[str, ...]+`
+|Coverage and support warnings, empty when hidden.
+
+|[[api-skillinfo-grounding]]`grounding`
+|`+tuple[str, ...]+`
+|Supporting trace ids available to reviewers, empty otherwise.
+
+|[[api-skillinfo-published-at]]`published_at`
+|`+datetime \| None+`
+|When publication last changed.
+
+|[[api-skillinfo-published-by]]`published_by`
+|`+str \| None+`
+|The supplied actor or session principal, when visible.
+
+|[[api-skillinfo-published-by-kind]]`published_by_kind`
+|`+str \| None+`
+|The session principal's kind, when visible.
+
+|===
+
+// end::SkillInfo.head[]
+// end::SkillInfo[]
+
+// tag::CriterionResult[]
+// tag::CriterionResult.head[]
+[#api-criterionresult]
+== `CriterionResult`
+
+`CriterionResult`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One assessed criterion.
+
+.Fields of `CriterionResult`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-criterionresult-criterion]]`criterion`
+|`+str+`
+|Criterion text at the time of judgement.
+
+|[[api-criterionresult-met]]`met`
+|`+bool+`
+|Whether this criterion was met.
+
+|[[api-criterionresult-note]]`note`
+|`+str+`
+|The judge’s explanation of the result.
+
+|===
+
+// end::CriterionResult.head[]
+// end::CriterionResult[]
+
+// tag::Verdict[]
+// tag::Verdict.head[]
+[#api-verdict]
+== `Verdict`
+
+`Verdict`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An immutable assessment of one run.
+
+.Fields of `Verdict`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-verdict-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-verdict-source]]`source`
+|`+str+`
+|Who assessed the run, `human` or `judge`.
+
+|[[api-verdict-value]]`value`
+|`+str+`
+|One of `success`, `partial`, `failure` and `cannot_tell`.
+
+|[[api-verdict-score]]`score`
+|`+float \| None+`
+|Fraction of the request completed, from zero to one, or `None`.
+
+|[[api-verdict-rationale]]`rationale`
+|`+str \| None+`
+|The reason for this judgement.
+
+|[[api-verdict-criteria]]`criteria`
+|`+tuple[CriterionResult, ...]+`
+|The criterion results with their original text. Empty for human verdicts.
+
+|[[api-verdict-criteria-revision-id]]`criteria_revision_id`
+|`+str \| None+`
+|The exact criteria revision the judge saw, when available.
+
+|[[api-verdict-model]]`model`
+|`+str \| None+`
+|The judge model, if any.
+
+|[[api-verdict-prompt]]`prompt`
+|`+str \| None+`
+|The judge prompt name, if any.
+
+|[[api-verdict-by]]`by`
+|`+str \| None+`
+|The human editor id, when supplied.
+
+|[[api-verdict-by-kind]]`by_kind`
+|`+str \| None+`
+|The editor’s principal kind for a session.
+
+|[[api-verdict-created-at]]`created_at`
+|`+datetime+`
+|When this record was created.
+
+|===
+
+// end::Verdict.head[]
+// end::Verdict[]
+
+// tag::Counts[]
+// tag::Counts.head[]
+[#api-counts]
+== `Counts`
+
+`Counts`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A workspace inventory, including tombstones and withdrawals.
+
+.Fields of `Counts`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-counts-nodes]]`nodes`
+|`+int+`
+|All nodes excluding `PipelineMeta`.
+
+|[[api-counts-relationships]]`relationships`
+|`+int+`
+|All relationships.
+
+|[[api-counts-indexes]]`indexes`
+|`+int+`
+|Index count including constraint-backed indexes.
+
+|[[api-counts-by-label]]`by_label`
+|`+dict[str, int]+`
+|Node count for each label. A node with multiple labels contributes once to each.
+
+|===
+
+// end::Counts.head[]
+// end::Counts[]
+
+// tag::AgentStats[]
+// tag::AgentStats.head[]
+[#api-agentstats]
+== `AgentStats`
+
+`AgentStats`, from `neo4j_agent_memory`: a frozen dataclass.
+
+Counts and rates for the selected runs.
+
+.Fields of `AgentStats`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-agentstats-runs]]`runs`
+|`+int+`
+|Number of runs.
+
+|[[api-agentstats-in-progress]]`in_progress`
+|`+int+`
+|Runs with no completion time.
+
+|[[api-agentstats-completed]]`completed`
+|`+int+`
+|Runs with a completion time.
+
+|[[api-agentstats-succeeded]]`succeeded`
+|`+int+`
+|Completed runs with a positive recorded outcome.
+
+|[[api-agentstats-failed]]`failed`
+|`+int+`
+|Completed runs with a negative recorded outcome.
+
+|[[api-agentstats-success-rate]]`success_rate`
+|`+float \| None+`
+|Succeeded divided by succeeded plus failed, or `None` when neither is known.
+
+|[[api-agentstats-average-steps]]`average_steps`
+|`+float+`
+|Mean number of steps per run.
+
+|[[api-agentstats-average-tool-calls]]`average_tool_calls`
+|`+float+`
+|Mean number of tool calls per run.
+
+|[[api-agentstats-tool-failure-rate]]`tool_failure_rate`
+|`+float \| None+`
+|Fraction of calls whose status differs from `success`, or `None` without calls.
+
+|[[api-agentstats-judged]]`judged`
+|`+int+`
+|Runs with at least one verdict.
+
+|[[api-agentstats-average-score]]`average_score`
+|`+float \| None+`
+|Mean of nonempty scores on effective verdicts.
+
+|[[api-agentstats-extraction-counts]]`extraction_counts`
+|`+dict[str, int]+`
+|Count of runs in each stage progress state.
+
+|[[api-agentstats-open-run]]`open_run`
+|`+bool+`
+|Whether any run is still open.
+
+|[[api-agentstats-last-started-at]]`last_started_at`
+|`+datetime \| None+`
+|Most recent start time, or `None`.
+
+|===
+
+// end::AgentStats.head[]
+// end::AgentStats[]
+
+// tag::DayPoint[]
+// tag::DayPoint.head[]
+[#api-daypoint]
+== `DayPoint`
+
+`DayPoint`, from `neo4j_agent_memory`: a frozen dataclass.
+
+Runs starting on a calendar day and a trailing success rate.
+
+.Fields of `DayPoint`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-daypoint-day]]`day`
+|`+date+`
+|Calendar day in the requested time zone.
+
+|[[api-daypoint-runs]]`runs`
+|`+int+`
+|Number of runs.
+
+|[[api-daypoint-succeeded]]`succeeded`
+|`+int+`
+|Completed runs with a positive recorded outcome.
+
+|[[api-daypoint-failed]]`failed`
+|`+int+`
+|Completed runs with a negative recorded outcome.
+
+|[[api-daypoint-average-steps]]`average_steps`
+|`+float+`
+|Mean number of steps per run.
+
+|[[api-daypoint-tool-failure-rate]]`tool_failure_rate`
+|`+float \| None+`
+|Fraction of calls whose status differs from `success`, or `None` without calls.
+
+|[[api-daypoint-tokens]]`tokens`
+|`+int+`
+|Sum of token counts for this day.
+
+|[[api-daypoint-success-rate]]`success_rate`
+|`+float \| None+`
+|Success rate over the trailing window ending this day.
+
+|===
+
+// end::DayPoint.head[]
+// end::DayPoint[]
+
+// tag::Marker[]
+// tag::Marker.head[]
+[#api-marker]
+== `Marker`
+
+`Marker`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An event on one agent’s timeline.
+
+.Fields of `Marker`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-marker-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-marker-agent-id]]`agent_id`
+|`+str+`
+|The agent id. An empty string denotes Unassigned.
+
+|[[api-marker-kind]]`kind`
+|`+str+`
+|`criteria_changed`, `skill_published` or `ontology_activated`.
+
+|[[api-marker-label]]`label`
+|`+str+`
+|Display text for the timeline.
+
+|[[api-marker-at]]`at`
+|`+datetime+`
+|When the event happened.
+
+|===
+
+// end::Marker.head[]
+// end::Marker[]
+
+// tag::ToolUsage[]
+// tag::ToolUsage.head[]
+[#api-toolusage]
+== `ToolUsage`
+
+`ToolUsage`, from `neo4j_agent_memory`: a frozen dataclass.
+
+Usage of one tool. Pending and cancelled calls count as failures here.
+
+.Fields of `ToolUsage`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-toolusage-name]]`name`
+|`+str+`
+|Display name.
+
+|[[api-toolusage-calls]]`calls`
+|`+int+`
+|Total calls to this tool.
+
+|[[api-toolusage-failures]]`failures`
+|`+int+`
+|Calls whose status differs from `success`.
+
+|[[api-toolusage-failure-share]]`failure_share`
+|`+float+`
+|Failures divided by calls.
+
+|[[api-toolusage-average-duration-ms]]`average_duration_ms`
+|`+float \| None+`
+|Mean recorded duration in milliseconds.
+
+|[[api-toolusage-expected]]`expected`
+|`+bool+`
+|Whether the agent expected this tool. Always true for Unassigned.
+
+|===
+
+// end::ToolUsage.head[]
+// end::ToolUsage[]
+
+// tag::ToolGap[]
+// tag::ToolGap.head[]
+[#api-toolgap]
+== `ToolGap`
+
+`ToolGap`, from `neo4j_agent_memory`: a frozen dataclass.
+
+One tool with failures, timeouts or empty answers.
+
+.Fields of `ToolGap`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-toolgap-name]]`name`
+|`+str+`
+|Display name.
+
+|[[api-toolgap-successes]]`successes`
+|`+int+`
+|Calls with status `success`, including empty answers.
+
+|[[api-toolgap-failures]]`failures`
+|`+int+`
+|Calls with status `failure` or `error`.
+
+|[[api-toolgap-timeouts]]`timeouts`
+|`+int+`
+|Number of timeouts.
+
+|[[api-toolgap-empty-answers]]`empty_answers`
+|`+int+`
+|Number of empty successful answers.
+
+|[[api-toolgap-diagnosis]]`diagnosis`
+|`+str+`
+|`missing_or_unspecific` if empty answers equal or exceed failures plus timeouts, otherwise `unreliable`.
+
+|[[api-toolgap-run-ids]]`run_ids`
+|`+tuple[str, ...]+`
+|Distinct ids of affected runs.
+
+|[[api-toolgap-snippets]]`snippets`
+|`+tuple[str, ...]+`
+|Outputs from affected calls where the caller may read run text.
+
+|===
+
+// end::ToolGap.head[]
+// end::ToolGap[]
+
+// tag::UnmetCriterion[]
+// tag::UnmetCriterion.head[]
+[#api-unmetcriterion]
+== `UnmetCriterion`
+
+`UnmetCriterion`, from `neo4j_agent_memory`: a frozen dataclass.
+
+An unmet criterion from an effective verdict on a run still held by the same agent.
+
+.Fields of `UnmetCriterion`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-unmetcriterion-criterion]]`criterion`
+|`+str+`
+|Criterion text at the time of judgement.
+
+|[[api-unmetcriterion-runs]]`runs`
+|`+int+`
+|Runs where the criterion was missed.
+
+|[[api-unmetcriterion-run-ids]]`run_ids`
+|`+tuple[str, ...]+`
+|Distinct ids of affected runs.
+
+|===
+
+// end::UnmetCriterion.head[]
+// end::UnmetCriterion[]
+
+// tag::RunObservation[]
+// tag::RunObservation.head[]
+[#api-runobservation]
+== `RunObservation`
+
+`RunObservation`, from `neo4j_agent_memory`: a frozen dataclass.
+
+Observation and optional classification from the run outcome and effective verdict.
+
+.Fields of `RunObservation`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-runobservation-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-runobservation-run-id]]`run_id`
+|`+str \| None+`
+|The conversation that supports the observation, when present.
+
+|[[api-runobservation-content]]`content`
+|`+str+`
+|The stored observation.
+
+|[[api-runobservation-classification]]`classification`
+|`+str \| None+`
+|`bad` for a negative outcome or a verdict other than success, `good` otherwise. Omitted when classification is off.
+
+|===
+
+// end::RunObservation.head[]
+// end::RunObservation[]
+
+// tag::RunSet[]
+// tag::RunSet.head[]
+[#api-runset]
+== `RunSet`
+
+`RunSet`, from `neo4j_agent_memory`: a frozen dataclass.
+
+A named group whose membership is frozen at creation.
+
+.Fields of `RunSet`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-runset-id]]`id`
+|`+str+`
+|The record id.
+
+|[[api-runset-agent-id]]`agent_id`
+|`+str+`
+|The agent id. An empty string denotes Unassigned.
+
+|[[api-runset-name]]`name`
+|`+str+`
+|Display name.
+
+|[[api-runset-description]]`description`
+|`+str \| None+`
+|Purpose supplied by the caller.
+
+|[[api-runset-created-at]]`created_at`
+|`+datetime+`
+|When this record was created.
+
+|[[api-runset-filter]]`filter`
+|`+str \| None+`
+|Description of the selection. Never evaluated.
+
+|[[api-runset-held-out]]`held_out`
+|`+bool+`
+|Whether skill distillation must skip these runs.
+
+|[[api-runset-conversation-ids]]`conversation_ids`
+|`+tuple[str, ...]+`
+|Surviving member ids, including reassigned runs.
+
+|[[api-runset-held-elsewhere]]`held_elsewhere`
+|`+int+`
+|Number of surviving members now with another agent.
+
+|[[api-runset-erased-members]]`erased_members`
+|`+int+`
+|Number of members erased since creation.
+
+|===
+
+// end::RunSet.head[]
+// end::RunSet[]
+
+// tag::RunSetMetrics[]
+// tag::RunSetMetrics.head[]
+[#api-runsetmetrics]
+== `RunSetMetrics`
+
+`RunSetMetrics`, from `neo4j_agent_memory`: a frozen dataclass.
+
+Measurements of surviving members, plus counts for moves and erasures.
+
+.Fields of `RunSetMetrics`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-runsetmetrics-runs]]`runs`
+|`+int+`
+|Number of runs.
+
+|[[api-runsetmetrics-completed]]`completed`
+|`+int+`
+|Runs with a completion time.
+
+|[[api-runsetmetrics-succeeded]]`succeeded`
+|`+int+`
+|Completed runs with a positive recorded outcome.
+
+|[[api-runsetmetrics-failed]]`failed`
+|`+int+`
+|Completed runs with a negative recorded outcome.
+
+|[[api-runsetmetrics-success-rate]]`success_rate`
+|`+float \| None+`
+|Succeeded divided by succeeded plus failed, or `None` when neither is known.
+
+|[[api-runsetmetrics-average-steps]]`average_steps`
+|`+float+`
+|Mean number of steps per run.
+
+|[[api-runsetmetrics-average-tool-calls]]`average_tool_calls`
+|`+float+`
+|Mean number of tool calls per run.
+
+|[[api-runsetmetrics-tool-failure-rate]]`tool_failure_rate`
+|`+float \| None+`
+|Fraction of calls whose status differs from `success`, or `None` without calls.
+
+|[[api-runsetmetrics-average-duration-ms]]`average_duration_ms`
+|`+float \| None+`
+|Mean duration of completed runs with recorded durations.
+
+|[[api-runsetmetrics-average-tokens]]`average_tokens`
+|`+float+`
+|Mean number of tokens per run.
+
+|[[api-runsetmetrics-judged]]`judged`
+|`+int+`
+|Runs with at least one verdict.
+
+|[[api-runsetmetrics-average-score]]`average_score`
+|`+float \| None+`
+|Mean of nonempty scores on effective verdicts.
+
+|[[api-runsetmetrics-verdicts]]`verdicts`
+|`+dict[str, int]+`
+|Run counts by effective verdict, including `none`.
+
+|[[api-runsetmetrics-held-elsewhere]]`held_elsewhere`
+|`+int+`
+|Number of surviving members now with another agent.
+
+|[[api-runsetmetrics-erased]]`erased`
+|`+int+`
+|Number of erased members.
+
+|===
+
+// end::RunSetMetrics.head[]
+// end::RunSetMetrics[]
+
+// tag::RunSetComparison[]
+// tag::RunSetComparison.head[]
+[#api-runsetcomparison]
+== `RunSetComparison`
+
+`RunSetComparison`, from `neo4j_agent_memory`: a frozen dataclass.
+
+The two sets of measurements and their differences.
+
+.Fields of `RunSetComparison`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-runsetcomparison-left]]`left`
+|`+RunSetMetrics+`
+|Metrics of the first set.
+
+|[[api-runsetcomparison-right]]`right`
+|`+RunSetMetrics+`
+|Metrics of the second set.
+
+|[[api-runsetcomparison-delta]]`delta`
+|`+RunSetMetrics+`
+|Second set minus first, field by field. A difference of undefined rates is undefined.
+
+|===
+
+// end::RunSetComparison.head[]
+// end::RunSetComparison[]
 
 // tag::SchemaStatus[]
 // tag::SchemaStatus.head[]

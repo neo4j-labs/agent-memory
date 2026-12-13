@@ -22,6 +22,13 @@
 [Memory]
 text = "The memory of an agent, over one graph store. Every read and write goes through it, and the calls that select memory take a `Scope` that says whose memory it is about; `flush()` may instead select the whole store with `None`."
 [Memory.attributes]
+review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
+ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
+run_sets = "Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`]."
+verdicts = "Human and model assessments with `agents.enabled`. See xref:reference/namespaces.adoc#api-verdicts[`memory.verdicts`]."
+skills = "Request, review and publish draft skills. See xref:how-to/distill-skills.adoc[]."
+runs = "Conversation runs with `agents.enabled`. See xref:reference/namespaces.adoc#api-runs[`memory.runs`]."
+agents = "Agent records and criteria with `agents.enabled`. See xref:reference/namespaces.adoc#api-agents[`memory.agents`]."
 origin = "The store origin after `setup()`, or `None` before it."
 store = "The store given to the constructor."
 embedder = "The embedder given to the constructor, or `None`."
@@ -50,11 +57,12 @@ TypeError = "`store` does not have the `GraphStore` methods."
 ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
 
 ["Memory.session"]
-text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`. See xref:reference/scope.adoc[Scope and sessions]."
+text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions]."
 returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope` and `session_id` from those calls."
 ["Memory.session".params]
 context = "The `SessionContext` supplied by your application."
 ["Memory.session".raises]
+ScopeError = "The session names a retired agent or another store."
 TypeError = "`context` is not a `SessionContext`."
 
 ["Memory.setup"]
@@ -75,6 +83,7 @@ returns = "The stored messages, in the order given, each with its id and its pla
 scope = "Whose conversation the messages go to."
 messages = "A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored."
 ["Memory.remember".raises]
+NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock given to `Memory` returned a naive `datetime`. Nothing is written."
@@ -84,6 +93,7 @@ ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 ["Memory.remember".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
@@ -103,7 +113,7 @@ TypeError = "`scope` is neither a `Scope` nor `None`; raised before store access
 # --- Individual write stages and analyses ---------------------------------------------------
 
 ["engine.reclaim"]
-text = "Finishes every pending whole-user forget job, resuming each at its recorded statement and deleting its job only after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout."
+text = "Finishes every pending whole-user forget job, resuming each at its recorded statement and keeping an erasure record after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout."
 returns = "The number of pending jobs finished."
 ["engine.reclaim".params]
 memory = "The writable `Memory` whose store holds the jobs."
@@ -120,16 +130,22 @@ scope = "The conversation, user, or shared scope whose cursors to delete."
 TypeError = "`stage` is not a string; stage objects are internal."
 
 ["engine.run_stage"]
-text = "Runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
-scope = "A conversation scope is required. The conversation and every listed message must belong to it."
+text = "For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context."
+scope = "Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs."
 needs = "The named stage's model, embedder, or other configuration requirements, as for `flush()`."
-returns = "The one stage's report. A model or output failure instead raises `ProcessingError` whose result contains this one report."
+returns = "The stage report. A message stage reports model or output failure through `ProcessingError`. For `skills`, check the job's error code."
 ["engine.run_stage".params]
 memory = "The writable `Memory` with the stage's configuration and models."
-stage = "The name of a stage that processes messages. The outcome stage judges traces and conversations and cannot run here."
-scope = "The conversation to read and write."
-message_ids = "The target message ids, in any order; duplicates are ignored. At least one is required."
+stage = "The name of a stage that processes messages, or `skills` for requested distillation with agents enabled. The outcome stage judges traces and conversations and cannot run here."
+scope = "The conversation to process, or the agent or workspace that can read the skill job."
+message_ids = "One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored."
+["engine.run_stage".ignore]
+KeyError = "The skills worker records internal lookup failures on the job."
+OutputError = "The worker converts model output errors to a job failure."
 ["engine.run_stage".raises]
+NotFoundError = "A requested skill job is missing or inaccessible."
+StoreError = "The store could not read or save a requested job."
+VisibilityError = "The caller cannot read the required space."
 ConfigError = "The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met."
 ScopeError = "The scope has no `conversation_id`, the conversation does not exist in the scope, or a listed message is not in that conversation."
 TypeError = "`stage` is not a string; stage objects are internal."
@@ -137,7 +153,7 @@ ValueError = "`message_ids` is empty."
 
 ["engine.run_analysis"]
 text = "Runs one enabled after-pass analysis step for one user or the shared scope, with the same configuration checks, currentness record and model-error behavior as `flush()`. A current user is reported as `users_current` without rewriting the analysis."
-scope = "A user scope or the shared scope; a conversation scope is refused. Graph-size, currentness and candidate-discovery reads are limited to the selected user, and only that user's derived items and currentness record are written."
+scope = "A user scope or the shared scope. With agents off, only that user's items and analysis record are read and written. With agents on, entity analyses use the workspace graph, salience and structural similarity also use each agent's statement graph, and retention stays scoped to the user."
 needs = "The analysis step enabled by its configuration value, plus whatever that step needs, such as Graph Data Science or an `llm`."
 returns = "The analysis step's report, including `users_current` when no rewrite was needed."
 ["engine.run_analysis".params]
@@ -149,6 +165,21 @@ ConfigError = "The step is unknown or disabled; its configuration is unusable; `
 ProcessingError = "The analysis step failed. The error's `result` holds a `FlushResult` containing only this step's report."
 TypeError = "`step` is not a string, or `scope` is not a `Scope`."
 ValueError = "The scope has a `conversation_id`; analysis runs at user or shared scope."
+
+["Memory.lookup"]
+text = "Reads a memory by public identifier. No ranking, embedding or model call is involved. A merged entity, expired statement or archived memory is returned as stored."
+scope = "The caller must be able to read the memory's content. A conversation restricts observations and conversation reflections. Draft skills are hidden from every caller."
+returns = "One `LookupResult` for each visible current head, or a single result for the requested revision. Derivation links are omitted."
+["Memory.lookup".params]
+scope = "Whose memory to read. Omit this parameter on a session."
+identifier = "The public identifier of the memory, such as `fact.identifier`."
+rev = "A specific held revision, or `None` for the current heads."
+origin = "The expected store origin. Omit it to use the current store."
+["Memory.lookup".raises]
+ConfigError = "An agent, team or wide scope requires agents to be enabled."
+ValueError = "A scope names an invalid space."
+NotFoundError = "The identifier or revision is unavailable, forgotten, unreadable or from another origin."
+TypeError = "`identifier` must be a string."
 
 ["Memory.search"]
 text = "Searches the memory for items that match a query: each kind is searched by a fulltext leg and, with an embedder, a vector leg, and the legs' hits are merged rank by rank."
@@ -195,10 +226,14 @@ scope = "Whose traces to learn from."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ValueError = "The scope has a `conversation_id`."
 ReadOnlyError = "The `Memory` is read-only, even when `learn.enabled` is off."
-ConfigError = "Before any trace is read: there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science."
+ConfigError = "Agents are enabled, there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science."
 ProcessingError = "After doing everything else: a family of traces failed. The error's `result` holds the `FlushResult`."
 StoreError = "With `learn.decisions` on and `search.fulltext` on, the store's own `fulltext_limits()` raised or did not return a pair of positive integers (a store of your own; the two shipped stores always do). The limits are read only when a decision's lookup is built; with `search.fulltext` off, `learn()` does not read them."
 ["Memory.learn".ignore]
+TypeError = "The stamp for an offline learning run has no caller-provided actor to validate."
+NotFoundError = "The learning stage calls get() on a dictionary of rendered runs, which the source scan resolved to the workbench namespace."
+VisibilityError = "The workbench run reader is unreachable here. Learning rejects agents.enabled at entry."
+KeyError = "The workbench row conversion is reachable only along the dictionary lookup that the scan resolved to RunsMemory.get()."
 OutputError = "an unusable model reply is caught inside learn() and counted as a failed family, which raises ProcessingError"
 ModelCallError = "a failed model call is caught inside learn() (`write.llm.gather_calls`) and counted as a failed family, which raises ProcessingError"
 
@@ -238,16 +273,22 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["Memory.forget"]
 text = "Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now."
-scope = "With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope (`user_id` `''`) deletes every item stored with no user."
+scope = "With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope deletes shared data only when agents are off. With agents enabled, a program can forget an agent’s private memory with `Scope.agent(id)`. The agent’s runs become Unassigned."
 returns = "When it finishes, the scope's items are deleted. Tool names, which are shared by every user, are kept."
 ["Memory.forget".params]
+reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `error`."
+by = "The requester id, if known. A session uses its own principal."
 scope = "Whose memory to delete."
 ["Memory.forget".raises]
+VisibilityError = "The caller lacks permission to delete this content."
+ValueError = "The reason or requester id is invalid, or the scope combines incompatible deletion targets."
+TypeError = "A scope or permission input has the wrong type."
 ScopeError = "A conversation forget is requested while the user's whole-user forget job is pending; write again after that job returns. A second whole-user `forget()` instead resumes the job."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["Memory.forget".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
 ["Memory.close"]
@@ -263,6 +304,8 @@ text = "Adds one message to the scope's conversation, creating the conversation 
 scope = "As `remember()`."
 returns = "The stored message."
 ["ShortTermMemory.add_message".params]
+token_count = "A nonnegative token count supplied by the writer. Requires agents."
+after_step_id = "A step of the same conversation to place before this message in the run transcript. Requires agents."
 scope = "Whose conversation the message goes to."
 role = "`user`, `assistant`, `system` or `tool`."
 content = "The message's text."
@@ -271,6 +314,7 @@ created_at = "When it was said, timezone-aware. `None`: now."
 message_id = "The message's id, at most 1,024 characters. `None`: a new UUID. Adding a message again with the same id updates it in place."
 session_id = "A lookup key recorded on the conversation, if it has none yet."
 ["ShortTermMemory.add_message".raises]
+NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`, `role` is not one of the four, `created_at` is not timezone-aware, `message_id` is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`."
@@ -280,6 +324,7 @@ ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 ["ShortTermMemory.add_message".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["ShortTermMemory.add_messages"]
@@ -291,6 +336,7 @@ scope = "Whose conversation the messages go to."
 messages = "Mappings with `role` and `content`, and optionally `metadata`, `created_at` and `id`, as for `remember()`."
 session_id = "A lookup key recorded on the conversation, if it has none yet."
 ["ShortTermMemory.add_messages".raises]
+NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`. Nothing is written."
@@ -300,6 +346,7 @@ ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 ["ShortTermMemory.add_messages".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript"
 
 ["ShortTermMemory.get_conversation"]
@@ -347,14 +394,19 @@ text = "Deletes one message and what was derived only from it: statements, rules
 scope = "Only a message of the scope's user is deleted, and, when the scope has a `conversation_id`, only one in that conversation."
 returns = "`True` when the message existed in the scope and is deleted; `False`, with nothing written, otherwise."
 ["ShortTermMemory.delete_message".params]
+reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `error`."
+by = "The requester id, if known. A session uses its own principal."
 scope = "Whose message it is."
 message_id = "The message's id."
 ["ShortTermMemory.delete_message".raises]
+ValueError = "The reason or requester id is invalid, or the scope combines incompatible deletion targets."
+TypeError = "A scope or permission input has the wrong type."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ShortTermMemory.delete_message".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and these statements carry no embedding"
 
 ["ShortTermMemory.clear_session"]
@@ -363,12 +415,15 @@ scope = "As `forget()` with a `conversation_id`."
 ["ShortTermMemory.clear_session".params]
 scope = "The conversation to delete."
 ["ShortTermMemory.clear_session".raises]
+TypeError = "A scope or permission input has the wrong type."
+VisibilityError = "The caller lacks permission to delete this content."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`."
 ReadOnlyError = "The `Memory` is read-only."
 ["ShortTermMemory.clear_session".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "the length check runs on every write's parameters, and forget's statements carry no embedding"
 
 [LongTermMemory]
@@ -380,11 +435,14 @@ scope = "The entity belongs to the scope's user; a `conversation_id` is not reco
 needs = "Nothing. With an embedder, the entity's name and description are embedded."
 returns = "The stored entity. When the entity was merged into another, the entity it was merged into."
 ["LongTermMemory.add_entity".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
 scope = "Whose entity it is."
 name = "The entity's name."
 entity_type = "Its type, such as `person` or `location`, stored as first given; entities of the same user match on the type whatever its case (the key uses the lower-case form), and a match keeps the type already stored."
 description = "A short description. `None`: the stored description, if any, is kept."
 ["LongTermMemory.add_entity".raises]
+TypeError = "The writer id `by` must be a string when supplied."
+QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`."
@@ -452,6 +510,7 @@ ValueError = "`properties` names a property the library sets, an entity was merg
 NotFoundError = "An entity is not in the scope."
 ReadOnlyError = "The `Memory` is read-only."
 ["LongTermMemory.add_relationship".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and relationships carry no embedding"
 
@@ -474,11 +533,13 @@ text = "Merges one entity into another: the target gains the source's relationsh
 scope = "Both entities must be live entities of the scope's user."
 returns = "The target entity after the merge."
 ["LongTermMemory.merge_duplicate_entities".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
 scope = "Whose entities they are."
 source_id = "The entity to merge away."
 target_id = "The entity that remains."
 canonical_name = "A new canonical name for the target. `None`: the target's is kept."
 ["LongTermMemory.merge_duplicate_entities".raises]
+TypeError = "The writer id `by` must be a string when supplied."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
@@ -486,20 +547,24 @@ ValueError = "The two ids are the same, either entity was already merged, or the
 NotFoundError = "An entity is not in the scope."
 ReadOnlyError = "The `Memory` is read-only."
 ["LongTermMemory.merge_duplicate_entities".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and these statements carry no embedding"
 
 ["LongTermMemory.add_fact"]
 text = "Stores a fact as a subject, a predicate and an object, with a sentence made of the three (the predicate in lower case, underscores as spaces) that search and context read. Without `statement_id`, every call writes a new statement with a new id: storing the same fact twice stores it twice, and a changed fact is stored beside the earlier one, which stays current. With an id the scope's user already holds for a fact with the same values, the stored fact is returned and nothing is written."
-scope = "The fact belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist."
+scope = "The default destination is personal. With agents enabled, the agent and team levels are also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset."
 returns = "The stored fact."
 ["LongTermMemory.add_fact".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
+level = "With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset."
 scope = "Whose fact it is."
 subject = "What the fact is about."
 predicate = "The relation, such as `HAS_BUDGET`."
 obj = "The value."
 statement_id = "The fact's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same subject, predicate, object and conversation, the stored fact is returned unchanged."
 ["LongTermMemory.add_fact".raises]
+QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`."
@@ -514,9 +579,11 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.add_preference"]
 text = "Stores a preference of the user, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written."
-scope = "The preference belongs to the scope's user; the scope's `conversation_id`, when it has one, is recorded as where it was said, and the conversation is created if it does not exist."
+scope = "The default destination is personal. With agents enabled, the team level is also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset."
 returns = "The stored preference."
 ["LongTermMemory.add_preference".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
+level = "With agents enabled choose personal or team. The default is personal. With agents disabled leave it unset."
 scope = "Whose preference it is."
 category = "A category, such as `travel` or `food`."
 preference = "The preference, in words."
@@ -533,6 +600,7 @@ ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 ["LongTermMemory.add_preference".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["LongTermMemory.search_preferences"]
@@ -591,6 +659,7 @@ ReadOnlyError = "The `Memory` is read-only."
 ConfigError = "A model caller with a cache and an embedder were given to `Memory` and `embedding.model` is not set."
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 ["ReasoningMemory.start_trace".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["ReasoningMemory.add_step"]
@@ -598,6 +667,7 @@ text = "Adds the next step to a trace. Steps are numbered from 1 in the order th
 scope = "The trace must belong to the scope's user."
 returns = "The new step, with its number."
 ["ReasoningMemory.add_step".params]
+influenced = "Ids of readable entities used by this step. Requires agents."
 scope = "Whose trace it is."
 trace_id = "The trace's id."
 thought = "What the agent reasoned."
@@ -606,6 +676,7 @@ observation = "What it observed."
 step_id = "The step's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same trace, `thought`, `action` and `observation` (and time, when given), the stored step is returned unchanged."
 created_at = "When the step was taken, timezone-aware. `None`: now."
 ["ReasoningMemory.add_step".raises]
+ConfigError = "Links to entities require agents to be enabled."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 NotFoundError = "The scope's user has no trace with that id."
@@ -615,6 +686,7 @@ ScopeError = "`step_id` is held by another user. Nothing is written."
 IdConflictError = "`step_id` names a step of the scope's user with other values. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.add_step".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and steps carry no embedding"
 
@@ -643,6 +715,7 @@ ScopeError = "`tool_call_id` is held by another user. Nothing is written."
 IdConflictError = "`tool_call_id` names a tool call of the scope's user with other values. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.record_tool_call".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and tool calls carry no embedding"
 
@@ -665,6 +738,7 @@ ValueError = "`completed_at` is not timezone-aware, or the clock returned a naiv
 IdConflictError = "With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.complete_trace".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"
 
@@ -675,8 +749,6 @@ returns = "The trace with its steps, or `None` when the scope's user has no trac
 ["ReasoningMemory.get_trace_with_steps".params]
 scope = "Whose trace it is."
 trace_id = "The trace's id."
-["ReasoningMemory.get_trace_with_steps".ignore]
-KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 
 ["ReasoningMemory.list_traces"]
 text = "Lists traces, the most recently started first, without their steps."
@@ -718,10 +790,12 @@ EmbeddingLengthError = "The embedder returned a vector whose length is not `embe
 
 ["ReasoningMemory.record_decision"]
 text = "Records a decision of the user: what was chosen, over what, why, and what it rested on, with its links, in one transaction, after checking that every id given belongs to the scope's user. Recording again with the same `decision_id` replaces the decision: a field left out is cleared and its links are replaced, so pass every field again; `set_decision_outcome()` changes the outcome alone."
-scope = "The decision belongs to the scope's user; it is recorded in the trace's conversation when `trace_id` is given, otherwise in the scope's, which is created if it does not exist."
+scope = "The default destination is personal. With agents enabled, a caller may also select agent or team. The trace determines the conversation when supplied. Otherwise the decision uses the scope’s conversation. A session without user write access cannot create a conversation."
 needs = "Nothing. With an embedder, the decision's text is embedded."
 returns = "The recorded decision."
 ["ReasoningMemory.record_decision".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
+level = "With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset."
 scope = "Whose decision it is."
 chosen = "What was chosen, stored with surrounding spaces removed."
 alternatives = "What it was chosen over. Repeats are dropped, whatever their case: the first spelling is kept."
@@ -735,6 +809,8 @@ precedent = "The id of an earlier decision of the user it followed."
 trace_id = "The id of the trace it was made in."
 decision_id = "The decision's id, used exactly as given, spaces included, like every other id you give. `None`: a new UUID; an empty or blank string raises `ValueError`."
 ["ReasoningMemory.record_decision".raises]
+QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
+VisibilityError = "The session cannot write to the destination or read a supplied source."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 ValueError = "`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`."
@@ -748,13 +824,17 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["ReasoningMemory.set_decision_outcome"]
 text = "Sets the outcome of a decision recorded with `record_decision()`, which is often known only later, and changes nothing else of it: its text, alternatives, reason and links stay as they are."
-scope = "The decision must be one the scope's user recorded."
+scope = "The caller must have write access to the destination of the recorded decision."
 returns = "The decision, with its new outcome."
 ["ReasoningMemory.set_decision_outcome".params]
+by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
 scope = "Whose decision it is."
 decision_id = "The decision's id, used exactly as given, not stripped as `record_decision()` strips it: a decision recorded under `\" d1 \"` is found as `\"d1\"`."
 outcome = "What came of it. `None` clears it."
 ["ReasoningMemory.set_decision_outcome".raises]
+QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
+ConfigError = "The scope needs agents enabled."
+VisibilityError = "The scope or session cannot write at this level."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
 NotFoundError = "No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists."
@@ -813,6 +893,7 @@ TypeError = "`ids` is a string, or holds something other than strings."
 SchemaError = "The store has no schema record. Run `setup()` before writing."
 UpgradeRequiredError = "The store uses a different schema version or draft."
 ["RetentionMemory.reinstate".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "Retention updates carry no embeddings."
 
 ["RetentionMemory.release"]
@@ -830,6 +911,7 @@ TypeError = "`ids` is a string, or holds something other than strings."
 SchemaError = "The store has no schema record. Run `setup()` before writing."
 UpgradeRequiredError = "The store uses a different schema version or draft."
 ["RetentionMemory.release".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "Retention updates carry no embeddings."
 
 ["RetentionMemory.clear"]
@@ -845,6 +927,7 @@ ValueError = "The scope is the shared scope."
 SchemaError = "The store has no schema record. Run `setup()` before writing."
 UpgradeRequiredError = "The store uses a different schema version or draft."
 ["RetentionMemory.clear".ignore]
+QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 EmbeddingLengthError = "Retention updates carry no embeddings."
 
 # --- Scope -----------------------------------------------------------------------------------
@@ -852,12 +935,29 @@ EmbeddingLengthError = "Retention updates carry no embeddings."
 [Scope]
 text = "Whose memory a call is about: a user, and optionally one of the user's conversations. Every call that reads or writes memory takes one, and every query the library sends filters on it."
 [Scope.fields]
+agent_id = "The agent acting for this user. A non-empty string or `None`. Requires `agents.enabled`."
+team_id = "The team for direct team writes and for reads through a program scope. A non-empty string or `None`. Requires `agents.enabled`."
 user_id = "The user. The empty string `''` is the shared scope: items stored in it have no user, and only a shared scope reads them."
 conversation_id = "One of the user's conversations. Required by the calls that write into a conversation; narrows message search, `delete_message()`, `list_traces()`, `get_tool_stats()`, `retention.archived()` and `forget()` to it."
 workspace_id = "Written on new conversations, entities, traces and learned skills; no query filters on it. Separate workspaces are separate databases, chosen by the store."
 [Scope.raises]
 TypeError = "`user_id` is not a string."
 ValueError = "`conversation_id` or `workspace_id` is given and is not a non-empty string."
+
+["Scope.agent"]
+text = "Creates the wide scope for one agent. It allows no direct writes or reads of personal text."
+returns = "A wide scope for that agent."
+["Scope.agent".params]
+agent_id = "The agent id, or the empty string for Unassigned."
+
+["Scope.agent".raises]
+TypeError = "The agent id is not a string."
+["Scope.agent".ignore]
+ValueError = "The shared string validator accepts the empty string on this call."
+
+["Scope.workspace"]
+text = "Creates the wide scope of a workbench member. It reads runs across users and excludes personal statements."
+returns = "A wide scope for the workspace."
 
 ["Scope.shared"]
 text = "`True` for the shared scope, whose `user_id` is `''`."
@@ -876,14 +976,14 @@ TypeError = "A field has the wrong type."
 ValueError = "An empty id or an unknown kind."
 
 [Grant]
-text = "A permission issued by the application. The session carries grants but does not enforce them yet."
+text = "A permission supplied by the application and enforced on session calls."
 [Grant.fields]
-space = "A non-empty space key or pattern."
+space = "An exact key such as `user:alice`, `agent:planner`, `agent:`, `team:travel` or `org:`, or one of `user:*`, `agent:*` and `team:*`."
 permission = "One of `read`, `write`, `forget` and `share`."
-part = "An optional non-empty string naming the part of the space to which the grant applies."
+part = "On a user read, `runs` for run content or `numbers` for run numbers alone. Otherwise `None`."
 [Grant.raises]
 TypeError = "A field has the wrong type."
-ValueError = "An empty string or an unknown permission."
+ValueError = "An invalid space, permission or part, or a part on anything other than a user read."
 
 [SessionContext]
 text = "The identity and conversation your application binds with `memory.session()`. The application supplies the principal and decides who may act for the user."
@@ -891,10 +991,10 @@ text = "The identity and conversation your application binds with `memory.sessio
 session_id = "The non-empty conversation id."
 user_id = "The end user. The empty string selects shared memory."
 agent_id = "The agent, or an empty string for no agent. Must match the principal's id for an agent principal."
-origin = "A non-empty name for the store. The application must ensure it names the right store."
+origin = "The store identity available as `memory.origin` after setup."
 principal = "The person or program acting for the user."
 grants = "The principal's grants. A tuple or list is copied to a tuple, keeping the first occurrence of each grant."
-team_id = "An optional non-empty team id. Carried on the context only."
+team_id = "The optional team for direct team writes with agents enabled. Gives no permission by itself."
 consent = "An optional declaration of consent. Kept on this context only."
 [SessionContext.raises]
 TypeError = "A field has the wrong type, including a non-grant in `grants`."
@@ -917,6 +1017,8 @@ user_id = "Its user; `None` in the shared scope."
 [Conversation]
 text = "One conversation, with its messages when it was read with `get_conversation()`. The `judged_` fields hold the outcome stage's judgement of how the conversation went, and are read only with `outcome.conversations` on; otherwise they are `None`."
 [Conversation.fields]
+effective_verdict = "The effective verdict value with agents enabled, otherwise `None`."
+agent_id = "The assigned agent, or `None` for an unassigned conversation."
 id = "The conversation's id: the scope's `conversation_id`."
 created_at = "When it was first written."
 session_id = "The lookup key it was given, or `None`."
@@ -962,6 +1064,79 @@ properties = "The properties given when it was stored."
 
 ["Relationship.name"]
 text = "The relationship's name as given: the predicate in upper case for `RELATED_TO`, otherwise the type."
+
+[LookupResult]
+text = "One readable revision of the requested memory."
+[LookupResult.fields]
+identifier = "The public identifier, stable across revisions."
+rev = "The revision returned."
+parent_revs = "The revisions it directly replaces, empty for a first revision."
+rev_at = "When this revision was written, when known."
+origin = "The origin of the store holding this memory."
+space = "The routing key with agents enabled, otherwise `None`."
+conflict = "A shared id for concurrent heads, or `None`."
+provenance = "The writer of this revision and the item's ownership fields."
+item = "The stored memory projected into its public result type, without derivation links."
+
+[Provenance]
+text = "The writer of one revision. A missing value remains unknown."
+[Provenance.fields]
+stage = "The processing stage or operation that created the revision."
+prompt = "The prompt used, when a model made this decision."
+model = "The model used with that prompt."
+principal = "The session principal, when both id and kind were recorded."
+principal_id = "The recorded principal id, including a program's optional `by` value."
+user_id = "The user id held on the item, when present."
+agent_id = "The agent id held on the item, when present."
+
+[Rule]
+text = "A learned rule."
+[Rule.fields]
+id = "The rule's local id."
+text = "The rule text."
+category = "Its topic, when known."
+said_at = "When it was stored."
+user_id = "Its user, when present."
+
+[Observation]
+text = "A summary of part of a conversation."
+[Observation.fields]
+id = "The observation's local id."
+content = "The summary text."
+conversation_id = "The conversation it summarizes."
+start_time = "The start of the summarized period."
+end_time = "The end of the summarized period."
+created_at = "When the observation was created."
+
+[Reflection]
+text = "A summary across observations or periods."
+[Reflection.fields]
+id = "The reflection's local id."
+content = "The summary text."
+conversation_id = "The conversation, or `None` for a user-level reflection."
+kind = "The reflection kind, when present."
+superseded_by_id = "The id of the reflection replacing this one, when known."
+created_at = "When the reflection was created."
+updated_at = "When it last changed, when known."
+
+[Community]
+text = "A group of entities identified by the community analysis."
+[Community.fields]
+id = "The community's local id."
+name = "The generated name, when available."
+summary = "The generated summary, when available."
+size = "The number of member entities."
+user_id = "The user it belongs to, when present."
+
+[Skill]
+text = "A skill and the text of the requested version."
+[Skill.fields]
+id = "The skill's local id."
+name = "The skill name."
+description = "What the skill does."
+status = "Its publication status."
+version = "The version string, when present."
+skill_md = "The Markdown body of this version, when present."
 
 [Fact]
 text = "A fact: a subject, a predicate and an object."
@@ -1066,6 +1241,7 @@ avg_duration_ms = "The average recorded duration, or `None` when none was record
 [Hit]
 text = "One search result."
 [Hit.fields]
+conflict_id = "The unresolved conflict on this memory, or `None` if there is none."
 kind = "The kind of item: `message`, `fact`, `preference`, `entity`, `trace` or `decision`."
 id = "The item's id."
 item = "The item: a `Message`, `Fact`, `Preference`, `Entity`, `Trace` or `Decision`."
@@ -1107,6 +1283,7 @@ returns = "The reports whose `crowded` is `True`."
 [ContextLine]
 text = "One rendered line of a context section, and the stored items behind it."
 [ContextLine.fields]
+conflict_id = "With agents enabled, the conflict id of the memory rendered on this line, or `None`. It does not change the rendered text."
 text = "The line's text."
 sources = "The ids of the stored items behind it."
 kind = "The kind of item it renders."
@@ -1232,8 +1409,14 @@ text = "A write was attempted through a `Memory` opened with `read_only=True`, o
 [NotFoundError]
 text = "A call refers to something that does not exist in the caller's scope: a trace, a step or an entity. Also a `LookupError`."
 
+[QuotaError]
+text = "The write would exceed this agent's `agents.max_items_per_day` limit for the current UTC day. No part of that write is stored."
+
+[VisibilityError]
+text = "The scope or the session's grants do not permit this operation."
+
 [ScopeError]
-text = "A write targets something that belongs to another scope, such as a conversation id already used by another user."
+text = "A write targets something that belongs to another scope, such as a conversation id already used by another user, or a session names a different store."
 
 [IdConflictError]
 text = "A write gives its own id (a trace, step, tool call, fact or preference id), and the scope's user already holds a record of that id with other values. Ids are not reused: nothing is written. Given again with the same values, the call returns the stored record instead and writes nothing. A `ScopeError`, so code that catches `ScopeError` catches it too."
@@ -1434,6 +1617,7 @@ ReadOnlyError = "The store was opened read-only and would have to be written: it
 ["snapshot.SnapshotInfo"]
 text = "What a snapshot holds."
 ["snapshot.SnapshotInfo".fields]
+skipped = "How many snapshot records the restore skipped to respect erasures and withdrawals."
 nodes = "Nodes written or restored."
 relationships = "Relationships written or restored."
 schema_version = "The store's schema version."
@@ -1474,6 +1658,7 @@ ValueError = "A node has none of the labels the snapshot format knows."
 text = "Loads a snapshot into a store that has been through `setup()` with the same schema version and draft and the same embedding settings, and holds no data. A snapshot whose header records no draft, written before drafts, matches only a store with none. It is not one transaction: if it fails part way, wipe the target before trying again."
 returns = "The counts restored and the schema settings."
 ["snapshot.restore_graph".params]
+forgotten = "Optional store or graph snapshot from the same origin with newer tombstones, withdrawals and erasure records. Supply it when recovering an older backup."
 store = "The store to load into."
 path = "The snapshot file."
 ["snapshot.restore_graph".raises]
@@ -1596,3 +1781,1275 @@ result_keys = ["tool_call_id"]
 text = "Runs `reasoning.complete_trace()`."
 result = "`trace_id` and `completed` (`true`)."
 result_keys = ["trace_id", "completed"]
+
+[Agent]
+text = "An active or retired agent. Its id remains reserved after retirement."
+[Agent.fields]
+id = "The record id."
+name = "Display name."
+description = "Description supplied at registration or update."
+workspace_id = "Workspace id supplied by the application."
+slug = "Short name supplied by the application."
+domain = "Subject area."
+framework = "Agent runtime or framework."
+status = "Either `active` or `deleted`."
+deleted_at = "When the agent was retired, if applicable."
+judge_on_complete = "Whether completion requests an assessment."
+expected_tools = "Names of tools this agent expects to use."
+criteria_revision = "Current revision number, zero before the first revision."
+created_at = "When this record was created."
+updated_at = "When the record last changed."
+
+[CriteriaRevision]
+text = "One immutable version of an agent\u2019s success criteria."
+[CriteriaRevision.fields]
+id = "The record id."
+agent_id = "The agent id. An empty string denotes Unassigned."
+revision = "Revision number, starting at one."
+criteria = "Success criteria in the order supplied."
+created_at = "When this record was created."
+created_by = "Editor supplied by the program or the session principal."
+created_by_kind = "Kind of the session principal, if present."
+
+[Page]
+text = "A bounded page of results with an optional continuation cursor."
+[Page.fields]
+items = "The entries in this page, in order."
+next = "Cursor to pass to the next call as `after`, or `None` at the end."
+
+[TranscriptItem]
+text = "A message or reasoning step in a run."
+[TranscriptItem.fields]
+kind = "Either `message` or `step`."
+created_at = "When this record was created."
+message = "The message, for a message entry."
+step = "The step and its tool calls, for a step entry."
+
+[RunSummary]
+text = "One run in a listing. A numbers-only grant omits the task, outcome, kind, subject and first user message."
+[RunSummary.fields]
+id = "The record id."
+user_id = "The user whose conversation this is."
+agent_id = "The agent id. An empty string denotes Unassigned."
+started_at = "Start time, defaulting to the conversation creation time."
+completed_at = "Last completion time, or `None` for an open run."
+duration_ms = "Elapsed milliseconds from start to completion."
+token_count = "Sum of token counts supplied on messages."
+message_count = "Number of messages."
+step_count = "Total steps across the traces."
+tool_call_count = "Total tool calls across the steps."
+success = "Recorded success, falling back to the latest completed trace."
+extraction_state = "Stage name to cursor state (`pending`, `error`, `partial` or `done`)."
+kind = "The kind supplied by the application."
+subject = "Subject supplied by the application."
+task = "The assigned task, falling back to the latest completed trace."
+outcome = "The recorded outcome, falling back to the latest completed trace."
+first_user_message = "Text of the first user message."
+effective_verdict = "Newest human verdict value, otherwise the newest conclusive model value."
+verdict_score = "Score of the effective verdict, if any."
+verdict_count = "Number of human and model assessments."
+
+[Run]
+text = "One conversation with its run details and full transcript."
+[Run.fields]
+id = "The record id."
+user_id = "The user whose conversation this is."
+agent_id = "The agent id. An empty string denotes Unassigned."
+started_at = "Start time, defaulting to the conversation creation time."
+completed_at = "Last completion time, or `None` for an open run."
+duration_ms = "Elapsed milliseconds from start to completion."
+token_count = "Sum of token counts supplied on messages."
+message_count = "Number of messages."
+step_count = "Total steps across the traces."
+tool_call_count = "Total tool calls across the steps."
+success = "Recorded success, falling back to the latest completed trace."
+extraction_state = "Stage name to cursor state (`pending`, `error`, `partial` or `done`)."
+kind = "The kind supplied by the application."
+subject = "Subject supplied by the application."
+task = "The assigned task, falling back to the latest completed trace."
+outcome = "The recorded outcome, falling back to the latest completed trace."
+first_user_message = "Text of the first user message."
+effective_verdict = "Newest human verdict value, otherwise the newest conclusive model value."
+verdict_score = "Score of the effective verdict, if any."
+verdict_count = "Number of human and model assessments."
+transcript = "The messages and steps interleaved in conversation order."
+
+[AgentsMemory]
+text = "Manage agents and their criteria with `agents.enabled`."
+
+["AgentsMemory.create"]
+text = "Registers an agent. Repeating an identical registration reuses the record."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "The registered agent."
+["AgentsMemory.create".params]
+scope = "The caller\u2019s scope."
+agent_id = "Id of the target agent."
+name = "Nonempty display name."
+description = "Description of the agent."
+domain = "Subject area."
+framework = "Runtime or framework."
+judge_on_complete = "Request a run assessment on completion."
+expected_tools = "Names of the expected tools."
+criteria = "Up to twenty nonempty criteria in order."
+by = "Editor id in a trusted program. A session supplies its principal."
+slug = "Short name."
+workspace_id = "Workspace id supplied by the application."
+["AgentsMemory.create".raises]
+IdConflictError = "An existing or retired id cannot be reused with these values."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["AgentsMemory.create".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+NotFoundError = "Only the update path checks for a missing existing agent."
+
+["AgentsMemory.get"]
+text = "Looks up one active or retired agent."
+scope = "The workspace or the agent\u2019s own wide reader."
+returns = "The agent or `None`."
+["AgentsMemory.get".params]
+scope = "The caller\u2019s scope."
+agent_id = "Id of the target agent."
+["AgentsMemory.get".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["AgentsMemory.list"]
+text = "Lists the registered agents by id."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "The matching agents."
+["AgentsMemory.list".params]
+scope = "The caller\u2019s scope."
+include_deleted = "Include retired agents."
+["AgentsMemory.list".raises]
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["AgentsMemory.update"]
+text = "Changes the supplied fields. Changed criteria produce a numbered revision and a marker."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "The updated agent."
+["AgentsMemory.update".params]
+scope = "The caller\u2019s scope."
+agent_id = "Id of the target agent."
+by = "Editor id in a trusted program. A session supplies its principal."
+changes = "New values for any editable field accepted by `create()`."
+["AgentsMemory.update".raises]
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["AgentsMemory.update".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+IdConflictError = "Only the create path checks for id reuse."
+
+["AgentsMemory.criteria"]
+text = "Reads an immutable revision of the criteria."
+scope = "The workspace or the agent\u2019s own wide reader."
+returns = "The revision or `None`."
+["AgentsMemory.criteria".params]
+scope = "The caller\u2019s scope."
+agent_id = "Id of the target agent."
+revision = "Revision number. Omit for the current criteria."
+["AgentsMemory.criteria".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["AgentsMemory.delete"]
+text = "Retires the agent id. Its runs become Unassigned and its memories remain stored."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "The retired agent."
+["AgentsMemory.delete".params]
+scope = "The caller\u2019s scope."
+agent_id = "Id of the target agent."
+["AgentsMemory.delete".raises]
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["AgentsMemory.delete".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+
+[RunsMemory]
+text = "Inspect and record runs with `agents.enabled`. Each conversation is a run."
+
+["RunsMemory.start"]
+text = "Records run details, creating the conversation if needed."
+scope = "A user scope naming the conversation, or a session with write permission on its user."
+returns = "The current run."
+["RunsMemory.start".params]
+scope = "The caller\u2019s scope."
+task = "Task to record."
+kind = "Category chosen by the application."
+subject = "Subject of this run."
+started_at = "Timezone-aware start, no later than the first message."
+["RunsMemory.start".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+QuotaError = "A configured daily limit would be exceeded."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+ScopeError = "The conversation belongs to another user or agent, or the agent is retired."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["RunsMemory.start".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+KeyError = "Only a malformed stored row could lack a required field."
+
+["RunsMemory.complete"]
+text = "Records the completion time, recalculates duration and requests summarization. Creates the conversation if needed."
+scope = "A user scope naming the conversation, or a session with write permission on its user."
+returns = "The completed run."
+["RunsMemory.complete".params]
+scope = "The caller\u2019s scope."
+task = "Task to record."
+outcome = "What happened."
+success = "Whether the task succeeded. Omit if unknown."
+started_at = "Timezone-aware start, no later than the first message."
+completed_at = "Timezone-aware finish at or after the start and the last message. Defaults to now."
+["RunsMemory.complete".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+QuotaError = "A configured daily limit would be exceeded."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+ScopeError = "The conversation belongs to another user or agent, or the agent is retired."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["RunsMemory.complete".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+KeyError = "Only a malformed stored row could lack a required field."
+
+["RunsMemory.get"]
+text = "Reads a run with all its messages, steps and tool calls."
+scope = "A user scope with a conversation, a workspace with a conversation id, or a session with access to run text."
+returns = "The run or `None`. A session receives `NotFoundError` for an unknown run."
+["RunsMemory.get".params]
+scope = "The caller\u2019s scope."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["RunsMemory.get".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["RunsMemory.get".ignore]
+KeyError = "Only a malformed stored row could lack a required field."
+
+["RunsMemory.list"]
+text = "Lists runs by descending start time and then ascending id."
+scope = "The user\u2019s runs, an agent\u2019s numbers or workspace runs, according to the scope or session grants."
+returns = "A page of summaries."
+["RunsMemory.list".params]
+scope = "The caller\u2019s scope."
+limit = "Page size, from one to 1,000."
+after = "Cursor from the previous page."
+agent_id = "Workspace filter. The empty string selects Unassigned."
+["RunsMemory.list".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.assign"]
+text = "Moves runs and memories supported solely by them to one active agent in a single transaction."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "Number of runs whose agent changed."
+["RunsMemory.assign".params]
+scope = "The caller\u2019s scope."
+conversation_ids = "Ids of all runs to move together."
+agent_id = "Id of the target agent."
+["RunsMemory.assign".raises]
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+[DistillJob]
+text = "A requested distillation, without skill text."
+[DistillJob.fields]
+id = "The job id to pass to the skills stage and `skills.job()`."
+stage = "One of `selecting`, `grounding`, `deriving`, `linting`, `done` and `failed`."
+skill_id = "The new draft's id after success, otherwise `None`."
+error = "An error code after failure, otherwise `None`."
+
+[SkillInfo]
+text = "The current version of one skill, with restricted text omitted."
+[SkillInfo.fields]
+id = "The skill id."
+agent_id = "The owning agent, empty for Unassigned."
+space = "The space where the current version is held."
+status = "Draft, published or unpublished."
+version = "The current version id."
+step_count = "Count of retained steps."
+coverage = "Share of selected runs grounding at least one step."
+drift_status = "Unknown until later tool calls are checked, then fresh or stale."
+drift_reason = "A code explaining why the skill is stale, otherwise `None`."
+name = "Skill name, or `None` when hidden."
+description = "What the procedure does, or `None` when hidden."
+steps = "Ordered step descriptions, empty when hidden."
+quality_warnings = "Coverage and support warnings, empty when hidden."
+grounding = "Supporting trace ids available to reviewers, empty otherwise."
+published_at = "When publication last changed."
+published_by = "The supplied actor or session principal, when visible."
+published_by_kind = "The session principal's kind, when visible."
+
+[SkillsMemory]
+text = "Request distillation, review drafts and manage publication. Requires `agents.enabled`."
+
+["SkillsMemory.distill"]
+text = "Queue one draft for the requested agent. Run it with `engine.run_stage()`."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "The requested job in its selecting stage."
+["SkillsMemory.distill".params]
+scope = "The caller’s agent or workspace scope."
+conversation_ids = "Explicit runs in order. Omit to choose completed runs newest first. Held-out runs never contribute."
+name = "An optional name for the draft."
+max_runs = "At most this many eligible runs, from 1 to 12."
+agent_id = "Required for a workspace scope, implicit for an agent scope. Sessions check read access to the named agent."
+
+["SkillsMemory.job"]
+text = "Read progress without draft text."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "The stage, job id, skill id on success and error code on failure."
+["SkillsMemory.job".params]
+scope = "The caller’s agent or workspace scope."
+job_id = "The id returned by `distill()`."
+
+["SkillsMemory.list"]
+text = "List readable skills newest first."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "Visible skill records, with draft text only for workbench members."
+["SkillsMemory.list".params]
+scope = "The caller’s agent or workspace scope."
+limit = "Maximum number to return."
+
+["SkillsMemory.get"]
+text = "Read one skill."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "Its current version, with draft text only for workbench members."
+["SkillsMemory.get".params]
+scope = "The caller’s agent or workspace scope."
+skill_id = "The id of the skill."
+
+["SkillsMemory.check_drift"]
+text = "Check later tool calls for a change that can break this procedure."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "The updated drift status and reason code with skill metadata."
+["SkillsMemory.check_drift".params]
+scope = "The caller’s agent or workspace scope."
+skill_id = "The id of the skill."
+
+["SkillsMemory.recall"]
+text = "Rank published skills using the same skill indexes as procedure recall."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "Up to `k` matching published skills."
+["SkillsMemory.recall".params]
+scope = "The caller’s agent or workspace scope."
+task = "The task to match."
+k = "Maximum number of skills to return."
+
+["SkillsMemory.publish"]
+text = "Make a skill available for recall, moving it for the workspace audience."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "The published skill."
+["SkillsMemory.publish".params]
+scope = "The caller’s agent or workspace scope."
+audience = "Either `agent` or `workspace`."
+skill_id = "The id of the skill."
+by = "Optional actor. A session supplies its principal and refuses this argument."
+
+["SkillsMemory.unpublish"]
+text = "Stop recall and return the skill to its agent."
+scope = "The caller must have access to the target space. Publication requires permission to share there."
+returns = "The unpublished skill."
+["SkillsMemory.unpublish".params]
+scope = "The caller’s agent or workspace scope."
+skill_id = "The id of the skill."
+by = "Optional actor. A session supplies its principal and refuses this argument."
+
+["SkillsMemory.distill".ignore]
+EmbeddingLengthError = "This call writes metadata without embedding any text."
+ConfigError = "The namespace is only constructed with agents enabled. This method does not call a model."
+
+["SkillsMemory.distill".raises]
+VisibilityError = "The caller lacks the required permission for the target space."
+ValueError = "An id, count, audience or other argument is outside the documented range."
+UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
+TypeError = "A value has the wrong type."
+SchemaError = "The store has not been set up."
+ReadOnlyError = "The memory or its store is read-only."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.job".raises]
+ValueError = "An id, count, audience or other argument is outside the documented range."
+TypeError = "A value has the wrong type."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.list".raises]
+ValueError = "An id, count, audience or other argument is outside the documented range."
+TypeError = "A value has the wrong type."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.get".raises]
+ValueError = "An id, count, audience or other argument is outside the documented range."
+TypeError = "A value has the wrong type."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.check_drift".ignore]
+EmbeddingLengthError = "This call writes metadata without embedding any text."
+
+["SkillsMemory.check_drift".raises]
+VisibilityError = "The caller lacks the required permission for the target space."
+ValueError = "An id, count, audience or other argument is outside the documented range."
+UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
+TypeError = "A value has the wrong type."
+SchemaError = "The store has not been set up."
+ReadOnlyError = "The memory or its store is read-only."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.recall".raises]
+ValueError = "An id, count, audience or other argument is outside the documented range."
+TypeError = "A value has the wrong type."
+StoreError = "The store failed to provide its search limits."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+EmbeddingLengthError = "The query embedder returned a vector of the wrong length."
+ConfigError = "The feature or model configuration is unavailable."
+
+["SkillsMemory.publish".ignore]
+EmbeddingLengthError = "This call writes metadata without embedding any text."
+
+["SkillsMemory.publish".raises]
+VisibilityError = "The caller lacks the required permission for the target space."
+ValueError = "An id, count, audience or other argument is outside the documented range."
+UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
+TypeError = "A value has the wrong type."
+SchemaError = "The store has not been set up."
+ReadOnlyError = "The memory or its store is read-only."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+["SkillsMemory.unpublish".ignore]
+EmbeddingLengthError = "This call writes metadata without embedding any text."
+
+["SkillsMemory.unpublish".raises]
+VisibilityError = "The caller lacks the required permission for the target space."
+ValueError = "An id, count, audience or other argument is outside the documented range."
+UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
+TypeError = "A value has the wrong type."
+SchemaError = "The store has not been set up."
+ReadOnlyError = "The memory or its store is read-only."
+NotFoundError = "The requested run, skill or job is missing or outside the readable spaces."
+
+[CriterionResult]
+text = "One assessed criterion."
+[CriterionResult.fields]
+criterion = "Criterion text at the time of judgement."
+met = "Whether this criterion was met."
+note = "The judge\u2019s explanation of the result."
+
+[Verdict]
+text = "An immutable assessment of one run."
+[Verdict.fields]
+id = "The record id."
+source = "Who assessed the run, `human` or `judge`."
+value = "One of `success`, `partial`, `failure` and `cannot_tell`."
+score = "Fraction of the request completed, from zero to one, or `None`."
+rationale = "The reason for this judgement."
+criteria = "The criterion results with their original text. Empty for human verdicts."
+criteria_revision_id = "The exact criteria revision the judge saw, when available."
+model = "The judge model, if any."
+prompt = "The judge prompt name, if any."
+by = "The human editor id, when supplied."
+by_kind = "The editor\u2019s principal kind for a session."
+created_at = "When this record was created."
+
+[AgentStats]
+text = "Counts and rates for the selected runs."
+[AgentStats.fields]
+runs = "Number of runs."
+in_progress = "Runs with no completion time."
+completed = "Runs with a completion time."
+succeeded = "Completed runs with a positive recorded outcome."
+failed = "Completed runs with a negative recorded outcome."
+success_rate = "Succeeded divided by succeeded plus failed, or `None` when neither is known."
+average_steps = "Mean number of steps per run."
+average_tool_calls = "Mean number of tool calls per run."
+tool_failure_rate = "Fraction of calls whose status differs from `success`, or `None` without calls."
+judged = "Runs with at least one verdict."
+average_score = "Mean of nonempty scores on effective verdicts."
+extraction_counts = "Count of runs in each stage progress state."
+open_run = "Whether any run is still open."
+last_started_at = "Most recent start time, or `None`."
+
+[DayPoint]
+text = "Runs starting on a calendar day and a trailing success rate."
+[DayPoint.fields]
+day = "Calendar day in the requested time zone."
+runs = "Number of runs."
+succeeded = "Completed runs with a positive recorded outcome."
+failed = "Completed runs with a negative recorded outcome."
+average_steps = "Mean number of steps per run."
+tool_failure_rate = "Fraction of calls whose status differs from `success`, or `None` without calls."
+tokens = "Sum of token counts for this day."
+success_rate = "Success rate over the trailing window ending this day."
+
+[Marker]
+text = "An event on one agent\u2019s timeline."
+[Marker.fields]
+id = "The record id."
+agent_id = "The agent id. An empty string denotes Unassigned."
+kind = "`criteria_changed`, `skill_published` or `ontology_activated`."
+label = "Display text for the timeline."
+at = "When the event happened."
+
+[ToolUsage]
+text = "Usage of one tool. Pending and cancelled calls count as failures here."
+[ToolUsage.fields]
+name = "Display name."
+calls = "Total calls to this tool."
+failures = "Calls whose status differs from `success`."
+failure_share = "Failures divided by calls."
+average_duration_ms = "Mean recorded duration in milliseconds."
+expected = "Whether the agent expected this tool. Always true for Unassigned."
+
+[ToolGap]
+text = "One tool with failures, timeouts or empty answers."
+[ToolGap.fields]
+name = "Display name."
+successes = "Calls with status `success`, including empty answers."
+failures = "Calls with status `failure` or `error`."
+timeouts = "Number of timeouts."
+empty_answers = "Number of empty successful answers."
+diagnosis = "`missing_or_unspecific` if empty answers equal or exceed failures plus timeouts, otherwise `unreliable`."
+run_ids = "Distinct ids of affected runs."
+snippets = "Outputs from affected calls where the caller may read run text."
+
+[UnmetCriterion]
+text = "An unmet criterion from an effective verdict on a run still held by the same agent."
+[UnmetCriterion.fields]
+criterion = "Criterion text at the time of judgement."
+runs = "Runs where the criterion was missed."
+run_ids = "Distinct ids of affected runs."
+
+[RunObservation]
+text = "Observation and optional classification from the run outcome and effective verdict."
+[RunObservation.fields]
+id = "The record id."
+run_id = "The conversation that supports the observation, when present."
+content = "The stored observation."
+classification = "`bad` for a negative outcome or a verdict other than success, `good` otherwise. Omitted when classification is off."
+
+[RunSet]
+text = "A named group whose membership is frozen at creation."
+[RunSet.fields]
+id = "The record id."
+agent_id = "The agent id. An empty string denotes Unassigned."
+name = "Display name."
+description = "Purpose supplied by the caller."
+created_at = "When this record was created."
+filter = "Description of the selection. Never evaluated."
+held_out = "Whether skill distillation must skip these runs."
+conversation_ids = "Surviving member ids, including reassigned runs."
+held_elsewhere = "Number of surviving members now with another agent."
+erased_members = "Number of members erased since creation."
+
+[RunSetMetrics]
+text = "Measurements of surviving members, plus counts for moves and erasures."
+[RunSetMetrics.fields]
+runs = "Number of runs."
+completed = "Runs with a completion time."
+succeeded = "Completed runs with a positive recorded outcome."
+failed = "Completed runs with a negative recorded outcome."
+success_rate = "Succeeded divided by succeeded plus failed, or `None` when neither is known."
+average_steps = "Mean number of steps per run."
+average_tool_calls = "Mean number of tool calls per run."
+tool_failure_rate = "Fraction of calls whose status differs from `success`, or `None` without calls."
+average_duration_ms = "Mean duration of completed runs with recorded durations."
+average_tokens = "Mean number of tokens per run."
+judged = "Runs with at least one verdict."
+average_score = "Mean of nonempty scores on effective verdicts."
+verdicts = "Run counts by effective verdict, including `none`."
+held_elsewhere = "Number of surviving members now with another agent."
+erased = "Number of erased members."
+
+[RunSetComparison]
+text = "The two sets of measurements and their differences."
+[RunSetComparison.fields]
+left = "Metrics of the first set."
+right = "Metrics of the second set."
+delta = "Second set minus first, field by field. A difference of undefined rates is undefined."
+
+[VerdictsMemory]
+text = "Append human assessments and request model judgements with `agents.enabled`."
+
+["VerdictsMemory.record"]
+text = "Appends one human assessment."
+scope = "Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access. A session also needs share permission on the run\u2019s user space."
+returns = "The recorded verdict."
+["VerdictsMemory.record".params]
+scope = "The caller\u2019s scope."
+value = "One of `success`, `partial`, `failure` and `cannot_tell`."
+score = "Fraction of the request completed, from zero to one, or `None`."
+rationale = "The reason for this judgement."
+verdict_id = "Optional id for retries. Reuse with the same values returns the stored verdict."
+by = "Editor id in a trusted program. A session supplies its principal."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["VerdictsMemory.record".raises]
+ConfigError = "The requested feature is disabled."
+IdConflictError = "An existing or retired id cannot be reused with these values."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+QuotaError = "A configured daily limit would be exceeded."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+ScopeError = "The conversation belongs to another user or agent, or the agent is retired."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["VerdictsMemory.record".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+
+["VerdictsMemory.request_judge"]
+text = "Requests an assessment on the next flush with `outcome.runs` enabled. Clears earlier failures."
+scope = "A user scope naming the conversation, or a session with write permission on its user."
+returns = ""
+["VerdictsMemory.request_judge".params]
+scope = "The caller\u2019s scope."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["VerdictsMemory.request_judge".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+QuotaError = "A configured daily limit would be exceeded."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+ScopeError = "The conversation belongs to another user or agent, or the agent is retired."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["VerdictsMemory.request_judge".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+
+["VerdictsMemory.list"]
+text = "Lists every verdict, newest first."
+scope = "Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access."
+returns = "The complete assessment history."
+["VerdictsMemory.list".params]
+scope = "The caller\u2019s scope."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["VerdictsMemory.list".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["VerdictsMemory.effective"]
+text = "Selects the newest human verdict, otherwise the newest conclusive model verdict."
+scope = "Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access."
+returns = "The selected assessment or `None`."
+["VerdictsMemory.effective".params]
+scope = "The caller\u2019s scope."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["VerdictsMemory.effective".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["VerdictsMemory.state"]
+text = "Checks the most recent request for a model assessment."
+scope = "Use a user scope naming the conversation, a workspace with `conversation_id`, or a session with run access. An agent\u2019s wide reader may check the state by id."
+returns = "One of `none`, `waiting`, `failed` or `done`."
+["VerdictsMemory.state".params]
+scope = "The caller\u2019s scope."
+conversation_id = "Run id for a workspace call or a session reading another run."
+["VerdictsMemory.state".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.stats"]
+text = "Computes counts and rates from the selected runs."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice."
+returns = "Totals and averages."
+["RunsMemory.stats".params]
+scope = "The caller\u2019s scope."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.stats".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.daily"]
+text = "Groups runs by start date and includes days with no starts."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice."
+returns = "Calendar days from oldest to newest."
+["RunsMemory.daily".params]
+scope = "The caller\u2019s scope."
+days = "Number of calendar days, including today."
+tz = "IANA time zone name."
+window = "Trailing days for the rate. Defaults to `runs.daily_window`."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.daily".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.markers"]
+text = "Lists criteria, skill and ontology changes."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice."
+returns = "Events in time order."
+["RunsMemory.markers".params]
+scope = "The caller\u2019s scope."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.markers".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.add_marker"]
+text = "Records a publication or ontology activation. Criteria changes create their own markers."
+scope = "Requires a workspace scope or a session with share permission on the workspace."
+returns = "The new marker."
+["RunsMemory.add_marker".params]
+scope = "The caller\u2019s scope."
+kind = "Either `skill_published` or `ontology_activated`."
+label = "Display text. Keep run content out of this field."
+at = "Timezone-aware time of the event."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.add_marker".raises]
+ConfigError = "The requested feature is disabled."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["RunsMemory.add_marker".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+
+["RunsMemory.tool_usage"]
+text = "Counts all statuses other than success as failures, including pending and cancelled calls. This differs from `get_tool_stats()`."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice."
+returns = "Usage by tool name."
+["RunsMemory.tool_usage".params]
+scope = "The caller\u2019s scope."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.tool_usage".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.tool_gaps"]
+text = "Finds failed calls, timeouts and empty answers."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice. Only readers of run text see snippets."
+returns = "Tools ordered by decreasing problem count."
+["RunsMemory.tool_gaps".params]
+scope = "The caller\u2019s scope."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.tool_gaps".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.unmet_criteria"]
+text = "Counts criteria missed on runs that still belong to the judging agent."
+scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice."
+returns = "Unmet criteria ordered by number of runs."
+["RunsMemory.unmet_criteria".params]
+scope = "The caller\u2019s scope."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.unmet_criteria".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.step_vocabulary"]
+text = "Counts recorded step actions."
+scope = "An agent or workspace read with access to the selected runs\u2019 text."
+returns = "The most frequent actions and their counts."
+["RunsMemory.step_vocabulary".params]
+scope = "The caller\u2019s scope."
+limit = "Maximum number of actions."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.step_vocabulary".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.similar"]
+text = "Ranks runs using their task or first user message, kind and shared entity names. Outcomes do not affect ranking."
+scope = "An agent or workspace read with access to the selected runs\u2019 text."
+returns = "The most similar runs."
+["RunsMemory.similar".params]
+scope = "The caller\u2019s scope."
+query = "Text to compare with candidate runs."
+agent_id = "Target agent. Use an empty string for Unassigned."
+k = "Maximum number of results."
+["RunsMemory.similar".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunsMemory.observations"]
+text = "Lists observations and optionally classifies them."
+scope = "An agent or workspace read with access to the selected runs\u2019 text."
+returns = "The selected observations."
+["RunsMemory.observations".params]
+scope = "The caller\u2019s scope."
+classify = "Classify by success and effective verdict."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunsMemory.observations".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+[RunSetsMemory]
+text = "Store a fixed selection of runs, measure surviving members and export their records."
+
+["RunSetsMemory.create"]
+text = "Validates membership and freezes the selected ids."
+scope = "Read permission on the set\u2019s agent. A workspace scope must name an agent."
+returns = "The new set."
+["RunSetsMemory.create".params]
+scope = "The caller\u2019s scope."
+name = "Nonempty display name."
+conversation_ids = "Run ids belonging to the target agent."
+description = "Description of the selection."
+filter = "Description of the selection. Never evaluated."
+held_out = "Whether skill distillation must skip these runs."
+agent_id = "Target agent. Use an empty string for Unassigned."
+["RunSetsMemory.create".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+ReadOnlyError = "The memory is read-only."
+SchemaError = "The store is missing its schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has a different schema version or draft."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+["RunSetsMemory.create".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings for this operation."
+
+["RunSetsMemory.list"]
+text = "Lists readable run sets."
+scope = "Read permission on the set\u2019s agent."
+returns = "Sets ordered by creation time."
+["RunSetsMemory.list".params]
+scope = "The caller\u2019s scope."
+["RunSetsMemory.list".raises]
+ConfigError = "The requested feature is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunSetsMemory.get"]
+text = "Resolves surviving member ids, including reassigned runs."
+scope = "Read permission on the set\u2019s agent."
+returns = "The named set."
+["RunSetsMemory.get".params]
+scope = "The caller\u2019s scope."
+run_set_id = "Id of the set."
+["RunSetsMemory.get".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunSetsMemory.compare"]
+text = "Computes live measurements and differences for two sets."
+scope = "Read permission on the set\u2019s agent. Both sets must be readable. Numbers-only access suffices for the runs."
+returns = "Measurements of both sets and their difference."
+["RunSetsMemory.compare".params]
+scope = "The caller\u2019s scope."
+left_id = "Id of the baseline set."
+right_id = "Id of the comparison set."
+["RunSetsMemory.compare".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+["RunSetsMemory.export"]
+text = "Writes one JSON object per surviving member in a new file with mode 0600. An existing path raises `FileExistsError`."
+scope = "Requires a read of every member\u2019s user space that includes run text."
+returns = "Number of records written."
+["RunSetsMemory.export".params]
+scope = "The caller\u2019s scope."
+run_set_id = "Id of the set."
+path = "New JSON Lines file to create."
+["RunSetsMemory.export".raises]
+ConfigError = "The requested feature is disabled."
+NotFoundError = "The referenced agent or run is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, time or argument value is invalid."
+VisibilityError = "The caller lacks permission for this operation."
+
+[ReviewItem]
+text = "A possible match between two entities or the decision made on that pair."
+[ReviewItem.fields]
+id = "Stable id derived from the ordered pair of entity ids."
+kind = "The string `entity_pair`."
+source_id = "Id of the entity at the start of the review link."
+target_id = "Id of the entity at the end of the link."
+source_name = "Name of the source entity."
+target_name = "Name of the target entity."
+entity_type = "Type of the source entity."
+target_type = "Type of the target entity."
+similarity = "The resolver's confidence from zero to one."
+method = "How the resolver found the match."
+evidence = "The resolver's evidence, when recorded."
+status = "One of `pending`, `confirmed` and `rejected`."
+reason = "The reviewer's reason, when provided."
+decided_by = "The reviewer's id, the automatic decider or `None` when absent."
+decided_by_kind = "The session principal's kind, when present."
+decided_at = "When the decision was recorded."
+created_at = "When the pair first entered the queue."
+
+[ReleaseResult]
+text = "What happened to each requested id during release."
+[ReleaseResult.fields]
+released = "Statement ids whose binding to one user was cleared."
+skipped = "Pairs of id and reason. Each reason is `not_found`, `not_a_statement` or `not_bound`."
+
+[Ontology]
+text = "An extraction schema with an immutable sequence of revisions."
+[Ontology.fields]
+id = "The ontology id supplied at creation."
+name = "The display name."
+source = "Where the schema came from."
+created_at = "When the first revision was stored."
+workspace_default = "Whether this is the default for agents without a pinned revision."
+latest_revision = "The most recent revision visible to this caller. An agent-wide reader sees the pinned revision."
+
+[OntologyRevision]
+text = "An immutable version of a named extraction schema."
+[OntologyRevision.fields]
+id = "The id to pass when assigning this revision."
+ontology_id = "The ontology this revision belongs to."
+revision = "Sequence number within that ontology, starting at one."
+schema = "The validated GraphSchema JSON text."
+created_at = "When this revision was stored."
+created_by = "Who created it, when supplied."
+created_by_kind = "The kind of the session principal, when present."
+
+[ReviewMemory]
+text = "List and decide entity matches and release statements. Requires `agents.enabled`."
+
+[OntologiesMemory]
+text = "Store extraction schemas and assign them to agents. Requires `agents.enabled`."
+
+["ReviewMemory.counts"]
+text = "Counts live pending pairs and separates automatic merges from reviewers' decisions."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+returns = "The counts keyed by `pending`, `confirmed`, `rejected` and `auto_merged`."
+["ReviewMemory.counts".params]
+scope = "The caller's scope. Omit it through a session."
+["ReviewMemory.counts".raises]
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["ReviewMemory.decide"]
+text = "Confirms a pending pair with the resolver's merge or records a rejection."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+returns = "The newly decided item."
+["ReviewMemory.decide".params]
+scope = "The caller's scope. Omit it through a session."
+item_id = "The review item id from the pending list."
+decision = "Either `confirm` or `reject`."
+reason = "Optional explanation for the decision."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["ReviewMemory.decide".raises]
+EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
+NotFoundError = "The requested id is missing or inaccessible."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "The item was already decided or the decision value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["ReviewMemory.decide_many"]
+text = "Applies a decision in descending order of confidence, skipping pairs invalidated by a previous merge."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+returns = "The number of decisions applied."
+["ReviewMemory.decide_many".params]
+scope = "The caller's scope. Omit it through a session."
+min_similarity = "Inclusive confidence threshold from zero to one."
+decision = "Either `confirm` or `reject`."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["ReviewMemory.decide_many".raises]
+EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["ReviewMemory.history"]
+text = "Lists decisions, including automatic merges and rejections."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+returns = "The newest decisions first."
+["ReviewMemory.history".params]
+scope = "The caller's scope. Omit it through a session."
+limit = "Maximum number of pairs to return. Zero returns an empty list."
+["ReviewMemory.history".raises]
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["ReviewMemory.pending"]
+text = "Lists undecided pairs of live entities, newest first."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+returns = "The filtered review items."
+["ReviewMemory.pending".params]
+scope = "The caller's scope. Omit it through a session."
+kind = "Only `entity_pair` is supported."
+min_similarity = "Inclusive confidence threshold from zero to one."
+limit = "Maximum number of pairs to return. Zero returns an empty list."
+["ReviewMemory.pending".raises]
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["ReviewMemory.release"]
+text = "Clears the binding to a single user on selected agent statements, making them visible across that agent's users."
+scope = "Use a workspace scope or a session with read and share permission on `org:`. Statements out of view are skipped."
+returns = "The released and skipped ids."
+["ReviewMemory.release".params]
+scope = "The caller's scope. Omit it through a session."
+ids = "Statement ids to release, in request order."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["ReviewMemory.release".raises]
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["ReviewMemory.release".ignore]
+ConfigError = "The namespace is only constructed with agents enabled. This method does not call a model."
+EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
+
+["ReviewMemory.unmerge"]
+text = "Revives a merged entity and marks the pair rejected. See xref:how-to/review-entity-pairs.adoc[] for limits."
+scope = "Use a workspace scope or a session with read and share permission on `org:`."
+["ReviewMemory.unmerge".params]
+scope = "The caller's scope. Omit it through a session."
+entity_id = "The merged-away entity's id."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["ReviewMemory.unmerge".raises]
+ReadOnlyError = "The memory or its store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The entity has no merge into a live survivor."
+VisibilityError = "The caller lacks the required read or share permission."
+
+["OntologiesMemory.assign"]
+text = "Pins the agent to this revision, replacing any earlier assignment."
+scope = "Use a workspace scope or a session with share permission on `org:`."
+["OntologiesMemory.assign".params]
+scope = "The caller's scope. Omit it through a session."
+agent_id = "The registered agent whose assignment changes."
+revision_id = "The immutable revision id to assign."
+["OntologiesMemory.assign".raises]
+NotFoundError = "The requested id is missing or inaccessible."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.assign".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
+
+["OntologiesMemory.create"]
+text = "Validates and stores the first revision of an ontology."
+scope = "Use a workspace scope or a session with share permission on `org:`."
+returns = "The ontology and its first revision."
+["OntologiesMemory.create".params]
+scope = "The caller's scope. Omit it through a session."
+ontology_id = "The permanent id of the ontology."
+name = "A nonblank display name."
+schema = "JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved memory labels."
+source = "A nonblank description of the schema's source, such as `template`."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["OntologiesMemory.create".raises]
+IdConflictError = "The ontology id is already in use."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.create".ignore]
+EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
+
+["OntologiesMemory.get"]
+text = "Reads a named ontology."
+scope = "Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only."
+returns = "The ontology with the latest revision visible to the caller."
+["OntologiesMemory.get".params]
+scope = "The caller's scope. Omit it through a session."
+ontology_id = "The permanent id of the ontology."
+["OntologiesMemory.get".raises]
+NotFoundError = "The requested id is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.get".ignore]
+ConfigError = "The namespace is only constructed with agents enabled."
+
+["OntologiesMemory.list"]
+text = "Lists each readable ontology with its most recent visible revision."
+scope = "Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only."
+returns = "Ontologies ordered by id."
+["OntologiesMemory.list".params]
+scope = "The caller's scope. Omit it through a session."
+["OntologiesMemory.list".raises]
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.list".ignore]
+ConfigError = "The namespace is only constructed with agents enabled."
+NotFoundError = "Listing supplies no ontology id to the shared reader."
+
+["OntologiesMemory.revise"]
+text = "Appends a new revision without affecting agent assignments."
+scope = "Use a workspace scope or a session with share permission on `org:`."
+returns = "The new revision."
+["OntologiesMemory.revise".params]
+scope = "The caller's scope. Omit it through a session."
+ontology_id = "The permanent id of the ontology."
+schema = "JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved memory labels."
+by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
+["OntologiesMemory.revise".raises]
+NotFoundError = "The requested id is missing or inaccessible."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.revise".ignore]
+ConfigError = "The namespace is only constructed with agents enabled."
+EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
+
+["OntologiesMemory.revisions"]
+text = "Lists the immutable versions available to the caller."
+scope = "Use a workspace scope or a session with share permission on `org:`. An agent-wide reader can read the agent's pinned revision only."
+returns = "Revisions in ascending order."
+["OntologiesMemory.revisions".params]
+scope = "The caller's scope. Omit it through a session."
+ontology_id = "The permanent id of the ontology."
+["OntologiesMemory.revisions".raises]
+NotFoundError = "The requested id is missing or inaccessible."
+TypeError = "An argument has the wrong type."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.revisions".ignore]
+ConfigError = "The namespace is only constructed with agents enabled."
+
+["OntologiesMemory.set_default"]
+text = "Makes the latest revision of this ontology the workspace default. Pass `None` to clear it."
+scope = "Use a workspace scope or a session with share permission on `org:`."
+["OntologiesMemory.set_default".params]
+scope = "The caller's scope. Omit it through a session."
+ontology_id = "The permanent id of the ontology."
+["OntologiesMemory.set_default".raises]
+NotFoundError = "The requested id is missing or inaccessible."
+ReadOnlyError = "The memory or its store is read-only."
+SchemaError = "The store has no schema record."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store has an incompatible schema version or draft."
+ValueError = "An id, schema, decision or argument value is invalid."
+VisibilityError = "The caller lacks the required read or share permission."
+["OntologiesMemory.set_default".ignore]
+ConfigError = "The namespace is only constructed with agents enabled."
+EmbeddingLengthError = "The shared write guard receives no embeddings in this call."
+
+["Memory.counts"]
+text = "Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines."
+scope = "Requires agents enabled and workspace access, including share on `org:` through a session."
+returns = "The store inventory."
+["Memory.counts".params]
+scope = "The workspace scope."
+["Memory.counts".raises]
+ConfigError = "Agents are disabled."
+VisibilityError = "The caller lacks workspace access."
+["Memory.counts".ignore]
+TypeError = "The internal permission and space are fixed strings."
+ValueError = "Both the permission and the workspace key are constants."
+
+["Memory.wipe"]
+text = "Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals."
+scope = "Requires agents enabled and a workspace scope or an administrator session with forget on `org:`."
+returns = "The number of nodes removed."
+["Memory.wipe".params]
+scope = "The workspace scope."
+keep_workbench = "Keep agent and ontology records and their revisions. Pass `False` to delete these too."
+["Memory.wipe".raises]
+ConfigError = "Agents are disabled."
+TypeError = "`keep_workbench` is not a boolean."
+VisibilityError = "The caller lacks permission to wipe the store."
+["Memory.wipe".ignore]
+ValueError = "Both the permission and the workspace key are constants."
+
+["Memory.forget_memory"]
+text = "Retires an identifier, or erases the content of just one revision. Repeating the same request has no effect. An erased head never makes an older revision current."
+scope = "An invisible identifier raises `NotFoundError`. A session also needs forget permission on its space."
+returns = "Completes after writing a content-free tombstone in the deletion transaction."
+["Memory.forget_memory".params]
+scope = "The reader whose access to check."
+identifier = "The public identifier returned by a memory read."
+reason = "One of `user_request`, `legal`, `retention_expiry` or `error`."
+rev = "Optional revision id. Without it the entire identifier is retired."
+by = "Optional requester id. A session records its principal automatically."
+["Memory.forget_memory".raises]
+NotFoundError = "The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget."
+ConfigError = "The scope requires agents to be enabled."
+ValueError = "The reason, requester or revision is invalid."
+TypeError = "The identifier or scope has the wrong type."
+VisibilityError = "The caller may read the memory but lacks forget on its space."
+
+["Counts"]
+text = "A workspace inventory, including tombstones and withdrawals."
+["Counts".fields]
+nodes = "All nodes excluding `PipelineMeta`."
+relationships = "All relationships."
+indexes = "Index count including constraint-backed indexes."
+by_label = "Node count for each label. A node with multiple labels contributes once to each."

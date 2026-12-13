@@ -8,7 +8,7 @@ Every read and write of the library takes a `Scope`, which says whose memory the
 
 == Build a scope
 
-A `Scope` has two fields that select memory:
+Agents are off by default. In the default configuration two fields select memory.
 
 * `user_id`, required: the user whose memory it is. The empty string, `Scope("")`, is the shared scope: memory that belongs to no user.
 * `conversation_id`, optional: one of that user's conversations.
@@ -17,16 +17,31 @@ One optional field records metadata.
 
 * `workspace_id`, optional: written on some nodes as a label for your own use. No query filters on it, so it separates nothing; see the known limits below.
 
-There is no agent field.
-Memory is partitioned by user, not by agent: several agents serving the same user read and write the same memory.
-To keep two agents' memories apart, give them separate stores.
+By default several agents serving the same user read and write the same memory.
 
 [source,python]
 ----
 include::example$scope-memory/scopes.py[tags=write]
 ----
 
+== Choose a level for a statement
+
+Set `agents.enabled` to `True` on the memory configuration.
+Use `Scope("alice", agent_id="travel", team_id="support")` to name the agent and team.
+The ids come from the scope or application session. The `level` argument only chooses which one to use.
+
+* For a personal fact, preference or decision, omit `level` or pass `level="personal"`.
+* To store a fact or decision for the agent, pass `level="agent"`. The statement remains bound to Alice. Agent-level preferences raise `ValueError`.
+* To share a statement with the support team, pass `level="team"`. Team preferences are allowed. A session needs write access to `team:support`, and the team must be named by its `team_id`.
+A team writer without write permission on the user’s space can store a team statement without creating a personal conversation. Linking a decision to a personal source requires full read access to that user’s space.
+* Direct statement writes at `level="workspace"` raise `VisibilityError`. New entities and their relationships are automatically shared across this workspace.
+
+If a conversation already names an agent, specify the same agent or omit it to join the run. Naming another agent raises `ScopeError`.
+See xref:explanation/scope-and-isolation.adoc[] for the read rules.
+
 == Know what each call needs from the scope
+
+The table and examples below use the default configuration.
 
 Calls that work on one conversation need a `conversation_id` and raise `ValueError` without one:
 
@@ -96,13 +111,14 @@ live-cypher::example$cypher/scope-memory-conversation.cypher[]
 
 == Share memory across users
 
-Memory written with `Scope("")` is stored with no `userId` at all.
+With agents disabled, memory written with `Scope("")` is stored with no `userId` at all.
 Only a call with `Scope("")` reads it: a user's own reads do not include it, so to give a user both, make two calls and combine the results yourself.
 
 live-cypher::example$cypher/scope-memory-shared.cypher[]
 
-The shared scope is one partition for the whole database, and every caller that passes `Scope("")` can read it, write to it and forget it.
-`forget(Scope(""))` deletes every shared item.
+With agents disabled, `forget(Scope(""))` deletes every shared item.
+With agents enabled, the workspace is shared through grants and `forget(Scope(""))` is refused.
+See xref:how-to/forget-and-delete.adoc[] for the scopes and grants that permit erasure.
 Retention never applies to it: `memory.retention`'s calls refuse it with `ValueError`.
 
 == Use conversation ids that are unique across users

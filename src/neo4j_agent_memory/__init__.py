@@ -10,8 +10,8 @@ from neo4j_agent_memory.config import CommunitiesConfig
 from neo4j_agent_memory.config import ReconcileConfig, SummarizeConfig
 from neo4j_agent_memory.config import AnalyticsConfig, PathEmbeddingsConfig, SalienceConfig, StructuralConfig
 from neo4j_agent_memory.config import BetweennessConfig, LinkPredictionConfig
-from neo4j_agent_memory.config import LearnConfig, ProceduresConfig
-from neo4j_agent_memory.config import RetentionConfig
+from neo4j_agent_memory.config import LearnConfig, ProceduresConfig, SkillsConfig
+from neo4j_agent_memory.config import AgentsConfig, RetentionConfig, RunsConfig
 from neo4j_agent_memory.errors import (
     AgentMemoryError,
     AnalyticsUnavailableError,
@@ -24,18 +24,32 @@ from neo4j_agent_memory.errors import (
     ReadOnlyError,
     SchemaError,
     ScopeError,
+    VisibilityError,
+    QuotaError,
     SnapshotError,
     StoreError,
     UpgradeRequiredError,
 )
 from neo4j_agent_memory.memory import Memory
 from neo4j_agent_memory.models import (
+    ReviewItem, ReleaseResult, Ontology, OntologyRevision, DistillJob, SkillInfo,
+    Agent, CriteriaRevision, Page, Run, RunSummary, TranscriptItem, CriterionResult, Verdict,
+    AgentStats, DayPoint, Marker, ToolUsage, ToolGap, UnmetCriterion, RunObservation,
+    RunSet, RunSetMetrics, RunSetComparison,
+    Counts,
     Context,
     ContextLine,
     ContextSection,
     Conversation,
     Decision,
     Entity,
+    Community,
+    LookupResult,
+    Observation,
+    Provenance,
+    Reflection,
+    Rule,
+    Skill,
     Fact,
     FlushResult,
     Hit,
@@ -56,6 +70,10 @@ from neo4j_agent_memory.schema import SchemaStatus, migrate, setup
 from neo4j_agent_memory.scope import Grant, Principal, Scope, SessionContext
 
 __all__ = [
+    "AgentStats", "DayPoint", "Marker", "ToolUsage", "ToolGap", "UnmetCriterion", "RunObservation",
+    "RunSet", "RunSetMetrics", "RunSetComparison",
+    "Counts",
+    "ReviewItem", "ReleaseResult", "Ontology", "OntologyRevision", "DistillJob", "SkillInfo", "SkillsConfig",
     # The write path (ADR 0076).
     "DistillConfig",
     "ExtractConfig",
@@ -78,11 +96,13 @@ __all__ = [
     "BetweennessConfig",
     # Retention (the name is in ADR 0112).
     "RetentionConfig",
+    "AgentsConfig", "RunsConfig", "CriterionResult", "Verdict",
     # Procedural memory (ADR 0097).
     "LearnConfig",
     "ProceduresConfig",
     "AgentMemoryError",
     "ConfigError",
+    "Agent", "CriteriaRevision", "Page", "Run", "RunSummary", "TranscriptItem",
     "Context",
     "ContextConfig",
     "ContextLine",
@@ -93,6 +113,13 @@ __all__ = [
     "EmbeddingLengthError",
     "EmbeddingMismatchError",
     "Entity",
+    "Community",
+    "LookupResult",
+    "Observation",
+    "Provenance",
+    "Reflection",
+    "Rule",
+    "Skill",
     "Fact",
     "Hit",
     "LegReport",
@@ -111,6 +138,8 @@ __all__ = [
     "Principal",
     "SessionContext",
     "ScopeError",
+    "VisibilityError",
+    "QuotaError",
     "SearchConfig",
     "SearchResult",
     "Step",

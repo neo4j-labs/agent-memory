@@ -44,7 +44,15 @@ async def refuse_foreign_conversation(read: Read, scope: Scope) -> None:
     refuse_foreign(ConversationOwner.of(found[0]), scope)
 
 
-async def ensure_conversation(read: Read, scope: Scope, now: datetime) -> list[Op]:
+async def check_agent(read: Read, scope: Scope, statement: str, params: Mapping[str, Any]) -> None:
+    """An agentless call joins a run. A named agent must already own that run."""
+    if scope.agent_id:
+        rows = await read(statement, params)
+        if rows and rows[0]["agentId"] != scope.agent_id:
+            raise ScopeError("the conversation belongs to another agent")
+
+
+async def ensure_conversation(read: Read, scope: Scope, now: datetime, *, agents: bool = False) -> list[Op]:
     """The statement that creates the scope's conversation on first use, to send in the write's
     transaction; none for a scope without a conversation. Raises ScopeError, before anything is
     written, when the conversation is another scope's."""
@@ -52,4 +60,8 @@ async def ensure_conversation(read: Read, scope: Scope, now: datetime) -> list[O
         return []
     await refuse_foreign_conversation(read, scope)
     statement = Q.SESSION_CONVERSATION_ENSURE if isinstance(scope, _SessionScope) else Q.CONVERSATION_ENSURE
-    return [(statement, {**scope.params(), "now": now})]
+    params = {**scope.params(), "now": now}
+    if agents:
+        statement = Q.SESSION_CONVERSATION_ENSURE_AGENT if isinstance(scope, _SessionScope) else Q.CONVERSATION_ENSURE_AGENT
+        params["agentId"] = scope.agent_id or ""
+    return [(statement, params)]

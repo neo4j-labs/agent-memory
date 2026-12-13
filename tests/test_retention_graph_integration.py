@@ -106,9 +106,12 @@ async def test_forget_of_a_user_leaves_none_of_the_graph_and_retention_results(s
     records = await store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'analysis:' RETURN p.id AS id ORDER BY id", {})
     assert [row["id"] for row in records] == ["analysis:betweenness:u1", "analysis:entity_structure:u1",
                                               "analysis:link_prediction:u1", "analysis:retention:u1"]
+    expected = await store.read("MATCH (m) WHERE m.identifier IS NOT NULL RETURN DISTINCT m.identifier AS id ORDER BY id", {})
     await memory.forget(Scope("u1"))
-    left = await store.read("MATCH (n) RETURN labels(n) AS labels, n.id AS id ORDER BY id", {})
-    assert [(sorted(row["labels"]), row["id"]) for row in left] == [(["PipelineMeta"], "schema"), (["PipelineMeta"], "store")]
+    assert await store.read("MATCH (t:Tombstone) RETURN t.identifier AS id ORDER BY id", {}) == expected
+    left = await store.read("MATCH (n) WHERE NOT n:Tombstone RETURN labels(n) AS labels, n.id AS id ORDER BY id", {})
+    assert [(sorted(row["labels"]), row["id"]) for row in left] == [
+        (["PipelineMeta"], "forget:u1"), (["PipelineMeta"], "schema"), (["PipelineMeta"], "store")]
 
 
 # --- retention over the graph track's readers -----------------------------------------------------

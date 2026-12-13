@@ -46,6 +46,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import functools
+import importlib
 import inspect
 import re
 import sys
@@ -189,7 +190,7 @@ class Raises:
                     found += [n for n in sorted(bound.get(exc.id, ())) if n not in NOT_CALLER_ERRORS]
         return found
 
-    def reached(self, qualname: str) -> list[str]:
+    def reached(self, qualname: str, *, forwards_scope: bool = False) -> list[str]:
         """Every function of the package `qualname` reaches, itself first, in call order."""
         seen: dict[str, None] = {}
         stack = [qualname]
@@ -201,6 +202,12 @@ class Raises:
             module, node, cls = self.functions[current]
             for item in ast.walk(node):
                 if isinstance(item, ast.Call):
+                    if forwards_scope:
+                        # A helper processing a conversation it selects internally
+                        # imposes no conversation requirement on its caller.
+                        args = [*item.args, *(keyword.value for keyword in item.keywords)]
+                        if not any(isinstance(arg, ast.Name) and arg.id == "scope" for arg in args):
+                            continue
                     # The call itself, and a function of the package passed to it to be called
                     # later, as in `asyncio.to_thread(_copy, ...)`.
                     candidates = [item, *(ast.Call(func=arg, args=[], keywords=[]) for arg in item.args
@@ -314,6 +321,17 @@ def _namespaces() -> dict[str, type]:
         cls = getattr(nam_memory, kind, None)
         if isinstance(cls, type) and cls.__module__.startswith("neo4j_agent_memory.namespaces."):
             out[attribute] = cls
+    # Agent features are lazy properties. Their import targets name the same classes
+    # without having to create a memory, open a store or enable a write stage.
+    for attribute, member in _public_methods(nam.Memory):
+        if not isinstance(member, property) or member.fget is None:
+            continue
+        tree = ast.parse(_dedent(inspect.getsource(member.fget)))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("neo4j_agent_memory.namespaces."):
+                for alias in node.names:
+                    if alias.name.endswith("Memory"):
+                        out[attribute] = getattr(importlib.import_module(node.module), alias.name)
     return out
 
 
@@ -328,6 +346,10 @@ def inventory() -> dict[str, list[Entry]]:
         memory.members.append(Entry(f"Memory.{name}", "attribute", "memory", anchor("memory", name),
                                     kind, "Memory", name))
     for name, member in _public_methods(nam.Memory):
+        if isinstance(member, property) and name in _namespaces():
+            memory.members.append(Entry(f"Memory.{name}", "attribute", "memory", anchor("memory", name),
+                                        _namespaces()[name].__name__, "Memory", name))
+            continue
         memory.members.append(Entry(f"Memory.{name}", "method", "memory", anchor("memory", name),
                                     getattr(nam.Memory, name), "Memory", f"{name}()", access="memory"))
     pages["memory"].append(memory)
@@ -345,9 +367,16 @@ def inventory() -> dict[str, list[Entry]]:
         kind = cls.__name__
         namespace = Entry(kind, "class", "namespaces", anchor(attribute), cls, title=f"memory.{attribute}",
                           access=f"memory.{attribute}")
-        for name, member in _public_methods(cls):
-            namespace.members.append(Entry(f"{kind}.{name}", "method", "namespaces", anchor(attribute, name),
-                                           getattr(cls, name), kind, f"{name}()", access=f"memory.{attribute}"))
+        # A namespace may split a set of related methods into a mixin, such
+        # as the statistics on runs. Keep the public namespace as their owner.
+        seen = set()
+        for base in cls.__mro__:
+            for name, member in _public_methods(base):
+                if name in seen:
+                    continue
+                seen.add(name)
+                namespace.members.append(Entry(f"{kind}.{name}", "method", "namespaces", anchor(attribute, name),
+                                               getattr(cls, name), kind, f"{name}()", access=f"memory.{attribute}"))
         pages["namespaces"].append(namespace)
 
     # scope and sessions
@@ -428,6 +457,8 @@ def inventory() -> dict[str, list[Entry]]:
 def _add_dataclass_members(entry: Entry, cls: type, page: str) -> None:
     if dataclasses.is_dataclass(cls):
         for f in dataclasses.fields(cls):
+            if not f.init and f.name.startswith("_"):
+                continue
             entry.members.append(Entry(f"{entry.key}.{f.name}", "field", page, anchor(cls.__name__, f.name), f,
                                        entry.key, f.name))
     for name, member in _public_methods(cls):
@@ -710,8 +741,11 @@ class Renderer:
         source = source_name(func)
         if "scope" in sig.parameters and (entry.page in ("memory", "namespaces") or note.get("scope")):
             facts = []
-            reached = self.raises.reached(source) if source in self.raises.functions else []
-            if f"{nam_args.__name__}._conversation" in reached:
+            reached = self.raises.reached(source, forwards_scope=True) if source in self.raises.functions else []
+            # Workbench methods can select another run by id, and a grant-bound
+            # session can choose a conversation differently from a program scope.
+            workbench = isinstance(getattr(nam.Memory, entry.access.split(".")[-1], None), property)
+            if f"{nam_args.__name__}._conversation" in reached and not workbench:
                 facts.append("`conversation_id` is required: without it the call raises `ValueError`.")
             if self.raises.refuses_conversation(source):
                 facts.append("`conversation_id` must be `None`: with one the call raises `ValueError`.")

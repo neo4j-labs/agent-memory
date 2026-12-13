@@ -388,8 +388,9 @@ print(sorted(m for m in ("neo4j", "neo4j_graphrag.llm", "graphdatascience") if m
 
 async def test_session_save_and_load_use_the_same_message_ids_as_scope(memory):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
 
-    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    ctx = SessionContext("c1", "u1", "", memory.origin, Principal("u1", "human"), grants_user("u1"))
     messages = [ModelRequest([UserPromptPart(BUDGET)], run_id="trip")]
     assert await save_messages(memory, ctx, messages) == 1
     [first] = (await memory.short_term.get_conversation(S)).messages
@@ -405,8 +406,9 @@ async def test_session_save_and_load_use_the_same_message_ids_as_scope(memory):
 
 async def test_session_from_deps_reads_user_context_and_traces_the_run(memory):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
 
-    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    ctx = SessionContext("c1", "u1", "", memory.origin, Principal("u1", "human"), grants_user("u1"))
     await memory.remember(Scope("u1", "other"), [{"role": "user", "content": BUDGET}])
     model, sent = calls([
         ModelResponse([ToolCallPart("memory_remember", {"note": "Travel by train."}, tool_call_id="r1")]),
@@ -424,8 +426,10 @@ async def test_session_from_deps_reads_user_context_and_traces_the_run(memory):
 async def test_session_from_deps_is_bound_once_for_the_whole_run(memory):
     from neo4j_agent_memory import Principal, SessionContext
 
-    first = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
-    other = SessionContext("c2", "u2", "", "store:example", Principal("u2", "human"))
+    from neo4j_agent_memory.spaces import grants_user
+
+    first = SessionContext("c1", "u1", "", memory.origin, Principal("u1", "human"), grants_user("u1"))
+    other = SessionContext("c2", "u2", "", memory.origin, Principal("u2", "human"), grants_user("u2"))
     await memory.remember(Scope("u2", "other"), [{"role": "user", "content": BUDGET}])
     bindings = iter([first, other])
     model, sent = calls([

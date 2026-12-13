@@ -1160,7 +1160,7 @@ async def _outline(memory: Memory, query: str, scope: Scope, config: ContextConf
     # The summaries are the scope user's, from all of the user's conversations, as the
     # Statements and Instructions sections read the user's statements, also for a scope with
     # a conversation (which only "always" reaches); the leg below keeps to that conversation.
-    read = await summaries.read(memory, scope, config.outline_kinds)
+    read = await summaries.read(memory, scope, config.outline_kinds, embedding)
     if view is not None and view.filters:  # archived observations leave the Outline
         observations = [{"id": s.id} for s in read if s.kind == "observation"]
         kept = {row["id"] for row in await view.keep_rows("observation", observations)}

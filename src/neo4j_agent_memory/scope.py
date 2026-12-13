@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.config import MemoryConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +24,9 @@ class Scope:
     user_id: str
     conversation_id: str | None = None
     workspace_id: str | None = None
+    agent_id: str | None = None
+    team_id: str | None = None
+    _wide: Literal["agent", "workspace"] | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_id, str):
@@ -28,9 +36,70 @@ class Scope:
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"Scope.{name} must be a non-empty string or None, got {value!r}")
 
+        for name in ("agent_id", "team_id"):
+            value = getattr(self, name)
+            if value is not None:
+                _string("Scope." + name, value)
+
+    @classmethod
+    def agent(cls, agent_id: str) -> Scope:
+        """Read across the agent's runs. The empty string selects Unassigned."""
+        _string("agent_id", agent_id, empty=True)
+        scope = cls("")
+        object.__setattr__(scope, "_wide", "agent")
+        object.__setattr__(scope, "agent_id", agent_id)
+        return scope
+
+    @classmethod
+    def workspace(cls) -> Scope:
+        """Read across the workspace as a workbench member."""
+        scope = cls("")
+        object.__setattr__(scope, "_wide", "workspace")
+        return scope
+
     @property
     def shared(self) -> bool:
-        return self.user_id == ""
+        return self.user_id == "" and self._wide is None
+
+    def _check_enabled(self, config: MemoryConfig) -> None:
+        if not config.agents.enabled and (self.agent_id is not None or self.team_id is not None or self._wide):
+            raise ConfigError("agent_id, team_id and wide scopes require agents.enabled")
+
+    def _check_write(self, config: MemoryConfig) -> None:
+        self._check_enabled(config)
+        if self._wide:
+            raise VisibilityError("a wide scope cannot write memory")
+
+    def _statement_space(self, config: MemoryConfig, level: str | None, *, preference: bool = False) -> str:
+        """Derive the single destination for an explicit statement. No caller supplies a key."""
+        self._check_write(config)
+        if not config.agents.enabled:
+            if level is not None:
+                raise ConfigError("level requires agents.enabled")
+            return "user:" + self.user_id if self.user_id else "org:"
+        if level not in (None, "personal", "agent", "team", "workspace"):
+            raise ValueError("level must be personal, agent, team, workspace or None")
+        if not self.user_id or level == "workspace":
+            raise VisibilityError("cannot write a statement without a user or at the workspace level")
+        if level == "agent":
+            if preference:
+                raise ValueError("an agent-level preference is not allowed")
+            if not self.agent_id:
+                raise ScopeError("agent level requires a scope with agent_id")
+            return "agent:" + self.agent_id
+        if level == "team":
+            if not self.team_id:
+                raise ScopeError("team level requires a scope with team_id")
+            return "team:" + self.team_id
+        return "user:" + self.user_id
+
+    def _statement_properties(self, space: str) -> dict[str, str]:
+        """An explicit agent statement belongs to the agent and remains bound to this user."""
+        if space.startswith("agent:"):
+            return {"space": space, "agentId": self.agent_id or "", "boundUserId": self.user_id}
+        if space.startswith("team:"):
+            return {"space": space, "teamId": self.team_id or ""}
+        return {}
 
     def params(self) -> dict[str, Any]:
         """Query parameters under the stored (camelCase) names."""
@@ -38,6 +107,9 @@ class Scope:
             "userId": self.user_id or None,
             "conversationId": self.conversation_id,
             "workspaceId": self.workspace_id,
+            **({"agentId": self.agent_id} if self.agent_id is not None else {}),
+            **({"teamId": self.team_id} if self.team_id is not None else {}),
+            **({"wide": self._wide} if self._wide else {}),
         }
 
 
@@ -62,6 +134,16 @@ class Principal:
         _string("Principal.kind", self.kind, choices=("human", "agent", "system"))
 
 
+def _validate_space(space: str) -> None:
+    """Only the first colon separates the kind. A value may itself contain colons."""
+    _string("space", space)
+    kind, sep, value = space.partition(":")
+    if (not sep or kind not in {"user", "agent", "team", "org"}
+            or (kind == "org" and value) or (kind in {"user", "team"} and not value)
+            or ("*" in value and value != "*")):
+        raise ValueError("expected a space key or user:*, agent:* or team:*")
+
+
 @dataclass(frozen=True, slots=True)
 class Grant:
     """A permission the application assigns to this principal in one space or pattern."""
@@ -74,7 +156,10 @@ class Grant:
         _string("Grant.space", self.space)
         _string("Grant.permission", self.permission, choices=("read", "write", "forget", "share"))
         if self.part is not None:
-            _string("Grant.part", self.part)
+            _string("Grant.part", self.part, choices=("runs", "numbers"))
+            if self.permission != "read" or not self.space.startswith("user:"):
+                raise ValueError("Grant.part applies only to read grants on user spaces")
+        _validate_space(self.space)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,3 +198,4 @@ class _SessionScope(Scope):
     """Carry the binding with this call only, even when sessions share one Memory."""
 
     _session: SessionContext = field(repr=False)
+    _agents_enabled: bool = field(repr=False)

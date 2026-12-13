@@ -182,7 +182,7 @@ DETAIL_LINES = 10  # known details shown per entry at most (`resolve.properties`
 
 EXCERPT_CHARS = 300
 # Relationship properties the core keeps itself; not copied by a merge.
-_RESERVED = frozenset({"id", "predicate", "firstSeenAt", "lastSeenAt", "method", "sourceMessages"})
+_RESERVED = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt", "method", "sourceMessages"})
 
 
 def render_entry(label: str, row: Mapping[str, Any], messages: Sequence[Mapping[str, Any]], known: Sequence[str] | None,
@@ -291,7 +291,6 @@ class ResolveStage:
         self.config: ResolveConfig = config
         self.calls_model = config.judge  # only the judge calls a model
         self.model = config.model
-        self.allowed = memory.config.long_term.allowed_relations
         # With `resolve.properties`, candidate pairs are scored on the facts about each entity as well.
         self.properties = config.properties
         property_classes: Classes | None = None
@@ -338,11 +337,14 @@ class ResolveStage:
                 if row["id"] not in first or row["first"] < first[row["id"]]["first"]:
                     first[row["id"]] = row
             work = sorted(first.values(), key=lambda row: (row["first"], row["id"]))
-        await self.examine_all(run, run.scope(unit.conversation), work)
+        scope = Scope("") if run.memory.config.agents.enabled else run.scope(unit.conversation)
+        await self.examine_all(run, scope, work)
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
         """For `run_stage`: the entities these messages mention, as one unit."""
         self._blocked_pairs.clear()
+        if run.memory.config.agents.enabled:
+            scope = Scope("")
         query = Q.EXTRACTED_ENTITIES if self.extracted_work else Q.MENTIONED_ENTITIES
         rows = await run.memory._read(query, {**scope.params(), "messageIds": list(message_ids)})
         ids = _work_order(rows, message_ids)
@@ -368,6 +370,14 @@ class ResolveStage:
         norm = _norm_name(e)
         if not norm or not kind:
             return
+        if self.properties and memory.config.agents.enabled:
+            from neo4j_agent_memory.write.properties import Classes, unique_properties
+
+            schemas = await memory._read(
+                "MATCH (e:Entity {id:$id}) MATCH (r:OntologyRevision) "
+                "WHERE r.id = e.ontologyRevision RETURN r.schema AS schema", {"id": entity_id})
+            schema = schemas[0]["schema"] if schemas else None
+            self.candidates.classes = Classes(unique_properties(schema, True), tuple(config.identifying))
         found = await self.candidates.gather(run, scope, e, kind, norm)
         candidates, semantic, own_facts = found.rows, found.semantic, found.own_facts
         semantic_ran = semantic is not None
@@ -575,7 +585,8 @@ class ResolveStage:
         params = {**scope.params(), "fromId": from_id, "toId": to_id, "sameAs": props, "now": now}
         return [(Q.SAME_AS_UPDATE, params), (Q.SAME_AS_CREATE, params)]
 
-    async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str,
+    async def _merge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, *, reviewed_by: str | None,
+                     review: dict[str, Any] | None = None, identity: dict[str, Any] | None = None,
                      method: str | None = None, evidence: list[dict[str, Any]] | None = None) -> bool:
         """A merge, in one write; False when its candidate is gone or a whole-user forget won.
         The survivor is chosen by `survivor` (ADR 0082). Every relationship of the merged-away
@@ -590,40 +601,19 @@ class ResolveStage:
         origins = {row["id"]: row["origin"] for row in await memory._read(
             Q.RESOLVE_ORIGINS, {**params, "entityIds": sorted({first["id"], second["id"]})})}
         target, source = survivor(first, second, origins)
-        relation_types = [*self.allowed, NAMS_FALLBACK_RELATION]
-        rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": source["id"], "relationTypes": relation_types})
-        typed, fallback, sources = [], [], []
-        for row in rows:
-            if row["otherId"] == target["id"]:
-                continue
-            ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
-            props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
-            copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
-                    "id": derived_id("relationship", ends[0], row["type"], row["predicate"] or "", ends[1]),
-                    "method": "merge", "props": props}
-            (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
-            messages = row["properties"].get("sourceMessages")
-            if messages:
-                sources.append({**copy, "sourceMessages": list(messages)})
+        if identity is None:
+            identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
+                        if reviewed_by == "judge" else mint("resolve"))
         now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [
-            (statement, {**params, "now": now, "relationships": copies})
-            for statement, copies in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback)) if copies
-        ]
-        if sources:
-            ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
-        # Both writes belong to one merge. The description only advances the
-        # revision if the alias update did not already do so.
-        identity = mint()
-        merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
-        ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
-        target_norm = _norm_name(target)
-        norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
-        if norms:
-            rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
-            ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
-        ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
-                             reviewed_by=reviewed_by, merged=True)
+        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now)
+        if review is not None:
+            # A human decision keeps the exact evidence and confidence of the pending pair.
+            props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
+            ops.append((Q.SAME_AS_UPDATE, {**params, "fromId": source["id"], "toId": target["id"],
+                                            "sameAs": props, "now": now}))
+        else:
+            ops += self._same_as(run, scope, source["id"], target["id"], "confirmed", best, method=method, evidence=evidence,
+                                 reviewed_by=reviewed_by, merged=True)
         if not target["description"] and source["description"]:
             embedding = None
             if memory.embedder is not None:
@@ -636,7 +626,7 @@ class ResolveStage:
         if not await run.write_for_user(scope.user_id, ops):
             return False
         run.count("merges")
-        run.count("aliases", len(norms))
+        run.count("aliases", alias_count)
         return True
 
     async def _judge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, kind: str, *,
@@ -707,6 +697,45 @@ class ResolveStage:
         return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
 
 
+async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], target: Mapping[str, Any],
+                    identity: Mapping[str, Any], now: Any) -> tuple[list[tuple[str, dict[str, Any]]], int]:
+    """Copy relations and aliases, then retain provenance on the merged-away entity.
+
+    Used by resolution and by assignment when the destination key is already held.
+    The caller commits these operations atomically with the enclosing decision.
+    """
+    params = scope.params()
+    relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
+    rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": source["id"], "relationTypes": relation_types})
+    typed, fallback, sources = [], [], []
+    for row in rows:
+        if row["otherId"] == target["id"]:
+            continue
+        ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
+        props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
+        copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
+                "id": derived_id("relationship", ends[0], row["type"], row["predicate"] or "", ends[1]),
+                "method": "merge", "props": props}
+        (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
+        messages = row["properties"].get("sourceMessages")
+        if messages:
+            sources.append({**copy, "sourceMessages": list(messages)})
+    ops: list[tuple[str, dict[str, Any]]] = [
+        (statement, {**params, "now": now, "relationships": copies})
+        for statement, copies in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback)) if copies
+    ]
+    if sources:
+        ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
+    merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+    ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
+    target_norm = _norm_name(target)
+    norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
+    if norms:
+        rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
+        ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
+    return ops, len(norms)
+
+
 def survivor(a: Mapping[str, Any], b: Mapping[str, Any], origins: Mapping[str, Any]) -> tuple[Any, Any]:
     """(the survivor, the entity merged into it). ADR 0082: an entity stored explicitly
     (no `origin`, ADR 0084) survives a merge with one the extract stage created, whatever
@@ -719,7 +748,8 @@ def survivor(a: Mapping[str, Any], b: Mapping[str, Any], origins: Mapping[str, A
     return target, source
 
 
-async def unmerge(memory: Memory, scope: Scope, source_id: str) -> None:
+async def unmerge(memory: Memory, scope: Scope, source_id: str, *, review: dict[str, Any] | None = None,
+                  identity: dict[str, Any] | None = None) -> None:
     """Undo one merge (internal, not a public verb). The tombstone becomes
     live again with its own edges; the relations and names the merge gave the target
     are removed, unless another tombstone of the target has them too; the SAME_AS
@@ -759,14 +789,14 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str) -> None:
             ends = (target["id"], other) if outgoing else (other, target["id"])
             copies.append({"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate})
         now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**mint(), **params, "targetId": target["id"],
+        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**(identity or mint("review", scope=scope)), **params, "targetId": target["id"],
                                                                              "aliases": aliases, "now": now})]
         if norms:
             ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))
         if copies:
             ops.append((Q.DELETE_MERGED_RELATIONS, {**params, "relationships": copies}))
         ops.append((Q.ENTITY_UNMERGE, {**params, "sourceId": source_id, "targetId": target["id"], "now": now}))
-        rejected = {"status": "rejected", "reviewedAt": now, "reviewedBy": "undo"}
+        rejected = {"status": "rejected", "reviewedAt": now, **(review or {"reviewedBy": "undo"})}
         same_as = {**params, "fromId": source_id, "toId": target["id"], "sameAs": rejected, "now": now}
         ops += [(Q.SAME_AS_UPDATE, same_as), (Q.SAME_AS_CREATE, same_as)]
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER

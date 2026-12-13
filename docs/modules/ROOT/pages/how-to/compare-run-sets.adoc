@@ -1,0 +1,42 @@
+= Compare run sets
+:description: Freeze a selection of runs, measure changes and export a held-out set for evaluation.
+
+include::partial$unreleased.adoc[]
+
+Set `agents.enabled` and select run ids for a single agent.
+Create a set in the agent's scope or supply `agent_id` in a workspace scope.
+Every selected run must belong to that agent.
+An optional `filter` records how you chose the sample.
+The library stores this text without evaluating it.
+
+== Compare two samples
+
+Here both runs belong to the same agent.
+The second set is held out of skill distillation.
+Use `held_out=True` at creation time to keep a test sample separate.
+
+[source,python]
+----
+include::example$workbench/compare_run_sets.py[tags=run]
+----
+
+[source,text]
+----
+include::example$workbench/compare_run_sets.out[]
+----
+
+New runs do not join existing sets.
+`compare()` computes xref:how-to/agent-run-aggregates.adoc[run metrics] for the current surviving members of each set.
+The difference is the right value minus the left.
+Reassigned members still count and appear under `held_elsewhere`.
+Erased members leave the sample and increment `erased_members` on the set.
+
+== Export a sample
+
+A workspace reader can export all members.
+A user can export a set only if all its members belong to that user.
+An agent's numbers-only grant cannot export run content.
+Use a new path.
+The file is created with mode 0600, one JSON object per surviving run.
+Each line gives the run id, task, first user message, outcome, success and effective verdict.
+The verdict is either `null` or an object with `value`, `score` and `source`.

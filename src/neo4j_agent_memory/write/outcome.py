@@ -390,6 +390,11 @@ class OutcomeStage:
             for row in await memory._read(Q.OUTCOME_TRACE_STEPS, {"ids": [u.id for u in traces]}):
                 steps.setdefault(row["traceKey"], []).append(row)
         for unit in batch:
+            if unit.kind == "run":
+                from neo4j_agent_memory.write import criteria
+
+                await criteria.render(run, unit)
+                continue
             if unit.kind == "trace":
                 unit.text, unit.left = render_trace(unit.row, steps.get(unit.id, []), self.config)
                 continue
@@ -412,7 +417,11 @@ class OutcomeStage:
         a time in a fixed order (traces, then conversations, each by user and id). True when it
         did any work."""
         memory = run.memory
-        units = await self._traces(run)
+        units = await self._traces(run) if self.config.enabled or not self.config.runs else []
+        if self.config.runs:
+            from neo4j_agent_memory.write import criteria
+
+            units.extend(await criteria.due(run))
         clear: list[_Unit] = []
         if self.config.conversations:
             conversations, clear = await self._conversations(run)
@@ -472,9 +481,17 @@ class OutcomeStage:
         """One item's call, tried `flush.attempts` times; the last failure is raised."""
         from neo4j_agent_memory.write import runner  # the backoff is read at call time
 
-        messages = [{"role": "system", "content": PROMPTS[self._prompt(unit)]}, {"role": "user", "content": unit.text}]
+        if unit.kind == "run":
+            from neo4j_agent_memory.write import criteria
+
+            prompt = criteria.PROMPT
+            output = criteria.response(len(unit.row["criteria"] or ()))
+        else:
+            prompt = PROMPTS[self._prompt(unit)]
+            output = Judged
+        messages = [{"role": "system", "content": prompt}, {"role": "user", "content": unit.text}]
         async def ask() -> Judged:
-            return parse(Judged, await run.call(messages, Judged), self.name)
+            return parse(output, await run.call(messages, output), self.name)
 
         try:
             with run.user_work(unit.row.get("userId") or ""):
@@ -498,6 +515,11 @@ class OutcomeStage:
         return {"judgedMessageCount": count, "judgedLastMessageId": last}
 
     async def _judged(self, run: Any, unit: _Unit, judged: Judged) -> None:
+        if unit.kind == "run":
+            from neo4j_agent_memory.write import criteria
+
+            await criteria.append(run, unit, judged)
+            return
         reason, shortened = trimmed(judged.reason, self.config.max_reason_chars)
         if shortened:
             run.drop("reason_cut")
@@ -521,6 +543,16 @@ class OutcomeStage:
         line = verdict.line(f"{unit.describe()}: {message}")
         run.failed.append(line)
         failures, skip = give_up(verdict, unit.failures, run.memory.config.flush.max_failures)
+        if unit.kind == "run":
+            if skip:
+                run.skipped.append(line)
+            failed_call.add(unit.key)
+            await run.write_for_user(unit.row["userId"], [(
+                "MATCH (c:Conversation {id: $id}) WHERE toString(c.judgeRequestedAt) = $request "
+                "SET c.judgeFailures = $failures, c.judgeError = $error",
+                {"id": unit.id, "request": unit.row["requestKey"], "failures": failures, "error": message[:ERROR_CHARS] if skip else None},
+            )])
+            return
         if skip:
             # Given up on: no verdict, and not tried again until the item or the prompt changes.
             props = {

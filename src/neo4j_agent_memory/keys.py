@@ -58,9 +58,25 @@ def new_origin() -> str:
     return "store:" + str(uuid.uuid4())
 
 
-def mint() -> dict[str, str]:
+STAMP_PROPERTIES = ("stage", "prompt", "model", "principalId", "principalKind")
+
+
+def mint(stage: str | None = None, prompt: str | None = None, model: str | None = None,
+         *, scope: Scope | None = None, by: str | None = None) -> dict:
     """Candidates for a write. Cypher keeps the existing values on replay."""
-    return {"identifier": new_identifier(), "rev": new_rev()}
+    candidate = {"identifier": new_identifier(), "rev": new_rev()}
+    if stage is None:  # Migration cannot infer the writer.
+        return {**candidate, "stamp": {}}
+    context = getattr(scope, "_session", None)
+    if context is not None and by is not None:
+        raise ValueError("by cannot be supplied through a session")
+    if by is not None and not isinstance(by, str):
+        raise TypeError("by must be a string or None")
+    return {**candidate, "stamp": {
+        "stage": stage, "prompt": prompt, "model": model,
+        "principalId": context.principal.id if context else by,
+        "principalKind": context.principal.kind if context else None,
+    }}
 
 
 def strip_leading_article(name: str) -> str:
@@ -105,7 +121,7 @@ def _unescape(part: str) -> str:
     return _ESCAPED.sub(lambda m: "%" if m.group(1) == "25" else "|", part)
 
 
-def entity_key(scope: Scope, entity_type: str, name: str) -> str:
+def entity_key(scope: Scope, entity_type: str, name: str, *, level: str | None = None) -> str:
     """`Entity.key`: user, lower-cased type and normalised name, joined by '|'.
 
     Each part has '%' and '|' escaped, so no two (user, type, name) triples
@@ -118,7 +134,16 @@ def entity_key(scope: Scope, entity_type: str, name: str) -> str:
     kind = entity_type.strip().lower()
     if not norm or not kind:
         raise ValueError(f"an entity needs a name and a type, got name={name!r} type={entity_type!r}")
-    return "|".join(_key_part(part) for part in (scope.user_id, kind, norm))
+    owner = scope.user_id
+    if level == "workspace":
+        owner = "w:"
+    elif level == "personal":
+        owner = "p:" + scope.user_id
+    elif level == "agent" and scope.agent_id is not None:
+        owner = "a:" + scope.agent_id
+    elif level is not None:
+        raise ValueError("an entity key needs a personal, agent or workspace level and its id")
+    return "|".join(_key_part(part) for part in (owner, kind, norm))
 
 
 def qualified_key(key: str, prop: str, value: str) -> str:

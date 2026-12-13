@@ -37,11 +37,15 @@ class Recorder:
         self.batches: list[list[tuple[str, dict[str, Any]]]] = []
 
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
-        # Its one read: whether the store holds anything of the conversation.
+        # First check whether the store holds anything of the conversation.
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 5, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": None, "embeddingDimensions": 8}]
+        if "RETURN m.origin AS origin" in cypher:
+            return [{"origin": "store:test"}]
+        if " RETURN " in cypher and "DELETE " not in cypher:
+            return []  # no dependent records or memory identifiers
         raise AssertionError(f"forget() read: {cypher}")
 
     async def write(self, cypher: str, params: Mapping[str, Any]) -> None:
@@ -126,6 +130,8 @@ async def test_forget_sends_one_list_whatever_the_switches():
         on = FILL.with_values({"extract.enabled": True, "resolve.enabled": True, "communities.enabled": True})
         for scope in (Scope("u1", conversation_id="c1"), Scope("u1"), Scope("", conversation_id="c1"), Scope("")):
             expected = [list(Q.forget_statements(scope))]
+            if scope.conversation_id is None:
+                expected[0].append(Q.FORGET_JOB_DELETE)
             assert await sent(BASE, scope) == expected == await sent(on, scope), scope
         # 19 and 15 of the decisions track, then the graph rows' five deletes (merged 2026-11-27) and
         # rows 21a, 21b and G6's three (suggestions, betweenness, neighbourhood embeddings; ADR 0100).
@@ -262,7 +268,12 @@ async def test_forget_twice_changes_nothing(store):
         await off.forget(scope)
         once = await dump(store)
         await off.forget(scope)
-        assert await dump(store) == once
+        after = await dump(store)
+        if not scope.conversation_id:
+            def erasure(nodes):
+                return next(n["props"] for n in nodes if n["props"].get("id") == "forget:u1")
+            assert erasure(after["nodes"]).pop("erasedAt")["$datetime"] >= erasure(once["nodes"]).pop("erasedAt")["$datetime"]
+        assert after == once
 
 
 async def test_forget_takes_the_flush_lock(store):

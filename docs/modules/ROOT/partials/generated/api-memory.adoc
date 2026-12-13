@@ -142,6 +142,34 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+RetentionMemory+`
 |What retention archived or demoted, and its undo: xref:reference/namespaces.adoc#api-retention[`memory.retention`].
 
+|[[api-memory-review]]`review`
+|`+ReviewMemory+`
+|Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[].
+
+|[[api-memory-ontologies]]`ontologies`
+|`+OntologiesMemory+`
+|Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[].
+
+|[[api-memory-skills]]`skills`
+|`+SkillsMemory+`
+|Request, review and publish draft skills. See xref:how-to/distill-skills.adoc[].
+
+|[[api-memory-verdicts]]`verdicts`
+|`+VerdictsMemory+`
+|Human and model assessments with `agents.enabled`. See xref:reference/namespaces.adoc#api-verdicts[`memory.verdicts`].
+
+|[[api-memory-run-sets]]`run_sets`
+|`+RunSetsMemory+`
+|Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`].
+
+|[[api-memory-runs]]`runs`
+|`+RunsMemory+`
+|Conversation runs with `agents.enabled`. See xref:reference/namespaces.adoc#api-runs[`memory.runs`].
+
+|[[api-memory-agents]]`agents`
+|`+AgentsMemory+`
+|Agent records and criteria with `agents.enabled`. See xref:reference/namespaces.adoc#api-agents[`memory.agents`].
+
 |===
 
 // end::Memory.attributes[]
@@ -155,7 +183,7 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 def memory.session(context: SessionContext) -> MemorySession
 ----
 
-Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`. See xref:reference/scope.adoc[Scope and sessions].
+Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions].
 
 .Parameters of `session()`
 [cols="2,3,2,6",options="header"]
@@ -175,6 +203,9 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The session names a retired agent or another store.
 
 |`TypeError`
 |`context` is not a `SessionContext`.
@@ -269,6 +300,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A message names a step outside this conversation.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -429,6 +463,77 @@ A coroutine: call it with `await`.
 
 // end::Memory.search[]
 
+// tag::Memory.lookup[]
+[#api-memory-lookup]
+=== `lookup()`
+
+[source,python]
+----
+async def memory.lookup(
+    scope: Scope,
+    identifier: str,
+    *,
+    rev: str | None = None,
+    origin: str | None = None,
+) -> list[LookupResult]
+----
+
+Reads a memory by public identifier. No ranking, embedding or model call is involved. A merged entity, expired statement or archived memory is returned as stored.
+
+A coroutine: call it with `await`.
+
+*Scope.* The caller must be able to read the memory's content. A conversation restricts observations and conversation reflections. Draft skills are hidden from every caller.
+
+.Parameters of `lookup()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Whose memory to read. Omit this parameter on a session.
+
+|`+identifier+`
+|`+str+`
+|required
+|The public identifier of the memory, such as `fact.identifier`.
+
+|`+rev+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|A specific held revision, or `None` for the current heads.
+
+|`+origin+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|The expected store origin. Omit it to use the current store.
+
+|===
+
+*Returns* `+list[LookupResult]+`. One `LookupResult` for each visible current head, or a single result for the requested revision. Derivation links are omitted.
+
+.Errors `lookup()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|An agent, team or wide scope requires agents to be enabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The identifier or revision is unavailable, forgotten, unreadable or from another origin.
+
+|`TypeError`
+|`identifier` must be a string.
+
+|`ValueError`
+|A scope names an invalid space.
+
+|===
+
+// end::Memory.lookup[]
+
 // tag::Memory.context[]
 [#api-memory-context]
 === `context()`
@@ -535,7 +640,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|Before any trace is read: there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science.
+|Agents are enabled, there is no `llm`, the `llm` mapping lacks the model `learn.model` names, the LLM has no structured output, or `learn.grouping` is `gds` with no embedder or no Graph Data Science.
 
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
 |After doing everything else: a family of traces failed. The error's `result` holds the `FlushResult`.
@@ -706,20 +811,201 @@ A coroutine: call it with `await`.
 
 // end::Memory.recall_traces[]
 
+// tag::Memory.counts[]
+[#api-memory-counts]
+=== `counts()`
+
+[source,python]
+----
+async def memory.counts(scope: Scope) -> Counts
+----
+
+Counts nodes by label in one scan, counts relationships separately and lists indexes. The scan groups by the complete label set on both engines.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires agents enabled and workspace access, including share on `org:` through a session.
+
+.Parameters of `counts()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The workspace scope.
+
+|===
+
+*Returns* `+Counts+`. The store inventory.
+
+.Errors `counts()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks workspace access.
+
+|===
+
+// end::Memory.counts[]
+
+// tag::Memory.wipe[]
+[#api-memory-wipe]
+=== `wipe()`
+
+[source,python]
+----
+async def memory.wipe(scope: Scope, *, keep_workbench: bool = True) -> int
+----
+
+Deletes memory in bounded transactions while holding the flush lock. Repeat an interrupted wipe to finish. Preserves the store origin, schema, evidence and erasure records, tombstones and withdrawals.
+
+A coroutine: call it with `await`.
+
+*Scope.* Requires agents enabled and a workspace scope or an administrator session with forget on `org:`.
+
+.Parameters of `wipe()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The workspace scope.
+
+|`+keep_workbench+` (keyword only)
+|`+bool+`
+|`+True+`
+|Keep agent and ontology records and their revisions. Pass `False` to delete these too.
+
+|===
+
+*Returns* `+int+`. The number of nodes removed.
+
+.Errors `wipe()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Agents are disabled.
+
+|`TypeError`
+|`keep_workbench` is not a boolean.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission to wipe the store.
+
+|===
+
+// end::Memory.wipe[]
+
+// tag::Memory.forget_memory[]
+[#api-memory-forget-memory]
+=== `forget_memory()`
+
+[source,python]
+----
+async def memory.forget_memory(
+    scope: Scope,
+    identifier: str,
+    *,
+    reason: str,
+    rev: str | None = None,
+    by: str | None = None,
+) -> None
+----
+
+Retires an identifier, or erases the content of just one revision. Repeating the same request has no effect. An erased head never makes an older revision current.
+
+A coroutine: call it with `await`.
+
+*Scope.* An invisible identifier raises `NotFoundError`. A session also needs forget permission on its space.
+
+.Parameters of `forget_memory()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|The reader whose access to check.
+
+|`+identifier+`
+|`+str+`
+|required
+|The public identifier returned by a memory read.
+
+|`+reason+` (keyword only)
+|`+str+`
+|required
+|One of `user_request`, `legal`, `retention_expiry` or `error`.
+
+|`+rev+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional revision id. Without it the entire identifier is retired.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional requester id. A session records its principal automatically.
+
+|===
+
+*Returns* nothing. Completes after writing a content-free tombstone in the deletion transaction.
+
+.Errors `forget_memory()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The scope requires agents to be enabled.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget.
+
+|`TypeError`
+|The identifier or scope has the wrong type.
+
+|`ValueError`
+|The reason, requester or revision is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller may read the memory but lacks forget on its space.
+
+|===
+
+// end::Memory.forget_memory[]
+
 // tag::Memory.forget[]
 [#api-memory-forget]
 === `forget()`
 
 [source,python]
 ----
-async def memory.forget(scope: Scope) -> None
+async def memory.forget(
+    scope: Scope,
+    *,
+    reason: str = 'user_request',
+    by: str | None = None,
+) -> None
 ----
 
 Deletes the scope's memory: with a `conversation_id`, that conversation and everything recorded in it in one transaction; without one, all of the user's memory in bounded, resumable transactions after a job has hidden the user. It removes what any write stage or after-pass step wrote for the scope, whether or not that stage is on now.
 
 A coroutine: call it with `await`.
 
-*Scope.* With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope (`user_id` `''`) deletes every item stored with no user.
+*Scope.* With a `conversation_id`: the conversation's messages, traces, decisions and statements go; the user's entities and relationships stay, as they belong to the user, with their mention counts recounted. Without one: everything of the user goes. The shared scope deletes shared data only when agents are off. With agents enabled, a program can forget an agent’s private memory with `Scope.agent(id)`. The agent’s runs become Unassigned.
 
 .Parameters of `forget()`
 [cols="2,3,2,6",options="header"]
@@ -730,6 +1016,16 @@ A coroutine: call it with `await`.
 |`+Scope+`
 |required
 |Whose memory to delete.
+
+|`+reason+` (keyword only)
+|`+str+`
+|`+'user_request'+`
+|One of `user_request` (the default), `legal`, `retention_expiry` or `error`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|The requester id, if known. A session uses its own principal.
 
 |===
 
@@ -749,8 +1045,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |A conversation forget is requested while the user's whole-user forget job is pending; write again after that job returns. A second whole-user `forget()` instead resumes the job.
 
+|`TypeError`
+|A scope or permission input has the wrong type.
+
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+
+|`ValueError`
+|The reason or requester id is invalid, or the scope combines incompatible deletion targets.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission to delete this content.
 
 |===
 
@@ -783,7 +1088,7 @@ async def reclaim(memory: Memory) -> int
 
 From `neo4j_agent_memory.engine`.
 
-Finishes every pending whole-user forget job, resuming each at its recorded statement and deleting its job only after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
+Finishes every pending whole-user forget job, resuming each at its recorded statement and keeping an erasure record after a confirming pass deletes nothing. It takes no user argument and has no new wait timeout.
 
 A coroutine: call it with `await`.
 
@@ -872,11 +1177,11 @@ async def run_stage(
 
 From `neo4j_agent_memory.engine`.
 
-Runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
+For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
 
 A coroutine: call it with `await`.
 
-*Scope.* A conversation scope is required. The conversation and every listed message must belong to it.
+*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs.
 
 *Needs.* The named stage's model, embedder, or other configuration requirements, as for `flush()`.
 
@@ -893,21 +1198,21 @@ A coroutine: call it with `await`.
 |`+stage+`
 |`+str+`
 |required
-|The name of a stage that processes messages. The outcome stage judges traces and conversations and cannot run here.
+|The name of a stage that processes messages, or `skills` for requested distillation with agents enabled. The outcome stage judges traces and conversations and cannot run here.
 
 |`+scope+`
 |`+Scope+`
 |required
-|The conversation to read and write.
+|The conversation to process, or the agent or workspace that can read the skill job.
 
 |`+message_ids+`
 |`+Sequence[str]+`
 |required
-|The target message ids, in any order; duplicates are ignored. At least one is required.
+|One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored.
 
 |===
 
-*Returns* `+StageReport+`. The one stage's report. A model or output failure instead raises `ProcessingError` whose result contains this one report.
+*Returns* `+StageReport+`. The stage report. A message stage reports model or output failure through `ProcessingError`. For `skills`, check the job's error code.
 
 .Errors `run_stage()` raises
 [cols="2,7",options="header"]
@@ -917,14 +1222,23 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met.
 
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A requested skill job is missing or inaccessible.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The scope has no `conversation_id`, the conversation does not exist in the scope, or a listed message is not in that conversation.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store could not read or save a requested job.
 
 |`TypeError`
 |`stage` is not a string; stage objects are internal.
 
 |`ValueError`
 |`message_ids` is empty.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller cannot read the required space.
 
 |===
 
@@ -945,7 +1259,7 @@ Runs one enabled after-pass analysis step for one user or the shared scope, with
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. A user scope or the shared scope; a conversation scope is refused. Graph-size, currentness and candidate-discovery reads are limited to the selected user, and only that user's derived items and currentness record are written.
+*Scope.* `conversation_id` must be `None`: with one the call raises `ValueError`. A user scope or the shared scope. With agents off, only that user's items and analysis record are read and written. With agents on, entity analyses use the workspace graph, salience and structural similarity also use each agent's statement graph, and retention stays scoped to the user.
 
 *Needs.* The analysis step enabled by its configuration value, plus whatever that step needs, such as Graph Data Science or an `llm`.
 

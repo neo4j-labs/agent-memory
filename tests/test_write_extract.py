@@ -207,6 +207,8 @@ async def test_same_name_twice_is_one_entity(store):
     await memory.remember(Scope("u2", conversation_id="c3"), said("Ana is here.", prefix="c"))
     await memory.remember(Scope("", conversation_id="c4"), said("Ana is shared.", prefix="d"))
     await memory.flush()
+    assert await store.read("MATCH (e:Entity) RETURN DISTINCT e.stage AS stage, e.prompt AS prompt, e.model AS model",
+                            {}) == [{"stage": "extract", "prompt": "extract-v1", "model": "fake-model"}]
     rows = await memory.store.read("MATCH (e:Entity) RETURN e.userId AS user, e.key AS key, e.mentionCount AS n ORDER BY key", {})
     assert [(r["user"], r["key"], r["n"]) for r in rows] == [
         ("u1", "u1|person|ana", 2), ("u2", "u2|person|ana", 1), (None, "|person|ana", 1)]

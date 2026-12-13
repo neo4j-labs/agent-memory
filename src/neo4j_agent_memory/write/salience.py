@@ -143,6 +143,16 @@ def degree_links(entities: Sequence[Mapping[str, Any]], mentions: Sequence[Mappi
 
 async def degree_scores(memory: Memory, user: str) -> dict[str, dict[str, float]]:
     params = {"userId": user, "relationTypes": relation_types(memory)}
+    if memory.config.agents.enabled:
+        if user == "org:":
+            links = degree_links(
+                await memory._read(Q.COMMUNITY_GRAPH_ENTITIES, params),
+                await memory._read(Q.COMMUNITY_MENTION_LINKS, params),
+                await memory._read(Q.COMMUNITY_ABOUT_LINKS, params),
+                await memory._read(Q.COMMUNITY_RELATIONS, params), [], [])
+            return {"entity": normalised_log(links["entity"])}
+        rows = await memory._read(Q.SALIENCE_STATEMENT_LINKS, params)
+        return {"statement": normalised_log(degree_links([], [], [], [], rows, [])["statement"])}
     links = degree_links(
         await memory._read(Q.COMMUNITY_GRAPH_ENTITIES, params), await memory._read(Q.COMMUNITY_MENTION_LINKS, params),
         await memory._read(Q.COMMUNITY_ABOUT_LINKS, params), await memory._read(Q.COMMUNITY_RELATIONS, params),
@@ -177,6 +187,8 @@ async def write_scores(memory: Memory, user: str, scores: Mapping[str, Mapping[s
     for label, write, clear in (("message", Q.SALIENCE_WRITE_MESSAGE, Q.SALIENCE_CLEAR_MESSAGE),
                                 ("statement", Q.SALIENCE_WRITE_STATEMENT, Q.SALIENCE_CLEAR_STATEMENT),
                                 ("entity", Q.SALIENCE_WRITE_ENTITY, Q.SALIENCE_CLEAR_ENTITY)):
+        if memory.config.agents.enabled and label != ("entity" if user == "org:" else "statement"):
+            continue
         rows = [{"id": i, "salience": round(float(s), 9)} for i, s in sorted(scores.get(label, {}).items())]
         for start in range(0, len(rows), CHUNK):
             ops.append((write, {"userId": user, "rows": rows[start:start + CHUNK]}))

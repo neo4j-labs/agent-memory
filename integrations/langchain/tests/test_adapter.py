@@ -177,8 +177,9 @@ def test_size():
 
 def test_session_history_retrieval_and_tools(memory):
     from neo4j_agent_memory import Principal, SessionContext
+    from neo4j_agent_memory.spaces import grants_user
 
-    ctx = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    ctx = SessionContext("c1", "u1", "", memory.memory.origin, Principal("u1", "human"), grants_user("u1"))
     history = MemoryChatMessageHistory(memory, ctx)
     history.add_messages([HumanMessage(BUDGET)])
     assert [message.content for message in history.messages] == [BUDGET]

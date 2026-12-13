@@ -1,4 +1,4 @@
-"""Schema version 2 (draft 5): its objects, the constraints and indexes it adds to version 1, the
+"""Schema version 2 (draft 16): its objects, the constraints and indexes it adds to version 1, the
 step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 5, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -25,10 +25,13 @@ REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "i
 KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
+KEY_CONSTRAINTS |= {"verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
 KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_identifier", "reflection_identifier",
                     "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
-ADDED = {"idx_community_user", "idx_entitypath_user", "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
-         "idx_alias_user", "idx_reasoningtrace_task_fulltext"}
+ADDED = {"idx_tombstone_identifier", "idx_community_user", "idx_entitypath_user", "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
+         "idx_alias_user", "idx_reasoningtrace_task_fulltext", "idx_conversation_space", "idx_reasoningtrace_space",
+         "idx_message_space", "idx_statement_space", "idx_entity_space", "idx_reflection_space", "idx_community_space"}
 
 
 # --- The declarations -------------------------------------------------------------------------
@@ -38,19 +41,21 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
     keys = {(key.label, key.properties) for key in v2.KEY_CONSTRAINT_OBJECTS}
     assert keys == {*((label, ("id",)) for label in (
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
-        "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias")),
+        "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
+        "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
+        "Verdict", "RunSet", "INCLUDES", "Ontology", "OntologyRevision")),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(5, False), (True, True), (5.0, True), ("5", True), (None, True), (1, True)])
-def test_only_the_integer_draft_5_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(16, False), (True, True), (16.0, True), ("16", True), (None, True), (1, True)])
+def test_only_the_integer_draft_16_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
 
-def test_version_2_is_version_1_with_each_keys_index_replaced_and_seven_indexes_added():
+def test_version_2_is_version_1_with_each_keys_index_replaced_and_fifteen_indexes_added():
     replaced = {o.name for objects in v2.REPLACED_INDEXES.values() for o in objects}
     assert replaced == REPLACED
     assert v2.DECLARED_INDEXES == (v1.DECLARED_INDEXES - REPLACED) | ADDED
@@ -72,7 +77,7 @@ def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
         "CREATE FULLTEXT INDEX idx_reasoningtrace_task_fulltext IF NOT EXISTS FOR (rt:ReasoningTrace) ON EACH [rt.task]",
     )
     drops = [s.split()[2] for s in statements if s.startswith("DROP INDEX")]
-    assert set(drops) == REPLACED | {"idx_skill_embedding"} and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
+    assert set(drops) == REPLACED | set(v2.SPACE_VECTORS) and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
     assert [m.source for m in MIGRATIONS] == [0, 1] and MIGRATIONS[-1].target == 2
 
 
@@ -364,7 +369,7 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_5_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_16_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -383,7 +388,7 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 5" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 16" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
@@ -464,9 +469,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 5; nothing was written",
+    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 16; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 5; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 16; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),
@@ -529,7 +534,7 @@ async def test_migration_retires_skill_namespaces_in_batches(store, config, capl
     assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding", "namespace")
 
     await migrate(store, config)
-    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding", "space")
     assert not await store.read("MATCH (s:Skill) WHERE s.namespace IS NOT NULL RETURN s.id", {})
     assert sorted(m for m in caplog.messages if "Skill.namespace" in m) == [
         "Retired Skill.namespace for id='draft' userId='alice' namespace='work'",
@@ -543,4 +548,24 @@ async def test_migration_retires_skill_namespaces_in_batches(store, config, capl
 
 async def test_fresh_skill_vector_index_has_no_namespace_filter(store, config):
     await setup(store, config)
-    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding", "space")
+
+
+async def test_space_backfill_uses_the_owner_of_runs_and_skill_children(store, config, monkeypatch):
+    await make_version_1_store(store)
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 1)
+    await store.write(
+        "MATCH (sk:Skill {id: 'sk1'}), (c:Conversation {id: 'c1'}) "
+        "CREATE (sk)-[:HAS_VERSION]->(v:SkillVersion {id: 'vv'})-[:HAS_STEP]->(:SkillStep {id: 'ss'}) "
+        "CREATE (v)-[:HAS_COMPONENT]->(:SkillComponent {id: 'sc'}) "
+        "CREATE (c)-[:HAS_OBSERVATION]->(:Observation {id: 'o1'}) "
+        "CREATE (:Statement:Fact {id: 'ff', userId: 'u1'})", {}
+    )
+    await migrate(store, config)
+    for label in v2.SPACE_LABELS:
+        rows = await store.read(f"MATCH (n:{label}) RETURN n.id AS id, n.space AS space, n.userId AS userId", {})
+        assert rows
+        for row in rows:
+            shared = label in ("Entity", "Alias") and row["userId"] is None
+            assert row["space"] == ("org:" if shared else "user:u1"), (label, row)
+    assert {"space", "teamId", "boundUserId", "agentId"} <= set(v2.ADDED_PROPERTIES["Statement"])

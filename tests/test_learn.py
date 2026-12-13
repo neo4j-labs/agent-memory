@@ -228,6 +228,9 @@ async def test_learn_writes_the_skill_subgraph_and_rules(store):
     report = result.stage("learn")
     assert report.written == {"families": 1, "skills": 1, "versions": 1, "steps": 2, "components": 1, "rules": 1}
     assert report.model_calls == 1 and result.complete
+    for label in ("SkillVersion", "Rule"):
+        assert await store.read(f"MATCH (s:{label}) RETURN DISTINCT s.stage AS stage, s.prompt AS prompt, s.model AS model",
+                                {}) == [{"stage": "learn", "prompt": "skills-v2", "model": "fake-model"}]
     [skill] = await skills(memory)
     assert skill["status"] == "published" and skill["userId"] == "u1" and skill["origin"] == "learn"
     assert skill["toolChain"] == ["find_booking", "change_booking"]

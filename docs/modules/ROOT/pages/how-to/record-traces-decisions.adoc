@@ -5,6 +5,7 @@ include::partial$unreleased.adoc[]
 
 Record what your agent does through the `memory.reasoning` namespace: a trace for each task, its steps, the tool calls made in each step with their arguments and results or errors, how the task ended, and the decisions the agent made with the alternatives and the reason.
 None of these calls needs a model.
+To see steps alongside messages and measure how the conversation ended, xref:how-to/record-runs.adoc[record a run].
 
 The examples record how the trip-planning assistant booked Bob's day trip to Sintra, after the first day he asked for was sold out.
 

@@ -152,3 +152,109 @@ The migration creates the constraint. Existing data has no history to backfill.
 relationship per replaced statement. Writers must preserve the previous
 content when changing a statement. Erasure must reach its revisions too.
 See `tests/test_revisions.py` for conflict handling and bounded deletion.
+
+### Draft 6 (2026-12-12)
+
+Memory items and run records carry `space`, even with agents disabled. A personal
+item has `user:<id>` and shared data has `org:`. Migration fills missing keys in
+batches, following traces, conversations and skills for their child records.
+Existing entity keys remain unchanged. With agents enabled, new entities are
+workspace items keyed with `w:`. The first agent is recorded in `createdByAgent`.
+A conversation and its run items carry `agentId`. Agent statements carry
+`agentId` and may have `boundUserId`. Team statements carry `teamId`.
+See `tests/test_levels_write.py` and `tests/test_schema_v2.py`.
+
+**Cost to NAMS.** Store one additional string on each item. Write the exact
+space key on every new item and filter reads by the permitted spaces,
+including any team grants. A missing user id alone cannot identify shared data.
+
+### Draft 7 (2026-12-12)
+
+All nine vector indexes accept an equality on `space`. Message, trace task
+and statement indexes keep `userId` and `conversationId`, and the step index
+keeps `conversationId` and `traceId`. Entity and entity name indexes keep
+`userId`, observations and reflections keep `conversationId`, and the skill
+index filters on `space` alone. Both engines accept three filterable properties.
+See `tests/test_levels_read.py` for per-space fan-out and tie order.
+
+**Range indexes.** EXPLAIN on embedded Relate and Neo4j 2026.10.2 showed
+a label scan without each index and an index seek with it on the following
+queries. The shape names are those of `tests/support/space_queries.py`.
+
+| Label indexed on `space` | Statement | Shape |
+|---|---|---|
+| Conversation | `CONVERSATIONS_LIST` | levels-user-agent |
+| ReasoningTrace | `TRACES_LIST` | levels-team |
+| Message | `RETENTION_LIST[Message]` | levels-team |
+| Statement | `RETENTION_LIST[Statement]` | levels-org |
+| Entity | `ENTITIES_BY_NAME` | levels-agent |
+| Reflection | `OUTLINE_USER_SUMMARIES` | levels-agent |
+| Community | `COMMUNITY_LARGEST` | levels-agent |
+
+**Cost to NAMS.** Seven extra range indexes. The version 1 migration drops and rebuilds all nine vector
+indexes. Allow time and disk space to rebuild them and wait for them to be
+online before serving vector searches.
+
+### Draft 8 (2026-12-12)
+
+Conversations record run details, completion time, duration and summary requests.
+Messages can link to the preceding step and record token counts. A step can link
+to an entity through `INFLUENCED`. The run reads use conversation ids and user
+partitions. NAMS writers should set the run fields they want the library to show.
+
+### Draft 9 (2026-12-12)
+
+Agents, immutable criteria revisions and timeline markers have unique ids.
+An agent links to its criteria history through `HAS_CRITERIA`. Deleting an agent
+preserves the record and marks its old runs with `formerAgentId`. NAMS should use
+the agent creation and update calls to maintain revisions and markers.
+
+### Draft 10 (2026-12-12)
+
+Agents place stage results by space. NAMS writers must use the workspace for entities
+and relations, agent keys for domain statements and summaries, and user keys for
+personal statements. Record the agent on agent-owned results. Keep the user's id on
+observations and conversation summaries. Set `boundUserId` on an agent statement until
+messages from two distinct users of the same agent corroborate it.
+
+### Draft 11 (2026-12-12)
+
+`EntityContribution` has a unique id and links to its entity by `CONTRIBUTES_TO`.
+NAMS writers must record a contribution for a description or the next choice can
+replace it. The quota uses `PipelineMeta.used` per agent per UTC day.
+
+### Draft 12 (2026-12-12)
+
+Memory writes record the stage, prompt, model and principal where available.
+Revision history retains the attribution of each write. NAMS readers may
+omit unavailable attribution fields. Writers must clear obsolete stamps on edits.
+
+### Draft 13 (2026-12-12)
+
+Forgetting writes a content-free `Tombstone` and whole-user jobs retain the
+erasure cutoff and requester on `PipelineMeta`. A `Withdrawal` records a revision
+leaving a space. Both labels have a unique id and tombstones have a range index
+on the memory identifier. An emptied revision retains its place in history. An emptied head retains its
+space and the user or conversation binding needed to authorize later revisions.
+NAMS must retain the records across wipes and consult them during restore.
+
+### Draft 14 (2026-12-12)
+
+The conversation records the latest judge request and any failure. Human and model
+assessments are immutable `Verdict` nodes with unique ids linked by `HAS_VERDICT`.
+NAMS must append each assessment and keep the previous ones to retain the history.
+
+### Draft 15 (2026-12-12)
+
+Each frozen `RunSet` has a unique id, a held-out flag and an erased-member count.
+Each `INCLUDES` relationship also has a unique id. NAMS must create both constraints
+and preserve membership ids on copy. Workspaces with agents off need no data rewrite.
+
+### Draft 16 (2026-12-12)
+
+Distillation jobs record the requested conversations, agent and stage.
+Skills record drift and publication metadata. On leaving the workspace, a skill
+adds its old revision to `withdrawnRevs`. Preserve these ids so recovery can
+distinguish a later publication from a stale copy. Versions and steps record coverage,
+with warnings on the version and dependencies on the steps. NAMS readers must filter
+by space and publication status. They can ignore the new quality fields.

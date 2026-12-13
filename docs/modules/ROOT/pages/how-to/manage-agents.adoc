@@ -1,0 +1,47 @@
+= Manage agents
+:description: Register an agent, revise the criteria for success, move runs to it and retire its id.
+
+include::partial$unreleased.adoc[]
+
+Use a trusted workspace scope or a session with permission to share workspace memory.
+Set `agents.enabled` to `True` when configuring the memory.
+Agents are off by default.
+
+== Register the agent and revise the criteria
+
+Give the agent a permanent id and a display name.
+Supply up to twenty success criteria.
+A change to the list creates a new numbered revision and a timeline marker.
+Use the revision number to read an earlier list.
+
+[source,python]
+----
+include::example$workbench/manage_agents.py[tags=agent]
+----
+
+A program may name the editor with `by`.
+A session records its principal and refuses a `by` argument.
+
+== Assign runs and retire the id
+
+A run with no agent is Unassigned.
+Use `runs.assign()` to move one or more runs to an active agent.
+An unknown run or agent leaves the whole batch unchanged.
+A run cannot be assigned to the empty id.
+
+[source,python]
+----
+include::example$workbench/manage_agents.py[tags=assign]
+----
+
+The output shows the original criteria, the assigned run, then its return to Unassigned after deletion.
+
+[source,text]
+----
+include::example$workbench/manage_agents.out[]
+----
+
+A deleted agent keeps its id, criteria and private memory.
+Its runs keep the former agent id in the graph.
+Use `agents.list(include_deleted=True)` through a workspace session to include retired agents.
+See xref:explanation/memory-model.adoc[] for what moves with a run and xref:how-to/record-runs.adoc[] for recording one.

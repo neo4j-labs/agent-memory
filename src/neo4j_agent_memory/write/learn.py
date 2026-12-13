@@ -897,17 +897,21 @@ def _grounding_rows(source_id: str, refs: Sequence[Ref], extra: Mapping[str, Any
     return rows
 
 
-async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str, now: Any) -> list[tuple[str, dict[str, Any]]]:
+async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str, now: Any,
+                      *, job_id: str | None = None) -> list[tuple[str, dict[str, Any]]]:
     """One family's writes, in order: the skill, the skill version and its SUPERSEDES link, its
     steps, components and members; its rules with their grounding links (`learn.rules`); the
     grounding links of its steps and components (`learn.grounding`); then its decision traces
     (`learn.decisions`)."""
-    memory, config = run.memory, run.memory.config.learn
+    memory = run.memory
+    config = run.stage.config if job_id is not None else memory.config.learn
     params = scope.params()
     plan_, result = done.plan, done.result
     family = plan_.family
     old = plan_.skill
     sid = old["id"] if old else skill_id(params["userId"], family.leader.id)
+    if job_id is not None:
+        sid = skill_id("agent:" + (scope.agent_id or ""), job_id)
     member_ids = sorted(family.ids)
     vid = "sv-" + derived_id("skill-version", sid, digest, *member_ids)
     if config.linear_history and old and old.get("versionId") and old["versionId"] != vid:
@@ -929,7 +933,7 @@ async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str,
         "retiredAt": None if result.usable else now, "retiredReason": None if result.usable else "empty",
     }
     ops: list[tuple[str, dict[str, Any]]] = [
-        (Q.SKILL_WRITE, {**params, "now": now, "skills": [{**mint(), "id": sid, "leaderTraceId": family.leader.id, "props": props}]}),
+        (Q.SKILL_WRITE, {**params, "now": now, "skills": [{**mint("learn", run.memory.config.learn.prompt, run.model), "id": sid, "leaderTraceId": family.leader.id, "props": props}]}),
     ]
     if old:  # this version id may have been written before, from another reply
         ops += [(cypher, {**params, "skillId": sid, "versionId": vid}) for cypher in
@@ -974,7 +978,7 @@ async def _family_ops(run: StageRun, done: Distilled, scope: Scope, digest: str,
         rules = []
         for rule, vector in zip(result.rules, done.rule_embeddings):
             said = min((r.created_at for r in rule.sources if r.created_at is not None), default=None)
-            rules.append({**mint(), "id": rule.id, "text": rule.text, "category": rule.topic, "saidAt": said, "embedding": vector})
+            rules.append({**mint("learn", run.memory.config.learn.prompt, run.model), "id": rule.id, "text": rule.text, "category": rule.topic, "saidAt": said, "embedding": vector})
         ops.append((Q.RULES_WRITE, {**params, "now": now, "rules": rules}))
         links: dict[str, list[dict[str, Any]]] = {}
         for rule in result.rules:
@@ -1023,7 +1027,7 @@ async def _decision_ops(run: StageRun, done: Distilled, scope: Scope) -> list[tu
         run.count("pruned_decisions", len(stale))
     if not decisions:
         return ops
-    rows = [{**mint(), "id": d.id, "props": {
+    rows = [{**mint("learn", run.memory.config.learn.prompt, run.model), "id": d.id, "props": {
         "conversationId": d.trace.conversation_id, "text": d.text, "chosen": d.chosen, "alternatives": d.alternatives,
         "reason": d.reason, "outcome": d.outcome, "status": "decided", "saidAt": d.source.created_at,
         "origin": LEARN_ORIGIN, "traceId": d.trace.id, "embedding": d.embedding}} for d in decisions]

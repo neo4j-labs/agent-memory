@@ -493,7 +493,7 @@ def reciprocal_rank_fusion(kind: str, legs: Legs, rrf_k: int, weights: Mapping[s
         for rank, row in enumerate(rows, start=1):
             hit = fused.get(row["id"])
             if hit is None:
-                fused[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
+                fused[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]}, row.get("conflictId"))
                 score[row["id"]] = 0.0
             else:
                 hit.scores[leg] = row["score"]
@@ -522,7 +522,7 @@ def _merge(kind: str, spec: _Kind, legs: list[tuple[str, list[dict[str, Any]]]],
         for row in rows:
             hit = merged.get(row["id"])
             if hit is None:
-                merged[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]})
+                merged[row["id"]] = Hit(kind, row["id"], spec.build(row), {leg: row["score"]}, row.get("conflictId"))
             else:
                 hit.scores[leg] = row["score"]
     return [merged[id_] for id_ in _interleaved_ids(legs)][:k]

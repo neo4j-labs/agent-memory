@@ -1,0 +1,131 @@
+"""Contribution choice, replacement and removal on both stores."""
+
+from datetime import datetime, timedelta, timezone
+
+from neo4j_agent_memory import Memory, Scope
+from neo4j_agent_memory.write.contributions import refresh, remove
+from test_write_extract import Embedder, said
+from write_fakes import ScriptedLLM, ent, extract_reply
+
+
+async def versions(store):
+    return await store.read(
+        "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) RETURN c.agentId AS agent, "
+        "c.description AS description, c.runIds AS runs, e.description AS chosen, e.rev AS rev, "
+        "c.rev AS version, c.parentRevs AS parents, e.aliases AS aliases ORDER BY agent", {},
+    )
+
+
+async def test_explicit_contributions(store, config):
+    now = datetime.now(timezone.utc)
+    embedder = Embedder()
+    memory = Memory(store, embedder, config.with_values({"agents.enabled": True}), clock=lambda: now)
+    await memory.setup()
+    add = memory.long_term.add_entity
+    a, b = Scope("u", agent_id="a"), Scope("v", agent_id="b")
+    first = await add(a, "Delta", "Company", description="First")
+    now += timedelta(days=1)
+    second = await add(b, "DELTA", "Company", description="Second")
+    rows = await versions(store)
+    assert first.id == second.id and second.description == "Second"
+    assert [(r["agent"], r["description"], r["runs"]) for r in rows] == [("a", "First", []), ("b", "Second", [])]
+    assert rows[0]["aliases"] == ["DELTA"]
+    now += timedelta(days=1)
+    await add(a, "Delta", "Company", description="Third")
+    a_row, b_row = await versions(store)
+    assert a_row["chosen"] == "Third" and a_row["parents"] == [rows[0]["version"]]
+    assert b_row["version"] == rows[1]["version"]
+    assert await remove(memory, "b", since=now) == 0
+    assert await remove(memory, "a") == 1
+    (last,) = await versions(store)
+    assert last["chosen"] == "Second" and last["rev"] != a_row["rev"]
+    assert embedder.texts[-1] == "Delta: Second"
+    assert await remove(memory, "b") == 1
+    assert not await store.read("MATCH (e:Entity) RETURN e.id", {})
+
+
+async def test_support_and_verdict_over_newer_description(store, config):
+    now = datetime.now(timezone.utc)
+    llm = ScriptedLLM(lambda text: extract_reply([ent("Delta", "organization", desc)])(text))
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "extract.enabled": True}),
+                    llm=llm, clock=lambda: now)
+    await memory.setup()
+    for i, desc in enumerate(["First", "Second", "Second"]):
+        now += timedelta(days=1)
+        await memory.remember(Scope("user", f"r{i}", agent_id="a" if i == 0 else "b"),
+                              said("Delta is a company", prefix=f"m{i}"))
+        await memory.flush()
+    a, b = await versions(store)
+    assert a["runs"] == ["r0"] and b["runs"] == ["r1", "r2"] and a["chosen"] == "Second"
+    result = await memory.long_term.add_entity(Scope("user", agent_id="c"), "Delta", "organization", description="Third")
+    assert result.description == "Second"
+    await store.write_batch([("MATCH (c:Conversation {id:'r0'}) CREATE (c)-[:HAS_VERDICT]->"
+                              "(:Verdict {id: 'winner', value:'success', source:'human'})", {})])
+    await refresh(memory, "r0")
+    assert (await versions(store))[0]["chosen"] == "First"
+
+
+async def test_reassignment_moves_only_whole_contributions(store, config):
+    llm = ScriptedLLM(extract_reply([ent("Delta", "organization", "A company")]))
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "extract.enabled": True}), llm=llm)
+    await memory.setup()
+    workbench = Scope.workspace()
+    for agent in ("a", "b", "c"):
+        await memory.agents.create(workbench, agent, name=agent)
+    for agent, cid in (("a", "first"), ("a", "second"), ("b", "third")):
+        await memory.remember(Scope("u", cid, agent_id=agent), said("Delta is a company", prefix=cid))
+        await memory.flush()
+    await memory.runs.assign(workbench, ["first", "third"], agent_id="c")
+    a, c = await versions(store)
+    assert (a["agent"], a["runs"]) == ("a", ["first", "second"])
+    assert (c["agent"], c["runs"]) == ("c", ["third"])
+    await memory.runs.assign(workbench, ["third"], agent_id="a")
+    (combined,) = await versions(store)
+    assert (combined["agent"], combined["runs"]) == ("a", ["first", "second", "third"])
+
+
+async def test_admin_description_has_priority_even_after_a_later_write(store, config):
+    now = datetime.now(timezone.utc)
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}), clock=lambda: now)
+    await memory.setup()
+    add = memory.long_term.add_entity
+    await add(Scope("u", agent_id="a"), "Delta", "Company", description="Verified")
+    await store.write("MATCH (c:EntityContribution {agentId:'a'}) SET c.source='admin'", {})
+    now += timedelta(days=1)
+    entity = await add(Scope("u", agent_id="b"), "Delta", "Company", description="Newer")
+    assert entity.description == "Verified"
+
+
+async def test_multiple_agents_move_to_one_entity_in_one_batch(store, config):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    llm = ScriptedLLM(lambda text: extract_reply([ent("Delta", "organization", desc)])(text))
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "extract.enabled": True}),
+                    llm=llm, clock=lambda: now)
+    await memory.setup()
+    w = Scope.workspace()
+    for agent in ("a", "b", "c", "d", "target"):
+        await memory.agents.create(w, agent, name=agent)
+    for agent, desc in (("a", "Supported"), ("b", "Recent"), ("c", "Later"), ("d", "Latest")):
+        now += timedelta(days=1)
+        await memory.remember(Scope("user", agent, agent_id=agent), said("Delta is a company", prefix=agent))
+        await memory.flush()
+    await memory.verdicts.record(w, conversation_id="a", value="success")
+    for ids in (["a", "b"], ["c", "d"]):
+        assert await memory.runs.assign(w, ids, "target") == 2
+    [combined] = await versions(store)
+    assert (combined["agent"], combined["runs"]) == ("target", ["a", "b", "c", "d"])
+    assert combined["description"] == combined["chosen"] == "Supported"
+
+
+
+async def test_relationship_is_workspace_wide_and_later_properties_win(store, config):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    a = Scope("u", agent_id="a")
+    b = Scope("v", agent_id="b")
+    one = await memory.long_term.add_entity(a, "Erin", "Person")
+    two = await memory.long_term.add_entity(b, "Jules", "Person")
+    first = await memory.long_term.add_relationship(a, one.id, two.id, "KNOWS", properties={"since": 2024})
+    last = await memory.long_term.add_relationship(b, one.id, two.id, "KNOWS", properties={"since": 2025})
+    assert first.id == last.id
+    assert await store.read("MATCH ()-[r:KNOWS]->() RETURN r.since AS since", {}) == [{"since": 2025}]

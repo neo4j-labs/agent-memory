@@ -90,7 +90,7 @@ class ProbeStage:
                 "saidAt": message.created_at,
                 "messageIndex": message.index,
             }
-            result.rows.append({**mint(), "id": derived_id("statement", self.name, self.prompt, message.id, str(ordinal)), "props": props})
+            result.rows.append({**mint(self.name, self.prompt, run.model), "id": derived_id("statement", self.name, self.prompt, message.id, str(ordinal)), "props": props})
         vectors = await run.embed([row["props"]["text"] for row in result.rows]) if self.embeds else [None] * len(result.rows)
         for row, vector in zip(result.rows, vectors):
             row["props"]["embedding"] = vector

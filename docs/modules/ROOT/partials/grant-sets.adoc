@@ -1,0 +1,50 @@
+[#grant-sets]
+== Grant sets
+
+The functions in `neo4j_agent_memory.spaces` return tuples of `Grant` values.
+Pass a tuple as `SessionContext.grants`.
+The default empty tuple gives no access.
+The application supplies these grants after authenticating the principal.
+
+Pass the user id to `grants_user`, the user and agent ids to `grants_user_agent`, or the agent id to `grants_agent_wide`.
+These three functions also accept an optional `team` id.
+Pass the team id to `grants_team_writer`.
+The other functions take no arguments.
+
+[cols="2,3",options="header"]
+|===
+|Function |Grants
+
+|`grants_user`
+|Write and forget in that user's space. Read the workspace and the optional team.
+
+|`grants_user_agent`
+|The user grants above, plus write in the agent's space.
+
+|`grants_agent_wide`
+|Read the agent, workspace and optional team, plus numbers on `user:*`.
+
+|`grants_workspace`
+|Read runs on `user:*`. Read `agent:*`, `team:*` and `org:`. Share on all four. Forget on `agent:*` and `team:*`.
+
+|`grants_workspace_admin`
+|The workspace grants, plus write and forget on `org:`.
+
+|`grants_org_read`
+|Read `org:`.
+
+|`grant_admin`
+|Write `org:`.
+
+|`grants_team_writer`
+|Write the named team. Add this tuple to another set to allow direct team writes.
+|===
+
+`check(session, permission, space)` returns `None` if the session has that permission on the given space and raises `VisibilityError` otherwise.
+A read may still be restricted to part of that space.
+`readable(caller)` returns a tuple of `ReadableSpace` values for a session or scope.
+Each value gives the space key or pattern in `space`, its optional read restriction in `part`, and the readable user bindings in `bound_to`.
+An empty tuple of bindings permits only unbound agent items. A single `"*"` permits every binding.
+A session uses its memory's configuration.
+For a program scope, pass `enabled=False` to describe the single partition available when agents are off, the default configuration.
+See xref:explanation/scope-and-isolation.adoc#session-permissions[Session permissions].

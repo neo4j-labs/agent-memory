@@ -43,6 +43,7 @@ from neo4j_agent_memory._scope_filter import (
 )
 from neo4j_agent_memory.stores import RelateStore
 from support.query_catalog import QUERY_NAMES, SAMPLES, sample_params, statements
+from support.space_queries import space_targets
 
 ALLOWLIST = Path(__file__).with_name("plan_allowlist.toml")
 ENGINES = ("neo4j", "relate")
@@ -193,6 +194,13 @@ async def seeded(store) -> None:
     await store.write(SEED, {"users": USERS, "now": now})
     await store.write(SEED_LINKS, {"users": USERS, "now": now})
     await store.write(SEED_SHARED, {"now": now})
+    await store.write(
+        "MATCH (e:Entity) WHERE e.userId IS NOT NULL CREATE (:EntityContribution "
+        "{id: e.id + '-writer', agentId: e.userId})-[:CONTRIBUTES_TO]->(e)", {})
+    # Give the planner representative index samples for the space variants too.
+    for label in ("Conversation", "ReasoningTrace", "Message", "Statement", "Entity", "Reflection", "Community"):
+        await store.write(f"MATCH (n:{label}) SET n.space = CASE WHEN n.userId IS NULL THEN 'org:' "
+                          "ELSE 'user:' + n.userId END", {})
 
 
 # --- Plans ----------------------------------------------------------------------------------------
@@ -236,6 +244,7 @@ async def explain_all(engine: str, tmp_path: Path) -> dict[tuple[str, str], list
     targets = [(name, label, text_to_run(cypher, scope), sample_params(name, cypher, scope))
                for name, cypher in scoped().items() if runs_on(engine, cypher)
                for label, scope in shapes(cypher, name).items()]
+    targets.extend(entry for entry in space_targets() if runs_on(engine, entry[2]))
     planner = _neo4j_plans if engine == "neo4j" else _relate_plans
     out: dict[tuple[str, str], list[str] | str] = {}
     async with planner(tmp_path) as explain:
@@ -311,6 +320,7 @@ def allowlist() -> dict[tuple[str, str, str], tuple[str, int]]:
 
 def test_the_allowlist_names_only_statements_and_shapes_that_exist():
     known = {(name, shape) for name, cypher in scoped().items() for shape in shapes(cypher, name)}
+    known.update((name, shape) for name, shape, _, _ in space_targets())
     unknown = sorted({(statement, shape) for _, statement, shape in allowlist()} - known)
     assert not unknown, f"allow-list entries for no scoped statement or shape: {unknown}"
 

@@ -63,6 +63,9 @@ def test_scope_refuses_empty_optional_ids(field):
 def test_config_values_have_dotted_names():
     flat = MemoryConfig().to_dict()
     assert flat == {
+        "agents.enabled": False,
+        "skills.coverage_min": 0.6,
+        "agents.max_items_per_day": None,
         "embedding.model": None,
         "embedding.dimensions": 1536,
         "embedding.max_input_bytes": 8000,
@@ -460,6 +463,10 @@ def test_config_values_have_dotted_names():
         "outcome.model": None,
         "outcome.prompt": "outcome-v1",
         "outcome.conversations": False,
+        "outcome.runs": False,
+        "outcome.criteria_prompt": "outcome-criteria-v1",
+        "runs.daily_window": 3,
+        "runs.empty_answer_keys": ("found", "error"),
         "outcome.roles": ("user", "assistant", "tool"),
         "outcome.min_messages": 2,
         "outcome.rejudge_growth": 0.5,

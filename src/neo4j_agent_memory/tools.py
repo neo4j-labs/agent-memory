@@ -326,6 +326,8 @@ def _check_binding(name: str, scope: Scope | SessionContext, read: str) -> None:
     """The scope and `read` a known tool is bound with."""
     if not isinstance(scope, (Scope, SessionContext)):
         raise TypeError(f"scope must be a neo4j_agent_memory.Scope or SessionContext, got {type(scope).__name__}")
+    if isinstance(scope, Scope) and scope._wide:
+        raise ValueError("memory tools cannot bind a wide scope")
     if read not in _READS:
         raise ValueError(f"read must be one of {list(_READS)}, got {read!r}")
     if name in _WRITES and isinstance(scope, Scope) and scope.conversation_id is None:

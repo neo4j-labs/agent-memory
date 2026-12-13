@@ -43,7 +43,22 @@ xref:reference/memory.adoc#read-only[What `read_only` covers] shows `remember()`
 
 include::partial$generated/api-errors.adoc[tag=NotFoundError]
 
+include::partial$generated/api-errors.adoc[tag=QuotaError]
+
+During a flush the affected window stays pending and follows the configured failure policy.
+A later flush can retry it after midnight UTC or after the limit changes.
+
+include::partial$generated/api-errors.adoc[tag=VisibilityError]
+
+A session checks permissions even when agents are off, the default.
+Missing permission for a change raises this error before the change is made.
+A read that asks for a forbidden kind raises it too.
+An individual item outside the readable spaces is absent from the result.
+
 include::partial$generated/api-errors.adoc[tag=ScopeError]
+
+Binding a session with an origin different from the store's also raises this error.
+Use the value of `memory.origin` after setup.
 
 include::partial$generated/api-errors.adoc[tag=IdConflictError]
 

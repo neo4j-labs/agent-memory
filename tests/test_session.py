@@ -11,6 +11,7 @@ import pytest
 
 from neo4j_agent_memory import Grant, Memory, Principal, Scope, ScopeError, SessionContext
 from neo4j_agent_memory.session import MemorySession
+from neo4j_agent_memory.spaces import grants_user
 
 USER = Principal("alice", "human")
 CONTEXT = SessionContext("weekend", "alice", "traveller", "store:trip", USER, team_id="guides")
@@ -64,24 +65,37 @@ def test_an_immutable_context_copies_grants_and_deduplicates_in_order():
     assert shared.team_id is None and shared.grants == ()
 
 
+def _context(memory, user="alice", conversation="weekend"):
+    return replace(CONTEXT, origin=memory.origin, user_id=user, session_id=conversation, grants=grants_user(user))
+
+
 def _scoped_methods(memory):
     # Discover namespaces from the memory, independently of the view's allowlist.
     targets = {"": memory}
-    targets.update({k: v for k, v in vars(memory).items()
-                    if not k.startswith("_") and type(v).__module__.startswith("neo4j_agent_memory.namespaces")})
+    for key in dir(memory):
+        if key.startswith("_"):
+            continue
+        if isinstance(inspect.getattr_static(memory, key), property) and not memory.config.agents.enabled:
+            continue
+        value = getattr(memory, key)
+        if type(value).__module__.startswith("neo4j_agent_memory.namespaces"):
+            targets[key] = value
     for namespace, obj in targets.items():
-        for name, method in inspect.getmembers(obj, inspect.ismethod):
+        for name, _ in inspect.getmembers(type(obj), inspect.isfunction):
+            method = getattr(obj, name)
             if not name.startswith("_") and "scope" in inspect.signature(method).parameters:
                 yield namespace, name, method
 
 
-async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the_binding(store, config, monkeypatch):
-    memory = Memory(store, config=config)
+@pytest.mark.parametrize("enabled", (False, True))
+async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the_binding(store, config, monkeypatch, enabled):
+    memory = Memory(store, config=config.with_values({"agents.enabled": enabled}))
     with pytest.raises(TypeError, match="SessionContext"):
         memory.session(CHAT)
+    await memory.setup()
     for name in ("read", "write", "write_batch"):
         monkeypatch.setattr(store, name, AsyncMock(side_effect=AssertionError(f"unexpected {name}")))
-    session = memory.session(CONTEXT)
+    session = memory.session(_context(memory))
     assert isinstance(session, MemorySession)
     assert not any(hasattr(session, name) for name in ("store", "setup", "close", "session"))
     seen = set()
@@ -93,11 +107,16 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
             parameters=[p for p in sig.parameters.values() if p.name not in {"scope", "session_id", "by"}]
         )
         for key in ("scope", "user_id", "agent_id", "space", "by", "team_id", "session_id"):
+            if key == "agent_id" and "agent_id" in sig.parameters:
+                # A workbench caller can select a target agent, never the caller.
+                continue
             with pytest.raises(ValueError, match=key):
                 await bound(**{key: "other"})
         with pytest.raises(ValueError, match="Scope"):
             await bound(Scope("other"))
     assert {"", "short_term", "long_term", "reasoning", "retention"} <= seen
+    if enabled:
+        assert {"agents", "runs", "review", "skills", "ontologies"} <= seen
     with pytest.raises(ValueError, match="Scope"):
         await session.remember([{**MESSAGE, "metadata": {"data": [Scope("other")]}}])
     with pytest.raises(ValueError, match="Scope"):
@@ -107,7 +126,7 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
 async def test_delegation_and_conversation_ownership(store, config):
     memory = Memory(store, config=config)
     await memory.setup()
-    session = memory.session(CONTEXT)
+    session = memory.session(_context(memory))
     [message] = await session.remember([MESSAGE])
     conversation = await session.short_term.get_conversation()
     assert conversation == await memory.short_term.get_conversation(CHAT)
@@ -126,7 +145,7 @@ async def test_delegation_and_conversation_ownership(store, config):
     await session.reasoning.complete_trace(trace.id, success=True)
     assert await session.reasoning.get_trace_with_steps(trace.id) == await memory.reasoning.get_trace_with_steps(CHAT, trace.id)
     assert await session.retention.archived() == await memory.retention.archived(CHAT)
-    foreign = memory.session(replace(CONTEXT, user_id="bob"))
+    foreign = memory.session(_context(memory, user="bob"))
     assert await foreign.short_term.get_conversation() is None
     with pytest.raises(ScopeError):
         await foreign.remember([MESSAGE])
@@ -137,7 +156,7 @@ async def test_delegation_and_conversation_ownership(store, config):
 async def test_new_conversations_use_the_session_id(first, store, config):
     memory = Memory(store, config=config)
     await memory.setup()
-    session = memory.session(CONTEXT)
+    session = memory.session(_context(memory))
     if first == "message":
         await session.short_term.add_message("user", "hello")
     elif first == "trace":
@@ -150,7 +169,7 @@ async def test_new_conversations_use_the_session_id(first, store, config):
 async def test_sessions_do_not_share_state_or_forget_the_whole_user(store, config):
     memory = Memory(store, config=config)
     await memory.setup()
-    sessions = [memory.session(replace(CONTEXT, session_id=c)) for c in ("today", "tomorrow")]
+    sessions = [memory.session(_context(memory, conversation=c)) for c in ("today", "tomorrow")]
     await asyncio.gather(*(session.remember([MESSAGE]) for session in sessions))
     await sessions[0].forget()
     assert await sessions[0].short_term.get_conversation() is None

@@ -118,6 +118,36 @@ include::partial$known-limits/flush-whole-store.adoc[]
 
 include::partial$known-limits/lone-window.adoc[]
 
+== Processing runs with agents enabled
+
+The worker takes the current agent from the conversation.
+A run with none belongs to the Unassigned bucket, `agent:`.
+Extraction and resolution share the workspace entity graph.
+Reconciliation works within one space at a time.
+The speaker classification in `distill-v3` separates personal statements from domain statements.
+The latter stay bound to one user until another user corroborates the fact through the same agent or a reviewer approves release.
+Observations and conversation reflections retain the source user.
+Period and recurring summaries across users stay in the agent space.
+
+Community detection and summaries, entity structure, node similarity, resolution, paths, link prediction and betweenness work on the workspace entity graph.
+Salience and structural embeddings process workspace entities together and agent statements separately for each agent.
+An agent statement can bring in only the entities it is about.
+Shared entities, corroborated facts and summaries over several users can all be wider than their inputs.
+See xref:explanation/memory-model.adoc[] for the safeguards and the risk of misclassifying personal data.
+
+== Who wrote a revision
+
+A content or space change records the operation that wrote it.
+A processing stage also records its prompt and model when it used one.
+An explicit write records the session principal, or the program's optional `by` id without guessing its kind.
+A replay that changes nothing keeps the previous writer.
+For records created before provenance was available these fields remain unknown.
+
+The xref:reference/results.adoc[lookup result] describes one revision.
+Choosing a different entity description after a verdict or removal records `choose` without a principal.
+A publication that moves a skill records `publish` on the skill itself.
+Looking up the original version still shows the writer of that version.
+
 == Related
 
 * xref:how-to/flush.adoc[]: calling `flush` and reading what it returns.

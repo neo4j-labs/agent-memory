@@ -128,6 +128,8 @@ async def write_once(
     values: Values,
     send: Callable[[str, str], Awaitable[None]],
     read_back: Callable[[str], Awaitable[Row | None]],
+    *,
+    space: str | None = None,
 ) -> tuple[str, Row | None]:
     """Write one record under `rule`, with the caller's id `record_id` (from `caller_id`) or a new
     one: `send(statement, id)` writes it with the statement given, and `read_back(id)` reads it in
@@ -139,7 +141,16 @@ async def write_once(
         if record_id is not None:
             held = await io.read(rule.held, {rule.held_param: record_id})
             if held:
-                if held[0]["owner"] != scope.params()["userId"]:
+                row = held[0]
+                if space is not None:
+                    # A team or an agent has no userId. Neither shares an id space
+                    # with the old unowned records or with another agent's binding.
+                    foreign = (row["space"] or "org:") != space or row["boundUserId"] not in (None, scope.user_id)
+                    if row["space"] is None:
+                        foreign = row["owner"] != scope.params()["userId"] or space.startswith(("agent:", "team:"))
+                else:
+                    foreign = row["owner"] != scope.params()["userId"]
+                if foreign:
                     raise ScopeError(f"{rule.kind} {record_id} belongs to another scope")
                 check_held(values, rule.kind, record_id, held[0], rule.label)
                 return record_id, held[0]

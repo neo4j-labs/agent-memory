@@ -1,0 +1,91 @@
+"""Additional EXPLAIN targets for agent-enabled reads. Keep parameter values out of statement text."""
+
+from pathlib import Path
+import re
+from typing import Any, Iterator
+
+from neo4j_agent_memory import _lookup, queries as Q
+from neo4j_agent_memory._levels import filters, variant
+from neo4j_agent_memory._scope_filter import PERSONAL_ENTITY, SUMMARY_VECTORS, distinct_spaces, vector_label
+from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.spaces import readable
+from support.query_catalog import sample_params, statements
+from support.run_queries import run_targets
+
+
+def space_reads() -> dict[str, str]:
+    """Queries used by composite reads, and by the namespace reads (which share files with writes)."""
+    selected = set("""
+        ENTITY_BY_ID ENTITIES_BY_NAME RELATED_ENTITIES TRACE_GET TOOL_STATS TRACES_LIST TRACE_STEPS
+        CONVERSATION_GET CONVERSATIONS_LIST CONVERSATION_MESSAGES CONVERSATION_RECENT_MESSAGES
+        RETENTION_LIST RETENTION_OF_OBSERVATIONS RETENTION_OF_STATEMENTS RETENTION_OF_MESSAGES
+        RECENCY_REFERENCE_USER RECENCY_REFERENCE_SHARED GdsGraph.PROJECT_USER_GRAPH GdsGraph.PAGERANK_STREAM
+    """.split())
+    for module in ("context", "search", "_trace_search", "recall", "summaries", "graph_legs", "supersession"):
+        text = Path(Q.__file__).with_name(module + ".py").read_text()
+        selected.update(re.findall(r"\bQ\.(\w+)", text))
+    return {**SUMMARY_VECTORS, **{name: query for name, query in statements().items()
+            if re.split(r"[\[(]", name)[0] in selected}}
+
+
+def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
+    """Every distinct text. Wildcards use two sample keys and all scope values are parameters."""
+    yield from run_targets()
+    for name in ("EXISTING", "RECORD", "OUTCOME", "READ", "LINKS"):
+        text = getattr(Q.PlacedDecision, name)
+        yield f"PLACED_DECISION_{name}", "as written", text, sample_params(name, text, {"personalSpace": "user:u1"})
+    for name in ("CORROBORATE_STATEMENTS", "ENTITY_CONTRIBUTIONS", "CONTRIBUTIONS_WRITE", "CONTRIBUTION_ENTITIES",
+                 "CONTRIBUTIONS_DELETE", "CONTRIBUTION_CHOICE", "UNSUPPORTED_ENTITY_DELETE"):
+        text = getattr(Q, name)
+        yield name, "as written", text, sample_params(name, text)
+    yield "PERSONAL_ENTITY", "levels", PERSONAL_ENTITY, {"userId": "u1", "space": "user:u1"}
+    for label in ("Message", "ReasoningTrace", "Statement", "Entity", "Skill", "Observation", "Reflection"):
+        yield f"DISTINCT_SPACES[{label}]", "levels", distinct_spaces(label), {"prefix": "user:"}
+    for name in ("HELD", "SKILL_VERSION", "CONTRIBUTION"):
+        text = getattr(_lookup, name)
+        yield f"LOOKUP_{name}", "as written", text, sample_params(name, text)
+    for label in (*_lookup.MEMORY_LABELS, "MemoryRevision"):
+        text = _lookup.heads(label)
+        yield f"LOOKUP_HEADS[{label}]", "as written", text, sample_params("heads", text)
+    seen = set()
+    for shape, scope in (
+        ("user-agent", Scope("u1", "u1-c1", agent_id="a")),
+        ("team", Scope("u1", agent_id="a", team_id="t")),
+        ("user", Scope("u1")),
+        ("agent", Scope.agent("a")),
+        ("workspace", Scope.workspace()),
+        ("pending", Scope.workspace()),
+        ("org", Scope("")),
+    ):
+        def visibility():
+            return filters(readable(scope), {"u3"} if shape == "pending" else set(), scope.conversation_id)
+
+        def emit(name, text, args):
+            if text not in seen:
+                seen.add(text)
+                yield name, f"levels-{shape}", text, sample_params(name, text, args)
+
+        f = visibility()
+        yield from emit("LOOKUP_EMPTY_HEAD", _lookup.empty_head(f), f.params)
+        for label in _lookup.MEMORY_LABELS:
+            f = visibility()
+            if not f.keys[label]:
+                continue
+            yield from emit(f"LOOKUP[{label}]", _lookup.match(label, f), f.params)
+            if label != "Skill":
+                yield from emit(f"CONTEXT_CONFLICT[{label}]", _lookup.conflicts(label, f), f.params)
+        for label in ("Message", "Observation", "Reflection"):
+            f = visibility()
+            if not f.keys[label]:
+                continue
+            yield from emit(f"VISIBLE_IDS[{label}]", f.visible_ids(label), f.params)
+        for name, query in space_reads().items():
+            f = visibility()
+            keys = ()
+            if label := vector_label(query):
+                keys = tuple(exact for space in f.keys[label] for exact in (
+                    (space[:-1] + "1", space[:-1] + "2") if space.endswith(":*") else (space,)))
+                if not keys:
+                    continue
+            text = variant(f, query, keys)
+            yield from emit(name, text, f.params)

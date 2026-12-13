@@ -1,0 +1,285 @@
+"""Content-free records of erasure and changes in visibility."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
+
+from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory.errors import NotFoundError, VisibilityError
+from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
+from neo4j_agent_memory.spaces import check
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+REASONS = ("user_request", "legal", "retention_expiry", "error")
+Ref = tuple[str, str | None]
+Op = tuple[str, dict[str, Any]]
+
+
+class Tombstone(NamedTuple):
+    identifier: str
+    rev: str | None
+    origin: str
+    reason: str
+    forgotten_at: datetime
+
+
+def actor(scope: Scope, by: str | None, reason: str) -> tuple[str | None, str | None]:
+    if reason not in REASONS:
+        raise ValueError(f"reason must be one of {REASONS}")
+    if isinstance(scope, _SessionScope):
+        if by is not None:
+            raise ValueError("by cannot be supplied through a session")
+        principal = scope._session.principal
+        return principal.id, principal.kind
+    if by is not None and (not isinstance(by, str) or not by):
+        raise ValueError("by must be a non-empty string")
+    return by, None
+
+
+async def forgotten(memory: Memory, refs: Iterable[Ref]) -> set[Ref]:
+    """Return exactly the supplied references covered by a deletion record."""
+    requested = set(refs)
+    if not requested:
+        return set()
+    rows = await memory._read(
+        "UNWIND $ids AS id MATCH (t:Tombstone {identifier:id}) RETURN t.identifier AS identifier, t.rev AS rev",
+        {"ids": sorted({i for i, _ in requested})},
+    )
+    held = {(r["identifier"], r["rev"]) for r in rows}
+    return {(i, rev) for i, rev in requested if (i, None) in held or (i, rev) in held}
+
+
+async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
+    rows = await memory._read(
+        "UNWIND $ids AS id MATCH (j:PipelineMeta {id:id, workspaceId:''}) WHERE j.erasedAt IS NOT NULL "
+        "RETURN j.id AS id, j.erasedAt AS at", {"ids": ["forget:" + u for u in user_ids]},
+    )
+    return {r["id"][7:]: r["at"] for r in rows}
+
+
+async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime | None = None):
+    """Iterate deletion records for trusted export. Never export the private space key."""
+    rows = await memory._read(
+        "MATCH (t:Tombstone) WHERE t.space IN $spaces AND ($since IS NULL OR t.forgottenAt > $since) "
+        "RETURN t.identifier AS identifier, t.rev AS rev, t.origin AS origin, t.reason AS reason, "
+        "t.forgottenAt AS at ORDER BY at, identifier, rev", {"spaces": list(spaces), "since": since},
+    )
+    for row in rows:
+        yield Tombstone(row["identifier"], row["rev"], row["origin"], row["reason"], row["at"])
+
+
+async def withdrawal_op(memory: Memory, *, identifier: str, rev: str, space: str,
+                        by: str | None = None, by_kind: str | None = None) -> Op:
+    from neo4j_agent_memory.schema.v2 import read_origin
+
+    _validate_space(space)
+    if "*" in space or not identifier or not rev:
+        raise ValueError("withdrawal requires an identifier, revision and exact space")
+    origin = memory.origin or await read_origin(memory.store)
+    props = {"identifier": identifier, "rev": rev, "space": space, "origin": origin,
+             "withdrawnAt": memory._now(), "withdrawnBy": by, "withdrawnByKind": by_kind}
+    return (Q.WITHDRAWAL_RECORD,
+            {"id": keys.derived_id("withdrawal", origin, identifier, space, rev), "props": props})
+
+
+async def write_withdrawal(memory: Memory, *, identifier: str, rev: str, space: str, by: str | None = None) -> None:
+    """Record the space a revision left without deleting any content."""
+    await memory._write_metadata([await withdrawal_op(memory, identifier=identifier, rev=rev, space=space, by=by)])
+
+
+def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,
+              by: str | None, by_kind: str | None) -> Op:
+    rows = []
+    for item in records:
+        identifier = item.get("identifier")
+        if identifier:
+            rev = item.get("revision")
+            rows.append({"tombstoneId": keys.derived_id("tombstone", origin, identifier, rev or ""),
+                         "identifier": identifier, "space": item["space"], "rev": rev})
+    return (
+        Q.TOMBSTONE_RECORD,
+        {"rows": rows, "origin": origin, "reason": reason, "at": at, "by": by, "byKind": by_kind},
+    )
+
+
+def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]:
+    """Remove owned children before removing the node they are reached through."""
+    from neo4j_agent_memory.schema.v2 import MEMORY_LABELS
+
+    if label == "MemoryRevision":
+        return [("MATCH (r:MemoryRevision {identifier:$identifier}) DETACH DELETE r", {"identifier": identifier})]
+    if label not in MEMORY_LABELS:
+        raise ValueError("unknown memory label")
+    base = f"MATCH (n:{label} {{identifier:$identifier}})"
+    statements = []
+    if label == "Entity":
+        statements.append(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x")
+    if label == "Skill":
+        statements.extend([
+            base + "-[:HAS_VERSION]->(:SkillVersion)-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x",
+            base + "-[:HAS_VERSION]->(x:SkillVersion) DETACH DELETE x",
+        ])
+    if history:
+        statements.append(base + "-[:EARLIER_REVISION]->(x:MemoryRevision) DETACH DELETE x")
+    statements.append(base + " DETACH DELETE n")
+    return [(s, {"identifier": identifier}) for s in statements]
+
+
+def emptied(props: Mapping[str, Any]) -> dict[str, Any]:
+    return {**{k: props[k] for k in ("identifier", "rev", "parentRevs", "revAt", "id", "head", "kind", "space")
+               if k in props}, "emptied": True}
+
+
+def archived_skill(props: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the skill's identity and version pointer without retaining erased text."""
+    fields = ("id", "identifier", "rev", "revAt", "parentRevs", "space", "agentId", "userId",
+              "latestVersionId", "origin", "createdAt", "updatedAt")
+    # Only a published owner grants exact access to its older versions.
+    if props.get("status") == "published" or props.get("retiredReason") == "forgotten":
+        fields += ("publishedAt",)
+    return {**{key: props[key] for key in fields if key in props}, "status": "archived", "retiredReason": "forgotten"}
+
+
+async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> list[Op]:
+    from neo4j_agent_memory.write.contributions import _choice
+
+    identifier = props["identifier"]
+    params = {"identifier": identifier, "rev": rev}
+    rows = await memory._read(
+        f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION|HAS_VERSION|CONTRIBUTES_TO]-(r) "
+        "RETURN properties(r) AS props, labels(r) AS labels", {"identifier": identifier})
+    for row in rows:
+        item = row["props"]
+        # Moving a skill mints a revision on the Skill itself. It still
+        # serves the latest version, whose original revision stays intact.
+        current_version = (label == "Skill" and "SkillVersion" in row["labels"]
+                           and item["id"] == props.get("latestVersionId"))
+        if item.get("rev") != rev and not (current_version and rev == props["rev"]):
+            continue
+        if "EntityContribution" in row["labels"]:
+            entity = (await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": props["key"]}))[0]
+            remaining = [r for r in entity["contributions"] if r["id"] != item["id"]]
+            return [(Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]})] + await _choice(memory, props["key"], entity, remaining)
+        if "SkillVersion" in row["labels"]:
+            ops = [
+                ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", {"id": item["id"]}),
+                ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": item["id"], "props": emptied(item)}),
+            ]
+            if current_version:
+                ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
+                            {**params, "props": archived_skill(props)}))
+            return ops
+        return [("MATCH (r:MemoryRevision {identifier:$identifier, rev:$rev}) SET r = $props",
+                 {**params, "props": emptied(item)})]
+    if props["rev"] == rev:
+        kind = next((k for k in props["labels"] if k in ("Decision", "Fact", "Preference", "Rule")), label)
+        # Keep only the routing state needed to protect earlier revisions,
+        # erase them with their source and preserve the binding on a later edit.
+        routing = {k: props[k] for k in ("boundUserId", "conversationId", "conflictId") if k in props}
+        if label in ("Observation", "Reflection") and props.get("userId") and props["space"].startswith("agent:"):
+            routing["userId"] = props["userId"]
+        shell = {**emptied(props), **routing, "kind": kind, "id": identifier + ":" + rev, "head": True}
+        transfer = (f"MATCH (m:{label} {{identifier:$identifier}}) CREATE (r:MemoryRevision) SET r += $props "
+                    "WITH m,r MATCH (m)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+                    "CREATE (r)-[:EARLIER_REVISION]->(prior)")
+        return [(transfer, {"identifier": identifier, "props": shell}),
+                *remove_ops(label, identifier, history=False)]
+    if any(rev in (p.get("parentRevs") or ()) for p in [props, *(r["props"] for r in rows)]):
+        return []
+    raise ValueError("rev is not held or a parent of a held revision")
+
+
+async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
+    """Only acknowledge repeats in a space the caller can read and forget.
+
+    A revision tombstone alone says nothing about visibility of its owner.
+    For those repeats the caller must still find the owner or its empty head.
+    """
+    from neo4j_agent_memory._lookup import visibility
+    from neo4j_agent_memory.search import _used
+
+    f = await visibility(memory, scope)
+    # Statements cover all four full-memory spaces, excluding run-only reads.
+    query = ("MATCH (t:Tombstone {identifier:$identifier}) WHERE t.rev IS NULL AND "
+             + f.visible("t", "Statement") + " RETURN t.space AS space")
+    rows = await memory._read(query, _used(query, {**f.params, "identifier": identifier}))
+    if not rows:
+        return False
+    if isinstance(scope, _SessionScope):
+        try:
+            check(scope, "forget", rows[0]["space"])
+        except VisibilityError:
+            return False
+    return True
+
+
+async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason: str,
+                        rev: str | None, by: str | None) -> None:
+    from neo4j_agent_memory._lookup import find_memory
+
+    memory._writable()
+    scope._check_enabled(memory.config)
+    if not isinstance(identifier, str):
+        raise TypeError("identifier must be a string")
+    try:
+        identifier.encode("utf-8")
+    except UnicodeError:
+        raise NotFoundError(f"no memory {identifier!r}") from None
+    context = await deletion_context(memory, scope, reason, by)
+    async with memory._flush_lock(), memory._serial("revision:" + identifier):
+        try:
+            label, props = await find_memory(memory, scope, identifier)
+        except NotFoundError:
+            if await _retired_here(memory, scope, identifier):
+                return
+            raise
+        if isinstance(scope, _SessionScope):
+            check(scope, "forget", props["space"])
+        if rev is not None and (not isinstance(rev, str) or not rev):
+            raise ValueError("rev must be a non-empty string")
+        if await forgotten(memory, [(identifier, rev)]):
+            return
+        ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
+        ops.append(record_op([{**props, "revision": rev}], **context))
+        await memory._write_metadata(ops)
+
+
+async def deletion_context(memory: Memory, scope: Scope, reason: str, by: str | None) -> dict[str, Any]:
+    from neo4j_agent_memory.schema.v2 import read_origin
+    by, by_kind = actor(scope, by, reason)
+    return {"origin": memory.origin or await read_origin(memory.store), "reason": reason,
+            "at": memory._now(), "by": by, "by_kind": by_kind}
+
+
+def transaction_target_queries(ops: list):
+    """Select the same owners as a transactional delete, before its provenance edges go."""
+    from neo4j_agent_memory._scope_filter import holds_fragment, scoped
+
+    targets = {s.statement: (s.match, s.target) for s in Q.user_forget_steps() if s.revisions}
+    for query, var in ((Q.FORGET_DRAWN_USER_REFLECTIONS, "r"), (Q.DELETE_MESSAGE_USER_REFLECTIONS_DRAWN, "r"),
+                       (Q.DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN, "r"), (Q.DELETE_MESSAGE_OBSERVATIONS_DRAWN, "o")):
+        targets[query] = (query.split("OPTIONAL MATCH")[0], var)
+    for query in (Q.FORGET_CONVERSATION_RULES, Q.DELETE_MESSAGE_RULES, Q.DELETE_MESSAGE_STATEMENTS):
+        targets[query] = (query.replace(Q._CUT_HISTORY, "WITH DISTINCT s ").removesuffix("DETACH DELETE s"), "s")
+    for query, params in ops:
+        if query not in targets:
+            continue
+        match, var = targets[query]
+        text = match + f" RETURN DISTINCT {var}.identifier AS identifier, {var}.space AS space"
+        yield scoped(text) if holds_fragment(text) else text, params
+
+
+async def transaction_records(memory: Memory, ops: list, context: dict) -> list[Op]:
+    records = []
+    for query, params in transaction_target_queries(ops):
+        refs = await memory._read(query, params)
+        records.extend(r for r in refs if r["identifier"])
+    return [record_op(records, **context)] if records else []
+
+
+def completed(user: str, context: dict) -> Op:
+    return Q.FORGET_JOB_DELETE, {"jobId": "forget:" + user, "at": context["at"], "reason": context["reason"],
+                                 "by": context["by"], "byKind": context["by_kind"]}

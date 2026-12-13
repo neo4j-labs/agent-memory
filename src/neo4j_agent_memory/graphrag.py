@@ -306,7 +306,7 @@ class MemoryKGWriter(KGWriter):
         async with memory._scoped_write(scope) as commit:
             vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
             rows = [
-                {**mint(), "key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
+                {**mint("explicit"), "key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
                  "type": c.type, "description": c.description, "embedding": vector}
                 for key, c, vector in zip(keys, candidates, vectors)
             ]

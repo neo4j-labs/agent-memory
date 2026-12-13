@@ -26,14 +26,16 @@ def test_the_translation_tables_evidence_entries_land_where_the_recordings_hold_
     parts = {name: [loaded[name]["RelateStore"], loaded[name]["Neo4jStore"]] for name in loaded}
     parts["write_stages"] = [json.loads((FIXTURES / "write_stages_unchanged.json").read_text())]
     assert Counter(a.recording for a in RECORDING_ADDED) == {"key_scope": 6, "outcome_off": 1, "write_stages": 2}
-    assert Counter(n.recording for n in RECORDING_STORE if n.adr != "identity") == {"key_scope": 14, "write_stages": 10}
+    assert Counter(n.recording for n in RECORDING_STORE if n.adr == "0235") == {"key_scope": 14, "write_stages": 10}
+    assert Counter(n.recording for n in RECORDING_STORE if n.adr == "erasure") == {
+        "default": 7, "reasoning": 1, "key_scope": 2}
     assert all(cypher == Q.EVIDENCE_WRITE and params["id"].startswith("evidence:") for a in RECORDING_ADDED for cypher, params in a.call)
     for name, recordings in parts.items():
         for recording in recordings:
             translated = json.dumps(translate(name, recording))
             assert translated.count(json.dumps(Q.EVIDENCE_WRITE)) == sum(len(a.call) for a in RECORDING_ADDED if a.recording == name)
             assert translated.count('"id": "evidence:') - translated.count(json.dumps(Q.EVIDENCE_WRITE)) == \
-                sum(1 for n in RECORDING_STORE if n.recording == name and n.adr != "identity")
+                sum(1 for n in RECORDING_STORE if n.recording == name and n.adr == "0235")
 
 
 def _parts(name: str) -> list:
@@ -49,7 +51,7 @@ def test_each_stored_change_is_held_by_every_recording_it_names_and_translated_a
     2's record in the four that dump the store; the aliases in the two that run resolve); after
     translation none is left and each `after` is there instead, and every recorded alias write is
     translated to the new statement."""
-    assert Counter(c.adr for c in RECORDING_CHANGED) == {"0241": 2, "0250": 6, "identity": 51}
+    assert Counter(c.adr for c in RECORDING_CHANGED) == {"0241": 2, "0250": 6, "identity": 62, "spaces": 61}
     for name in sorted({name for c in RECORDING_CHANGED for name in c.recordings}):
         for part in _parts(name):
             held, translated = json.dumps(part, sort_keys=True), json.dumps(translate(name, part), sort_keys=True)

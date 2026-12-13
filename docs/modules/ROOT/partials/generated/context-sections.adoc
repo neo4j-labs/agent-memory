@@ -124,7 +124,7 @@ a|`context.instructions` = `False` +
 |`trace`
 
 |Holds
-|The user's completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`.
+|The readable completed reasoning traces whose task matches the query by keywords or embedding: successful ones first, then those with no recorded outcome, each on one line beginning `Past run`, with the steps that mattered, their tool calls, the tools used and the outcome; then a failed one as a line beginning `Warning`.
 
 |Needs
 |Traces. An embedder adds vector matches; the fulltext leg runs without one.
@@ -310,7 +310,7 @@ a|`context.communities` = `False` +
 |`summary`
 
 |Holds
-|Summaries of the user's past conversations that match the query, for a query judged broad (or always), grouped by kind in `context.outline_kinds` order and oldest first within each. A line is `[dates] label: text`.
+|Readable summaries of past conversations that match the query, for a query judged broad (or always), grouped by kind in `context.outline_kinds` order and oldest first within each. A line is `[dates] label: text`.
 
 |Needs
 |Summaries (observations, conversation summaries, period and recurring summaries), which the summarize write stage writes with an LLM.

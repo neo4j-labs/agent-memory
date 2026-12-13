@@ -28,10 +28,12 @@ async def main() -> None:
 
         # tag::session[]
         from neo4j_agent_memory import Principal, SessionContext
+        from neo4j_agent_memory.spaces import grants_user
 
         context = SessionContext(
             session_id="restaurants", user_id="alice", agent_id="",
-            origin="store:trips", principal=Principal("alice", "human"),
+            origin=memory.origin, principal=Principal("alice", "human"),
+            grants=grants_user("alice"),
         )
         result = await call_tool(memory, context, name, arguments)
         # end::session[]

@@ -52,9 +52,13 @@ async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
 
 
 async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Sequence[str]) -> StageReport:
-    """Run one named stage over the given messages without reading or writing a cursor."""
+    """Run a message stage or requested skill jobs without reading or writing a cursor."""
     if not isinstance(stage, str):
         raise TypeError("run_stage needs a stage name; stage objects are internal to write.runner")
+    if stage == "skills" and memory.config.agents.enabled:
+        from neo4j_agent_memory.write.skills import execute
+
+        return await execute(memory, scope, message_ids)
     try:
         return await runner.run_stage(memory, stage, scope, message_ids)
     except (ModelCallError, OutputError, WindowAbandoned) as error:
@@ -71,6 +75,7 @@ async def run_analysis(memory: Memory, step: str, scope: Scope) -> StageReport:
         raise TypeError("run_analysis needs a step name; step objects are internal to write.analyse")
     if not isinstance(scope, Scope):
         raise TypeError(f"scope must be a Scope, got {type(scope).__name__}")
+    scope._check_enabled(memory.config)
     if scope.conversation_id is not None:
         raise ValueError("run_analysis needs a user or shared Scope, not a conversation scope")
     if step not in analyse.ORDER:

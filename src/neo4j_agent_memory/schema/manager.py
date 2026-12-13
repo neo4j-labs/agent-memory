@@ -292,7 +292,9 @@ async def setup(
         _SET_UP.add(store)
         return SchemaStatus(target, config.embedding.model, config.embedding.dimensions, "created", applied)
     if version == PRE_VERSION:
-        stale = state.stale_vector_indexes()
+        # A partially completed NAMS upgrade has already installed some of version
+        # one's filters. Those indexes still need space, but they are no longer bare.
+        stale = [name for name in state.stale_vector_indexes() if not state.vector_indexes[name][0]]
         found = (
             f"The store was provisioned by NAMS: vector indexes {', '.join(stale)} have no filterable properties"
             if stale

@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-MINTED_KEYS = ("identifier", "rev", "parentRevs")
+MINTED_KEYS = ("identifier", "rev", "parentRevs", "tombstoneId")
 
 
 def normalise_minted(value: Any) -> Any:
@@ -20,6 +20,8 @@ def normalise_minted(value: Any) -> Any:
             out[key] = ["<rev>" for _ in item]
         else:
             out[key] = f"<{key}>"
+    if out.get("labels") == ["Tombstone"]:
+        out["props"]["id"] = "<tombstoneId>"
     if set(out) == {"nodes", "relationships"}:
         for rows in out.values():
             rows.sort(key=lambda row: json.dumps(row, sort_keys=True))

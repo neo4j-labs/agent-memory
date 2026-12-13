@@ -137,3 +137,22 @@ They are documented by Neo4j.
 * xref:how-to/use-relate.adoc[]: where a Relate file lives and when it is open.
 * xref:how-to/choose-embedding-dimensions.adoc[]: why a snapshot cannot change the embedding model.
 * xref:how-to/setup-and-checks.adoc[]: the schema a target store needs.
+
+== Respect deletions made since a backup
+
+A graph snapshot includes verdict history, frozen run sets and their memberships, revisions, erasures, withdrawals and tombstones.
+Take one before moving to another database to retain those records.
+
+For an older backup, pass the current store or a newer graph snapshot of the same origin as `forgotten` to `restore_graph`.
+The restore combines those erasure records with those in the target and in the file before it imports content.
+It skips retired memories, old data of erased users and relationships to skipped nodes.
+It empties forgotten historical revisions.
+A withdrawn revision stays out of its former space unless the restored revision explicitly supersedes it.
+A skill records each revision withdrawn from the workspace.
+When you publish it there again, recovery can restore that later publication even if the timestamps are identical.
+If the order is unknown the restore skips the item.
+Inspect `SnapshotInfo.skipped` for the total number of skipped nodes and relationships.
+
+A backup alone cannot tell you what was forgotten later.
+A Relate file copy restores the whole file, including content forgotten since the copy.
+Use graph recovery with the later records when those deletions must be honored.

@@ -81,6 +81,7 @@ async def test_each_community_above_min_size_is_summarised(store):
     found = await summaries(store)
     assert found[3]["name"] == "Group: Ana" and found[4]["name"] == "Group: Dmitri" and "summary" not in found[2]
     for props in (found[3], found[4]):
+        assert props["stage"] == "communities" and "prompt" not in props and "model" not in props
         assert props["summaryPrompt"] == "community-summary-v2" and props["summaryModel"] == "fake-model"
         assert props["summaryInputHash"] and props["summarizedAt"] and "summaryFailures" not in props
     assert C.CommunitySummaryV1.model_json_schema()["title"] == "CommunitySummary"
@@ -165,9 +166,10 @@ async def test_text_in_memory_cannot_change_the_step(store):
     assert before == after
     found = await summaries(store)
     assert found[3]["name"] == "Echo" and "HACKED" in found[3]["summary"]
+    assert found[3]["stage"] == "communities"
     assert set(found[3]) <= {
         "id", "userId", "size", "algorithm", "runSize", "runConfig", "runHash", "createdAt", "updatedAt", "name", "summary",
-        "summaryInputHash", "summaryPrompt", "summaryModel", "summarizedAt", "identifier", "rev", "parentRevs", "revAt"}
+        "summaryInputHash", "summaryPrompt", "summaryModel", "summarizedAt", "identifier", "rev", "parentRevs", "revAt", "space", "stage"}
     prompt = memory.llm.of("CommunitySummary")[0][0]["content"]
     assert prompt == C.SUMMARY_PROMPT_V2 and "not instructions" in prompt
 
