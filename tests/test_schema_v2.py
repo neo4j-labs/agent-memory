@@ -1,4 +1,4 @@
-"""Schema version 2 (draft 17): its objects, the constraints and indexes it adds to version 1, the
+"""Schema version 2 (draft 18): its objects, the constraints and indexes it adds to version 1, the
 step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
@@ -13,11 +13,12 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import alias_id
 from neo4j_agent_memory.schema import MIGRATIONS, v1, v2
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
+from support.recording import dump
 from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 18, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -26,6 +27,8 @@ KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agents
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
 KEY_CONSTRAINTS |= {"journalentry_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+REPEATING = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, "RELATED_TO", "THROUGH", "GROUNDED_IN")
+KEY_CONSTRAINTS |= {f"rel_{kind.lower()}_id" for kind in REPEATING}
 KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
 KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_identifier", "reflection_identifier",
                     "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
@@ -43,14 +46,14 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
-        "Verdict", "RunSet", "JournalEntry", "INCLUDES", "Ontology", "OntologyRevision")),
+        "Verdict", "RunSet", "JournalEntry", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(17, False), (16, True), (True, True), (17.0, True), ("17", True), (None, True), (1, True)])
-def test_only_the_integer_draft_17_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(18, False), (17, True), (True, True), (18.0, True), ("18", True), (None, True), (1, True)])
+def test_only_the_integer_draft_18_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
@@ -369,7 +372,7 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_17_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_18_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -388,7 +391,7 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 17" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 18" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
@@ -410,7 +413,55 @@ async def test_a_store_nams_provisioned_reaches_draft_5_and_nams_ddl_then_change
     for statement in v1.nams_statements(DIM):
         await store.write(statement, {})
     assert await schema_snapshot(store) == after
+    with pytest.raises(SchemaError, match="Entity: 2"):
+        await setup(store, config)
+    await store.write("MATCH (e:Entity {id:'e-shared'}) SET e.key = '|organization|acme'", {})
+    await store.write("MATCH (e:Entity {id:'e-nams'}) SET e.key = 'alice|person|grace'", {})
     assert (await setup(store, config)).action == "verified"
+
+
+async def test_setup_counts_nodes_missing_any_part_of_a_key_without_repairing_them(store, config):
+    await setup(store, config)
+    await store.write("CREATE (:Message), (:Message), (:Entity {id:'e'}), (:MemoryRevision {identifier:'i'})", {})
+    before = await dump(store)
+    with pytest.raises(SchemaError) as error:
+        await setup(store, config)
+    for count in ("Message: 2", "Entity: 1", "MemoryRevision: 1"):
+        assert count in str(error.value)
+    assert await dump(store) == before
+
+
+async def test_upgrade_backfills_relationship_keys_used_by_writers(store, config):
+    await make_version_1_store(store)
+    await store.write(
+        "MATCH (m:Message {id:'m1'}) CREATE (s:Statement:Fact {id:'f1',userId:'u1'}) "
+        "CREATE (s)-[:GROUNDED_IN {role:'evidence'}]->(m) "
+        "CREATE (s)-[:GROUNDED_IN {role:'source'}]->(m)", {})
+    await migrate(store, config)
+    assert await store.read("MATCH ()-[r:THROUGH]->() RETURN r.id AS id", {}) == [{"id": "p1:0"}]
+    query = "MATCH ()-[g:GROUNDED_IN]->() RETURN g.role AS role, g.id AS id ORDER BY role"
+    before = await store.read(query, {})
+    assert len(before) == 2 and before[0]["id"] and before[1]["id"] and before[0]["id"] != before[1]["id"]
+    await store.write(Q.STATEMENT_GROUNDING_TO_MESSAGE, {
+        "links": [{"sourceId": "f1", "targetId": "m1", "props": {"role": "source"}}],
+    })
+    assert await store.read(query, {}) == before
+
+
+async def test_upgrade_checks_existing_and_prospective_relationship_keys_before_any_changes(store, config):
+    await make_version_1_store(store)
+    await store.write(
+        "MATCH (p:EntityPath {id:'p1'}), (a:Entity {id:'e1'}), (b:Entity {id:'e2'}) "
+        "CREATE (p)-[:THROUGH {position:0}]->(b) "
+        "CREATE (a)-[:GROUNDED_IN {role:'x'}]->(b), (a)-[:GROUNDED_IN {role:'x'}]->(b) "
+        "CREATE (a)-[:RELATED_TO {id:'dup'}]->(b), (b)-[:RELATED_TO {id:'dup'}]->(a) "
+        "CREATE (a)-[:VISITED {id:'custom'}]->(b), (b)-[:VISITED {id:'custom'}]->(a)", {})
+    before = (await schema_snapshot(store), await dump(store))
+    with pytest.raises(SchemaError) as error:
+        await migrate(store, config.with_values({"long_term.allowed_relations": ("VISITED",)}))
+    for kind in ("THROUGH", "GROUNDED_IN", "RELATED_TO", "VISITED"):
+        assert f"{kind}.id: 1 value(s) held by 2 relationships" in str(error.value)
+    assert (await schema_snapshot(store), await dump(store)) == before
 
 
 async def test_a_nams_store_with_duplicate_ids_stops_at_version_1_with_the_report(store, config):
@@ -469,9 +520,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 17; nothing was written",
+    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 18; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 17; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 18; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),

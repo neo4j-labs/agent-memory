@@ -13,6 +13,7 @@
 * Stores
 ** xref:how-to/connect-neo4j.adoc[Connect to Neo4j or Aura]
 ** xref:how-to/use-relate.adoc[Use an embedded Relate store]
+** xref:how-to/push-with-relate-cli.adoc[Push local changes with the Relate CLI]
 ** xref:how-to/setup-and-checks.adoc[Set up and check a store]
 ** xref:how-to/choose-embedding-dimensions.adoc[Choose the embedding dimensions]
 ** xref:how-to/read-only.adoc[Open a memory read-only]

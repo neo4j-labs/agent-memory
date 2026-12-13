@@ -28,7 +28,8 @@ Either way, the store's `read_only` property is `True`, and a `Memory` over it i
 == Read as usual
 
 Reads work as on any memory: `search()`, `context()`, the namespaces' get, list and search calls, `recall_procedures()`, `recall_traces()` and `memory.retention.archived()`.
-`setup()` checks the store's schema version, embedding settings, indexes and constraints, and writes nothing; on a writable memory it may record the embedding model, and on a read-only one it does not.
+`setup()` checks the store's schema version, embedding settings, indexes, constraints and node keys without writing.
+If a new type in `long_term.allowed_relations` lacks its uniqueness constraint, `setup()` raises `SchemaError`. Run it on a writable store first.
 
 [source,python]
 ----

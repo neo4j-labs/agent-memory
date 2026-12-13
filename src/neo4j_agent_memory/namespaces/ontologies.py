@@ -32,7 +32,7 @@ _ASSIGNED = (
 )
 
 
-def _validate(schema: str) -> None:
+def _validate(schema: str) -> tuple[str, ...]:
     from neo4j_graphrag.components.schema import GraphSchema
 
     if not isinstance(schema, str):
@@ -44,6 +44,7 @@ def _validate(schema: str) -> None:
     for node in parsed.node_types:
         if node.label in RESERVED:
             raise ValueError(f"reserved memory label: {node.label}")
+    return tuple(kind for rel in parsed.relationship_types if (kind := keys.sanitise_relation(rel.label)))
 
 
 def _revision(r: dict[str, Any]) -> OntologyRevision:
@@ -127,9 +128,11 @@ class OntologiesMemory:
     async def revise(self, scope: Scope, ontology_id: str, schema: str, *, by: str | None = None) -> OntologyRevision:
         workspace(scope)
         self._m._writable()
-        _validate(schema)
+        kinds = _validate(schema)
         async with self._m._serial("workbench:ontologies"):
             current = await self.get(scope, ontology_id)
+            if current.workspace_default:
+                await v2.ensure_relationship_keys(self._m.store, kinds)
             return await self._append(scope, ontology_id, schema, by, current.latest_revision.revision + 1, [])
 
     async def _append(self, scope: Scope, ontology_id: str, schema: str, by: str | None, number: int,
@@ -150,8 +153,11 @@ class OntologiesMemory:
             agent = await agent_record(self._m, agent_id)
             if not agent or agent["status"] == "deleted":
                 raise NotFoundError("unknown agent")
-            if not await self._m._read("MATCH (r:OntologyRevision {id:$id}) RETURN r.id AS id", {"id": revision_id}):
+            records = await self._m._read("MATCH (r:OntologyRevision {id:$id}) RETURN r.schema AS schema",
+                                          {"id": revision_id})
+            if not records:
                 raise NotFoundError("unknown ontology revision")
+            await v2.ensure_relationship_keys(self._m.store, _validate(records[0]["schema"]))
             await self._m._write_metadata([
                 ("MATCH (a:Agent {id:$agent})-[old:USES_ONTOLOGY]->() DELETE old", {"agent": agent_id}),
                 (W.ONTOLOGY_ASSIGN, {"agent": agent_id, "revision": revision_id}),
@@ -162,7 +168,8 @@ class OntologiesMemory:
         self._m._writable()
         async with self._m._serial("workbench:ontologies"):
             if ontology_id is not None:
-                await self.get(scope, ontology_id)
+                ontology = await self.get(scope, ontology_id)
+                await v2.ensure_relationship_keys(self._m.store, _validate(ontology.latest_revision.schema))
             await self._m._write_metadata([
                 ("MATCH (o:Ontology) SET o.workspaceDefault = coalesce(o.id = $id, false)", {"id": ontology_id}),
             ])
