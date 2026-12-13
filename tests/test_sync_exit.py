@@ -166,7 +166,10 @@ async def test_forged_scope_writer_and_level(sync):
     entry = event(1)
     for bad, reason in [
         (replace(entry, scope=dict(entry.scope, space="org:")), "invalid"),
+        (replace(entry, scope=dict(entry.scope, agent_id="other")), "forbidden"),
         (event(1, by="forged"), "invalid"),
+        (event(1, principalKind="human"), "invalid"),
+        (event(1, origin=sync.local.origin), "invalid"),
         (event(1, "long_term.add_fact", level="workspace"), "forbidden"),
         (event(1, "long_term.add_fact", level="team"), "forbidden"),
     ]:
@@ -231,6 +234,20 @@ async def test_tokens_never_share_agent_records(sync, tmp_path):
             assert "fact for " + denied not in file.read_text()
 
 
+async def test_pull_ignores_agent_id_in_body(sync, tmp_path):
+    # A hand-written request can send fields absent from a normal client.
+    class ForgedRequest(PullRequest):
+        def to_dict(self):
+            return dict(super().to_dict(), agent_id="other")
+
+    await seed(sync.server)
+    file = tmp_path / "forged"
+    info = await sync.remote.pull(ForgedRequest(("sam",)), file)
+    assert info.agent_id == "desk" and "agent:desk" in info.spaces
+    assert "agent:other" not in info.spaces
+    assert "fact for run-a" in file.read_text() and "fact for run-c" not in file.read_text()
+
+
 async def test_team_read_grant_and_no_local_team_writes(sync, tmp_path):
     writer = sync.server.session(SessionContext("team-write", "sam", "desk", sync.server.origin,
                                                 Principal("editor", "human"), grants_team_writer("red"), "red"))
@@ -266,6 +283,62 @@ async def test_removed_grant_quarantines_only_that_users_writes(sync):
         "MATCH (m:Message {space:'quarantine:'}) RETURN m.id AS id", {}) == [{"id": "private"}]
     assert not (await sync.local.search("restricted", A, kinds=["message"])).hits
 
+    # Restoring the grant alone cannot send the rejected item. Retry it explicitly.
+    _tokens(sync.path)
+    async with client(create_app(sync.server, sync.path)) as restored:
+        assert (await sync.local.outbox.push(restored)).applied == 0
+        await sync.local.outbox.retry([report.failures[0].id])
+        sync.clock.now += timedelta(minutes=1)
+        refreshed = await sync.local.slices.pull(restored, users=["sam", "lee"])
+    assert refreshed.push_report.applied == 1
+    assert not await sync.local.outbox.rejected()
+    for memory in (sync.server, sync.local):
+        assert await memory.store.read("MATCH (m:Message) RETURN m.id AS id ORDER BY id", {}) == [
+            {"id": "permitted"}, {"id": "private"}]
+        run = await memory.short_term.get_conversation(A)
+        assert [message.content for message in run.messages] == ["restricted"]
+
+
+async def test_conflicting_revision_quarantines_local_edit_and_preserves_one_server_head(sync, monkeypatch):
+    local, server = sync.local, sync.server
+    await local.slices.pull(sync.remote, users=["sam"])
+    original = await local.reasoning.record_decision(A, chosen="train", level="agent")
+    # Recreate the previously delivered parent on the server. The first push
+    # acknowledges this copy without turning the locally editable node into a pulled one.
+    with monkeypatch.context() as patch:
+        patch.setattr(keys, "new_identifier", lambda: original.identifier)
+        patch.setattr(keys, "new_rev", lambda: original.rev)
+        await server.reasoning.record_decision(A, chosen="train", decision_id=original.id, level="agent")
+    assert (await local.outbox.push(sync.remote)).duplicate == 1
+
+    sync.clock.now += timedelta(minutes=1)
+    child = await local.reasoning.record_decision(A, chosen="ferry", decision_id=original.id, level="agent")
+    [entry] = await entries(local, ["pending"])
+    assert entry.args["parentRevs"] == [original.rev] and entry.args["rev"] == child.rev
+    winner = await server.reasoning.record_decision(A, chosen="bus", decision_id=original.id, level="agent")
+    assert len({original.rev, child.rev, winner.rev}) == 3
+    before = await dump(server.store)
+    report = await local.outbox.push(sync.remote)
+    assert report.rejected == 1
+    [failure] = report.failures
+    assert (failure.id, failure.error) == (entry.id, "conflict")
+    assert await local.outbox.rejected() == [failure]
+    assert await dump(server.store) == before
+    [head] = await server.lookup(A, original.identifier)
+    assert head.rev == winner.rev and head.item.chosen == "bus" and head.conflict is None
+    assert await local.store.read(
+        "MATCH (s:Statement {identifier:$id, space:'quarantine:'}) RETURN s.rev AS rev",
+        {"id": original.identifier}) == [{"rev": child.rev}]
+    with pytest.raises(NotFoundError):
+        await local.lookup(A, original.identifier)
+    await local.outbox.discard([entry.id])
+    assert not await local.store.read("MATCH (t:Tombstone) RETURN t.id", {})
+    assert await dump(server.store) == before
+    sync.clock.now += timedelta(minutes=1)
+    await local.slices.pull(sync.remote, users=["sam"])
+    [pulled] = await local.lookup(A, original.identifier)
+    assert (pulled.origin, pulled.rev, pulled.item.chosen) == (server.origin, winner.rev, "bus")
+
 
 async def test_agent_forget_without_grant_is_provisional(sync):
     fact = await sync.server.long_term.add_fact(A, "Clinic", "opens", "Friday", level="agent")
@@ -286,12 +359,46 @@ async def test_agent_forget_without_grant_is_provisional(sync):
     assert (await sync.local.lookup(A, fact.identifier))[0].item.rev == fact.rev
 
 
+async def test_expiry_keeps_pending_forget_until_authorized_push(sync):
+    from neo4j_agent_memory import forgetting
+
+    server, local = sync.server, sync.local
+    fact = await server.long_term.add_fact(A, "Clinic", "opens", "Monday", level="agent")
+    _tokens(sync.path, [*GRANTS, Grant("agent:desk", "forget")])
+    async with client(create_app(server, sync.path)) as authorized:
+        info = await local.slices.pull(authorized, users=["sam"])
+        await local.forget_memory(A, fact.identifier, reason="error")
+        [entry] = await entries(local, ["pending"])
+        before = await dump(server.store)
+        sync.clock.now = info.expires_at + timedelta(seconds=1)
+        with pytest.raises(LocalStoreError, match="expired"):
+            await local.lookup(A, fact.identifier)
+        assert await entries(local, ["pending"]) == [entry]
+        assert await local.store.read(
+            "MATCH (t:Tombstone) RETURN t.identifier AS id, t.provisionalEntry AS entry, t.origin AS origin",
+            {}) == [{"id": fact.identifier, "entry": entry.id, "origin": server.origin}]
+        assert await dump(server.store) == before
+        fresh = await local.slices.pull(authorized, users=["sam"])
+        assert fresh.push_report.applied == fresh.tombstones == 1
+        assert not await entries(local, ["pending", "applied", "rejected"])
+        after = await dump(server.store)
+        assert await authorized.push([entry]) == [Ack(entry.id, "duplicate")]
+        assert await dump(server.store) == after
+    for memory in (server, local):
+        with pytest.raises(NotFoundError):
+            await memory.lookup(A, fact.identifier)
+        assert await forgetting.forgotten(memory, [(fact.identifier, None)]) == {(fact.identifier, None)}
+    assert not await local.store.read("MATCH (t:Tombstone) WHERE t.provisionalEntry IS NOT NULL RETURN t.id", {})
+
+
 async def test_only_visible_tombstones_without_space_or_actor(sync, tmp_path):
     visible = set()
     hidden = set()
     for scope, level, expected in [
         (A, "agent", visible), (A, "personal", visible),
+        (A, "team", visible),
         (Scope("sam", "hidden", agent_id="other"), "agent", hidden),
+        (Scope("sam", "elsewhere", agent_id="desk", team_id="blue"), "team", hidden),
         (Scope("lee", "another", agent_id="desk"), "personal", hidden),
     ]:
         fact = await sync.server.long_term.add_fact(scope, "Clinic", "opens", "Friday", level=level)
@@ -299,11 +406,46 @@ async def test_only_visible_tombstones_without_space_or_actor(sync, tmp_path):
         await sync.server.forget_memory(scope, fact.identifier, reason="error", by="private-actor")
     file = tmp_path / "redacted"
     info = await sync.remote.pull(PullRequest(("sam",)), file)
-    assert info.tombstones == 2
+    assert info.tombstones == 3
     deleted = [r for r in read(file)[1] if r["t"] == "tombstone"]
     assert {t["identifier"] for t in deleted} == visible
     assert all(set(t) == {"t", "identifier", "origin", "reason", "at", "rev"} for t in deleted)
     assert all(value not in file.read_text() for value in [*hidden, "private-actor"])
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    assert await sync.local.store.read(
+        "MATCH (t:Tombstone) RETURN t.identifier AS id, t.space AS space, t.forgottenBy AS actor ORDER BY id",
+        {}) == [{"id": i, "space": None, "actor": None} for i in sorted(visible)]
+
+
+async def test_workspace_unpublish_removes_skill_and_retains_withdrawal_across_pulls(sync):
+    from test_skills_namespace import finish, run, setup
+
+    # Use the scripted skill stage against the reference server's own store.
+    author = await setup(sync.server.store, sync.server.config)
+    agent, workspace = Scope.agent("other"), Scope.workspace()
+    for cid in ("first", "second"):
+        await run(author, cid, agent="other")
+    sid = await finish(author, agent, await author.skills.distill(agent))
+    await sync.server.skills.publish(workspace, sid, audience="workspace")
+    [row] = await sync.server.store.read("MATCH (s:Skill {id:$id}) RETURN s.identifier AS id", {"id": sid})
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    [promoted] = await sync.local.lookup(A, row["id"])
+    assert (promoted.space, promoted.origin) == ("org:", sync.server.origin)
+
+    sync.clock.now += timedelta(minutes=1)
+    await sync.server.skills.unpublish(workspace, sid, by="private-actor")
+    for _ in range(2):
+        sync.clock.now += timedelta(minutes=1)
+        info = await sync.local.slices.pull(sync.remote, users=["sam"])
+        assert info.withdrawals == 1 and info.tombstones == 0
+        with pytest.raises(NotFoundError):
+            await sync.local.lookup(A, promoted.identifier)
+        assert not await sync.local.store.read("MATCH (s:Skill) RETURN s.id", {})
+        assert await sync.local.store.read(
+            "MATCH (w:Withdrawal) RETURN w.identifier AS id, w.rev AS rev, w.origin AS origin, "
+            "w.space AS space, w.withdrawnBy AS actor", {}) == [
+                {"id": promoted.identifier, "rev": promoted.rev, "origin": sync.server.origin,
+                 "space": "org:", "actor": None}]
 
 
 async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
