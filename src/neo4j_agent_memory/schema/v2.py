@@ -24,7 +24,9 @@ Draft 3 retires Skill.namespace and rebuilds the skill vector index without it.
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -33,14 +35,14 @@ from neo4j_agent_memory.errors import SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.keys import alias_id
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.shared import (
-    BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, index_names, statements_of,
+    BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, grounding_id, index_names, statements_of, through_id,
 )
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 16
+SCHEMA_DRAFT = 17
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -101,6 +103,8 @@ ADDED_PROPERTIES["Verdict"] = (
 )
 ADDED_PROPERTIES["RunSet"] = ("id", "agentId", "name", "description", "createdAt", "filter", "heldOut", "erasedMembers")
 ADDED_PROPERTIES["INCLUDES"] = ("id",)
+ADDED_PROPERTIES["GROUNDED_IN"] = ("id",)
+ADDED_PROPERTIES["THROUGH"] = ("id",)
 ADDED_PROPERTIES["Conversation"] += (
     "task", "outcome", "success", "kind", "subject", "startedAt", "completedAt", "durationMs",
     "tokenCount", "summarizeRequestedAt", "formerAgentId",
@@ -149,6 +153,29 @@ def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
     return SchemaObject(name, SchemaKind.UNIQUE, label, (prop,), variable)
 
 
+def _relationship_key(kind: str) -> SchemaObject:
+    # Dynamic schema identifiers cannot be bound as Cypher parameters.
+    if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", kind):
+        raise SchemaError(f"invalid relationship type {kind!r}")
+    name = "includes_id" if kind == "INCLUDES" else f"rel_{kind.lower()}_id"
+    return SchemaObject(name, SchemaKind.UNIQUE, kind, ("id",), "r", relationship=True)
+
+
+REPEATABLE_RELATIONS = ("INCLUDES", "THROUGH", "GROUNDED_IN", v1.NAMS_FALLBACK_RELATION,
+                        *v1.NAMS_DEFAULT_ALLOWED_RELATIONS)
+
+
+def additional_relationship_keys(kinds: Iterable[str]) -> tuple[SchemaObject, ...]:
+    """An allowlist or ontology can admit relation types beyond the fixed schema."""
+    return tuple(_relationship_key(t) for t in sorted(set(kinds).difference(REPEATABLE_RELATIONS)))
+
+
+async def ensure_relationship_keys(store: GraphStore, kinds: Iterable[str]) -> None:
+    """Install new constraints before activating an ontology or an extended allowlist."""
+    for key in additional_relationship_keys(kinds):
+        await store.write(key.statement(), {})
+
+
 # Each label's key (ADR 0242's labels, in its order, then Tool's name and ADR 0250's Alias). An
 # alias's id is derived from its entity and normalised name (`keys.alias_id`).
 KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
@@ -169,7 +196,7 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     _key("tool_toolname", "Tool", "toolName", "t"),
     _key("alias_id", "Alias", "id", "a"),
     *(_key(f"{label.lower()}_id", label, "id", "n") for label in WORKBENCH_LABELS),
-    SchemaObject("includes_id", SchemaKind.UNIQUE, "INCLUDES", ("id",), "r", relationship=True),
+    *(_relationship_key(kind) for kind in REPEATABLE_RELATIONS),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
 )
@@ -229,6 +256,29 @@ def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
     return statements_of(SCHEMA_OBJECTS, dimensions)
 
 
+def _missing_node_keys() -> str:
+    properties: dict[str, set[str]] = {}
+    for obj in SCHEMA_OBJECTS:
+        if obj.constraint and not obj.relationship:
+            properties.setdefault(obj.label, set()).update(obj.properties)
+    return " UNION ALL ".join(
+        f"MATCH (n:{label}) WHERE " + " OR ".join(f"n.{p} IS NULL" for p in sorted(props))
+        + f" WITH count(n) AS missing WHERE missing > 0 RETURN '{label}' AS label, missing"
+        for label, props in properties.items()
+    )
+
+
+MISSING_NODE_KEYS = _missing_node_keys()
+
+
+async def check_node_keys(store: GraphStore) -> None:
+    """Property uniqueness alone allows absent properties on both backends."""
+    rows = await store.read(MISSING_NODE_KEYS, {})
+    if rows:
+        counts = ", ".join(f"{r['label']}: {r['missing']}" for r in rows)
+        raise SchemaError(f"nodes missing required key properties ({counts})")
+
+
 def upgrade_from_v1_statements(dimensions: int) -> tuple[str, ...]:
     """The DDL of the step from version 1, each statement idempotent: for each key, drop the range
     index it replaces and create its constraint; then the added indexes."""
@@ -268,16 +318,27 @@ def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
 STEP_DESCRIPTION = (
     f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
     "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
-    "constraint, retire Skill.namespace, assign spaces, rebuild vector indexes, assign public identifiers and revisions, record the store origin and add indexes."
+    "constraint, backfill relationship ids, retire Skill.namespace, assign spaces, rebuild vector indexes, "
+    "assign public identifiers and revisions, record the store origin and add indexes."
 )
 
 
+_BACKFILL_IDS = {"THROUGH": through_id("a", "r.position"), "GROUNDED_IN": grounding_id("a", "b", "r.role")}
+
+
 def _duplicate_values(key: SchemaObject) -> str:
-    """How many values of the key more than one node holds, and how many nodes hold them."""
+    """Count duplicates, including collisions with the ids the backfill would assign."""
     v = key.variable
-    present = " AND ".join(f"{v}.{prop} IS NOT NULL" for prop in key.properties)
-    group = ", ".join(f"{v}.{prop} AS value{i}" for i, prop in enumerate(key.properties))
-    return (f"MATCH ({v}:{key.label}) WHERE {present} WITH {group}, count({v}) AS held "
+    if key.relationship:
+        match = f"MATCH (a)-[r:{key.label}]->(b)"
+        expr = _BACKFILL_IDS.get(key.label)
+        match += f" WITH coalesce(r.id, {expr}) AS value0" if expr else " WHERE r.id IS NOT NULL WITH r.id AS value0"
+        count = match + " WITH value0, count(*) AS held "
+    else:
+        present = " AND ".join(f"{v}.{prop} IS NOT NULL" for prop in key.properties)
+        group = ", ".join(f"{v}.{prop} AS value{i}" for i, prop in enumerate(key.properties))
+        count = f"MATCH ({v}:{key.label}) WHERE {present} WITH {group}, count({v}) AS held "
+    return (count +
             "WHERE held > 1 RETURN count(held) AS values, coalesce(sum(held), 0) AS nodes")
 
 
@@ -307,11 +368,16 @@ ALIAS_IDS_WRITE = (
 )
 
 
-async def upgrade_from_v1(store: GraphStore, dimensions: int) -> None:
+async def upgrade_from_v1(store: GraphStore, dimensions: int, *, relations: Iterable[str] = ()) -> None:
     """Version 1 to version 2's draft: refuse, changing nothing, what would make a constraint fail;
     give every alias its id and its entity's userId (ADR 0250); then each key's constraint in place
     of NAMS's range index (ADR 0242), and the indexes the plan gate shows are used (ADR 0249)."""
-    found = [*await _duplicate_keys(store), *await _alias_refusals(store)]
+    found = [*await _duplicate_keys(store, relations), *await _alias_refusals(store)]
+    for kind, expr in _BACKFILL_IDS.items():
+        rows = await store.read(f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL AND ({expr}) IS NULL "
+                                "RETURN count(r) AS missing", {})
+        if missing := rows[0]["missing"]:
+            found.append(f"{kind}.id: no usable key for {missing} relationships")
     if found:
         raise SchemaError(
             f"migrate() cannot add schema version {SCHEMA_VERSION}'s uniqueness constraints while these hold "
@@ -319,11 +385,16 @@ async def upgrade_from_v1(store: GraphStore, dimensions: int) -> None:
             "again; the store stays at schema version 1, unchanged by this step"
         )
     await _backfill_alias_ids(store)
+    for kind, expr in _BACKFILL_IDS.items():
+        match = f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL "
+        while await store.read(match + "RETURN 1 AS found LIMIT 1", {}):
+            await store.write(match + f"WITH a, r, b LIMIT $limit SET r.id = {expr}", {"limit": BACKFILL_BATCH})
     await _backfill_memories(store)
     await _backfill_spaces(store)
     await _retire_skill_namespaces(store)
     for statement in upgrade_from_v1_statements(dimensions):
         await store.write(statement, {})
+    await ensure_relationship_keys(store, relations)
     await create_origin(store)
 
 
@@ -348,14 +419,17 @@ def _held(label: str, prop: str, values: int, nodes: int) -> str:
     return f"{label}.{prop}: {values} value(s) held by {nodes} nodes"
 
 
-async def _duplicate_keys(store: GraphStore) -> list[str]:
+async def _duplicate_keys(store: GraphStore, relations: Iterable[str]) -> list[str]:
     """Each key whose label holds a value on more than one node, with the counts (ADR 0125's
     procedure, ADR 0242)."""
     found = []
-    for key in KEY_CONSTRAINT_OBJECTS:
-        (row,) = await store.read(DUPLICATE_KEYS[key.name], {})
+    for key in (*KEY_CONSTRAINT_OBJECTS, *additional_relationship_keys(relations)):
+        (row,) = await store.read(DUPLICATE_KEYS.get(key.name) or _duplicate_values(key), {})
         if row["values"]:
-            found.append(_held(key.label, ", ".join(key.properties), row["values"], row["nodes"]))
+            if key.relationship:
+                found.append(f"{key.label}.id: {row['values']} value(s) held by {row['nodes']} relationships")
+            else:
+                found.append(_held(key.label, ", ".join(key.properties), row["values"], row["nodes"]))
     return found
 
 

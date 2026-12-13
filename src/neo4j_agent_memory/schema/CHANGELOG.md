@@ -258,3 +258,17 @@ adds its old revision to `withdrawnRevs`. Preserve these ids so recovery can
 distinguish a later publication from a stale copy. Versions and steps record coverage,
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.
+
+### Draft 17 (2026-12-12)
+
+Relationship property uniqueness on `id` covers `RELATED_TO`, typed entity relations,
+`THROUGH`, `GROUNDED_IN` and `INCLUDES` (already constrained). Setup installs keys for
+additional allowlisted types. Activating an ontology installs keys for its types.
+Setup checks that nodes have every property required by their uniqueness constraints,
+including `Entity.key` on entities written by a hosted service.
+
+The step from version 1 checks existing and prospective relationship ids for
+duplicates before making changes and fills missing path and grounding ids in batches.
+See ADR 0351 and `tests/test_schema_v2.py`. NAMS needs a workspace migration.
+Its writers must supply the stable id on every `CREATE` of a keyed relationship
+and populate node keys, including the entity resolution key.

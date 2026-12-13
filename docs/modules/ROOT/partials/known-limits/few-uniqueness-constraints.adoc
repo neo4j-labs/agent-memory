@@ -2,7 +2,9 @@
 [NOTE]
 .Known limit: several writers on Neo4j
 ====
-Every label the library writes has a uniqueness constraint on its key, `id` (`toolName` for `Tool`, `key` for `Entity`), so on Neo4j two `Memory` objects or two processes writing the same new conversation, message, trace, tool or entity alias at the same moment make one node for it, with no error.
+Each node has a unique key. Most labels use `id`. `Tool` uses `toolName`, `Entity` uses `key`, `MemoryRevision` uses `identifier` and `rev` together, and `PipelineMeta` uses `id` and `workspaceId` together.
+Each repeatable relationship type also has a uniqueness constraint on `id`.
+On Neo4j, two writers creating the same new conversation, message, trace, tool or alias at the same moment make one node for it.
 The library numbers a trace's steps and a conversation's messages by reading the last one, though, and serialises those writes within one `Memory` object only: two writers adding to one trace or one conversation at the same moment can give two steps the same number or two messages the same `index`.
 A call given its own id for a new trace, step, tool call, fact or preference writes it only if the id is new, so two writers giving one id with different values at the same moment store one writer's values and the other gets `IdConflictError`; the writer that creates a tool call is the one that sets the shared `Tool` node's `lastUsedAt`.
 Completing a trace with `completed_at` writes only when the trace is not completed, or completed with the same outcome, success and time: of two writers completing one trace at the same moment, one write is stored and the other's read back raises `IdConflictError`.

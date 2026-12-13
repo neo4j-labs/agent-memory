@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 16,
+  "schemaDraft": 17,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -4832,6 +4832,13 @@
       ],
       "properties": [
         {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from both endpoints' labels and ids and the role, if any."
+        },
+        {
           "name": "sourceType",
           "type": "STRING",
           "present": "from statements and skill parts",
@@ -6107,6 +6114,13 @@
         }
       ],
       "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Derived from the path id and the entity's position in it."
+        },
         {
           "name": "position",
           "type": "INTEGER",
@@ -7541,6 +7555,105 @@
       "type": "uniqueness",
       "entity": "relationship",
       "on": "INCLUDES",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_through_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "THROUGH",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_grounded_in_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "GROUNDED_IN",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_related_to_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "RELATED_TO",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_works_at_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "WORKS_AT",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_founded_by_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "FOUNDED_BY",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_lives_in_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "LIVES_IN",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_located_in_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "LOCATED_IN",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_member_of_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "MEMBER_OF",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_subsidiary_of_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "SUBSIDIARY_OF",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_participated_in_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "PARTICIPATED_IN",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "rel_knows_id",
+      "type": "uniqueness",
+      "entity": "relationship",
+      "on": "KNOWS",
       "properties": [
         "id"
       ]

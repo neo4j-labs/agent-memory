@@ -266,8 +266,9 @@ async def setup(
 ) -> SchemaStatus:
     """Create the current schema on an empty store, or verify a store already at it.
 
-    Verifying changes nothing, except that a store recorded without an
-    embedding model is pinned to the configured one. Raises UpgradeRequiredError for a store at another version or one NAMS
+    Verification checks node keys. A writable store also gains constraints for
+    newly allowed relationship types and an unrecorded model is pinned to the
+    configured one. Raises UpgradeRequiredError for a store at another version or one NAMS
     provisioned, and EmbeddingMismatchError when the configured embedding does
     not match the store's. Neither case changes the store.
 
@@ -285,6 +286,7 @@ async def setup(
         _check_embedding(state, config)
         for statement in current.fresh_store_statements(config.embedding.dimensions):
             await store.write(statement, {})
+        await current.ensure_relationship_keys(store, config.long_term.allowed_relations)
         await _await_indexes(store, index_timeout)
         await current.create_origin(store)
         await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
@@ -308,6 +310,14 @@ async def setup(
     dimensions = record.embedding_dimensions if record.embedding_dimensions is not None else config.embedding.dimensions
     if version == CURRENT_VERSION:
         await _check_declared(store, state, index_timeout)
+        await current.check_node_keys(store)
+        missing = [key for key in current.additional_relationship_keys(config.long_term.allowed_relations)
+                   if key.name not in state.constraint_names]
+        if read_only and missing:
+            raise SchemaError("missing relationship constraints: " + ", ".join(key.name for key in missing))
+        if missing:
+            await current.ensure_relationship_keys(store, [key.label for key in missing])
+            await _await_indexes(store, index_timeout)
     _SET_UP.add(store)
     if read_only:
         return SchemaStatus(version, record.embedding_model, dimensions, "verified")
@@ -362,7 +372,7 @@ def _target(migrations: Sequence[Migration]) -> int:
 async def _run(
     store: GraphStore,
     config: MemoryConfig,
-    current: int,
+    version: int,
     target: int,
     migrations: Sequence[Migration],
     model: str | None,
@@ -370,15 +380,18 @@ async def _run(
 ) -> tuple[str, ...]:
     by_source = {migration.source: migration for migration in migrations}
     applied: list[str] = []
-    while current < target:
-        migration = by_source.get(current)
+    while version < target:
+        migration = by_source.get(version)
         if migration is None:
-            raise SchemaError(f"no migration from schema version {current} towards {target}")
-        await migration.apply(store, config.embedding.dimensions)
+            raise SchemaError(f"no migration from schema version {version} towards {target}")
+        if migration.apply is current.upgrade_from_v1:
+            await current.upgrade_from_v1(store, config.embedding.dimensions, relations=config.long_term.allowed_relations)
+        else:
+            await migration.apply(store, config.embedding.dimensions)
         await _await_indexes(store, index_timeout)
         await _write_record(store, migration.target, model, config.embedding.dimensions)
         applied.append(migration.description)
-        current = migration.target
+        version = migration.target
     return tuple(applied)
 
 

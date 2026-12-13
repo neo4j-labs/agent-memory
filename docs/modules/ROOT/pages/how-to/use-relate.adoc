@@ -18,7 +18,7 @@ Save this as `open_store.py`:
 include::example$use-relate/open_store.py[tags=open]
 ----
 
-Opening it again later finds everything that was written, and `setup()` only checks the store's schema version, its indexes and constraints, and the embedding settings the first run recorded:
+Opening it again later finds everything that was written. With the same configuration, `setup()` checks the schema version, indexes, constraints, node keys and embedding settings.
 
 [source,python]
 ----
