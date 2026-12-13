@@ -349,15 +349,20 @@ The server can use either backend. A local store has a separate origin. Keep the
 
 | Call | What it does |
 |---|---|
+| `memory.slices.export(agent_id, principal=..., grants=..., users=..., path=...)` | Export for an authenticated agent. Supply its current grants and a matching agent principal. |
 | `session.slices.export(users=..., path=...)` | Write the authenticated agent's selection. Grants bound the selection, including pinned records. |
 | `cache.slices.apply(path)` | Validate and replace a cache from a file. This does not send local operations. |
 | `cache.outbox.push(remote)` | Deliver pending operations in sequence. Check the response for rejections and blocked work. |
 | `cache.slices.pull(remote, users=...)` | Deliver pending operations when journalling is enabled, then request and apply a fresh selection. |
 | `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
 
+The file carries a SHA-256 checksum over its records. Use a trusted channel to authenticate its source.
+Local sessions are limited to their slice. The server checks grants again on replay.
+Local entity creation is journalled when the outbox is on. Whole-user erasure requires an online store.
+Expiry purges personal nodes. The journal can still contain unsent personal data.
 A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed.
 Use [the file example](docs/modules/ROOT/examples/local-stores/refresh.py) or [the in-process delivery example](docs/modules/ROOT/examples/local-stores/deliver.py) to try the workflow without an HTTP service.
-The optional HTTP client and reference server use the `nams` and `server` extras respectively.
+The optional [hosted client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc) and [reference server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc) use the `nams` and `server` extras respectively. The reference server exposes only sync routes. The hosted client supports conversations and the available `MemoryAPI` operations. Unsupported routes raise `NotImplementedError`.
 
 ### Results
 
@@ -366,7 +371,7 @@ All results are frozen dataclasses.
 | Type | Returned by | Main fields |
 |---|---|---|
 | `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
-| `SliceInfo` from `neo4j_agent_memory.slices` | `slices.export` on a session, `slices.apply`, `slices.pull` | Origin, selected spaces and users, lifetime, record counts, withdrawn ids and any preceding push report |
+| `SliceInfo` from `neo4j_agent_memory.slices` | `slices.export` on a server or session, `slices.apply`, `slices.pull` | Origin, selected spaces and users, lifetime, record counts, withdrawn ids and any preceding push report |
 | `PushReport` from `neo4j_agent_memory.outbox` | `outbox.push` | Counts of applied, duplicate, rejected and blocked operations, plus the failed entries |
 | `JournalEntry` from `neo4j_agent_memory.outbox` | `outbox.rejected`, `PushReport.failures` | Operation id, sequence, scope, arguments, timestamp, state and rejection reason |
 | `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
