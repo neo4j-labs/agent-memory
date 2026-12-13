@@ -152,4 +152,3 @@ class MemoryClient(_HTTP):
         if legacy:
             raise TypeError(f"Unexpected MemoryClient argument {next(iter(legacy))!r}")
         super().__init__(endpoint, api_key, transport=transport)
-

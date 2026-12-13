@@ -295,4 +295,3 @@ async def apply(memory: Memory, principal: Principal, grants: Sequence[Grant],
     from neo4j_agent_memory._replay import replay
 
     return await replay(memory, principal, grants, entries, team_id=team_id)
-

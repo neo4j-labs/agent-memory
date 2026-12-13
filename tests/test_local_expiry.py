@@ -63,4 +63,3 @@ async def test_first_read_retries_interrupted_transaction(offline, monkeypatch):
         await fresh.search("museum", RUN)
     assert (await record(fresh))["expired"]
     assert not await cache.store.read("MATCH (n {syncState:'pulled'}) RETURN n.id", {})
-
