@@ -47,7 +47,7 @@ async def seed(memory):
         assert not (await engine.run_stage(memory, "skills", W, [job.id])).failed
         sid = (await memory.skills.job(W, job.id)).skill_id
         [item] = await memory.store.read("MATCH (s:Skill {id:$id}) RETURN s.identifier AS identifier", {"id": sid})
-        ids.append((sid, item["identifier"]))
+        ids.append((sid, item["identifier"], job.id))
     await memory.skills.publish(W, ids[1][0], audience="agent")
     [obs] = await memory.store.read("MATCH (o:Observation) RETURN o.identifier AS identifier", {})
     return ids, obs["identifier"]
@@ -106,7 +106,15 @@ async def exercise(memory, scope, ctx, records, *, shared):
             await target.lookup(*args, obs)
     visible = allowed & (DRAFT | PUBLISHED)
     check("list", await target.skills.list(*args), visible)
-    for idx, (sid, identifier) in enumerate(ids):
+    for idx, (sid, identifier, job_id) in enumerate(ids):
+        # The job stays with its agent when the resulting skill moves.
+        if workspace or agent_a:
+            job = await target.skills.job(*args, job_id)
+            assert job.skill_id == sid
+            check("job", job, set())
+        else:
+            with pytest.raises(NotFoundError):
+                await target.skills.job(*args, job_id)
         if workspace or agent_a or (shared and idx):
             check("get", await target.skills.get(*args, sid), visible)
         else:
