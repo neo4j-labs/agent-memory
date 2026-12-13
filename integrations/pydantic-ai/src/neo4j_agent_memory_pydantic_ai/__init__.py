@@ -220,7 +220,8 @@ class MemoryCapability(AbstractCapability[Any]):
             raise ValueError(f"authority must be 'operator', 'user' or 'none', got {self.authority!r}")
 
     async def for_run(self, ctx: RunContext[Any]) -> MemoryCapability:
-        return dataclasses.replace(self)  # a fresh buffer and cache: concurrent runs share nothing
+        # Use one binding for context, tools, stored messages and traces, even if deps change.
+        return dataclasses.replace(self, scope=_scope_of(self.scope, ctx.deps))
 
     def get_toolset(self) -> Any:
         if self.tools is not None and not self.tools:  # () offers no tools; None is the default list

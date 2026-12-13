@@ -419,3 +419,24 @@ async def test_session_from_deps_reads_user_context_and_traces_the_run(memory):
     [trace] = await memory.reasoning.list_traces(S)
     full = await memory.reasoning.get_trace_with_steps(S, trace.id)
     assert full.steps[0].tool_calls[0].tool_name == "memory_remember"
+
+
+async def test_session_from_deps_is_bound_once_for_the_whole_run(memory):
+    from neo4j_agent_memory import Principal, SessionContext
+
+    first = SessionContext("c1", "u1", "", "store:example", Principal("u1", "human"))
+    other = SessionContext("c2", "u2", "", "store:example", Principal("u2", "human"))
+    await memory.remember(Scope("u2", "other"), [{"role": "user", "content": BUDGET}])
+    bindings = iter([first, other])
+    model, sent = calls([
+        ModelResponse([ToolCallPart("memory_remember", {"note": "Travel by train."}, tool_call_id="r1")]),
+        ModelResponse([TextPart("done")]),
+    ])
+    agent = Agent(model, capabilities=[MemoryCapability(memory, lambda deps: next(deps, other), strict=True)])
+    await agent.run("What is my budget?", deps=bindings)
+    assert not any("6,200" in text for _, text in received(sent[0][0]))
+    assert await memory.short_term.get_conversation(Scope("u2", "c2")) is None
+    assert any(m.content == "Travel by train." for m in (await memory.short_term.get_conversation(S)).messages)
+    await agent.run("What is my budget?", deps=bindings)
+    assert any("6,200" in text for _, text in received(sent[-1][0]))
+    assert await memory.short_term.get_conversation(Scope("u2", "c2")) is not None
