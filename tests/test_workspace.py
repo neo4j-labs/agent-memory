@@ -2,10 +2,13 @@
 
 import pytest
 
-from neo4j_agent_memory import ConfigError, IdConflictError, Memory, ReadOnlyError, Scope, VisibilityError
-from neo4j_agent_memory import forgetting, queries as Q
+from neo4j_agent_memory import (
+    ConfigError, Grant, IdConflictError, Memory, Principal, ReadOnlyError, Scope, SessionContext,
+    VisibilityError, forgetting, queries as Q,
+)
+from neo4j_agent_memory.spaces import grants_workspace
 from neo4j_agent_memory.write.graphrag_extract import schema_text
-from support.recording import dump
+from support.recording import RecordingStore, dump
 
 W = Scope.workspace()
 
@@ -76,3 +79,43 @@ async def test_inventory_and_bounded_wipe(store, config, monkeypatch):
     assert (await m.counts(W)).nodes == 0
     await m.setup()
     await m.agents.create(W, "b", name="Reused")
+
+
+@pytest.mark.parametrize("keep_workbench", [True, False])
+async def test_wipe_requires_both_workspace_read_and_forget(store, config, keep_workbench):
+    recorded = RecordingStore(store)
+    memory = Memory(recorded, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    await memory.agents.create(W, "a", name="Travel")
+    await memory.long_term.add_fact(Scope("alice"), "Lisbon", "in", "Portugal")
+
+    def session(*grants):
+        return memory.session(SessionContext("review", "", "", memory.origin, Principal("op", "human"), grants))
+
+    read = Grant("org:", "read")
+    forget = Grant("org:", "forget")
+    write = Grant("org:", "write")
+    share = Grant("org:", "share")
+    before = await dump(store)
+    for grants, missing in [
+        ((forget,), "read"),
+        ((forget, share, Grant("agent:*", "read")), "read"),
+        ((read,), "forget"),
+        ((write, share), "forget"),
+        (grants_workspace(), "forget"),
+    ]:
+        recorded.calls.clear()
+        with pytest.raises(VisibilityError, match=f"{missing} permission required on org space"):
+            await session(*grants).wipe(keep_workbench=keep_workbench)
+        assert recorded.calls == []
+        assert await dump(store) == before
+
+    # Counts needs only share. A write includes read but never implies forget.
+    assert (await session(share).counts()).by_label["Fact"] == 1
+    for access in (read, write):
+        await session(access, forget).wipe(keep_workbench=keep_workbench)
+        counts = await memory.counts(W)
+        assert "Fact" not in counts.by_label
+        assert ("Agent" in counts.by_label) == keep_workbench
+        if access == read:
+            await memory.long_term.add_fact(Scope("bob"), "Porto", "in", "Portugal")

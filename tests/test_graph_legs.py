@@ -8,8 +8,9 @@ import pytest
 
 from conftest import open_neo4j
 from graph_seed import CONFIG, T0, RecordingStore, entity, fact, say
-from neo4j_agent_memory import ConfigError, Memory, Scope
+from neo4j_agent_memory import ConfigError, Memory, Principal, Scope, SessionContext
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.spaces import grants_org_read, grants_user, grants_workspace
 from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory.write import communities as C
 
@@ -368,6 +369,32 @@ async def test_pagerank_drops_its_projection_when_ranking_raises(neo4j_store):
     with pytest.raises(RuntimeError, match="injected"):
         await memory.context("Ana Dmitri", U)
     assert not [g for g in await neo4j_store.read(Q.GdsGraph.GRAPH_LIST, {}) if g["graphName"].startswith("nam-")]
+
+
+async def test_pagerank_workspace_session_and_user_conversation(neo4j_store):
+    memory = Memory(neo4j_store, config=PAGERANK.with_values({"agents.enabled": True}))
+    await memory.setup()
+    anchors = [await entity(memory, "u1", name) for name in ("Ana", "Dmitri")]
+    # Only the graph links match this query. Fulltext cannot supply a missing PageRank hit.
+    query = "Ana Dmitri"
+    here = await say(memory, "u1", "bought boots", anchors, conversation="here")
+    away = await say(memory, "u1", "packed lunch", anchors, conversation="away")
+    other = await say(memory, "u2", "booked train", anchors, conversation="other")
+
+    async def session_context(session_id, user, grants):
+        session = memory.session(SessionContext(session_id, user, "", memory.origin, Principal("op", "human"), grants))
+        return await session.context(query)
+
+    # A workspace review session has its own ID, unrelated to the runs it can read.
+    workspace = await memory.context(query, Scope.workspace())
+    review = await session_context("review", "", grants_workspace())
+    narrow = await session_context("here", "u1", grants_user("u1"))
+    shared = await session_context("review", "", grants_org_read())
+    for context, expected in [(workspace, {here, away, other}), (review, {here, away, other}),
+                              (narrow, {here}), (shared, set())]:
+        report = leg(context, "message", "pagerank")
+        assert report.status == "ran" and report.hits == len(expected)
+        assert set(message_ids(context)) == expected
 
 
 async def test_pagerank_scope(neo4j_store):

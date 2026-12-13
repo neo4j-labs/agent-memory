@@ -116,13 +116,19 @@ async def test_context_and_recall_cannot_follow_a_hidden_source(levels):
     await store.write("MATCH (s:Statement {id: 'Fact-org'}), (d:Statement {id: 'Decision-org'}), "
                       "(p:Statement {id: 'Decision-v'}), (m:Message {id: 'm-v'}) "
                       "CREATE (d)-[:HAS_PRECEDENT]->(p), (s)-[:EXTRACTED_FROM]->(m), (d)-[:GROUNDED_IN]->(m)", {})
+    cfg = levels.config.with_values({"context.statements": True, "context.statements_max": 20})
+    memory = Memory(levels.store, Embedder(), cfg)
     for scope in (Scope("u", agent_id="a"), Scope.agent("a"), Scope("")):
         decisions = await levels.reasoning.get_precedents(scope, "Lisbon", k=20)
         assert all(not hit.item.precedent_ids for hit in decisions.hits)
-        for ctx in (await levels.context("Lisbon", scope), await levels.recall_procedures("Lisbon", scope, k=20)):
+        context = await memory.context("Lisbon", scope)
+        assert "Fact-org" in context.section("statements").sources
+        for ctx in (context, await levels.context("Lisbon", scope), await levels.recall_procedures("Lisbon", scope, k=20)):
             assert "secret v" not in ctx.text
             ids = {source for section in ctx.sections for line in section.lines for source in line.sources}
             assert ids.isdisjoint({"m-v", "Decision-v", "Fact-v"})
+    visible_context = await memory.context("Lisbon", Scope("v"))
+    assert any(line.sources == ("Fact-org", "m-v") for line in visible_context.section("statements").lines)
     visible = await levels.reasoning.get_precedents(Scope("v"), "Lisbon")
     assert any(hit.item.precedent_ids == ("Decision-v",) for hit in visible.hits)
 
@@ -192,3 +198,22 @@ async def test_agent_bound_outline_and_source_visibility(levels):
                for line in section.lines for source in line.sources}
         assert ids == expected | sources
         assert sum(q.count("VECTOR INDEX idx_observation_embedding") for _, q, _ in levels.store.calls) == count
+
+
+async def test_salience_ranks_only_readable_statements_even_without_an_end_user(levels):
+    cfg = levels.config.with_values({
+        "context.fusion": "rrf", "context.salience": True, "context.statements": True,
+        "context.statements_max": 30, "context.statements_depth": 30,
+    })
+    memory = Memory(levels.store, Embedder(), cfg)
+    await memory.setup()
+    await memory.store.write("MATCH (n:Statement) SET n.salience = 1.0", {})
+    for scope, grants, _, names, _ in CASES:
+        direct = await memory.context("Lisbon", scope)
+        bound = await _session(memory, scope, grants).context("Lisbon")
+        for result in (direct, bound):
+            [report] = [r for r in result.legs if r.leg == "salience" and r.kind == "statement"]
+            assert report.status == "ran", (scope, report)
+            ids = set(result.section("statements").sources)
+            assert {i for i in ids if i.startswith("Fact-")} == {"Fact-" + name for name in names}
+            assert report.hits == len(ids), (scope, report, ids)

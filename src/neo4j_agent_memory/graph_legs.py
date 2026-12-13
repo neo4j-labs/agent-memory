@@ -70,6 +70,15 @@ async def require_gds(memory: Memory) -> None:
 
 
 
+def _shared_partition(memory: Memory, scope: Scope) -> bool:
+    """Only the agents-off shared partition lacks graph analysis.
+
+    With agents on, a scope with no end user can still read workspace
+    analyses. The space filter limits graph queries to the caller's grants.
+    """
+    return scope.shared and not memory.config.agents.enabled
+
+
 async def _read(memory: Memory, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
     from neo4j_agent_memory.search import _used
 
@@ -130,7 +139,7 @@ class GraphRead:
 
     async def communities_of(self, entities: Sequence[str]) -> dict[str, str]:
         wanted = [e for e in entities if e not in self._communities]
-        if wanted and not self.scope.shared:
+        if wanted and not _shared_partition(self.memory, self.scope):
             for row in await _read(self.memory, Q.ENTITY_COMMUNITIES, {**self.params, "entityIds": wanted}):
                 self._communities[row["entityId"]] = row["communityId"]
         return {e: self._communities[e] for e in entities if e in self._communities}
@@ -158,7 +167,7 @@ class GraphRead:
         if self._members is not None:
             return self._members
         self._members = []
-        if self.scope.shared:
+        if _shared_partition(self.memory, self.scope):
             self._local_reason = "a shared scope has no communities"
             return self._members
         seeds = self.seeds(self.config.community_from_hits)
@@ -284,7 +293,7 @@ class GraphRead:
         if self._pagerank is not None:
             return self._pagerank
         self._pagerank = {MESSAGE: [], STATEMENT: []}
-        if self.scope.shared:
+        if _shared_partition(self.memory, self.scope):
             self._pagerank_reason = "a shared scope has no per-user graph"
             return self._pagerank
         seeds, reason = self._gate()
@@ -307,7 +316,12 @@ class GraphRead:
         except GdsTimeout:
             self._pagerank_reason = f"the GDS call timed out after {bounds.query_timeout_seconds:g} s"
             return self._pagerank
-        conversation = self.scope.conversation_id
+        from neo4j_agent_memory._levels import SpaceReader
+
+        # A workspace session's ID identifies the reviewer session. Use the
+        # same conversation restriction as the projection and the row fetch.
+        store = self.memory.store
+        conversation = store.conversation if isinstance(store, SpaceReader) else self.scope.conversation_id
         for row in rows:
             if row["kind"] == MESSAGE and conversation is not None and row["conversationId"] != conversation:
                 continue
@@ -340,7 +354,7 @@ class GraphRead:
         from neo4j_agent_memory.context import _share
 
         config = self.config
-        if self.scope.shared:
+        if _shared_partition(self.memory, self.scope):
             reports.append(LegReport(COMMUNITY, ROUTE, "skipped", reason="a shared scope has no communities"))
             return ContextSection(COMMUNITIES, ())
         pool = self.ranked[:config.communities_pool]
@@ -418,7 +432,7 @@ async def feature_legs(memory: Memory, scope: Scope, config: ContextConfig, kind
     enabled = _leg_gates.feature_legs(config)
     out = await _salience_leg(memory, scope, config, kind, legs, reports) if SALIENCE in enabled else []
     if STRUCTURAL_FEATURE in enabled:
-        if scope.shared:
+        if _shared_partition(memory, scope):
             reports.append(LegReport(kind, STRUCTURAL_FEATURE, "skipped", reason=SHARED_SCOPE))
         else:
             ids = list(dict.fromkeys(row["id"] for _, rows in legs for row in rows))
@@ -443,7 +457,7 @@ SUGGESTED_RELATION = "SUGGESTED_RELATION"  # what link prediction writes; never 
 async def _betweenness_leg(memory: Memory, scope: Scope, kind: str, legs: Sequence[tuple[str, list[dict[str, Any]]]],
                            reports: list[LegReport]) -> list[tuple[str, list[dict[str, Any]]]]:
     """Each candidate's largest `betweenness` among the entities it names, through tombstones."""
-    if scope.shared:
+    if _shared_partition(memory, scope):
         reports.append(LegReport(kind, BETWEENNESS, "skipped", reason=SHARED_SCOPE))
         return []
     ids = list(dict.fromkeys(row["id"] for _, rows in legs for row in rows))
@@ -464,7 +478,7 @@ async def _salience_leg(memory: Memory, scope: Scope, config: ContextConfig, kin
                         legs: Sequence[tuple[str, list[dict[str, Any]]]], reports: list[LegReport]
                         ) -> list[tuple[str, list[dict[str, Any]]]]:
     out: list[tuple[str, list[dict[str, Any]]]] = []
-    if scope.shared:
+    if _shared_partition(memory, scope):
         reports.append(LegReport(kind, SALIENCE, "skipped", reason=SHARED_SCOPE))
         return out
     ids = list(dict.fromkeys(row["id"] for _, rows in legs for row in rows))
@@ -504,7 +518,7 @@ async def connecting_paths(memory: Memory, scope: Scope, config: ContextConfig, 
     """The `paths` section: typed shortest paths between the entities the query names."""
     from neo4j_agent_memory.context import _share
 
-    if scope.shared:
+    if _shared_partition(memory, scope):
         reports.append(LegReport(PATH, CONNECT, "skipped", reason=SHARED_SCOPE))
         return ContextSection(PATHS, ())
     named = list(dict.fromkeys(anchors))[:config.paths_max_anchors]
@@ -577,7 +591,7 @@ def structural_seeds(anchors: Sequence[str], ranked: Sequence[Hit], config: Cont
 async def structural_leg(memory: Memory, scope: Scope, config: ContextConfig, kind: str, seeds: Mapping[str, list[str]]
                          ) -> tuple[list[dict[str, Any]], str | None]:
     """The seeds' stored nearest neighbours, scored by the sum of their similarities."""
-    if scope.shared:
+    if _shared_partition(memory, scope):
         return [], SHARED_SCOPE
     target = MESSAGE if kind == MESSAGE else STATEMENT
     score: dict[str, float] = {}
@@ -642,7 +656,7 @@ async def path_leg(memory: Memory, scope: Scope, config: ContextConfig, kind: st
                    embedding: Sequence[float] | None) -> tuple[list[dict[str, Any]], str | None]:
     """The turns (or statements) naming both ends of a step of the stored paths closest to the
     query among those through at least `path_min_anchors` of the named entities."""
-    if scope.shared:
+    if _shared_partition(memory, scope):
         return [], SHARED_SCOPE
     named = list(dict.fromkeys(anchors))
     need = config.path_min_anchors

@@ -86,7 +86,8 @@ async def seed(m):
         if run == "ua":
             tr = await m.reasoning.start_trace(s, "tokTraceUA")
             step = await m.reasoning.add_step(s, tr.id, thought="tokThoughtUA")
-            await m.reasoning.record_tool_call(s, step.id, "search", {}, result="tokOutputUA")
+            call = await m.reasoning.record_tool_call(s, step.id, "search", {}, result="tokOutputUA")
+            refs.update(tokTraceUA=tr, tokThoughtUA=step, tokOutputUA=call)
             await m.reasoning.complete_trace(s, tr.id, success=True)
             await m.runs.complete(s, success=True, outcome="tokOutcomeUA")
             await m.verdicts.record(W, conversation_id=run, value="success", rationale="tokVerdictUA")
@@ -98,8 +99,8 @@ async def seed(m):
             refs["tokTeamPrefOne"] = await writer.long_term.add_preference("team", "tokTeamPrefOne", level="team")
     for name in ORG:
         refs[name] = await m.long_term.add_entity(Scope("U", "ua", agent_id="A"), name, "Place")
-    await m.long_term.add_relationship(Scope("U", "ua", agent_id="A"), refs["tokWorkspace"].id,
-                                       refs["tokRelated"].id, "NEAR")
+    refs["NEAR"] = await m.long_term.add_relationship(
+        Scope("U", "ua", agent_id="A"), refs["tokWorkspace"].id, refs["tokRelated"].id, "NEAR")
     run_set = await m.run_sets.create(W, name="tokSet", agent_id="A", conversation_ids=["ua"])
     return refs, tr.id, run_set.id
 
@@ -118,7 +119,9 @@ async def exercise(m, scope, context, allowed, records, path):
         text = str(result)
         seen = {t for t in ALL if t in text or (t in ids and ids[t] in text)}
         assert not seen - allowed, (scope, bool(context), name, seen - allowed, text[:600])
-        found.update(seen)
+        # An id can disclose an inaccessible source. It cannot by itself prove
+        # that an allowed caller actually received the corresponding text.
+        found.update(t for t in seen if t in text)
 
     async def check(name, call, visible=True):
         if visible:
@@ -137,6 +140,8 @@ async def exercise(m, scope, context, allowed, records, path):
             with pytest.raises(NotFoundError) as err:
                 await result
             assert str(err.value) == f"no memory {item.identifier!r}"
+    # A mixed search that includes user content needs permission for every kind.
+    await check("search", target.search(QUERY, *args, k=30), content)
     for kind in ("message", "trace", "fact", "preference", "entity"):
         await check(kind, target.search(QUERY, *args, kinds=(kind,), k=30),
                     content or kind not in ("message", "trace"))
