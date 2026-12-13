@@ -77,12 +77,45 @@ async def entries(memory: Memory, states: Sequence[str]) -> list[JournalEntry]:
     return [JournalEntry._stored(r["entry"]) for r in rows]
 
 
+def _dependencies(scope: dict, args: dict, traces: dict) -> set[tuple[str, str]]:
+    """Conversation and trace are independent chains. A tool call names only its step."""
+    keys = {"conversation": scope.get("conversation_id"), "trace": args.get("trace_id")}
+    if isinstance(step := args.get("step_id"), str):
+        keys["step"] = step
+        if not keys["trace"]:
+            keys["trace"] = traces.get(step)
+    return {(k, v) for k, v in keys.items() if isinstance(v, str) and v}
+
+
+async def _step_traces(memory: Memory, data: Sequence[dict], agent: str) -> dict[str, str]:
+    """Include steps accepted in an earlier request and steps not yet created."""
+    traces, refs = {}, []
+    for row in data:
+        if not isinstance(row, dict) or not isinstance(args := row.get("args"), dict):
+            continue
+        step, trace = args.get("step_id"), args.get("trace_id")
+        if not isinstance(step, str) or not step:
+            continue
+        if row.get("op") == "reasoning.add_step" and isinstance(trace, str) and trace:
+            traces[step] = trace
+        elif row.get("op") == "reasoning.record_tool_call" and isinstance(scope := row.get("scope"), dict):
+            if scope.get("agent_id") == agent and isinstance(scope.get("user_id"), str):
+                refs.append({"step": step, "user": scope["user_id"]})
+    if refs:
+        found = await memory._read(
+            "UNWIND $refs AS ref MATCH (s:AgentStep {id:ref.step})<-[:HAS_STEP]-(t:ReasoningTrace {userId:ref.user}) "
+            "MATCH (:Conversation {id:t.conversationId, agentId:$agent}) RETURN s.id AS step, t.id AS trace",
+            {"refs": refs, "agent": agent})
+        traces.update((r["step"], r["trace"]) for r in found)
+    return traces
+
+
 _ACK = (
     "UNWIND $rows AS row MATCH (j:JournalEntry {id:row.id, state:'pending'}) "
     "SET j.state=row.result, j.ackResult=row.result, j.ackedAt=$now, j.error=row.reason"
 )
 _HIDE = (
-    "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids AND n.priorSpace IS NULL "
+    "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids AND coalesce(n.space,'')<>'quarantine:' "
     "SET n.priorSpace=n.space, n.space='quarantine:'"
 )
 _SHOW = (
@@ -95,9 +128,56 @@ _CANCEL_PROVISIONAL = (
 _CONFIRM = (
     "MATCH (t:Tombstone) WHERE t.provisionalEntry IN $ids REMOVE t.provisionalEntry"
 )
+_HIDE_EDGES = "MATCH ()-[r]->() WHERE r.syncState='local' AND r.journalId IN $ids DELETE r"
+
+
+def _edge_op(memory: Memory, entry: JournalEntry) -> tuple[str, dict]:
+    """Rebuild an offline relationship from its original journal entry."""
+    from neo4j_agent_memory import keys, queries as Q
+    from neo4j_agent_memory.scope import Scope
+    from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
+
+    args = entry.args
+    kind, predicate = keys.relation_type(args["relationship_type"], memory.config.long_term.allowed_relations)
+    source, target = args["source_id"], args["target_id"]
+    props = dict(args.get("properties") or {}, journalId=entry.id, syncState="local")
+    row = dict(sourceId=source, targetId=target, type=kind, predicate=predicate,
+               id=keys.derived_id("relationship", source, kind, predicate or "", target),
+               method="explicit", createdByAgent=entry.scope["agent_id"], props=props)
+    query = Q.RELATED_TO_WRITE if kind == NAMS_FALLBACK_RELATION else Q.RELATIONSHIPS_WRITE
+    return query, {**Scope("").params(), "relationships": [row], "now": entry.created_at}
+
+
+async def _restore_edges(memory: Memory, batch: Sequence[JournalEntry], accepted: set[str]) -> list:
+    """A quarantined relationship lives only in the journal until a successful retry."""
+    from neo4j_agent_memory import queries as Q
+
+    ops = []
+    for entry in batch:
+        if entry.op != "long_term.add_relationship" or entry.id not in accepted:
+            continue
+        query, params = _edge_op(memory, entry)
+        if await memory._read(Q.RELATIONSHIP_GET, {**params, **params["relationships"][0]}):
+            continue  # Still present, or replaced by an authoritative edge at refresh.
+        ops.append((query, params))
+    return ops
 
 
 _RUN_TEXT = ("task", "kind", "subject", "outcome")
+
+
+def _trace_updates(batch: Sequence[JournalEntry], accepted: set[str]) -> list:
+    """Roll back a rejected completion, keeping the trace's accepted start and steps."""
+    rows = []
+    for entry in batch:
+        if entry.op == "reasoning.complete_trace":
+            args = entry.args
+            fields = (dict(completedAt=datetime.fromisoformat(args["completed_at"]), outcome=args.get("outcome"),
+                           success=args.get("success")) if entry.id in accepted else
+                      dict.fromkeys(("completedAt", "outcome", "success")))
+            rows.append(dict(id=args["trace_id"], user=entry.scope["user_id"], fields=fields))
+    return [("UNWIND $rows AS row MATCH (rt:ReasoningTrace {id:row.id, userId:row.user, syncState:'local'}) "
+             "SET rt += row.fields", {"rows": rows})] if rows else []
 
 
 def _run_edit(fields: dict, args: dict) -> None:
@@ -169,15 +249,19 @@ async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequ
                 for e, a in zip(batch, acks) if a.result in ("rejected", "blocked")]
     ops = [(_ACK, {"rows": rows, "now": now})]
     ops.extend(await _run_updates(memory, batch, set(accepted)))
+    ops.extend(_trace_updates(batch, set(accepted)))
     if failures:
         from neo4j_agent_memory._local_stages import invalidate
 
         ops.append((_HIDE, {"ids": [entry.id for entry in failures]}))
+        if edges := [e.id for e in failures if e.op == "long_term.add_relationship"]:
+            ops.append((_HIDE_EDGES, {"ids": edges}))
         ops.extend(invalidate(failures))
     if denied:
         ops.append((_CANCEL_PROVISIONAL, {"ids": denied}))
     if accepted:
         ops.extend([(_CONFIRM, {"ids": accepted}), (_SHOW, {"ids": accepted})])
+        ops.extend(await _restore_edges(memory, batch, set(accepted)))
     await memory._write_metadata(ops)
     return failures
 
@@ -208,14 +292,21 @@ class Outbox:
         memory = self._m
         memory._writable()
         async with memory._serial("outbox"):
-            available = {e.id for e in await self.rejected()}
-            if not set(ids) <= available:
+            available = {e.id: e for e in await self.rejected()}
+            if not set(ids) <= available.keys():
                 raise ValueError("only rejected and blocked entries may be retried or discarded")
             params = {"ids": list(ids)}
             if discard:
+                provisional = [i for i in ids if available[i].state == "blocked"
+                               and available[i].op in ("forget", "forget_memory", "short_term.delete_message")]
                 ops = [
+                    (_CANCEL_PROVISIONAL, {"ids": provisional}),
+                    ("MATCH (n:Statement)-[:EARLIER_REVISION]->(r:MemoryRevision) "
+                     "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE r", params),
+                    ("MATCH (n:Entity)<-[:ALIAS_OF]-(a:Alias) "
+                     "WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE a", params),
                     ("MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE n", params),
-                    ("MATCH ()-[r]->() WHERE r.journalId IN $ids DELETE r", params),
+                    (_HIDE_EDGES, params),
                     ("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", params),
                 ]
             else:
@@ -243,17 +334,26 @@ class Outbox:
 
             # A request boundary must not release a dependency. Account for
             # earlier failures still on disk, including after a client restart.
-            blocked = {}
-            for failed in await self.rejected():
-                if conversation := failed.scope.get("conversation_id"):
-                    blocked.setdefault(conversation, failed.seq)
+            failed_before = await self.rejected()
+            traces = await _step_traces(memory, [e.to_dict() for e in [*pending, *failed_before]], peer.agent_id)
+            blocked: dict[tuple[str, str], int] = {}
+
+            def block(entry: JournalEntry) -> None:
+                for key in _dependencies(entry.scope, entry.args, traces):
+                    blocked[key] = min(entry.seq, blocked.get(key, entry.seq))
+
+            for failure in failed_before:
+                block(failure)
             size = memory.config.outbox.batch
             totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
             failures = []
             for start in range(0, len(pending), size):
                 batch = pending[start:start + size]
-                deferred = {e.id for e in batch
-                            if blocked.get(e.scope.get("conversation_id"), e.seq) < e.seq}
+                deferred = set()
+                for entry in batch:
+                    if any(blocked.get(k, entry.seq) < entry.seq for k in _dependencies(entry.scope, entry.args, traces)):
+                        deferred.add(entry.id)
+                        block(entry)
                 send = [e for e in batch if e.id not in deferred]
                 received = await remote.push(send) if send else []
                 if len(received) != len(send):
@@ -266,8 +366,7 @@ class Outbox:
                     failed = await _acknowledge(memory, batch, acks)
                 failures.extend(failed)
                 for entry in failed:
-                    if conversation := entry.scope.get("conversation_id"):
-                        blocked[conversation] = min(entry.seq, blocked.get(conversation, entry.seq))
+                    block(entry)
                 for ack in acks:
                     totals[ack.result] += 1
             return PushReport(**totals, failures=tuple(failures))

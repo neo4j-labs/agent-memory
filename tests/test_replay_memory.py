@@ -1,0 +1,191 @@
+"""A replay has ordinary destination permissions and may never create a parallel head."""
+
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from neo4j_agent_memory import Grant, Scope, keys, revisions
+from neo4j_agent_memory.outbox import apply
+from neo4j_agent_memory.remote import Ack
+from support.recording import dump
+from test_replay import AGENT, GRANTS, SCOPE, event
+from test_slices_export import NOW, server
+
+
+def fact(seq=1, *, cid="r", **changes):
+    args = dict(subject="Pier", predicate="opens", obj="daily", statement_id="fact",
+                identifier=keys.new_identifier(), rev=keys.new_rev(), parentRevs=[])
+    return event(seq, "long_term.add_fact", cid=cid, **{**args, **changes})
+
+
+@pytest.mark.parametrize("cid", ["r", None])
+@pytest.mark.parametrize("level", [None, "personal", "agent"])
+async def test_ordinary_destination_identity_stamp_and_receipt(store, config, cid, level):
+    memory = await server(store, config)
+    entry = fact(cid=cid, level=level)
+    assert await apply(memory, AGENT, GRANTS, [entry]) == [Ack("1", "applied")]
+    [head] = await memory.lookup(SCOPE, entry.args["identifier"])
+    assert (head.item.id, head.rev, head.origin) == ("fact", entry.args["rev"], memory.origin)
+    assert head.space == ("agent:desk" if level == "agent" else "user:sam")
+    [row] = await store.read("MATCH (s:Statement) RETURN properties(s) AS props", {})
+    props = row["props"]
+    assert props.get("conversationId") == cid and not props.get("curated")
+    assert props.get("boundUserId") == ("sam" if level == "agent" else None)
+    assert (props["stage"], props["principalId"], props["principalKind"]) == ("explicit", "desk", "agent")
+    assert bool(await store.read("MATCH (c:Conversation) RETURN c.id", {})) == bool(cid)
+    before = await dump(store)
+    assert await apply(memory, AGENT, GRANTS, [entry]) == [Ack("1", "duplicate")]
+    assert await apply(memory, AGENT, GRANTS, [replace(entry, id="again")]) == [Ack("again", "duplicate")]
+    assert await dump(store) == before
+
+
+async def test_no_conversation_cannot_bypass_permissions_or_erase_a_user(store, config):
+    memory = await server(store, config)
+    before = await dump(store)
+    for entry, grants in [
+        (fact(cid=None, level="agent"), (Grant("user:sam", "write"),)),
+        (fact(cid=None), (Grant("agent:desk", "write"),)),
+        (fact(cid=None, level="team"), GRANTS),
+        (event(1, "forget", cid=None), GRANTS),
+    ]:
+        assert await apply(memory, AGENT, grants, [entry]) == [Ack("1", "rejected", "forbidden")]
+    assert await dump(store) == before
+
+
+@pytest.mark.parametrize("owner", ["other-user", "other-agent", "another-team"])
+async def test_create_with_inaccessible_identity_is_duplicate_even_when_retired(store, config, owner):
+    memory = await server(store, config)
+    scope, level = {
+        "other-user": (Scope("other", "else", agent_id="desk"), "personal"),
+        "other-agent": (Scope("sam", "else", agent_id="other"), "agent"),
+        "another-team": (Scope("sam", "else", agent_id="desk", team_id="other"), "team"),
+    }[owner]
+    private = await memory.long_term.add_fact(scope, "Private", "opens", "daily", level=level)
+    create = fact(identifier=private.identifier)
+    for retired in (False, True):
+        if retired:
+            await memory.forget_memory(scope, private.identifier, reason="error")
+        before = await dump(store)
+        assert await apply(memory, AGENT, GRANTS, [create]) == [Ack("1", "duplicate")]
+        for probe in [fact(identifier=private.identifier, parentRevs=[private.rev]),
+                      event(1, "forget_memory", identifier=private.identifier, reason="error")]:
+            assert await apply(memory, AGENT, GRANTS, [probe]) == [Ack("1", "rejected", "unknown_identifier")]
+        assert await dump(store) == before
+
+
+async def test_receiving_applies_a_child_and_rejects_a_divergent_branch(store, config):
+    memory = await server(store, config)
+    parent = fact()
+    assert await apply(memory, AGENT, GRANTS, [parent]) == [Ack("1", "applied")]
+    identifier, original = parent.args["identifier"], parent.args["rev"]
+    child = fact(2, identifier=identifier, obj="on weekdays", parentRevs=[original])
+    assert await apply(memory, AGENT, GRANTS, [child]) == [Ack("2", "applied")]
+    [head] = await memory.lookup(SCOPE, identifier)
+    assert head.item.text == "Pier opens on weekdays" and head.rev == child.args["rev"]
+    assert head.parent_revs == (original,) and head.conflict is None
+    before = await dump(store)
+    stale_child = fact(3, identifier=identifier, obj="at night", parentRevs=[original])
+    assert await apply(memory, AGENT, GRANTS, [stale_child]) == [Ack("3", "rejected", "conflict")]
+    assert await apply(memory, AGENT, GRANTS, [child]) == [Ack("2", "duplicate")]
+    assert await dump(store) == before
+    await memory.forget_memory(SCOPE, identifier, reason="error")
+    assert await apply(memory, AGENT, GRANTS, [child]) == [Ack("2", "rejected", "forgotten")]
+
+
+async def test_resolves_all_existing_heads_but_never_creates_another(store, config):
+    memory = await server(store, config)
+    parent = fact()
+    assert await apply(memory, AGENT, GRANTS, [parent]) == [Ack("1", "applied")]
+    identifier = parent.args["identifier"]
+    assert await revisions.revise(memory, "Fact", identifier,
+                                  {"text": "peer", "rev": "other", "parentRevs": ["earlier"]}) == "branched"
+    before = await dump(store)
+    for rev, reason in [("earlier", "stale"), ("new", "conflict")]:
+        changed = fact(2, identifier=identifier, rev=rev, parentRevs=[parent.args["rev"]])
+        assert await apply(memory, AGENT, GRANTS, [changed]) == [Ack("2", "rejected", reason)]
+    assert await dump(store) == before
+    resolution = fact(3, identifier=identifier, rev="resolved", parentRevs=[parent.args["rev"], "other"])
+    assert await apply(memory, AGENT, GRANTS, [resolution]) == [Ack("3", "applied")]
+    [head] = await memory.lookup(SCOPE, identifier)
+    assert head.rev == "resolved" and head.conflict is None
+
+
+async def test_changed_statement_id_or_space_cannot_redirect_a_revision(store, config):
+    memory = await server(store, config)
+    saved = await memory.long_term.add_fact(SCOPE, "Road", "is", "open", statement_id="fact")
+    before = await dump(store)
+    for changes in [dict(statement_id="other"), dict(level="agent")]:
+        bad = fact(identifier=saved.identifier, parentRevs=[saved.rev], **changes)
+        assert await apply(memory, AGENT, GRANTS, [bad]) == [Ack("1", "rejected", "conflict")]
+    assert await dump(store) == before
+
+
+async def test_losing_a_head_race_rolls_back_the_receipt(store, config, monkeypatch):
+    from neo4j_agent_memory import _replay
+
+    memory = await server(store, config)
+    parent = fact()
+    assert await apply(memory, AGENT, GRANTS, [parent]) == [Ack("1", "applied")]
+    identifier, original = parent.args["identifier"], parent.args["rev"]
+    child = fact(2, identifier=identifier, obj="on weekdays", parentRevs=[original])
+    preflight = _replay._revision
+    committed = None
+
+    async def race(*args):
+        nonlocal committed
+        result = await preflight(*args)
+        if committed is None:
+            assert await revisions.revise(memory, "Fact", identifier, {
+                "text": "peer", "rev": "peer", "parentRevs": [original]}) == "applied"
+            committed = await dump(store)
+        return result
+
+    monkeypatch.setattr(_replay, "_revision", race)
+    assert await apply(memory, AGENT, GRANTS, [child]) == [Ack("2", "rejected", "conflict")]
+    assert await dump(store) == committed
+
+
+async def test_unbound_tool_call_never_reads_a_trace(store, config, monkeypatch):
+    memory = await server(store, config)
+
+    async def refused(query, params):
+        pytest.fail("an out-of-scope tool call read the graph")
+
+    monkeypatch.setattr(memory, "_read", refused)
+    call = event(1, "reasoning.record_tool_call", step_id="s", tool_call_id="call", tool_name="echo",
+                 arguments={}, created_at=NOW.isoformat())
+    for changes in [dict(user_id="unbound"), dict(agent_id="other"), dict(team_id="other")]:
+        forged = replace(call, scope={**call.scope, **changes})
+        assert await apply(memory, AGENT, GRANTS, [forged]) == [Ack("1", "rejected", "forbidden")]
+    for user in ["*", "   ", "partial*"]:
+        forged = replace(call, scope={**call.scope, "user_id": user})
+        assert await apply(memory, AGENT, (Grant("user:*", "write"),), [forged]) == [
+            Ack("1", "rejected", "forbidden")]
+
+
+async def test_bad_step_blocks_other_conversations_on_the_trace_and_dependent_tools(store, config):
+    memory = await server(store, config)
+    batch = [
+        event(1, "reasoning.add_step", trace_id="t", step_id="s", created_at=NOW.isoformat()),
+        event(2, "reasoning.complete_trace", cid="second", trace_id="t", completed_at=NOW.isoformat()),
+        event(3, "reasoning.record_tool_call", cid="third", step_id="s", tool_call_id="call",
+              created_at=NOW.isoformat(), tool_name="test", arguments={}),
+        event(4, cid="other"),
+    ]
+    assert await apply(memory, AGENT, GRANTS, batch) == [
+        Ack("1", "rejected", "unknown_identifier"), Ack("2", "blocked", "blocked"),
+        Ack("3", "blocked", "blocked"), Ack("4", "applied")]
+
+
+async def test_run_start_and_old_and_future_bounds(store, config):
+    memory = await server(store, config)
+    await memory.runs.start(SCOPE, started_at=NOW)
+    before = await dump(store)
+    for time in (NOW - timedelta(seconds=1), NOW + timedelta(seconds=301)):
+        assert await apply(memory, AGENT, GRANTS, [event(1, created_at=time.isoformat())]) == [
+            Ack("1", "rejected", "invalid")]
+    assert await dump(store) == before
+    for i, time in enumerate((NOW - timedelta(days=30), NOW + timedelta(seconds=300)), start=2):
+        assert await apply(memory, AGENT, GRANTS, [event(i, cid=f"other-{i}", created_at=time.isoformat())]) == [
+            Ack(str(i), "applied")]

@@ -10,6 +10,32 @@ from neo4j_agent_memory.slices import pinned
 from test_outbox_push import RUN, pair
 
 
+@pytest.mark.parametrize("retry", [False, True])
+async def test_rejected_completion_keeps_the_accepted_trace_and_steps(pair, retry):
+    cache, source, peer = pair
+    await cache.slices.pull(peer, users=["sam"])
+    trace = await cache.reasoning.start_trace(RUN, task="plan")
+    step = await cache.reasoning.add_step(RUN, trace.id, action="think")
+    assert (await cache.outbox.push(peer)).applied == 2
+    completion = await cache.reasoning.complete_trace(RUN, trace.id, outcome="private", success=True)
+    grants = peer.grants
+    peer.grants = ()
+    [failed] = (await cache.outbox.push(peer)).failures
+    assert failed.state == "rejected"
+    peer.grants = grants
+    query = ("MATCH (t:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) RETURN t.id AS id, s.id AS step, "
+             "t.completedAt AS end, t.outcome AS result, t.success AS success")
+    original = [{"id": trace.id, "step": step.id, "end": None, "result": None, "success": None}]
+    assert await cache.store.read(query, {}) == await source.store.read(query, {}) == original
+    if retry:
+        await cache.outbox.retry([failed.id])
+        assert (await cache.outbox.push(peer)).applied == 1
+        original[0].update(end=completion.completed_at, result="private", success=True)
+    else:
+        await cache.outbox.discard([failed.id])
+    assert await cache.store.read(query, {}) == await source.store.read(query, {}) == original
+
+
 async def _reject_append(cache, peer):
     await cache.slices.pull(peer, users=["sam"])
     await cache.short_term.add_message(RUN, "user", "first", message_id="accepted")

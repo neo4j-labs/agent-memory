@@ -40,6 +40,32 @@ async def test_retry_and_real_times(store, config):
     assert await dump(store) == before
 
 
+async def test_malformed_ids_cannot_poison_later_exports(store, config):
+    memory = await server(store, config)
+    before = await dump(store)
+    for invalid in (13, 3.5, True, " ", None):
+        for bad in (
+            event(1, message_id=invalid),
+            event(1, "remember", messages=[dict(id=invalid, role="user", content="hello", created_at=NOW.isoformat())]),
+            event(1, "reasoning.start_trace", trace_id=invalid, task="lookup", started_at=NOW.isoformat()),
+        ):
+            assert await apply(memory, AGENT, GRANTS, [bad]) == [Ack("1", "rejected", "invalid")]
+    assert await dump(store) == before
+
+
+async def test_bad_scalar_values_cannot_abort_the_batch(store, config):
+    memory = await server(store, config)
+    bad = [
+        event(i, "reasoning.start_trace", cid=str(i), task=value, trace_id=str(i), started_at=NOW.isoformat())
+        for i, value in enumerate([None, 1, ["lookup"], {"task": "bad"}], 1)
+    ]
+    bad += [event(5, cid="5", token_count=True), event(6, cid="6", content={"body": "bad"}),
+            event(7, "runs.complete", cid="7", completed_at=NOW.isoformat(), success="yes")]
+    assert await apply(memory, AGENT, GRANTS, [*bad, event(8)]) == [
+        *(Ack(e.id, "rejected", "invalid") for e in bad), Ack("8", "applied")]
+    assert await store.read("MATCH (c:Conversation) RETURN c.id AS id", {}) == [{"id": "r"}]
+
+
 async def test_bad_entries_never_write(store, config):
     m = await server(store, config)
     before = await dump(store)
