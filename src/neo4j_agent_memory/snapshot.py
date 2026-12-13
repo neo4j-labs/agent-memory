@@ -344,6 +344,8 @@ class _Grounding:
         self.spaces: dict[_NodeKey, str] = {}
         self.sources: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
         self.peers: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
+        self.members: dict[_NodeKey, set[_NodeKey]] = defaultdict(set)
+        self.changed: set[str] = set()
         self.history: set[_NodeKey] = set()
 
     def node(self, key: _NodeKey, props: dict) -> None:
@@ -354,6 +356,8 @@ class _Grounding:
             self.runs[key] = run
         if label in ("Statement", "Reflection", "SkillVersion"):
             self.spaces[key] = props.get("space", "")
+        if label == "Statement" and props.get("mergedInto"):
+            self.members["Statement", props["mergedInto"]].add(key)
         if label == "MemoryRevision" and props.get("head") is False:
             self.history.add(key)
 
@@ -377,6 +381,11 @@ class _Grounding:
             label, _ = key
             sources = set(self.sources.get(key, ()))
             if label == "Statement":
+                # A curated owner retains the evidence of its surviving merged
+                # members. A member cannot borrow evidence from its owner.
+                for member in self.members.get(key, ()):
+                    if member not in ledger.skip:
+                        sources.update(self.sources.get(member, ()))
                 # Corroboration is through another statement in the same space.
                 for peer in self.peers.get(key, ()):
                     if self.spaces.get(peer) == space:
@@ -399,6 +408,7 @@ class _Grounding:
             if not remaining:
                 ledger.skip.add(key)
                 continue
+            self.changed.add(key[1])
             if lost_direct:
                 ledger.updates[key]["conversationId"] = None
             if space.startswith("agent:"):
@@ -471,6 +481,7 @@ class _Ledger:
         # Do not leave owned child nodes (such as an alias or a skill step) orphaned.
         children = defaultdict(list)
         owners, versions, parent = {}, {}, {}
+        proposals: dict[_NodeKey, set[str]] = {}
         grounding = _Grounding() if self.erased else None
         for row in _records(source):
             if row.get("t") == "rel":
@@ -497,6 +508,18 @@ class _Ledger:
             p = _decode(row["props"])
             if grounding:
                 grounding.node(key, p)
+            if label == "Proposal":
+                # Only the representative has a PROPOSES edge. Review text,
+                # evidence and decisions also depend on unlinked supporters
+                # and comparisons. Index their ids without keeping any text.
+                proposals[key] = set(p.get("supportIds", ()))
+                proposals[key].update(p[k] for k in ("itemId", "targetId", "supersedesId") if p.get(k))
+                binding = p.get("previousBinding")
+                if binding in self.erased and (
+                    not p.get("createdAt") or p["createdAt"] < self.erased[binding]["erasedAt"]
+                ):
+                    self.skip.add(key)
+                continue
             identifier, rev = p.get("identifier"), p.get("rev")
             if label in ("Entity", "Skill"):
                 owners[key] = identifier, p.get("latestVersionId")
@@ -551,6 +574,13 @@ class _Ledger:
                 if child not in self.skip:
                     self.skip.add(child)
                     queue.append(child)
+        if proposals:
+            # Never import a stale review, even during a partial restore.
+            # Surviving evidence can be considered anew by the curation stage.
+            changed = {i for label, i in self.skip if label in ("Statement", "Observation", "Reflection")}
+            if grounding:
+                changed.update(grounding.changed)
+            self.skip.update(key for key, ids in proposals.items() if not ids.isdisjoint(changed))
 
     def clean_sources(self, props: dict) -> dict:
         for field, labels in (("sourceMessages", ("Message",)), ("sourceMsgIds", ("Message",)),
