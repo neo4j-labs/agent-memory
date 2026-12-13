@@ -17,7 +17,7 @@ from starlette.routing import Route
 from neo4j_agent_memory import (
     Grant, LocalStoreError, Memory, NotFoundError, Principal, RemoteError, Scope, SessionContext, keys,
 )
-from neo4j_agent_memory._slice_format import encoded, read
+from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.nams import NamsRemote
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.reference_server import create_app
@@ -27,7 +27,7 @@ from neo4j_agent_memory.stores import RelateStore
 from support.recording import dump
 from test_replay import event
 from test_slices_export import A, NOW, seed
-from test_slices_hostile import HOSTILE_CASES, _tamper
+from test_slices_hostile import HOSTILE_CASES, _payload, _tamper
 from write_fakes import ScriptedLLM, item, items_reply
 
 TOKEN = "desk-example"
@@ -197,7 +197,7 @@ async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
             for case in group:
                 header, records = deepcopy(original)
                 _tamper(case, header, records)
-                body = b"".join(encoded(row) for row in [header, *records])
+                body = _payload(header, records)
                 with pytest.raises((RemoteError, LocalStoreError)):
                     await sync.local.slices.pull(remote, users=["sam"])
                 assert await dump(sync.local.store) == before, case
@@ -207,7 +207,7 @@ async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
             {"personalVectors": True},
             {"budgetedNodes": 0, "budgetedBytes": 0},
         ]:
-            body = b"".join(encoded(r) for r in [dict(original[0], **changes), *original[1]])
+            body = _payload(dict(original[0], **changes), original[1])
             with pytest.raises(LocalStoreError):
                 await sync.local.slices.pull(remote, users=["sam"])
             assert await dump(sync.local.store) == before
@@ -615,3 +615,64 @@ if which("relate"):
         assert once["relationships"] == before["relationships"]
         await push_recipe(neo4j_store, tmp_path)
         assert await dump(neo4j_store) == once
+
+
+async def test_agent_fact_keeps_identity_and_adopts_server_origin(sync):
+    server, local = sync.server, sync.local
+    await local.slices.pull(sync.remote, users=["sam", "lee"])
+    fact = await local.long_term.add_fact(A, "Clinic", "opens", "Monday", level="agent")
+    [initial] = await local.lookup(A, fact.identifier, rev=fact.rev)
+    assert initial.item == fact and initial.origin == local.origin != server.origin
+    [entry] = await entries(local, ["pending"])
+    assert entry.args["identifier"] == fact.identifier and entry.args["rev"] == fact.rev
+
+    assert (await local.outbox.push(sync.remote)).applied == 1
+    [accepted] = await server.lookup(A, fact.identifier)
+    assert accepted.item == fact and accepted.rev == fact.rev
+    assert accepted.origin == server.origin and accepted.space == "agent:desk"
+    assert accepted.provenance.principal == Principal("desk", "agent")
+    before = await dump(server.store)
+    assert await sync.remote.push([entry]) == [Ack(entry.id, "duplicate")]
+    assert await dump(server.store) == before
+
+    sync.clock.now += timedelta(minutes=1)
+    await local.slices.pull(sync.remote, users=["sam", "lee"])
+    assert not await entries(local, ["pending", "applied"])
+    assert await local.lookup(A, fact.identifier, origin=server.origin, rev=fact.rev) == [accepted]
+    with pytest.raises(NotFoundError):
+        await local.lookup(A, fact.identifier, origin=local.origin)
+    for memory in (local, server):
+        with pytest.raises(NotFoundError):
+            await memory.lookup(Scope("lee", "another", agent_id="desk"), fact.identifier)
+
+
+@pytest.mark.parametrize("erase", [True, False], ids=["remove", "demote"])
+async def test_scored_workspace_fact_leaves_an_unrelated_agents_slice(sync, erase):
+    from test_curation_proposals import W, pair
+
+    memory, proposal = await pair(sync.server.store, sync.server.config)
+    assert proposal.score == pytest.approx(0.48)
+    await memory.review.decide(W, proposal.id, "promote", by="desk reviewer")
+    [row] = await memory.store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier", {"id": proposal.item_id})
+    identifier = row["identifier"]
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    [published] = await sync.local.lookup(A, identifier)
+    assert published.space == "org:" and published.origin == sync.server.origin
+    if erase:
+        await memory.curation.remove(W, [proposal.item_id])
+    else:
+        await memory.curation.demote(W, [proposal.item_id], reason="New evidence")
+        [restored] = await memory.lookup(W, identifier)
+        assert restored.space == "agent:a"
+    sync.clock.now += timedelta(minutes=2)
+    info = await sync.local.slices.pull(sync.remote, users=["sam"])
+    if erase:
+        assert info.tombstones == 1
+    else:
+        assert info.withdrawals == 1
+        assert await sync.local.store.read(
+            "MATCH (w:Withdrawal {identifier:$id}) RETURN w.space AS space, w.rev AS rev",
+            {"id": identifier}) == [{"space": "org:", "rev": published.rev}]
+    with pytest.raises(NotFoundError):
+        await sync.local.lookup(A, identifier)
