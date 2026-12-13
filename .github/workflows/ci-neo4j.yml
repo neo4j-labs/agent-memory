@@ -34,7 +34,9 @@ jobs:
     name: neo4j-gds (suites in sequence)
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:neo4j')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The library recreates the schema for each Neo4j case. With relationship
+    # keys it can take an hour on its own. Leave room for the three suites below.
+    timeout-minutes: 90
     services:
       neo4j:
         image: neo4j:2026.10.2-community
