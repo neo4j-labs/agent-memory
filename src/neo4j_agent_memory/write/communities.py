@@ -222,12 +222,10 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
     for user in selected:
         if not run.checkpoint():
             break
-        if await run.claim_user(user) is None:
-            continue
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
-                if existing:
+                if existing and await run.claim_user(user) is not None:
                     if not await run.write_for_user(user, [(Q.DELETE_USER_COMMUNITIES, {"userId": user})]):
                         continue
                     run.count("users_removed")
@@ -254,6 +252,8 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
     about = await memory._read(Q.COMMUNITY_ABOUT_LINKS, params)
     relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
     nodes, edges = build_graph(entities, mentions, about, relations, config)
+    if (existing or edges) and await run.claim_user(user) is None:
+        return
     own = {row["id"] for row in entities}
     assert set(nodes) <= own, "an edge reached an entity of another user"
     digest = run_hash(fingerprint, nodes, edges)

@@ -304,8 +304,6 @@ class RetentionStep:
         for user in sorted(users):
             if not run.checkpoint():
                 break
-            if await run.claim_user(user) is None:
-                continue
             latest = users[user]
             if not isinstance(latest, datetime):
                 run.count("users_without_time")
@@ -352,6 +350,7 @@ class RetentionStep:
         decisions = states(inputs, config)
         digest = inputs_digest(inputs, fingerprint)
 
+        before = run.written.copy()
         ops: list[tuple[str, Mapping[str, Any]]] = []
         # The recorded retrievals, each id under its own label (another label matches nothing).
         by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -399,6 +398,13 @@ class RetentionStep:
         current = (record is not None and record.get("runConfig") == fingerprint and record.get("runHash") == digest)
         if not ops and current:
             return False
+        # Retention discovers pending work by comparing decisions with stored
+        # marks. A peer holding the claim must leave our retrieval buffer intact.
+        if await run.claim_user(user) is None:
+            run.written = before
+            if recorded is not None and memory._retrievals is not None and await run.admits(user):
+                _merge_back(memory._retrievals, user, recorded)
+            return None
         size = sum(len(r) for r in rows.values())
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
