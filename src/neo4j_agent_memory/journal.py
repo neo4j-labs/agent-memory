@@ -222,16 +222,25 @@ async def _references(memory: Memory, args: dict) -> dict[str, str]:
     return refs
 
 
-async def _forget_prior_decision(memory: Memory, identifier: str, rev: str) -> list:
+def _drop_edits(ids: list[str]) -> list:
+    # A memory write may also have implicitly opened a conversation. Transfer
+    # that parent's ownership to its next entry. A parent with no remaining
+    # journalled work is just a cached byproduct, replaceable on refresh.
+    return [
+        ("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) DELETE j", {"ids": ids}),
+        ("MATCH (c:Conversation {syncState:'local'}) WHERE c.journalId IN $ids "
+         "OPTIONAL MATCH (j:JournalEntry {conversationId:c.id}) WITH c,j ORDER BY j.seq "
+         "WITH c, head(collect(j.id)) AS owner SET c.journalId=owner, "
+         "c.syncState=CASE WHEN owner IS NULL THEN 'derived' ELSE 'local' END", {"ids": ids}),
+    ]
+
+
+def _forget_prior_decision(edits: list, identifier: str, rev: str) -> list:
     """Remove an unsent edit without deleting later edits or uploading the forgotten text."""
-    rows = await memory._read(
-        "MATCH (j:JournalEntry {identifier:$identifier, op:'reasoning.record_decision'}) "
-        "RETURN j.id AS id, j.args AS args, j.state AS state", {"identifier": identifier})
-    edits = [(row, json.loads(row["args"])) for row in rows]
     forgotten = [(row, args) for row, args in edits if args["rev"] == rev]
     children = [(row, args) for row, args in edits if rev in args["parentRevs"]]
     if not forgotten or not children or any(
-            row["state"] in ("applied", "duplicate") for row, _ in [*forgotten, *children]):
+            row["uncertain"] or row["state"] in ("applied", "duplicate") for row, _ in [*forgotten, *children]):
         return []  # A delivered revision needs an ordinary server-side forget.
 
     # Local decision edits form a single chain. When the root goes, its
@@ -240,8 +249,7 @@ async def _forget_prior_decision(memory: Memory, identifier: str, rev: str) -> l
     changes = [dict(id=row["id"], args=dumps(dict(args, parentRevs=parents))) for row, args in children]
     versions = {"identifier": identifier, "revs": [args["rev"] for _, args in children], "parents": parents}
     return [
-        ("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) DELETE j",
-         {"ids": [row["id"] for row, _ in forgotten]}),
+        *_drop_edits([row["id"] for row, _ in forgotten]),
         ("UNWIND $changes AS change MATCH (j:JournalEntry {id:change.id}) "
          "SET j.args=change.args, j.createdHere=$created", {"changes": changes, "created": not parents}),
         ("MATCH (n:Statement {identifier:$identifier}) WHERE n.rev IN $revs SET n.parentRevs=$parents", versions),
@@ -256,13 +264,25 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
     source = await record(memory)
     identifier = pending.args.get("identifier")
     local_only = False
-    reparent = []
+    changes = []
     if pending.operation == "forget_memory":
-        if rev := pending.args.get("rev"):
-            reparent = await _forget_prior_decision(memory, identifier, rev)
-        local_only = bool(reparent) or bool(await memory._read(
-            "MATCH (j:JournalEntry {identifier:$identifier}) WHERE j.state IN ['pending','rejected','blocked'] "
-            "AND j.createdHere=true RETURN j.id AS id LIMIT 1", {"identifier": identifier}))
+        rows = await memory._read(
+            "MATCH (j:JournalEntry {identifier:$identifier}) WHERE j.op <> 'forget_memory' "
+            "RETURN j.id AS id, j.op AS op, j.args AS args, j.state AS state, j.createdHere AS created, "
+            "j.deliveryUncertain AS uncertain", {"identifier": identifier})
+        rev = pending.args.get("rev")
+        if rev:
+            edits = [(row, json.loads(row["args"])) for row in rows if row["op"] == "reasoning.record_decision"]
+            changes = _forget_prior_decision(edits, identifier, rev)
+        local_only = bool(changes) or (any(r["created"] for r in rows) and not any(
+            r["uncertain"] or r["state"] in ("applied", "duplicate") for r in rows))
+        if not changes:
+            # A lost response is not proof of non-delivery. Never upload the
+            # forgotten content again or rewrite a possibly delivered child's
+            # payload. Queue an ordinary server forget for ambiguous deliveries.
+            removed = [r["id"] for r in rows if local_only or rev is None or json.loads(r["args"])["rev"] == rev]
+            if removed:
+                changes = _drop_edits(removed)
     out = []
     for query, params in batch:
         if query != Q.TOMBSTONE_RECORD:
@@ -279,11 +299,8 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
             mark = query if local_only else query + ", t.provisionalEntry=$entry"
             out.append((mark, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)],
                                "entry": pending.id}))
-    if reparent:
-        out.extend(reparent)
-    elif local_only:
-        out.append(("MATCH (j:JournalEntry {identifier:$identifier}) DETACH DELETE j", {"identifier": identifier}))
-    elif pending.operation == "forget":
+    out.extend(changes)
+    if pending.operation == "forget":
         out.append(("MATCH (j:JournalEntry {conversationId:$id}) DETACH DELETE j",
                     {"id": pending.scope.conversation_id}))
     return out, local_only

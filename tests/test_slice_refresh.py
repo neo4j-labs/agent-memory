@@ -1,0 +1,218 @@
+"""Authorized pins, legacy personal entities and graph vectors in full refreshes."""
+
+from datetime import timedelta
+
+import pytest
+
+from neo4j_agent_memory import Grant, LocalStoreError, Memory, NotFoundError, Scope, forgetting, keys, migrate
+from neo4j_agent_memory._slice_format import read, write
+from neo4j_agent_memory.outbox import entries
+from neo4j_agent_memory.slices import SliceBudget, apply, pinned
+from neo4j_agent_memory.spaces import grants_user_agent
+from support.recording import dump
+from support.schema_stores import make_version_1_store
+from test_outbox_push import Loopback
+from test_slices_apply import cache
+from test_slices_export import A, NOW, seed, server, session
+
+
+ZERO = SliceBudget(0, 0)
+
+
+async def test_migrated_personal_entity_follows_its_user_even_outside_budget(store, cache, config, tmp_path):
+    await make_version_1_store(store)
+    await migrate(store, config)
+    source = await server(store, config)
+    [original] = await store.read("MATCH (e:Entity {id:'e1'}) RETURN e.identifier AS identifier", {})
+    path = tmp_path / "slice"
+    export = session(source, grants_user_agent("u1", "desk")).slices.export
+    info = await export(path=path, users=["u1"], budget=ZERO, pinned=["e1"])
+    assert not info.withdrawn
+    await cache.slices.apply(path, pinned=["e1"])
+    scope = Scope("u1", agent_id="desk")
+    [found] = await cache.lookup(scope, original["identifier"], origin=source.origin)
+    assert found.space == "user:u1" and found.item.name == "Robert"
+    assert await cache.store.read(
+        "MATCH (a:Alias)-[:ALIAS_OF]->(:Entity {id:'e1'}) RETURN a.norm AS norm", {}) == [{"norm": "bob"}]
+    source._clock = lambda: NOW + timedelta(minutes=1)
+    hidden = await session(source).slices.export(path=path, users=["sam"], budget=ZERO, pinned=["e1"])
+    assert hidden.withdrawn == ("e1",)
+    assert original["identifier"] not in path.read_text() and "Robert" not in path.read_text()
+    await cache.slices.apply(path, pinned=["e1"])
+    with pytest.raises(NotFoundError):
+        await cache.lookup(scope, original["identifier"])
+
+
+async def test_graph_vector_dimensions_are_independent_of_text_embeddings(store, cache, config, tmp_path):
+    source = await server(store, config)
+    entity = await seed(source)
+    text = [0.1] * config.embedding.dimensions
+    structure = [0.2] * config.structural.dimension
+    neighbourhood = [0.3] * config.resolve.structure_dimension
+    await store.write(
+        "MATCH (m:Message {id:'m-run-a'}), (e:Entity {id:$id}) "
+        "SET m.structEmbedding=$structure, m.embedding=$text, e.neighbourhoodEmbedding=$neighbourhood, "
+        "e.nameEmbedding=$text", dict(id=entity.id, structure=structure, text=text, neighbourhood=neighbourhood))
+    path = tmp_path / "slice"
+    export = session(source).slices.export
+    await export(path=path, users=["sam"])
+    header, rows = read(path)
+    assert header["graphDimensions"] == {"neighbourhoodEmbedding": len(neighbourhood)}
+    assert all("structEmbedding" not in row.get("props", {}) for row in rows)
+    await export(path=path, users=["sam"], personal_vectors=True)
+    header, rows = read(path)
+    widths = header["graphDimensions"]
+    assert widths == {"structEmbedding": len(structure), "neighbourhoodEmbedding": len(neighbourhood)}
+    before = await dump(cache.store)
+    for invalid in ({}, dict(widths, structEmbedding=True), dict(widths, structEmbedding=513),
+                    dict(widths, neighbourhoodEmbedding=len(neighbourhood) - 1), dict(widths, embedding=1)):
+        write(path, dict(header, graphDimensions=invalid), rows)
+        with pytest.raises(LocalStoreError):
+            await cache.slices.apply(path)
+        assert await dump(cache.store) == before
+    write(path, header, rows)
+    await cache.slices.apply(path)
+    assert await cache.store.read(
+        "MATCH (m:Message {id:'m-run-a'}), (e:Entity {id:$id}) RETURN size(m.structEmbedding) AS s, "
+        "size(e.neighbourhoodEmbedding) AS n, size(e.nameEmbedding) AS t", {"id": entity.id}) == [
+            {"s": len(structure), "n": len(neighbourhood), "t": len(text)}]
+
+
+async def test_standalone_budget_exceptions_require_a_locally_known_or_explicit_pin(store, cache, config, tmp_path):
+    source = await server(store, config)
+    entity = await seed(source)
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path, users=["sam"])
+    header, rows = read(path)
+    header.update(budget={"max_items": 0, "max_bytes": 0}, budgetedNodes=0, budgetedBytes=0)
+    write(path, header, rows)
+    before = await dump(cache.store)
+    for pins in (None, [], ["other"]):
+        with pytest.raises(LocalStoreError):
+            await apply(cache, path, pinned=pins)
+        assert path.exists() and await dump(cache.store) == before
+    await session(source).slices.export(path=path, users=["sam"], pinned=[entity.identifier], budget=ZERO)
+    await apply(cache, path, pinned=[entity.identifier])
+    assert await cache.lookup(A, entity.identifier)
+
+
+async def test_merged_pin_redirects_only_authorized_links(store, cache, config, tmp_path):
+    source = await server(store, config)
+    old = await source.long_term.add_entity(A, "Acme", "organization", description="obsolete description")
+    live = await source.long_term.add_entity(A, "Acme Tours", "organization")
+    path = tmp_path / "slice"
+    export = session(source).slices.export
+    await export(path=path, users=["sam"])
+    await cache.slices.apply(path)
+    decision = await cache.reasoning.record_decision(A, chosen="visit", entities=[old.id], level="agent")
+    await source.long_term.merge_duplicate_entities(A, old.id, live.id)
+    source._clock = lambda: NOW + timedelta(minutes=1)
+    await export(path=path, users=["sam"], budget=ZERO, pinned=[old.id])
+    header, rows = read(path)
+    [move] = [row for row in rows if row["t"] == "redirect"]
+    assert move == {"t": "redirect", "id": old.id, "identifier": old.identifier, "survivor": live.id}
+    assert "obsolete description" not in path.read_text()
+    assert {row["key"] for row in rows if "Entity" in row.get("labels", [])} == {live.id}
+    before = await dump(cache.store)
+    for bad in (dict(move, identifier=keys.new_id()), dict(move, survivor=old.id), dict(move, id="unrequested"),
+                dict(move, space="org:"), dict(move, identifier=live.identifier)):
+        write(path, header, [bad if r is move else r for r in rows])
+        with pytest.raises(LocalStoreError):
+            await cache.slices.apply(path)
+        assert await dump(cache.store) == before
+    write(path, header, rows)
+    info = await cache.slices.apply(path)
+    assert not info.withdrawn and await pinned(cache) == (live.id,)
+    assert await cache.store.read(
+        "MATCH (s:Statement {id:$id})-[:ABOUT]->(e:Entity) RETURN s.space AS space, e.id AS id",
+        {"id": decision.id}) == [{"space": "agent:desk", "id": live.id}]
+
+
+async def test_unreadable_merge_and_cross_user_redirect_are_refused(store, cache, config, tmp_path):
+    source = await server(store, config)
+    old = await source.long_term.add_entity(A, "Acme", "organization")
+    personal = Memory(store, config=config, clock=lambda: NOW)
+    await personal.setup()
+    other = await personal.long_term.add_entity(Scope("lee"), "Hidden", "organization")
+    path = tmp_path / "slice"
+    await session(source).slices.export(path=path, users=["sam"])
+    await cache.slices.apply(path)
+    await cache.reasoning.record_decision(A, chosen="visit", entities=[old.id])
+    source._clock = lambda: NOW + timedelta(minutes=1)
+    await store.write("MATCH (e:Entity {id:$id}) SET e.mergedInto=$target", {"id": old.id, "target": other.id})
+    info = await session(source).slices.export(path=path, users=["sam"], pinned=[old.id], budget=ZERO)
+    assert info.withdrawn == (old.id,) and other.id not in path.read_text() and "Hidden" not in path.read_text()
+    grants = grants_user_agent("sam", "desk") + (Grant("user:lee", "write"),)
+    await session(source, grants).slices.export(path=path, users=["sam", "lee"], pinned=[old.id], budget=ZERO)
+    header, rows = read(path)
+    assert [r for r in rows if r["t"] == "withdrawn"] == [{"id": old.id, "t": "withdrawn"}]
+    move = dict(t="redirect", id=old.id, identifier=old.identifier, survivor=other.id)
+    write(path, header, [move if r["t"] == "withdrawn" else r for r in rows])
+    before = await dump(cache.store)
+    with pytest.raises(LocalStoreError, match="identity or space"):
+        await cache.slices.apply(path)
+    assert await dump(cache.store) == before
+    # Reusing the old key and UUID cannot move a held edge across spaces either.
+    [target] = [r for r in rows if r.get("key") == other.id]
+    forged = dict(target, key=old.id, props=dict(target["props"], id=old.id, identifier=old.identifier))
+    write(path, header, [forged if r is target else r for r in rows if r["t"] != "withdrawn"])
+    with pytest.raises(LocalStoreError, match="held entity changed space"):
+        await cache.slices.apply(path)
+    assert await dump(cache.store) == before
+
+
+async def test_merged_pin_reconnects_a_local_relationship_between_pulled_entities(store, config, tmp_path, cache):
+    source = await server(store, config)
+    old = await source.long_term.add_entity(A, "Acme", "organization")
+    live = await source.long_term.add_entity(A, "Acme Tours", "organization")
+    city = await source.long_term.add_entity(A, "Venice", "location")
+    local = Memory(cache.store, config=cache.config.with_values({"outbox.enabled": True}), clock=lambda: NOW)
+    await local.setup()
+    path = tmp_path / "slice"
+    export = session(source).slices.export
+    await export(path=path, users=["sam"])
+    await local.slices.apply(path)
+    await local.long_term.add_relationship(Scope("sam", "trip", agent_id="desk"), old.id, city.id, "LOCATED_IN")
+    pending = await entries(local, ["pending"])
+    await source.long_term.merge_duplicate_entities(A, old.id, live.id)
+    source._clock = lambda: NOW + timedelta(minutes=1)
+    await export(path=path, users=["sam"], budget=ZERO, pinned=await pinned(local))
+    await local.slices.apply(path)
+    assert await entries(local, ["pending"]) == pending
+    assert [e.id for e in await local.long_term.get_related_entities(A, city.id)] == [live.id]
+    remote = Loopback(source)
+    assert (await local.outbox.push(remote)).applied == 1
+    source._clock = lambda: NOW + timedelta(minutes=2)
+    await local.slices.pull(remote, users=["sam"])
+    assert [e.id for e in await local.long_term.get_related_entities(A, city.id)] == [live.id]
+
+
+async def test_team_wildcard_keeps_ledger_only_spaces_and_applies_a_demotion(store, cache, config, tmp_path):
+    from test_curation_exit import pending_fact, reviewer
+
+    source, proposal, item = await pending_fact(store, config)
+    source._clock = lambda: NOW
+    member = reviewer(source, team="red")
+    await member.review.decide(proposal.id, "promote", level="team", reason="Team timetable")
+    path = tmp_path / "slice"
+    export = session(source, grants_user_agent("sam", "desk") + (Grant("team:*", "read"),)).slices.export
+    await export(path=path, users=["sam"], budget=ZERO)
+    await cache.slices.apply(path)
+    [promoted] = await cache.lookup(A, item["identifier"])
+    assert promoted.space == "team:red"
+    source._clock = lambda: NOW + timedelta(minutes=1)
+    await member.curation.demote([item["id"]], reason="Timetable changed")
+    identifier = keys.new_id()
+    await source._write_metadata([forgetting.record_op(
+        [dict(identifier=identifier, space="team:blue")], origin=source.origin, reason="legal",
+        at=source._now(), by="private-actor", by_kind="human")])
+    await export(path=path, users=["sam"], budget=ZERO)
+    assert "private-actor" not in path.read_text()
+    info = await cache.slices.apply(path)
+    assert info.spaces == ("org:", "agent:desk", "team:blue", "team:red", "user:sam")
+    assert info.withdrawals == 1 and await forgetting.forgotten(cache, [(identifier, None)])
+    with pytest.raises(NotFoundError):
+        await cache.lookup(A, item["identifier"])
+    assert await cache.store.read(
+        "MATCH (w:Withdrawal) RETURN w.identifier AS id, w.rev AS rev, w.space AS space", {}) == [
+            {"id": item["identifier"], "rev": promoted.rev, "space": "team:red"}]

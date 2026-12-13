@@ -34,6 +34,9 @@ include::example$local-stores/refresh.out[]
 ----
 
 The budget limits the workspace part of the file.
+When exporting a file with `pinned`, pass the same ids to `cache.slices.apply(path, pinned=...)`.
+Without that argument the cache allows exceptions to the budget only for ids that local work already references.
+For a remote pull, the cache sends the pins and verifies the reply automatically.
 Leave `personal_vectors` off to omit the named users' embeddings.
 To use vector search locally, supply an embedder compatible with the server's embedding settings.
 
@@ -100,6 +103,10 @@ The cache hides affected nodes from normal reads.
 * For `unknown_identifier`, check that the referenced memory reached the server and that the key can read it. A reference to an inaccessible memory gets the same reply as a reference to a missing one.
 * For `conflict` or `stale`, inspect the current server revision before deciding whether a new edit is appropriate.
 
+If a pull encounters a conflicting edit, the cache shows the server's current version.
+The failed edit stays in the journal. Inspect it through `info.push_report.failures` or `await cache.outbox.rejected()`.
+Discarding that edit leaves the server's version intact.
+
 Creating a memory under an identifier already held or retired in an inaccessible space yields `duplicate`.
 The server keeps the existing record or tombstone and discloses no content.
 
@@ -115,18 +122,24 @@ An offline forget removes the local copy immediately.
 Its return value says nothing about the server's decision.
 If the server rejects it, the client removes that operation's provisional tombstones and the next authorized pull can restore the server copy.
 Discarding a blocked forget clears only its provisional tombstones. Server-confirmed deletions remain in force.
-Forgetting a memory created only in the local journal removes its pending writes and keeps a local tombstone.
+Forgetting a memory that has never been sent removes its pending writes and keeps a local tombstone.
+Before sending a memory write, the client records that delivery may succeed even if the reply is lost.
+If you forget that memory before receiving an acknowledgement, the journal drops the forgotten content and queues the forget for the server.
+This also works after reopening the cache. If the original write never arrived, the server can answer `unknown_identifier`.
 
 == Expired caches
 
 A slice lasts seven days by default.
 The library checks the local clock at setup and before use.
-After expiry, reads raise `LocalStoreError`.
+After expiry, reads including `await cache.outbox.rejected()` raise `LocalStoreError`.
+If you already have the entry ids, you can still retry or discard failed operations before refreshing.
 The writable cache purges pulled and derived records, all personal nodes and acknowledged journal entries.
 Pending, blocked and rejected journal entries can still contain personal data, even after their personal nodes have been removed.
 Quarantined nonpersonal nodes stay hidden.
 Push outstanding work and apply a fresh slice to resume reading.
-Inspect the report even after a successful refresh, especially after a long period offline.
+With `outbox.enabled` on, inspect `info.push_report.failures` even after a successful pull.
+If an entry has `error="invalid"`, compare its `created_at` and recorded event times with the server's `outbox.max_age_days` limit.
+By default the server accepts times up to 30 days old. Retrying preserves the original times, so it cannot make an older entry eligible.
 
 Refreshing, discarding failed work and purging an expired cache are local maintenance operations.
 They produce no tombstones and never delete the server's copy.

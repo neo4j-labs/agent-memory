@@ -26,18 +26,24 @@ The agent's own items and published skills are outside this budget.
 The agent record, current criteria, assigned ontology revision and workspace default ontology also travel outside the budget when the key has agent-wide access.
 That requires a read on the agent's space and a `user:*` read, which may be limited to numbers.
 Access to a list of individual users leaves those records out of the slice, even when the list names every user the agent currently serves.
-Readable teams are outside the budget too. A wildcard read includes every team.
+Readable teams are outside the budget too. A wildcard read includes every team, even one whose last item has left the team and only its deletion records remain.
 The personal part includes the named users' conversations with this agent and their personal memory.
+For an upgraded store, that includes earlier entities that still belong to those users.
 An agent item still bound to a particular user travels only when the request names that user.
 Shared claims omit references to private runs and sources the key cannot read.
 Published skills carry the procedure without the private trace and step ids used to train it.
 Workspace and agent embeddings travel with their items.
 Personal vectors are optional, so a local search can use keywords and graph links even when personal vector matches are unavailable.
+The file records the widths of structural and neighbourhood vectors separately from the text embedding dimension.
+The cache checks each vector against the corresponding width before replacing data.
 The file carries current revisions and conflict ids, leaving out revision history, draft skills, review proposals and processing cursors.
 The final line carries the SHA-256 checksum of the intervening record lines, including their newline bytes.
 The header and checksum line are excluded. This detects corruption. The application must still authenticate the server.
 
 A pinned id asks for an accessible item even when it falls outside the budget.
+When two entities merge, a pin on a readable former member can follow a redirect to its survivor in the same space.
+The file carries the requested id, the former member's public identifier and the survivor's id.
+It leaves out the former member's content. The cache checks the identity and space before moving a local link.
 When the key can no longer obtain it, the server returns that id as withdrawn.
 The distinction matters for local references.
 A small budget alone must never quarantine a local write.

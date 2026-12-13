@@ -11,7 +11,7 @@ from shutil import which
 import httpx
 import pytest
 from starlette.applications import Starlette
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from neo4j_agent_memory import (
@@ -191,7 +191,12 @@ async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
     async def hostile(request):
         return Response(body, media_type="application/x-ndjson")
 
-    app = Starlette(routes=[Route("/v1/slices", hostile, methods=["POST"])])
+    info = await sync.remote.identify()
+
+    async def metadata(request):
+        return JSONResponse(info.to_dict())
+
+    app = Starlette(routes=[Route("/v1/meta", metadata), Route("/v1/slices", hostile, methods=["POST"])])
     async with client(app) as remote:
         # A one-byte change in whitespace preserves the JSON but invalidates the digest.
         lines = target.read_bytes().splitlines(keepends=True)
@@ -273,6 +278,63 @@ async def test_team_read_grant_and_no_local_team_writes(sync, tmp_path):
     assert await dump(sync.local.store) == before
 
 
+async def _refuse_reissued(sync, path, reason):
+    # Give a previously valid body a fresh timestamp to exercise the cache's
+    # own deletion records independently of the older-slice check.
+    before = await dump(sync.local.store)
+    sync.clock.now += timedelta(minutes=1)
+    header, rows = read(path)
+    path.write_bytes(_payload(dict(header, issuedAt=sync.clock.now), rows))
+    with pytest.raises(LocalStoreError, match=reason):
+        await sync.local.slices.apply(path)
+    assert await dump(sync.local.store) == before
+
+
+@pytest.mark.parametrize("author", ["desk", "other"])
+async def test_team_demotion_withdraws_only_the_published_revision(sync, tmp_path, author):
+    from neo4j_agent_memory import engine
+    from test_curation_exit import reviewer
+
+    local, remote, clock = sync.local, sync.remote, sync.clock
+    memory = Memory(sync.server.store, config=sync.server.config.with_values({"curation.enabled": True}),
+                    clock=clock)
+    await memory.setup()
+    scope = Scope("sam", "team-source", agent_id=author)
+    fact = await memory.long_term.add_fact(scope, "Team", "meets", "Friday", level="agent")
+    await engine.run_stage(memory, "curation", Scope.workspace())
+    [proposal] = await memory.review.pending(Scope.workspace(), kind="promotion")
+    session = reviewer(memory, team="red")
+    await session.review.decide(proposal.id, "promote", level="team")
+    await local.slices.pull(remote, users=["sam"])
+    [published] = await local.lookup(A, fact.identifier)
+    assert published.space == "team:red" and published.rev != fact.rev
+    old = tmp_path / "published"
+    await remote.pull(PullRequest(("sam",)), old)
+
+    clock.now += timedelta(minutes=1)
+    assert await session.curation.demote([fact.id], reason="Schedule changed") == 1
+    [restored] = await memory.lookup(scope, fact.identifier)
+    assert restored.space == "agent:" + author and restored.rev not in (fact.rev, published.rev)
+    info = await local.slices.pull(remote, users=["sam"])
+    assert "team:red" in info.spaces and info.withdrawals == 1 and info.tombstones == 0
+    assert await local.store.read(
+        "MATCH (w:Withdrawal) RETURN w.identifier AS id, w.rev AS rev, w.space AS space, "
+        "w.origin AS origin, w.withdrawnBy AS actor", {}) == [
+            {"id": fact.identifier, "rev": published.rev, "space": "team:red", "origin": memory.origin, "actor": None}]
+    assert not await local.store.read("MATCH (s:Statement {space:'team:red'}) RETURN s.id", {})
+    if author == "desk":
+        [own] = await local.lookup(A, fact.identifier)
+        assert (own.space, own.rev) == (restored.space, restored.rev)
+    else:
+        with pytest.raises(NotFoundError):
+            await local.lookup(A, fact.identifier)
+    async with client(create_app(sync.server, sync.path), OTHER) as other:
+        info = await other.pull(PullRequest(("sam",)), tmp_path / "outside")
+        assert "team:red" not in info.spaces and info.withdrawals == 0
+
+    await _refuse_reissued(sync, old, "withdrawn memory")
+
+
 async def test_removed_grant_quarantines_only_that_users_writes(sync):
     await sync.local.slices.pull(sync.remote, users=["sam", "lee"])
     _tokens(sync.path, [grant for grant in GRANTS if grant.space != "user:sam"])
@@ -303,7 +365,8 @@ async def test_removed_grant_quarantines_only_that_users_writes(sync):
         assert [message.content for message in run.messages] == ["restricted"]
 
 
-async def test_conflicting_revision_quarantines_local_edit_and_preserves_one_server_head(sync, monkeypatch):
+@pytest.mark.parametrize("pull", [False, True], ids=["push", "pull"])
+async def test_conflicting_revision_quarantines_local_edit_and_preserves_one_server_head(sync, monkeypatch, pull):
     local, server = sync.local, sync.server
     await local.slices.pull(sync.remote, users=["sam"])
     original = await local.reasoning.record_decision(A, chosen="train", level="agent")
@@ -322,7 +385,10 @@ async def test_conflicting_revision_quarantines_local_edit_and_preserves_one_ser
     winner = await server.reasoning.record_decision(A, chosen="bus", decision_id=original.id, level="agent")
     assert len({original.rev, child.rev, winner.rev}) == 3
     before = await dump(server.store)
-    report = await local.outbox.push(sync.remote)
+    if pull:
+        report = (await local.slices.pull(sync.remote, users=["sam"])).push_report
+    else:
+        report = await local.outbox.push(sync.remote)
     assert report.rejected == 1
     [failure] = report.failures
     assert (failure.id, failure.error) == (entry.id, "conflict")
@@ -330,12 +396,20 @@ async def test_conflicting_revision_quarantines_local_edit_and_preserves_one_ser
     assert await dump(server.store) == before
     [head] = await server.lookup(A, original.identifier)
     assert head.rev == winner.rev and head.item.chosen == "bus" and head.conflict is None
-    assert await local.store.read(
-        "MATCH (s:Statement {identifier:$id, space:'quarantine:'}) RETURN s.rev AS rev",
-        {"id": original.identifier}) == [{"rev": child.rev}]
-    with pytest.raises(NotFoundError):
-        await local.lookup(A, original.identifier)
+    if pull:
+        [observed] = await local.lookup(A, original.identifier)
+        assert observed.rev == winner.rev and observed.item.chosen == "bus"
+        assert failure.args["chosen"] == "ferry"
+        assert not await local.store.read("MATCH (r:MemoryRevision {rev:$rev}) RETURN r.id", {"rev": original.rev})
+    else:
+        assert await local.store.read(
+            "MATCH (s:Statement {identifier:$id, space:'quarantine:'}) RETURN s.rev AS rev",
+            {"id": original.identifier}) == [{"rev": child.rev}]
+        with pytest.raises(NotFoundError):
+            await local.lookup(A, original.identifier)
     await local.outbox.discard([entry.id])
+    if pull:
+        assert (await local.lookup(A, original.identifier))[0].rev == winner.rev
     assert not await local.store.read("MATCH (t:Tombstone) RETURN t.id", {})
     assert await dump(server.store) == before
     sync.clock.now += timedelta(minutes=1)
@@ -454,6 +528,7 @@ async def test_workspace_unpublish_removes_skill_and_retains_withdrawal_across_p
 
 async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
     from neo4j_agent_memory import forgetting
+    from neo4j_agent_memory.slices import SliceBudget
     from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 
     server, local = sync.server, sync.local
@@ -464,6 +539,10 @@ async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
     users = ("sam", "lee")
     old_slice, old_snapshot = tmp_path / "old.jsonl", tmp_path / "before.jsonl"
     await sync.remote.pull(PullRequest(users), old_slice)
+    # Isolate the two kinds of deletion so either check failing would be observable.
+    old_entities, old_messages = tmp_path / "entities", tmp_path / "messages"
+    await sync.remote.pull(PullRequest(("lee",)), old_entities)
+    await sync.remote.pull(PullRequest(("sam",), budget=SliceBudget(0, 0)), old_messages)
     await snapshot_graph(server.store, old_snapshot)
     await local.slices.pull(sync.remote, users=users)
     assert await local.lookup(lee, original.identifier)
@@ -506,6 +585,8 @@ async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
         await check(restored)
     finally:
         await restored.close()
+    await _refuse_reissued(sync, old_entities, "tombstoned memory")
+    await _refuse_reissued(sync, old_messages, "node predates erasure")
 
 
 async def test_zero_budget_keeps_a_pin_until_the_server_withdraws_it(sync, tmp_path):
@@ -582,6 +663,42 @@ async def test_expired_cache_purges_and_pushes_pending_work_before_refresh(sync,
                 {"id": "accepted"}, {"id": "pending"}]
     finally:
         await local.close()
+
+
+@pytest.mark.parametrize("days", [30, 31])
+async def test_refresh_reports_the_age_limit_for_offline_work(sync, days):
+    local, server, clock = sync.local, sync.server, sync.clock
+    source = await server.long_term.add_fact(A, "Clinic", "opens", "Friday", level="agent")
+    await local.slices.pull(sync.remote, users=["sam"])
+    fact = await local.long_term.add_fact(A, "Museum", "opens", "Monday", level="agent")
+    await local.remember(Scope("sam", "separate", agent_id="desk"),
+                         [{"id": "offline", "role": "user", "content": "Visit the museum"}])
+    pending = await entries(local, ["pending"])
+    assert len(pending) == 2
+    before = await dump(server.store)
+    clock.now += timedelta(days=days)
+    # Pull is the first call on the expired cache. It must still push both journal entries.
+    report = (await local.slices.pull(sync.remote, users=["sam"])).push_report
+    assert await local.lookup(A, source.identifier)
+    if days == 30:
+        assert report.applied == 2 and not report.failures
+        assert not await entries(local, ["pending", "applied", "rejected", "blocked"])
+        for memory in (local, server):
+            assert await memory.lookup(A, fact.identifier)
+            assert await memory.store.read("MATCH (m:Message {id:'offline'}) RETURN m.id", {})
+        return
+
+    assert report.rejected == 2 and report.applied == report.blocked == 0
+    assert [(e.id, e.created_at, e.error) for e in report.failures] == [(e.id, NOW, "invalid") for e in pending]
+    assert await local.outbox.rejected() == list(report.failures)
+    assert await dump(server.store) == before
+    # The personal node expired. The rejected agent fact stays hidden for review.
+    assert not await local.store.read("MATCH (m:Message {id:'offline'}) RETURN m.id", {})
+    assert await local.store.read(
+        "MATCH (s:Statement {space:'quarantine:'}) RETURN s.identifier AS id, s.priorSpace AS prior", {}) == [
+            {"id": fact.identifier, "prior": "agent:desk"}]
+    with pytest.raises(NotFoundError):
+        await local.lookup(A, fact.identifier)
 
 
 # Same optional standalone CLI and disposable Neo4j requirements as the direct state-merge tests.

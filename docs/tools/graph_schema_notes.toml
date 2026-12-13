@@ -1189,6 +1189,7 @@ error = { type = "STRING", present = "on failure", about = "Reason code supplied
 conversationId = { type = "STRING", present = "for a conversation", about = "Allows a conversation forget to retire its pending writes." }
 identifier = { type = "STRING", present = "for a memory", about = "Public id used to match unpushed revisions during deletion." }
 createdHere = { type = "BOOLEAN", present = "always", about = "Whether the operation created a local memory." }
+deliveryUncertain = { type = "BOOLEAN", present = "during delivery or after a lost reply", about = "The operation may have reached the server. A local forget must account for possible delivery." }
 
 # Declared once for all applicable local labels in schema.v2.LOCAL_PROPERTIES.
 [local.properties]

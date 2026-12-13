@@ -112,7 +112,8 @@ async def _step_traces(memory: Memory, data: Sequence[dict], agent: str) -> dict
 
 _ACK = (
     "UNWIND $rows AS row MATCH (j:JournalEntry {id:row.id, state:'pending'}) "
-    "SET j.state=row.result, j.ackResult=row.result, j.ackedAt=$now, j.error=row.reason"
+    "SET j.state=row.result, j.ackResult=row.result, j.ackedAt=$now, j.error=row.reason, "
+    "j.deliveryUncertain=row.uncertain"
 )
 _HIDE = (
     "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids AND coalesce(n.space,'')<>'quarantine:' "
@@ -232,7 +233,8 @@ async def _run_updates(memory: Memory, batch: Sequence[JournalEntry], accepted: 
              "SET c += row.fields", {"rows": rows, "empty": empty})] if rows else []
 
 
-async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequence[Ack]) -> list[JournalEntry]:
+async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequence[Ack],
+                       uncertain: set[str]) -> list[JournalEntry]:
     """Accept a complete, ordered reply for exactly this batch or change nothing."""
     if len(batch) != len(acks) or any(
         ack.entry_id != entry.id or ack.result not in ("applied", "duplicate", "blocked", "rejected")
@@ -242,7 +244,9 @@ async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequ
     ):
         raise ScopeError("remote returned invalid acknowledgements")
     now = memory._now()
-    rows = [dict(id=a.entry_id, result=a.result, reason=a.reason) for a in acks]
+    rows = [dict(id=a.entry_id, result=a.result, reason=a.reason,
+                 uncertain=True if a.entry_id in uncertain and a.result in ("rejected", "blocked") else None)
+            for a in acks]
     accepted = [a.entry_id for a in acks if a.result in ("applied", "duplicate")]
     denied = [a.entry_id for a in acks if a.result == "rejected"]
     failures = [replace(e, state=a.result, acked_at=now, ack_result=a.result, error=a.reason)
@@ -276,6 +280,9 @@ class Outbox:
 
     async def rejected(self) -> list[JournalEntry]:
         """Rejected and blocked operations, including the rejection reason."""
+        from neo4j_agent_memory._expiry import check
+
+        await check(self._m)
         return await entries(self._m, ["rejected", "blocked"])
 
     async def retry(self, ids: Sequence[str]) -> None:
@@ -287,18 +294,27 @@ class Outbox:
         await self._change(ids, discard=True)
 
     async def _change(self, ids: Sequence[str], *, discard: bool) -> None:
+        from neo4j_agent_memory._expiry import check
+
         if isinstance(ids, (str, bytes)) or any(not isinstance(i, str) for i in ids):
             raise TypeError("ids must be a sequence of entry ids")
         memory = self._m
         memory._writable()
         async with memory._serial("outbox"):
-            available = {e.id: e for e in await self.rejected()}
+            # Delivery recovery by previously known id remains available
+            # after expiry. Never return personal journal arguments here.
+            await check(memory, maintenance=True)
+            rows = await memory._read(
+                "UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) WHERE j.state IN ['rejected','blocked'] "
+                "RETURN j.id AS id, j.state AS state, j.op AS op",
+                {"ids": list(ids)})
+            available = {row["id"]: row for row in rows}
             if not set(ids) <= available.keys():
                 raise ValueError("only rejected and blocked entries may be retried or discarded")
             params = {"ids": list(ids)}
             if discard:
-                provisional = [i for i in ids if available[i].state == "blocked"
-                               and available[i].op in ("forget", "forget_memory", "short_term.delete_message")]
+                provisional = [i for i in ids if available[i]["state"] == "blocked"
+                               and available[i]["op"] in ("forget", "forget_memory", "short_term.delete_message")]
                 ops = [
                     (_CANCEL_PROVISIONAL, {"ids": provisional}),
                     ("MATCH (n:Statement)-[:EARLIER_REVISION]->(r:MemoryRevision) "
@@ -334,7 +350,9 @@ class Outbox:
 
             # A request boundary must not release a dependency. Account for
             # earlier failures still on disk, including after a client restart.
-            failed_before = await self.rejected()
+            failed_before = await entries(memory, ["rejected", "blocked"])
+            uncertain = {r["id"] for r in await memory._read(
+                "MATCH (j:JournalEntry {state:'pending', deliveryUncertain:true}) RETURN j.id AS id", {})}
             traces = await _step_traces(memory, [e.to_dict() for e in [*pending, *failed_before]], peer.agent_id)
             blocked: dict[tuple[str, str], int] = {}
 
@@ -355,6 +373,13 @@ class Outbox:
                         deferred.add(entry.id)
                         block(entry)
                 send = [e for e in batch if e.id not in deferred]
+                # A crash or lost reply can leave a committed operation pending.
+                # Mark it before handing it to the transport, in durable storage.
+                submitted = [e.id for e in send if "parentRevs" in e.args]
+                if submitted:
+                    await memory._write_metadata([(
+                        "UNWIND $ids AS id MATCH (j:JournalEntry {id:id, state:'pending'}) SET j.deliveryUncertain=true",
+                        {"ids": submitted})])
                 received = await remote.push(send) if send else []
                 if len(received) != len(send):
                     raise ScopeError("remote returned invalid acknowledgements")
@@ -363,7 +388,7 @@ class Outbox:
                 # A flush that read pending work must finish before its outputs
                 # can be invalidated. Hold no processing lock over the network.
                 async with memory._flush_lock():
-                    failed = await _acknowledge(memory, batch, acks)
+                    failed = await _acknowledge(memory, batch, acks, uncertain)
                 failures.extend(failed)
                 for entry in failed:
                     block(entry)

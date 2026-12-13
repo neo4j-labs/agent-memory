@@ -3164,6 +3164,8 @@ ScopeError = "The remote has a different origin or agent, or returned invalid ac
 ["Outbox.rejected"]
 text = "Read operations still in the rejected or blocked state."
 returns = "Entries in sequence order, including their arguments and failure reason."
+["Outbox.rejected".raises]
+LocalStoreError = "The cache has expired or contains conflicting slice records."
 
 ["Outbox.retry"]
 text = "Queue the selected failed operations at their original sequence positions for the next push."
@@ -3171,6 +3173,7 @@ returns = "Nothing."
 ["Outbox.retry".params]
 ids = "Rejected or blocked journal entry ids."
 ["Outbox.retry".raises]
+LocalStoreError = "The local store contains conflicting slice records."
 TypeError = "The ids are not a sequence of strings."
 ValueError = "An id does not identify a failed entry."
 
@@ -3180,6 +3183,7 @@ returns = "Nothing."
 ["Outbox.discard".params]
 ids = "Rejected or blocked journal entry ids."
 ["Outbox.discard".raises]
+LocalStoreError = "The local store contains conflicting slice records."
 TypeError = "The ids are not a sequence of strings."
 ValueError = "An id does not identify a failed entry."
 
@@ -3274,6 +3278,7 @@ text = "Validate a file before replacing cached nodes and derived results in one
 returns = "The slice's scope and counts."
 ["Slices.apply".params]
 path = "Path of a completed slice."
+pinned = "Exact ids requested outside the workspace budget. Omit to allow only pins already referenced by local work."
 ["Slices.apply".raises]
 SchemaError = "Set up the receiving store before applying a slice."
 UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."

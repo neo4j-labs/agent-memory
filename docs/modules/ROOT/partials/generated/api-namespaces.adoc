@@ -6951,7 +6951,11 @@ A coroutine: call it with `await`.
 
 [source,python]
 ----
-async def memory.slices.apply(path: str | Path) -> SliceInfo
+async def memory.slices.apply(
+    path: str | Path,
+    *,
+    pinned: Sequence[str] | None = None,
+) -> SliceInfo
 ----
 
 Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
@@ -6967,6 +6971,11 @@ A coroutine: call it with `await`.
 |`+str \| Path+`
 |required
 |Path of a completed slice.
+
+|`+pinned+` (keyword only)
+|`+Sequence[str] \| None+`
+|`+None+`
+|Exact ids requested outside the workspace budget. Omit to allow only pins already referenced by local work.
 
 |===
 
@@ -7101,6 +7110,16 @@ A coroutine: call it with `await`.
 
 *Returns* `+list[JournalEntry]+`. Entries in sequence order, including their arguments and failure reason.
 
+.Errors `rejected()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The cache has expired or contains conflicting slice records.
+
+|===
+
 // end::Outbox.rejected[]
 
 // tag::Outbox.retry[]
@@ -7134,6 +7153,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
 
 |`TypeError`
 |The ids are not a sequence of strings.
@@ -7176,6 +7198,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
 
 |`TypeError`
 |The ids are not a sequence of strings.

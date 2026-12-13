@@ -4121,6 +4121,11 @@ Written: In the same transaction as a local operation with the outbox enabled.
 |always
 |Whether the operation created a local memory.
 
+|`deliveryUncertain`
+|BOOLEAN
+|during delivery or after a lost reply
+|The operation may have reached the server. A local forget must account for possible delivery.
+
 |===
 
 [#schema-label-proposal]

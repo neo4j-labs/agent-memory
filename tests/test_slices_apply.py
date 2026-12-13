@@ -57,7 +57,7 @@ async def test_literal_record_ids_and_revisions_do_not_expand_grants(store, cach
         with pytest.raises(ValueError):
             await export(path=path, **selection)
     await export(users=["sam"], pinned=["message*1", "message*"], path=path)
-    info = await cache.slices.apply(path)
+    info = await cache.slices.apply(path, pinned=["message*1", "message*"])
     assert info.withdrawn == ("message*",)
     assert (await cache.short_term.get_conversation(scope)).messages[0].id == "message*1"
     assert (await cache.lookup(scope, fact.identifier))[0].item.rev == "v*2"

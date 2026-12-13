@@ -335,6 +335,11 @@ Version 1 stores gain the constraint during migration. See
 [the transaction tests](../../../tests/test_journal.py) and
 [the delivery tests](../../../tests/test_outbox_push.py).
 
+The optional local `JournalEntry.deliveryUncertain` flag records a submission
+that might have reached the server. A client that reopens after losing a reply
+can still distinguish a local-only creation from a memory that needs a server
+forget. No new key or index is required.
+
 Curation adds uniqueness on `Proposal.id`. Each proposal records its evidence,
 destination, comparison revisions and review decision. Private proposal fields
 hold the former binding and prior promotion for one-step demotion. A team

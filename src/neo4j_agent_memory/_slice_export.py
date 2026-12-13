@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
-    FORMAT, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, pin_id, require, string, write,
+    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, pin_id, require,
+    string, write,
 )
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.schema import v1, v2
@@ -70,12 +71,19 @@ class _Selection:
         self.links = []
         self.parts = defaultdict(set)
         self.mentioned = set()
+        self.merged = {}
 
     def _add(self, row: dict) -> None:
         labels = sorted(row["labels"])
         label = Q.primary_label(labels)
         props = row["props"]
-        if set(labels) - LABELS.keys() or "mergedInto" in props:
+        if set(labels) - LABELS.keys():
+            return
+        if "mergedInto" in props:
+            # The complete member and its source links stay on the server.
+            # Only an exact pin on a readable entity can use its forwarding id.
+            if label == "Entity":
+                self.merged[props["id"]] = (props["identifier"], props["space"], props["mergedInto"])
             return
         if label == "Statement" and props["space"] == "org:" and not props.get("curated"):
             return
@@ -100,7 +108,7 @@ class _Selection:
         broad = tuple(s for s in spaces if not s.startswith("user:"))
         targets = {"Conversation": personal, "Message": personal, "AgentStep": personal,
                    "ReasoningTrace": personal, "ToolCall": personal, "Statement": spaces,
-                   "Entity": ("org:",), "Observation": broad, "Reflection": broad,
+                   "Entity": ("org:", *personal), "Observation": broad, "Reflection": broad,
                    "Skill": broad, "Community": personal + ("agent:" + agent,), "EntityPath": personal}
         visible = SpaceFilter(targets, tuple(users), set(), None)
         for label, allowed in targets.items():
@@ -193,6 +201,24 @@ class _Selection:
         return (tier, i not in self.mentioned, -p.get("salience", p.get("mentionCount", 0)),
                 -at.timestamp() if at else 0, key)
 
+    def _redirects(self, missing: set[str]) -> list[dict]:
+        """Resolve a requested id only through a complete, readable same-space chain."""
+        redirects = []
+        for key, (identifier, space, survivor) in self.merged.items():
+            wanted = missing.intersection((key, identifier))
+            if not wanted:
+                continue
+            seen = {key}
+            while survivor not in seen and survivor in self.merged and self.merged[survivor][1] == space:
+                seen.add(survivor)
+                survivor = self.merged[survivor][2]
+            target = self.nodes.get(("Entity", survivor))
+            if target and target["props"]["space"] == space:
+                for pin in sorted(wanted):
+                    redirects.append(dict(t="redirect", id=pin, identifier=identifier, survivor=survivor))
+                    missing.remove(pin)
+        return redirects
+
     def records(self, pinned: tuple[str, ...], budget: SliceBudget) -> list[dict]:
         """Charge each complete org group once, including newly internal edges."""
         org = {k for k, row in self.nodes.items() if row["props"].get("space") == "org:"}
@@ -231,9 +257,24 @@ class _Selection:
             if matched:
                 found.update(matched)
                 included.update(closure(self.parts, {k}))
+        missing = wanted - found
+        redirects = self._redirects(missing)
+        for redirect in redirects:
+            included.update(closure(self.parts, {("Entity", redirect["survivor"])}))
         records = [self.nodes[k] for k in sorted(taken)] + [self.nodes[k] for k in sorted(included - taken)]
+        # These vectors are graph analysis results, independent of the text
+        # embedder. Record only widths present in the authorized transfer.
+        widths = {}
+        for row in records:
+            for name in GRAPH_VECTORS.intersection(row["props"]):
+                width = len(row["props"][name])
+                require(0 < width <= 512 and widths.setdefault(name, width) == width,
+                        "inconsistent graph embedding dimensions")
+        if widths:
+            self.header["graphDimensions"] = widths
         records += [r for a, b, r in self.links if a in included and b in included]
-        records += [dict(t="withdrawn", id=i) for i in pinned if i not in found]
+        records += redirects
+        records += [dict(t="withdrawn", id=i) for i in pinned if i in missing]
         return records
 
 

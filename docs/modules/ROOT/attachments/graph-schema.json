@@ -5242,6 +5242,13 @@
           "present": "always",
           "always": true,
           "about": "Whether the operation created a local memory."
+        },
+        {
+          "name": "deliveryUncertain",
+          "type": "BOOLEAN",
+          "present": "during delivery or after a lost reply",
+          "always": false,
+          "about": "The operation may have reached the server. A local forget must account for possible delivery."
         }
       ]
     },

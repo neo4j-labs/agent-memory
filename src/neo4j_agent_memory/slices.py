@@ -50,12 +50,13 @@ async def pinned(memory: Memory) -> tuple[str, ...]:
     return tuple(sorted(ids))
 
 
-async def apply(memory: Memory, path: str | Path) -> SliceInfo:
+async def apply(memory: Memory, path: str | Path, *, pinned: Sequence[str] | None = None) -> SliceInfo:
     """Validate a complete slice before replacing the cached graph in one transaction."""
-    return await _apply(memory, path, None)
+    return await _apply(memory, path, None, pinned=pinned)
 
 
-async def _apply(memory: Memory, path: str | Path, request: PullRequest | None) -> SliceInfo:
+async def _apply(memory: Memory, path: str | Path, request: PullRequest | None, *,
+                 pinned: Sequence[str] | None = None) -> SliceInfo:
     if not memory.config.local.enabled:
         raise ConfigError("applying a slice requires local.enabled")
     from neo4j_agent_memory._slice_apply import refresh
@@ -63,7 +64,7 @@ async def _apply(memory: Memory, path: str | Path, request: PullRequest | None) 
     memory._writable()
     async with (memory._serial("local-write"), memory._serial("outbox"),
                 memory._flush_lock(), memory._serial("local")):
-        return await refresh(memory, Path(path), request)
+        return await refresh(memory, Path(path), request, expected_pins=pinned)
 
 
 class SessionSlices:
@@ -112,8 +113,8 @@ class Slices:
         return await self._m.session(context).slices.export(
             users=named, budget=budget, pinned=pinned, personal_vectors=personal_vectors, path=path)
 
-    async def apply(self, path: str | Path) -> SliceInfo:
-        return await apply(self._m, path)
+    async def apply(self, path: str | Path, *, pinned: Sequence[str] | None = None) -> SliceInfo:
+        return await apply(self._m, path, pinned=pinned)
 
     async def pull(self, remote, *, users: Sequence[str] = (), budget: SliceBudget | None = None,
                    personal_vectors: bool = False) -> SliceInfo:

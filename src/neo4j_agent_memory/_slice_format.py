@@ -17,8 +17,9 @@ from neo4j_agent_memory.errors import LocalStoreError
 
 FORMAT = "neo4j-agent-memory-slice"
 VERSION = 1
-COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "tombstone": "tombstones",
+COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "redirect": "redirects", "tombstone": "tombstones",
           "withdrawal": "withdrawals", "erasure": "erasures"}
+GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
             "leaderTraceId", "provenanceJson"}
@@ -191,7 +192,10 @@ def read(path: Path) -> tuple[dict, list[dict]]:
         counts = Counter(r["t"] for r in records)
         require(counts.keys() <= COUNTS.keys(), "unknown slice record type")
         for tag, name in COUNTS.items():
-            require(type(header[name]) is int and counts[tag] == header[name], f"wrong {name} count")
+            # Ordinary slices have no redirects. Preserve the original v1
+            # envelope when reading files produced before that record existed.
+            count = header.get(name, 0 if tag == "redirect" else None)
+            require(type(count) is int and counts[tag] == count, f"wrong {name} count")
         require(all(set(r) == {"id", "t"} and pin_id(r["id"]) for r in records if r["t"] == "withdrawn"),
                 "invalid withdrawn id")
         return header, records

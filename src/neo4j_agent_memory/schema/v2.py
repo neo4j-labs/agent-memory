@@ -89,7 +89,7 @@ WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision",
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
-    "conversationId", "identifier", "createdHere",
+    "conversationId", "identifier", "createdHere", "deliveryUncertain",
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
     "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired",

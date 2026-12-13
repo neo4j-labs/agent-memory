@@ -5,19 +5,19 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._slice_format import (
-    COUNTS, RESERVED, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, opaque_id, read, require,
-    string, timestamp,
+    COUNTS, GRAPH_VECTORS, RESERVED, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, opaque_id,
+    pin_id, read, require, string, timestamp,
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.slices import record
+from neo4j_agent_memory.slices import pinned, record
 from neo4j_agent_memory.stores.relate_store import RelateStore
 
 if TYPE_CHECKING:
@@ -44,7 +44,10 @@ def _header(h: dict, local: dict | None, meta: list[dict], now: datetime) -> Non
     allowed = {"format", "version", "meta", "origin", "agent", "users", "spaces", "sliceId", "issuedAt",
                "expiresAt", "personalVectors", "complete", "budget", "budgetedBytes", "budgetedNodes",
                *COUNTS.values()}
-    require(h.keys() == allowed, "unknown or missing slice header fields")
+    require(allowed - {"redirects"} <= h.keys() <= allowed | {"graphDimensions"}, "unknown or missing slice header fields")
+    widths = h.get("graphDimensions", {})
+    require(isinstance(widths, dict) and widths.keys() <= GRAPH_VECTORS
+            and all(type(n) is int and 0 < n <= 512 for n in widths.values()), "invalid graph dimensions")
     require(h["origin"].startswith("store:") and _uuid(h["origin"][6:]), "invalid server origin")
     require(h["expiresAt"] > now, "expired slice")
     if local:
@@ -62,7 +65,9 @@ def _properties(props: dict, allowed: set, h: dict) -> None:
     require(isinstance(props, dict) and props.keys() <= allowed, "unrecognized property")
     for name, value in props.items():
         if name.lower().endswith("embedding"):
-            require(isinstance(value, list) and len(value) == h["meta"]["embeddingDimensions"]
+            width = (h.get("graphDimensions", {}).get(name) if name in GRAPH_VECTORS
+                     else h["meta"]["embeddingDimensions"])
+            require(isinstance(value, list) and len(value) == width
                     and all(type(v) in (float, int) for v in value), "invalid embedding")
             require(h["personalVectors"] or not props.get("space", "").startswith("user:"),
                     "unexpected personal embedding")
@@ -167,6 +172,7 @@ def _validate(h: dict, records: list[dict], relations: set) -> tuple[dict, dict,
     n = h["budgetedNodes"]
     require(type(n) is int and 0 <= n <= min(len(nodes), budget.max_items), "slice exceeds node budget")
     budgeted = set(list(nodes)[:n])
+    require(all(nodes[k]["props"].get("space") == "org:" for k in budgeted), "non-workspace item in budget")
     size = sum(len(encoded(nodes[k])) for k in budgeted)
     size += sum(len(encoded(r)) for (a, b, _, _), r in links.items() if a in budgeted and b in budgeted)
     require(size == h["budgetedBytes"] and size <= budget.max_bytes, "slice exceeds byte budget")
@@ -182,10 +188,12 @@ def _erased(props: dict, erased: dict) -> bool:
     return not timestamp(when) or when < erased[owner]
 
 
-async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dict]) -> tuple[list, set, dict]:
+async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dict],
+                     redirects: dict) -> tuple[list, set, dict]:
     refs = {(p["identifier"], p["rev"]) for row in nodes.values()
             if "identifier" in (p := row["props"])}
-    retired = await forgetting.forgotten(memory, refs)
+    origins = {(r["identifier"], None) for r in redirects.values()}
+    retired = await forgetting.forgotten(memory, refs | origins)
     erased = await forgetting.erasures(memory, header["users"])
     rows = await memory.store.read(
         "UNWIND $ids AS id MATCH (w:Withdrawal {identifier:id}) RETURN w.identifier AS id, w.rev AS rev, w.space AS space",
@@ -212,6 +220,7 @@ async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dic
             ops.append(("MERGE (n:PipelineMeta {id:$id, workspaceId:''}) "
                         "SET n.erasedAt=$at, n.erasureReason=$reason",
                         {"id": "forget:" + r["user"], "at": r["at"], "reason": r["reason"]}))
+    require(not origins.intersection(retired), "redirect for a forgotten entity")
     for row in nodes.values():
         p = row["props"]
         require(not _erased(p, erased), "node predates erasure")
@@ -244,6 +253,7 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     ops = []
     discard = set()
     accepted = set()
+    failed = set()
     journal = await memory.store.read("MATCH (j:JournalEntry) RETURN properties(j) AS entry", {})
     for row in journal:
         entry = row["entry"]
@@ -253,11 +263,22 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
             discard.add(entry["id"])
         elif entry["state"] in ("applied", "duplicate"):
             accepted.add(entry["id"])
+        elif entry["state"] in ("rejected", "blocked") and entry.get("identifier"):
+            failed.add(entry["id"])
     discard.update(accepted)
     if discard:
         ops.append(("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", {"ids": list(discard)}))
     local = await memory.store.read(
         "MATCH (n {syncState:'local'}) RETURN labels(n) AS labels, properties(n) AS props", {})
+    # A rejected edit and the server's current head can share the unique
+    # graph key. Preserve the failed entry for retry/discard, replacing only
+    # its quarantined copy and history. Surviving local links may reconnect.
+    replaced = {
+        p["journalId"] for row in local if (p := row["props"]).get("journalId") in failed
+        and p.get("space") == "quarantine:" and (label := Q.primary_label(row["labels"])) in ("Entity", "Statement")
+        and (label, p["id"]) in nodes
+    }
+    accepted.update(replaced)
     lost = set()
     for row in local:
         p = row["props"]
@@ -265,7 +286,7 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
         key = Q.snapshot_key(label)
         gone = (p.get("identifier"), None) in retired or (p.get("identifier"), p.get("rev")) in retired
         evict = expired and (p.get("priorSpace") or p.get("space", "")).startswith("user:")
-        if gone or evict or _erased(p, erased) or p.get("journalId") in discard:
+        if gone or evict or _erased(p, erased) or p.get("journalId") in discard or p.get("journalId") in replaced:
             lost.add((label, p[key]))
             if gone and p.get("identifier") and (p["identifier"], None) in retired:
                 ops.extend(forgetting.remove_ops(label, p["identifier"]))
@@ -274,6 +295,25 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
         else:
             require((label, p[key]) not in nodes, "slice collides with unacknowledged local work")
     withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
+    redirects = {r["id"]: r for r in records if r["t"] == "redirect"}
+
+    def target(label: str, key: str, identifier: str | None, space: str | None) -> tuple[str, str] | None:
+        """Reattach only the held identity or its authorized same-space merge survivor."""
+        if label == "Entity" and space is None:  # legacy pending link with no ownership evidence
+            return None
+        if label == "Entity" and (move := redirects.get(key) or redirects.get(identifier)):
+            survivor = ("Entity", move["survivor"])
+            require(move["identifier"] == identifier and nodes[survivor]["props"]["space"] == space,
+                    "merge redirect changed entity identity or space")
+            return survivor
+        if (label, key) in nodes:
+            incoming = nodes[label, key]["props"]
+            if not identifier or identifier == incoming.get("identifier"):
+                if label == "Entity":
+                    require(incoming["space"] == space, "held entity changed space")
+                return label, key
+        return None
+
     restore = {}
     # A local edge between two pulled entities has no local endpoint to
     # preserve it. Retain the edge only if both public identities still
@@ -283,16 +323,22 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
             "MATCH (a:Entity)-[r]->(b:Entity) WHERE r.syncState='local' "
             "AND (a.syncState='pulled' OR a.journalId IN $accepted) "
             "AND (b.syncState='pulled' OR b.journalId IN $accepted) "
-            "RETURN a.id AS source, a.identifier AS src, b.id AS target, b.identifier AS dst, "
+            "RETURN a.id AS source, a.identifier AS src, coalesce(a.priorSpace,a.space) AS srcSpace, "
+            "b.id AS target, b.identifier AS dst, coalesce(b.priorSpace,b.space) AS dstSpace, "
             "type(r) AS type, properties(r) AS props", {"accepted": list(accepted)})
         authoritative = {r["props"].get("id") for r in records if r["t"] == "rel"}
         for row in held:
             props = row["props"]
-            a, b = ("Entity", row["source"]), ("Entity", row["target"])
-            if (a in nodes and b in nodes and props["journalId"] not in discard and props["id"] not in authoritative
-                    and row["src"] == nodes[a]["props"]["identifier"]
-                    and row["dst"] == nodes[b]["props"]["identifier"]):
-                restore[a, b, row["type"], props["id"]] = row
+            a = target("Entity", row["source"], row["src"], row["srcSpace"])
+            b = target("Entity", row["target"], row["dst"], row["dstSpace"])
+            if not a or not b or props["journalId"] in discard:
+                continue
+            if (a[1], b[1]) != (row["source"], row["target"]):
+                if a == b:
+                    continue
+                props["id"] = keys.derived_id("relationship", a[1], row["type"], props.get("predicate") or "", b[1])
+            if props["id"] not in authoritative:
+                restore[a, b, row["type"], props["id"]] = dict(source=a[1], target=b[1], type=row["type"], props=props)
     prior = [link for row in local if row["props"].get("pendingLinks")
              for link in json.loads(row["props"]["pendingLinks"], object_pairs_hook=_object)]
     pending = defaultdict(list)
@@ -307,19 +353,25 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
             "MATCH (l {syncState:'local'})" + pattern + "(p) "
             "WHERE p.syncState='pulled' OR (p.syncState='local' AND p.journalId IN $accepted) "
             "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
-            "coalesce(p.id,p.toolName) AS pid, p.mergedInto AS survivor, p.identifier AS identifier, p.rev AS rev, "
+            "coalesce(p.id,p.toolName) AS pid, coalesce(p.priorSpace,p.space) AS space, "
+            "p.identifier AS identifier, p.rev AS rev, "
             "type(r) AS kind, properties(r) AS props", {"accepted": list(accepted)})
         for row in [*links, *(r for r in prior if r["outgoing"] == outgoing)]:
             local_key = Q.primary_label(row["source"]), row["lid"]
             if local_key in lost or row["props"].get("journalId") in discard:
                 continue
-            remote = Q.primary_label(row["target"]), row["survivor"] or row["pid"]
-            if (remote in nodes and (row["survivor"] or not row["identifier"]
-                                     or row["identifier"] == nodes[remote]["props"].get("identifier"))):
+            held_key = Q.primary_label(row["target"]), row["pid"]
+            remote = target(*held_key, row["identifier"], row.get("space"))
+            if remote:
                 a, b = (local_key, remote) if outgoing else (remote, local_key)
+                if a[0] == b[0] == "Entity" and remote != held_key:
+                    row["props"]["id"] = keys.derived_id(
+                        "relationship", a[1], row["kind"], row["props"].get("predicate") or "", b[1])
                 restore[a, b, row["kind"], row["props"].get("id")] = dict(
                     source=a[1], target=b[1], type=row["kind"], props=row["props"])
-            elif (remote in nodes or row["pid"] in withdrawn or (row["identifier"], None) in retired
+            elif (held_key in nodes or row["pid"] in redirects or row["identifier"] in redirects
+                  or row["pid"] in withdrawn or row["identifier"] in withdrawn
+                  or (row["identifier"], None) in retired
                   or (row["identifier"], row["rev"]) in retired):
                 label, key = local_key
                 ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
@@ -334,32 +386,52 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     return ops, _merge_links(restore)
 
 
-def _requested(request: PullRequest, h: dict, nodes: dict, links: dict, rows: list[dict]) -> None:
+def _requested(request: PullRequest, h: dict) -> None:
     """A response cannot expand the caller's selection by changing its own header."""
     require(set(h["users"]) == set(request.users), "slice names different users")
     require(h["personalVectors"] == request.personal_vectors, "unexpected personal vectors policy")
     if request.budget:
         require(h["budgetedNodes"] <= request.budget.max_items and h["budgetedBytes"] <= request.budget.max_bytes,
                 "slice exceeds requested budget")
-    pins = set(request.pinned)
+
+
+def _check_pins(pins: set[str], h: dict, nodes: dict, links: dict, rows: list[dict], *, exact: bool) -> dict:
+    """Only the request or the cache's own references can exempt workspace records from the budget."""
     found, pinned = set(), set()
     for key, node in nodes.items():
         if match := pins.intersection((key[1], node["props"].get("identifier"))):
             found.update(match)
             pinned.add(key)
+    redirects = {}
+    identities = {n["props"].get("identifier") for n in nodes.values()}
+    for row in rows:
+        if row["t"] != "redirect":
+            continue
+        require(row.keys() == {"t", "id", "identifier", "survivor"} and pin_id(row["id"])
+                and row["id"] in pins and row["id"] not in found and _uuid(row["identifier"]), "invalid merged pin")
+        target = ("Entity", row["survivor"])
+        require(target in nodes and row["identifier"] not in identities,
+                "missing or invalid merge survivor")
+        redirects[row["id"]] = row
+        found.add(row["id"])
+        pinned.add(target)
     withdrawn = [row["id"] for row in rows if row["t"] == "withdrawn"]
-    require(set(withdrawn) == pins - found and len(withdrawn) == len(set(withdrawn)), "wrong pin resolution")
+    require(set(withdrawn) <= pins - found and len(withdrawn) == len(set(withdrawn))
+            and (not exact or set(withdrawn) == pins - found), "wrong pin resolution")
     uncharged = {k for k in list(nodes)[h["budgetedNodes"]:] if nodes[k]["props"].get("space") == "org:"}
     if uncharged:
         parts = defaultdict(set)
         for source, target, kind, _ in links:
             group_link(parts, nodes, source, target, kind)
         require(uncharged <= closure(parts, pinned), "workspace item outside budget or pins")
+    return redirects
 
 
-async def refresh(memory: Memory, path: Path, request: PullRequest | None = None) -> SliceInfo:
+async def refresh(memory: Memory, path: Path, request: PullRequest | None = None, *,
+                  expected_pins: Sequence[str] | None = None) -> SliceInfo:
     from neo4j_agent_memory._expiry import EVICT_UNOWNED_HISTORY
     from neo4j_agent_memory._local_stages import RESET_CURSORS
+    from neo4j_agent_memory._slice_export import _ids
 
     require(isinstance(memory.store, RelateStore), "a local store requires embedded Relate")
     await require_schema_record(memory.store)
@@ -371,8 +443,11 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         _header(h, current, meta, now)
         nodes, links, ledger = _validate(h, rows, set(memory.config.long_term.allowed_relations))
         if request is not None:
-            _requested(request, h, nodes, links, rows)
-        ops, retired, erased = await _deletions(memory, h, nodes, ledger)
+            _requested(request, h)
+            expected_pins = request.pinned
+        pins = await pinned(memory) if expected_pins is None else _ids(expected_pins, "pinned")
+        redirects = _check_pins(set(pins), h, nodes, links, rows, exact=expected_pins is not None)
+        ops, retired, erased = await _deletions(memory, h, nodes, ledger, redirects)
         expired = bool(current and (current.get("expired") or current["expiresAt"] <= now))
         before, after = await _preserve(memory, rows, nodes, retired, erased, expired=expired)
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
