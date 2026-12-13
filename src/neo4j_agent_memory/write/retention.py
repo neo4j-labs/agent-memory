@@ -304,6 +304,8 @@ class RetentionStep:
         for user in sorted(users):
             if not run.checkpoint():
                 break
+            if await run.claim_user(user) is None:
+                continue
             latest = users[user]
             if not isinstance(latest, datetime):
                 run.count("users_without_time")

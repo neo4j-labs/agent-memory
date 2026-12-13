@@ -396,6 +396,8 @@ class SummarizeStage:
             agents = {await agent_of(memory, c["id"]) for c in conversations}
             for agent in sorted(agents):
                 space = "agent:" + agent
+                if await run.claim_user(space) is None:
+                    continue
                 prior = await memory._read(Q.AGENT_REFLECTIONS, {"space": space})
                 plan = await self._plan(run, space, {r["id"]: r for r in prior})
                 await self._apply(run, plan)
@@ -409,6 +411,8 @@ class SummarizeStage:
         users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
         plans = []
         for user in users:
+            if await run.claim_user(user) is None:
+                continue
             try:
                 with run.user_work(user):
                     plans.append(await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}))

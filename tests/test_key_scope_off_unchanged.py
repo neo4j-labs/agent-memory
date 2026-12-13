@@ -35,6 +35,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, ent, node, targets
+from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import assert_as_recorded, expected_recording
 
 pytestmark = pytest.mark.w0_exit
@@ -189,7 +190,9 @@ async def _scenario(backend: Any, config: MemoryConfig, answer: Callable[[str], 
     minute = 0
     for conversation, texts in conversations.items():
         minute = await _say(memory, "u1", conversation, texts, minute)
+    memory._forget.now = lambda: T0  # lease checks must not advance the recording's ticking data clock
     first = await memory.flush()
+    store.calls[:] = before_leases(store.calls, stage_claims("extract resolve", "c1 c2"))
     out["flush-1"] = plain({"calls": store.calls, "requests": _requests(model), "reports": _report(first),
                             "cursors": await _cursors(backend)})
     if explicit:
@@ -203,6 +206,7 @@ async def _scenario(backend: Any, config: MemoryConfig, answer: Callable[[str], 
     model.calls.clear()
     model.formats.clear()
     second = await memory.flush()
+    store.calls[:] = before_leases(store.calls, stage_claims("extract resolve", "c3"))
     out["flush-2"] = plain({"calls": store.calls, "requests": _requests(model), "reports": _report(second),
                             "cursors": await _cursors(backend)})
     if read:

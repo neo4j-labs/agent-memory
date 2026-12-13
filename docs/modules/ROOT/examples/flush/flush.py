@@ -57,7 +57,13 @@ async def main() -> None:
     # end::flush[]
 
     # tag::again[]
+    # tag::resume[]
     again = await memory.flush(alice)
+    while again.deferred:
+        if again.held:
+            await asyncio.sleep(1)
+        again = await memory.flush(alice)
+    # end::resume[]
     print("again: windows", again.stage("distill").windows, "| passes", again.passes)
     print("pending:", await memory.store.read(PENDING, {"stage": "distill"}))
     # end::again[]

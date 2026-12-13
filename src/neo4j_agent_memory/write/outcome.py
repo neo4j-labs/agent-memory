@@ -429,6 +429,25 @@ class OutcomeStage:
         excluded = await memory._forget.excluded_users() if units or clear else set()
         units = [u for u in units if u.key not in failed_call and (u.row.get("userId") or "") not in excluded]
         clear = [u for u in clear if (u.row.get("userId") or "") not in excluded]
+        # A run judgement, its traces and its conversation share a single claim.
+        if run.budget is not None:
+            admitted: dict[tuple[str, str], bool] = {}
+
+            async def claim(unit: _Unit) -> bool:
+                user = unit.row.get("userId") or ""
+                cid = unit.row.get("conversationId") if unit.kind == "trace" else unit.id
+                key = ("conversation", cid) if cid else ("user", user)
+                if key not in admitted:
+                    if cid:
+                        row = {"id": cid, "userId": unit.row.get("userId")}
+                        record = await run.budget.leases.conversation(self.name, row)
+                    else:  # standalone traces have no conversation cursor
+                        record = await run.claim_user(user)
+                    admitted[key] = record is not None
+                return admitted[key]
+
+            units = [u for u in units if await claim(u)]
+            clear = [u for u in clear if await claim(u)]
         room = max(0, self.config.max_items - self.attempted)
         if len(units) > room:  # `outcome.max_items`: the rest wait for the next flush, and the report says so
             left = len(units) - room

@@ -98,13 +98,20 @@ class Neo4jStore:
         `analytics.gds_write` (a GDS statement run for its effect); not on GraphStore."""
         await self._write([(cypher, params)], timeout)
 
-    async def _read(self, cypher: str, params: Mapping[str, Any], timeout: float | None = None) -> list[dict[str, Any]]:
+    async def _write_returning(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """An atomic flush claim, including the cursor read in that statement."""
+        self._refuse_if_read_only()
+        return await self._read(cypher, params, write=True)
+
+    async def _read(self, cypher: str, params: Mapping[str, Any], timeout: float | None = None, *,
+                    write: bool = False) -> list[dict[str, Any]]:
         async def work(tx: Any) -> list[dict[str, Any]]:
             result = await self._run(tx, cypher, params)
             return await result.data()
 
         async with self._session() as session:
-            rows = await session.execute_read(_ended_after(work, timeout))
+            execute = session.execute_write if write else session.execute_read
+            rows = await execute(_ended_after(work, timeout))
         return [to_native(row) for row in rows]
 
     async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]], timeout: float | None = None) -> None:

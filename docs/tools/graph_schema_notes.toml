@@ -598,6 +598,8 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+leaseHolder = { type = "STRING", present = "on a leased cursor or analysis record", about = "Random id of the flush that claimed this work. Cleared on release." }
+leaseUntil = { type = "ZONED DATETIME", present = "on a leased cursor or analysis record", about = "Expiry of the current claim. Another flush can claim the work at or after this time." }
 erasedAt = { type = "ZONED DATETIME", present = "after a whole-user erasure", about = "Reject caller-supplied writes older than this cutoff." }
 erasureReason = { type = "STRING", present = "after a whole-user erasure", about = "The reason code for erasure." }
 erasedBy = { type = "STRING", present = "if known", about = "The requester id." }
@@ -615,12 +617,12 @@ embeddingDimensions = { type = "INTEGER", present = "on the schema record", abou
 stage = { type = "STRING", present = "on cursors", about = "The write stage." }
 conversationId = { type = "STRING", present = "on cursors", about = "The conversation." }
 userId = { type = "STRING", present = "on cursors and analysis records, except shared ones", about = "The user." }
-conversationCreatedAt = { type = "ZONED DATETIME", present = "on cursors", about = "The conversation's `createdAt`." }
+conversationCreatedAt = { type = "ZONED DATETIME", present = "on cursors with recorded progress", about = "The conversation's `createdAt`." }
 throughIndex = { type = "INTEGER", present = "on cursors, once a message is processed", about = "The `index` of the last message processed." }
 throughId = { type = "STRING", present = "on cursors, once a message is processed", about = "Its id." }
-throughCount = { type = "INTEGER", present = "on cursors", about = "How many messages are at or before the cursor." }
-prompt = { type = "STRING", present = "on cursors", about = "The prompt the stage processed them with." }
-failures = { type = "INTEGER", present = "on cursors", about = "Consecutive failures on the next window." }
+throughCount = { type = "INTEGER", present = "on cursors with recorded progress", about = "How many messages are at or before the cursor." }
+prompt = { type = "STRING", present = "on cursors with recorded progress", about = "The prompt the stage processed them with." }
+failures = { type = "INTEGER", present = "on cursors with recorded progress", about = "Consecutive failures on the next window." }
 lastError = { type = "STRING", present = "on cursors, after a failure", about = "The last error." }
 skipped = { type = "LIST<STRING>", present = "on cursors, after skipping", about = "The ranges of messages given up on, with the reason." }
 updatedAt = { type = "ZONED DATETIME", present = "on cursors, analysis and evidence records", about = "When it was last written." }

@@ -258,3 +258,10 @@ adds its old revision to `withdrawnRevs`. Preserve these ids so recovery can
 distinguish a later publication from a stale copy. Versions and steps record coverage,
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.
+
+
+### Flush coordination (2026-12-12, no version or draft change)
+
+Stage cursors and per-user analysis records on `PipelineMeta` can carry the temporary
+`leaseHolder` and `leaseUntil` properties. The existing `(id, workspaceId)` key covers
+claims. No DDL, data migration or NAMS change is required. See [ADR 0349](../../../docs/adr/ADR/0349.md).

@@ -222,6 +222,8 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
     for user in selected:
         if not run.checkpoint():
             break
+        if await run.claim_user(user) is None:
+            continue
         size_row, existing = sizes.get(user), runs.get(user, [])
         try:
             if size_row is None or int(size_row["live"] or 0) < 2:
@@ -592,6 +594,8 @@ async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
         by_user.setdefault(candidate.user, []).append(candidate)
     work: list[_Target] = []
     for user in sorted(by_user):
+        if await run.claim_user(user) is None:
+            continue
         for target in await _render_user(run, user, sorted(by_user[user], key=lambda c: (-c.size, c.id))):
             if target.candidate.stored_hash == target.input_hash:
                 run.count("unchanged")

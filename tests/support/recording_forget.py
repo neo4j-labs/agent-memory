@@ -179,7 +179,8 @@ def erasure_calls(calls: list[Any], recording: str, variant: str) -> list[Any]:
                 ops.append(_marks(user, "2026-04-06T09:00:15+00:00"))
         elif query == Q.FORGET_JOB_START:
             reads, writes = _dependencies("alice", None)
-            out.extend([item, *reads, ["write_batch", writes[:1]], ["write_batch", writes[1:]]])
+            out.extend([item, ["read", Q.FLUSH_USER_LEASES, {"userId": "alice"}],
+                        *reads, ["write_batch", writes[:1]], ["write_batch", writes[1:]]])
             continue
         elif recording == "default" and not entities_deleted and query == bounded_forget_statement(Q.DELETE_SCOPE_ENTITIES):
             ops = [*ops, _marks("alice", "2026-11-26T09:00:09+00:00")]

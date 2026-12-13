@@ -34,6 +34,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, dump, plain
 from write_fakes import ScriptedLLM, distill_reply, edge, ent, judge_reply, node, rel
+from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import translate
 from support.recording_identity import normalise_minted
 
@@ -135,7 +136,7 @@ async def record(backend: Any, config: MemoryConfig, monkeypatch: Any) -> dict[s
     first = await memory.flush()
     second = await memory.flush()
     return plain({
-        "calls": store.calls,
+        "calls": before_leases(store.calls, stage_claims("distill extract resolve", "c1 c2 c3 c4")),
         "reports": [[r.stage, r.windows, r.model_calls, r.written, r.dropped, list(r.notes)]
                     for result in (first, second) for r in result.stages],
         "store": await dump(backend),
