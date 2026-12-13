@@ -92,11 +92,12 @@ def _write_revision(kind: str, *, replace: bool, retiring: bool) -> str:
         if kind == "Skill":
             query += (
                 "OPTIONAL MATCH (m)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id = m.latestVersionId "
-                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, space: m.space, rev: $props.rev, "
+                "CREATE (sv:SkillVersion {id: $versionId, skillId: m.id, space: m.space, rev: $props.rev, "
                 "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt, revAt: $props.revAt, "
                 "stage: $props.stage, prompt: $props.prompt, model: $props.model, "
                 "principalId: $props.principalId, principalKind: $props.principalKind}) "
-                "FOREACH (_ IN CASE WHEN v IS NULL THEN [] ELSE [1] END | CREATE (sv)-[:SUPERSEDES]->(v)) "
+                "MERGE (m)-[:HAS_VERSION]->(sv) "
+                "FOREACH (_ IN CASE WHEN v IS NULL THEN [] ELSE [1] END | MERGE (sv)-[:SUPERSEDES]->(v)) "
                 "SET m.latestVersionId = sv.id, m.publishedVersionId = CASE WHEN m.status = 'published' "
                 "THEN sv.id ELSE m.publishedVersionId END "
             )

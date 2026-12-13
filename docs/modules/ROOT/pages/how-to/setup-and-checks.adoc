@@ -4,7 +4,7 @@
 include::partial$unreleased.adoc[]
 
 Use this guide to prepare a new store for a memory, to check an existing one, or when `setup()` raises an error.
-Call `setup()` once each time your program opens a store, before the first read or write; on a store that is already set up it only checks.
+Call `setup()` once each time your program opens a store, before the first read or write.
 
 == Set up a new store
 
@@ -44,7 +44,8 @@ On Neo4j, indexes are built in the background, and `setup()` waits until every i
 On Relate, indexes are online as soon as they are created.
 xref:reference/graph-schema.adoc[] lists every index and constraint.
 
-On Neo4j the database user needs the privileges to create indexes and constraints for the first `setup()`; later calls only read, apart from recording a missing embedding model.
+On Neo4j the database user needs privileges to create indexes and constraints for the first `setup()`.
+Adding a type to `long_term.allowed_relations` or activating an ontology with new relationship types also requires permission to create constraints.
 
 == Check an existing store
 
@@ -55,7 +56,9 @@ On a store already set up, `setup()` reads the schema record, the indexes and th
 . that `embedding.model`, when both the configuration and the store name one, is the recorded model;
 . that every index and constraint of that schema version exists, by name, and that no such index failed to build; on Neo4j it waits for one still being built, as it does after creating them.
 
-It changes nothing, with one exception: when the store recorded no embedding model and the configuration names one, it records that model.
+It also scans each keyed label for nodes missing any key property.
+Uniqueness constraints alone permit missing properties. If `setup()` raises `SchemaError` with a label and count, check the original source of those records and restore the missing keys before you retry.
+On a writable store it records an unrecorded embedding model and adds missing constraints for additional types in `long_term.allowed_relations`.
 
 === When an index or constraint is missing
 

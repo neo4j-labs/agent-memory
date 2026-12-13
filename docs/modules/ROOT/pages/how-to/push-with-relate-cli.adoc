@@ -1,0 +1,73 @@
+= Push local changes with the Relate CLI
+:description: Merge selected local nodes and relationships into a Neo4j database you operate, with a dry run first.
+
+include::partial$unreleased.adoc[]
+
+[WARNING]
+====
+Direct database access bypasses server authorization, grants, curation and re-derivation.
+Anyone with write access can put memory in any space, including the workspace.
+The CLI does not check identifiers or revisions against the target's history.
+It ignores tombstones, withdrawals and erasure records.
+A push can recreate forgotten memory, return a demoted item to `org:` or restore data about an erased user.
+Use the sync server when you need these protections.
+====
+
+Use this procedure only for a trusted state transfer between stores you control.
+Use a disposable target for a rehearsal. Back up the target before a real transfer.
+A push can update properties on existing records. It never deletes remote records and a failure can leave some batches applied.
+
+== Prepare both stores
+
+Use the same schema version, embedding model and dimensions on both sides.
+Run xref:how-to/setup-and-checks.adoc[`setup()`] on the Neo4j target first.
+Create a fresh local store with the workspace's actual embedding settings.
+This example uses a named model and makes no model calls.
+
+[source,python]
+----
+include::example$relate-cli/prepare.py[]
+----
+
+Close the store before running the standalone `relate` command.
+Supply `NEO4J_URI` for the Neo4j Query API, `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE` through the environment.
+Use HTTPS for remote connections. Keep credentials out of your command history.
+
+== Select source data
+
+Use a fresh store for a direct pull. Check that you may copy every record selected by your query.
+For example, on a store with personal entities this copies Alice's entities and the specified links between them.
+
+[source,shell]
+----
+include::example$relate-cli/pull.sh[]
+----
+
+== Preview the push
+
+Point the environment at the intended target and double-check the database name.
+Save this command as `push.sh` beside `work.rl`.
+This example selects entities and statements marked `syncState = 'local'` and links between two such nodes.
+Verify the markers before you continue. A store with no marked data will push nothing.
+A link to an unchanged endpoint stays behind.
+
+[source,shell]
+----
+include::example$relate-cli/push.sh[]
+----
+
+The merge uses internal ids for memory nodes.
+`Entity.key` may change during migration, and some nodes such as messages and trace steps have no public identifier.
+The public `identifier`, `rev`, `parentRevs` and `space` travel as properties.
+Uniqueness constraints supply merge keys for repeatable relationships. Use `--rel-key TYPE:id` for a typed relation whose constraint is absent. The explicit `KNOWS` override shows the syntax.
+
+Run the first command and inspect the labels, relationship types, counts and merge keys.
+Run the second only if that plan matches what you intend to transfer.
+
+[source,shell]
+----
+include::example$relate-cli/transfer.sh[]
+----
+
+Leave `Tombstone`, `Withdrawal` and erasure records out of direct pushes.
+Copying one cannot remove data on the target. Handle deletion through the service that manages the target.

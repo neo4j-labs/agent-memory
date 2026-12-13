@@ -720,6 +720,7 @@ written = "By the summarize stage, `reasoning.record_decision()` (with `based_on
 default = true
 
 [relationship.GROUNDED_IN.properties]
+id = { type = "STRING", present = "always", about = "Derived from both endpoints' labels and ids and the role, if any." }
 sourceType = { type = "STRING", present = "from statements and skill parts", about = "The label of the node it points to." }
 role = { type = "STRING", present = "from decisions", about = "`based_on`, or `made_at` for the step a learned decision was made in." }
 claimId = { type = "STRING", present = "from skill components", about = "The component's claim id." }
@@ -858,6 +859,7 @@ about = "An entity path goes through an entity."
 written = "While `path_embeddings.enabled` is on."
 
 [relationship.THROUGH.properties]
+id = { type = "STRING", present = "always", about = "Derived from the path id and the entity's position in it." }
 position = { type = "INTEGER", present = "always", about = "The entity's place in the path." }
 
 [relationship.SUGGESTED_RELATION]

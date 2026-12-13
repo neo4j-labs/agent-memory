@@ -56,6 +56,25 @@ def model(generator):
 # --- The committed outputs are what the code generates ----------------------------------------
 
 
+def test_neo4j_setup_example_counts_match_the_declared_schema():
+    """Catch stale setup output even when the live Neo4j examples are unavailable."""
+    from collections import Counter
+
+    from neo4j_agent_memory.schema.v2 import SCHEMA_OBJECTS
+
+    counts = Counter()
+    for obj in SCHEMA_OBJECTS:
+        if obj.constraint:
+            target = "relationship" if obj.relationship else "node"
+            counts[f"{target} property uniqueness constraints"] += 1
+        else:
+            counts[f"{obj.kind.value} indexes"] += 1
+    output = MODULE / "examples" / "relate-to-neo4j-server" / "setup_neo4j.out"
+    assert sorted(output.read_text(encoding="utf-8").splitlines()[1:]) == sorted(
+        f"{number} {name}" for name, number in counts.items()
+    ), "Record relate-to-neo4j-server again on a disposable Neo4j database"
+
+
 def test_schema_reference_is_what_the_code_generates(generator, model):
     assert generator.OUT.read_text(encoding="utf-8") == generator.render(model), (
         "the graph schema partial is stale: run `uv run python docs/tools/generate_schema_reference.py`")

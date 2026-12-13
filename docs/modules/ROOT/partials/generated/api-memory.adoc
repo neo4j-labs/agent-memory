@@ -223,7 +223,7 @@ Binds a user's conversation and a principal to a view of this memory. Call direc
 async def memory.setup() -> SchemaStatus
 ----
 
-Creates the schema (constraints and indexes) on an empty store, or checks that the store's schema is the one this version uses. Call it once after creating the `Memory`, before any other call.
+Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call.
 
 A coroutine: call it with `await`.
 
@@ -241,7 +241,7 @@ A coroutine: call it with `await`.
 |The `Memory` is read-only and the store is empty, so the schema would have to be written.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record; an index or constraint of the store's schema version is missing or failed to build (nothing is re-created); or an index failed to come online within the time allowed.
+|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, or an index failed to come online within the time allowed.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

@@ -2,13 +2,13 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 16
+:schema-draft: 17
 :schema-label-count: 34
 :schema-written-label-count: 34
 :schema-relationship-type-count: 51
 :schema-index-count: 71
-:schema-constraint-count: 37
-:schema-statement-count: 108
+:schema-constraint-count: 48
+:schema-statement-count: 119
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -3819,6 +3819,11 @@ What a node rests on: a reflection on the observations and reflections it was dr
 |===
 |Property |Type |Present |What it holds
 
+|`id`
+|STRING
+|always
+|Derived from both endpoints' labels and ids and the role, if any.
+
 |`sourceType`
 |STRING
 |from statements and skill parts
@@ -4125,6 +4130,11 @@ An entity path goes through an entity.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Derived from the path id and the entity's position in it.
 
 |`position`
 |INTEGER
@@ -4650,6 +4660,50 @@ A run selected when the set was created.
 
 |`includes_id`
 |`INCLUDES`
+|`id`
+
+|`rel_through_id`
+|`THROUGH`
+|`id`
+
+|`rel_grounded_in_id`
+|`GROUNDED_IN`
+|`id`
+
+|`rel_related_to_id`
+|`RELATED_TO`
+|`id`
+
+|`rel_works_at_id`
+|`WORKS_AT`
+|`id`
+
+|`rel_founded_by_id`
+|`FOUNDED_BY`
+|`id`
+
+|`rel_lives_in_id`
+|`LIVES_IN`
+|`id`
+
+|`rel_located_in_id`
+|`LOCATED_IN`
+|`id`
+
+|`rel_member_of_id`
+|`MEMBER_OF`
+|`id`
+
+|`rel_subsidiary_of_id`
+|`SUBSIDIARY_OF`
+|`id`
+
+|`rel_participated_in_id`
+|`PARTICIPATED_IN`
+|`id`
+
+|`rel_knows_id`
+|`KNOWS`
 |`id`
 
 |`statement_identifier`
