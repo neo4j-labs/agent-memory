@@ -2,5 +2,5 @@ schema: created | version 2 | vector length 1536
 5 fulltext indexes
 57 range indexes
 9 vector indexes
-36 node property uniqueness constraints
+37 node property uniqueness constraints
 12 relationship property uniqueness constraints
