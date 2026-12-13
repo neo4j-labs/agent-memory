@@ -77,7 +77,7 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 | `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |
 | `Neo4jStore.connect(uri, auth, database="neo4j", *, read_only=False)`, or `Neo4jStore(driver, database)` | Neo4j 2026.x or Aura, over Bolt | GDS is optional. The suites run against Neo4j 2026.10.2 in a container; Aura is not part of them. |
 
-Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (a draft until it is finalised; `reference/schema-changelog.adoc` in the documentation), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. Every method of `Memory` is `async`; `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
+Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (a draft until it is finalised; `reference/schema-changelog.adoc` in the documentation), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
 
 ### Scope
 
@@ -92,6 +92,16 @@ Agents are off by default. Enabling `agents.enabled` lets a user scope name an a
 With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
 
 Request draft skills with `memory.skills.distill(Scope.agent("a"))` and run the job with `engine.run_stage(memory, "skills", Scope.agent("a"), [job.id])`. Check `memory.skills.job` for progress. A workspace reviewer can inspect the draft with `memory.skills.get` and `memory.skills.list`, then call `publish` with an `agent` or `workspace` audience. Only published skills appear in `memory.skills.recall`. `check_drift` checks later tool results. `unpublish` stops recall. The [skill guide](docs/modules/ROOT/pages/how-to/distill-skills.adoc) describes the grants and selection rules. `learn()` requires agents to be disabled.
+
+### Sessions
+
+An application can bind the user and conversation once with `session = memory.session(context)`.
+Build a `SessionContext(session_id, user_id, agent_id, origin, principal, grants=(), team_id=None, consent=None)` in your application.
+The `origin` names the store. The `Principal(id, kind)` identifies the human, agent or system acting for the user.
+Each `Grant(space, permission, part=None)` records a permission supplied by your application.
+For example, with `context.session_id` set to the conversation id, `await session.remember(messages)` stores messages there and `await session.forget()` erases that conversation only.
+The same context works with `SyncMemory.session()`, memory tools and both framework adapters.
+The application is responsible for authentication and authorization. The library checks the store origin when binding the session and enforces the granted permissions on each operation.
 
 ### Three tiers
 
@@ -195,6 +205,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | Call | Returns | What it does |
 |---|---|---|
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 16) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `session(context)` | `MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
@@ -523,7 +534,7 @@ Two adapters live in `integrations/`, each its own distribution (version 0.1.0.d
 pip install -e ".[relate]" -e integrations/pydantic-ai    # or -e integrations/langchain
 ```
 
-Each calls a memory only through the protocol in `neo4j_agent_memory.api` (`MemoryAPI`, or `SyncMemoryAPI` for synchronous callers), so it also works over another implementation of it; the core must still be installed for its tool definitions. In the fragments below, `memory` and `scope` are as in the samples above.
+For a `Scope`, each calls a memory through the protocol in `neo4j_agent_memory.api` (`MemoryAPI`, or `SyncMemoryAPI` for synchronous callers), so it also works over another implementation of it; the core must still be installed for its tool definitions. Passing a `SessionContext` instead requires a memory that also supplies `session()`. In the fragments below, `memory` and `scope` are as in the samples above.
 
 Pydantic AI, the reference adapter (`integrations/pydantic-ai/README.md`): one capability gives a run the memory context, the memory tools, storage of its new messages and a trace of its tool calls. It takes an async `Memory`.
 
