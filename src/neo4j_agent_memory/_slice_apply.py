@@ -10,7 +10,7 @@ from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._slice_format import (
-    COUNTS, SliceBudget, SliceInfo, _object, encoded, info, read, require, string, timestamp,
+    COUNTS, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, read, require, string, timestamp,
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.remote import PullRequest
 
 
 _OWNERS = set(v2.MEMORY_LABELS)
@@ -100,6 +101,8 @@ def _node(h: dict, node: dict) -> tuple[str, str]:
             require(space.startswith("user:") and p.get("agentId") == h["agent"], "wrong run owner")
         if label == "Skill":
             require(p.get("status") == "published", "draft skill")
+        if label == "Statement" and space == "org:":
+            require(p.get("curated") is True, "uncurated workspace statement")
         require(not p.get("mergedInto"), "merged member")
     elif label in ("Agent", "CriteriaRevision"):
         require(p["id" if label == "Agent" else "agentId"] == h["agent"], "another agent's record")
@@ -296,7 +299,30 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     return ops, _merge_links(restore)
 
 
-async def refresh(memory: Memory, path: Path) -> SliceInfo:
+def _requested(request: PullRequest, h: dict, nodes: dict, links: dict, rows: list[dict]) -> None:
+    """A response cannot expand the caller's selection by changing its own header."""
+    require(set(h["users"]) == set(request.users), "slice names different users")
+    require(h["personalVectors"] == request.personal_vectors, "unexpected personal vectors policy")
+    if request.budget:
+        require(h["budgetedNodes"] <= request.budget.max_items and h["budgetedBytes"] <= request.budget.max_bytes,
+                "slice exceeds requested budget")
+    pins = set(request.pinned)
+    found, pinned = set(), set()
+    for key, node in nodes.items():
+        if match := pins.intersection((key[1], node["props"].get("identifier"))):
+            found.update(match)
+            pinned.add(key)
+    withdrawn = [row["id"] for row in rows if row["t"] == "withdrawn"]
+    require(set(withdrawn) == pins - found and len(withdrawn) == len(set(withdrawn)), "wrong pin resolution")
+    uncharged = {k for k in list(nodes)[h["budgetedNodes"]:] if nodes[k]["props"].get("space") == "org:"}
+    if uncharged:
+        parts = defaultdict(set)
+        for source, target, kind, _ in links:
+            group_link(parts, nodes, source, target, kind)
+        require(uncharged <= closure(parts, pinned), "workspace item outside budget or pins")
+
+
+async def refresh(memory: Memory, path: Path, request: PullRequest | None = None) -> SliceInfo:
     require(isinstance(memory.store, RelateStore), "a local store requires embedded Relate")
     h, rows = read(path)
     now = memory._now()
@@ -304,6 +330,8 @@ async def refresh(memory: Memory, path: Path) -> SliceInfo:
         meta = await memory.store.read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
         _header(h, await record(memory), meta, now)
         nodes, links, ledger = _validate(h, rows, set(memory.config.long_term.allowed_relations))
+        if request is not None:
+            _requested(request, h, nodes, links, rows)
         ops, retired, erased = await _deletions(memory, h, nodes, ledger)
         before, after = await _preserve(memory, rows, nodes, retired, erased)
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:

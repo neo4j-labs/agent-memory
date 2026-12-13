@@ -223,7 +223,7 @@ async def pull(memory: Memory, remote: MemoryRemote, *, users: Sequence[str] = (
     with TemporaryDirectory() as directory:
         path = Path(directory) / "memory.jsonl"
         await remote.pull(request, path)
-        info = await slices.apply(memory, path)
+        info = await slices._apply(memory, path, request)
     return replace(info, push_report=report)
 
 

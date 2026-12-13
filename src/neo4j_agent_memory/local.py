@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+from contextvars import ContextVar
 from functools import wraps
 from types import MethodType
 from typing import TYPE_CHECKING
@@ -12,6 +14,9 @@ from neo4j_agent_memory.slices import record
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
+
+
+_writing = ContextVar("admitted_local_writer", default=None)
 
 
 _ALLOWED = frozenset((
@@ -107,11 +112,21 @@ def _guard(memory, operation, fn):
 
     @wraps(fn.__func__)
     async def guarded(self, *args, **kwargs):
-        await check(memory)
         if operation is None:
+            await check(memory)
             return await fn(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
-        return await dispatch(memory, operation, bound.arguments, fn)
+        writer = (memory, asyncio.current_task())
+        if _writing.get() == writer:  # remember delegates to short_term.add_messages
+            return await dispatch(memory, operation, bound.arguments, fn)
+        # A refresh must not replace the slice after authorization and before commit.
+        async with memory._serial("local-write"):
+            await check(memory)
+            token = _writing.set(writer)
+            try:
+                return await dispatch(memory, operation, bound.arguments, fn)
+            finally:
+                _writing.reset(token)
 
     return MethodType(guarded, fn.__self__)
 
