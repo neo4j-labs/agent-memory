@@ -335,7 +335,7 @@ A coroutine: call it with `await`.
 async def memory.flush(scope: Scope | None = None) -> FlushResult
 ----
 
-Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
+Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises.
 
 A coroutine: call it with `await`.
 
@@ -355,7 +355,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+FlushResult+`. One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach.
+*Returns* `+FlushResult+`. One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty.
 
 .Errors `flush()` raises
 [cols="2,7",options="header"]
@@ -1001,7 +1001,7 @@ async def memory.forget(
 ) -> None
 ----
 
-Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
+Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery].
 
 A coroutine: call it with `await`.
 

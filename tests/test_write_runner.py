@@ -733,3 +733,17 @@ async def test_graph_snapshot_keeps_cursors(neo4j_store, tmp_path):
     assert (await cursors(restored))["c1"]["throughId"] == "turn-002"
     assert (await runner.flush(restored, [probe()])).stage("probe").model_calls == 0
     assert len(llm.calls) == 1
+
+
+async def test_reset_and_forget_gone_remove_lease_only_cursors(store):
+    from neo4j_agent_memory.write.leases import FlushLeases
+
+    memory = await make(store)
+    await memory.remember(Scope("u1", conversation_id="live"), turns(1))
+    leases = FlushLeases(memory)
+    await leases.conversation("probe", {"id": "live", "userId": "u1"})
+    await leases.conversation("probe", {"id": "gone", "userId": "u1"})
+    assert await engine.reset_stage(memory, "probe", Scope("u1", conversation_id="live")) == 1
+    report = (await runner.flush(memory, [probe()])).stage("probe")
+    assert report.windows == 1 and any("gone" in note for note in report.notes)
+    assert set(await cursors(memory)) == {"live"}

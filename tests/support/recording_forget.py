@@ -117,7 +117,12 @@ def outcome_admission(calls: list[Any]) -> list[Any]:
                 selecting = True
             elif selecting and queries.intersection({Q.OUTCOME_TRACE_STEPS, Q.PENDING_MESSAGES,
                                                        Q.OUTCOME_TRACE_WRITE, Q.OUTCOME_CONVERSATION_WRITE}):
+                # Recheck the four outcome selection queries under the claims.
+                selected = out[-4:]
+                assert [item[1] for item in selected] == [Q.OUTCOME_TRACES, Q.OUTCOME_CONVERSATION_COUNTS,
+                                                          Q.OUTCOME_CONVERSATIONS, Q.OUTCOME_CONVERSATIONS_THROUGH]
                 out.append(["read", Q.FORGET_JOBS, {}])
+                out.extend(selected)
                 selecting = False
         out.append(item)
     return out
@@ -179,7 +184,8 @@ def erasure_calls(calls: list[Any], recording: str, variant: str) -> list[Any]:
                 ops.append(_marks(user, "2026-04-06T09:00:15+00:00"))
         elif query == Q.FORGET_JOB_START:
             reads, writes = _dependencies("alice", None)
-            out.extend([item, *reads, ["write_batch", writes[:1]], ["write_batch", writes[1:]]])
+            out.extend([item, ["read", Q.FLUSH_USER_LEASES, {"userId": "alice"}],
+                        *reads, ["write_batch", writes[:1]], ["write_batch", writes[1:]]])
             continue
         elif recording == "default" and not entities_deleted and query == bounded_forget_statement(Q.DELETE_SCOPE_ENTITIES):
             ops = [*ops, _marks("alice", "2026-11-26T09:00:09+00:00")]

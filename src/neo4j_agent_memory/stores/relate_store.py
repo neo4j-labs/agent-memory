@@ -132,6 +132,11 @@ class RelateStore:
 
         return await self._retrying(work)
 
+    async def _write_returning(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """An atomic flush claim, including the cursor read in that statement."""
+        self._refuse_if_read_only()
+        return await self.read(cypher, params)
+
     async def write(self, cypher: str, params: Mapping[str, Any]) -> None:
         self._refuse_if_read_only()
 

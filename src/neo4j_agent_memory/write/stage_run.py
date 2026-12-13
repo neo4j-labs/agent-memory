@@ -53,6 +53,12 @@ class StageRun:
         # the cursor's user: checked at the end of the flush (`forget_gone`).
         self.unmatched: dict[str, str | None] = {}
 
+    async def claim_user(self, user: str) -> Mapping[str, Any] | None:
+        """A per-user claim with its current record, or None when a peer holds it."""
+        if self.budget is None:  # an independent run_analysis has its own scheduler
+            return {}
+        return await self.budget.leases.analysis(self.stage.name, user)
+
     def checkpoint(self) -> bool:
         """Whether this run's next work unit may start under the shared flush budget."""
         return self.budget is None or self.budget.checkpoint(self)

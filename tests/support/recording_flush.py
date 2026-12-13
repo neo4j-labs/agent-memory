@@ -69,3 +69,42 @@ def _share_flush_discovery(items: list[Any]) -> list[Any]:
         else:
             out.append(item)
     return out
+
+
+def before_leases(calls: list[Any], expected: list[str]) -> list[Any]:
+    """Check the exact additional claims and release, then compare all earlier calls unchanged.
+
+    These scripts use the public-protocol RecordingStore, so a claim's write is
+    followed by an ownership read. Each script has at most one flush with work.
+    """
+    from datetime import timedelta
+
+    before, claimed = [], []
+    holder = None
+    iterator = iter(calls)
+    for call in iterator:
+        if call[0] == "write" and call[1] == Q.FLUSH_CLAIM:
+            params = call[2]
+            if holder is None:
+                holder = params["leaseHolder"]
+                assert holder
+            identity = params["identity"]
+            record = f"stage:{identity['stage']}:{identity['conversationId']}"
+            assert params["recordId"] == record and params["leaseHolder"] == holder
+            assert params["leaseUntil"] == params["now"] + timedelta(seconds=300)
+            job = "forget:" + (identity["userId"] or "")
+            assert params["jobId"] == job
+            assert next(iterator) == ["read", Q.FLUSH_CLAIM_READ,
+                                      {"recordId": record, "leaseHolder": holder, "jobId": job}]
+            claimed.append(record)
+        elif call[0] == "write" and call[1] == Q.FLUSH_RELEASE:
+            assert holder and call[2] == {"ids": sorted(set(claimed)), "leaseHolder": holder}
+            holder = None
+        else:
+            before.append(call)
+    assert claimed == expected and holder is None
+    return before
+
+
+def stage_claims(stages: str, conversations: str) -> list[str]:
+    return [f"stage:{stage}:{cid}" for stage in stages.split() for cid in conversations.split()]

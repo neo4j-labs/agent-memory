@@ -267,6 +267,12 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
             if is_current(known.get(user), config, sizes[user], fraction):
                 run.count("users_current")
                 continue
+            record = await run.claim_user(user)
+            if record is None:
+                continue
+            if is_current(record, config, sizes[user], fraction):
+                run.count("users_current")
+                continue
             with run.user_work(user):
                 written = await body(user, sizes[user])
             if not written:
