@@ -320,6 +320,10 @@ A fact: a subject, a predicate and an object.
 |`+str \| None+`
 |The opaque revision id for this content, when present.
 
+|[[api-fact-merged-into]]`merged_into`
+|`+str \| None+`
+|On exact lookup of a hidden member, the internal id of its curated fact.
+
 |===
 
 // end::Fact.head[]
@@ -1945,7 +1949,7 @@ One immutable version of an agent’s success criteria.
 
 `ReviewItem`, from `neo4j_agent_memory`: a frozen dataclass.
 
-A possible match between two entities or the decision made on that pair.
+An entity match or a proposal to publish a memory, with any recorded decision.
 
 .Fields of `ReviewItem`
 [cols="2,3,7",options="header"]
@@ -1954,11 +1958,11 @@ A possible match between two entities or the decision made on that pair.
 
 |[[api-reviewitem-id]]`id`
 |`+str+`
-|Stable id derived from the ordered pair of entity ids.
+|The review item id. For a pair it is derived from the ordered entity ids.
 
 |[[api-reviewitem-kind]]`kind`
 |`+str+`
-|The string `entity_pair`.
+|Either `entity_pair` or `promotion`.
 
 |[[api-reviewitem-source-id]]`source_id`
 |`+str+`
@@ -1994,7 +1998,7 @@ A possible match between two entities or the decision made on that pair.
 
 |[[api-reviewitem-status]]`status`
 |`+str+`
-|One of `pending`, `confirmed` and `rejected`.
+|A pair can be `pending`, `confirmed` or `rejected`. A proposal begins as `proposed` and can be promoted or rejected.
 
 |[[api-reviewitem-reason]]`reason`
 |`+str \| None+`
@@ -2010,7 +2014,7 @@ A possible match between two entities or the decision made on that pair.
 
 |[[api-reviewitem-created-at]]`created_at`
 |`+datetime+`
-|When the pair first entered the queue.
+|When the item first entered the queue.
 
 |[[api-reviewitem-target-type]]`target_type`
 |`+str+`
@@ -2019,6 +2023,42 @@ A possible match between two entities or the decision made on that pair.
 |[[api-reviewitem-decided-by-kind]]`decided_by_kind`
 |`+str \| None+`
 |The session principal's kind, when present.
+
+|[[api-reviewitem-item-id]]`item_id`
+|`+str \| None+`
+|Internal id of the proposed memory.
+
+|[[api-reviewitem-item-kind]]`item_kind`
+|`+str \| None+`
+|Memory kind of the proposed item.
+
+|[[api-reviewitem-text]]`text`
+|`+str \| None+`
+|Quoted proposal text when readable. A summary shows its redacted text.
+
+|[[api-reviewitem-score]]`score`
+|`+float \| None+`
+|Promotion score from zero to one when scored.
+
+|[[api-reviewitem-inputs]]`inputs`
+|`+dict[str, Any]+`
+|Evidence totals and reasons a promotion was blocked.
+
+|[[api-reviewitem-support]]`support`
+|`+tuple[dict[str, Any], ...]+`
+|Supporting item ids, contributing agents, run and verdict counts and readable text.
+
+|[[api-reviewitem-target-space]]`target_space`
+|`+str \| None+`
+|Proposed or chosen destination space.
+
+|[[api-reviewitem-stage]]`stage`
+|`+str \| None+`
+|Stage that created the proposal.
+
+|[[api-reviewitem-rule]]`rule`
+|`+str \| None+`
+|Automatic decision rule when one was used.
 
 |===
 

@@ -30,13 +30,14 @@ async def _winning_item(memory: Memory, contributions: Sequence[Mapping[str, Any
 
     def rank(item: Mapping[str, Any]) -> tuple:
         support = set(item.get("runIds") or ())
-        return item.get("source") == "admin", len(support & successes), len(support), item["updatedAt"], item["id"]
+        return (item.get("description") is not None, item.get("source") == "admin",
+                len(support & successes), len(support), item["updatedAt"], item["id"])
 
     return max(contributions, key=rank)
 
 
 async def _winner(memory: Memory, contributions: Sequence[Mapping[str, Any]]) -> str | None:
-    return (await _winning_item(memory, contributions))["description"] if contributions else None
+    return (await _winning_item(memory, contributions)).get("description") if contributions else None
 
 
 async def prepare(
@@ -58,7 +59,10 @@ async def prepare(
             row["id"] = stored["id"]
             row["canonical"] = stored["name"]
         previous = contributions.get((agent, admin), {})
-        if row.get("description") is not None:
+        # A name alone can be poisoned. Preserve its attribution without
+        # taking precedence over a description or clearing an existing one.
+        if row.get("description") is not None or (memory.config.curation.enabled and not previous.get("description")):
+            row.setdefault("description", None)
             support = sorted({*(previous.get("runIds") or ()), run_id}) if run_id else []
             source = "admin" if admin else "extract" if run_id else "explicit"
             if (previous.get("description"), previous.get("source"), previous.get("runIds")) != (

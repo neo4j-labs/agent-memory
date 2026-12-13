@@ -91,6 +91,9 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`TypeError`
 |`store` does not have the `GraphStore` methods.
 
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|A local session exceeds the permissions available on the cache.
+
 |===
 
 // end::Memory.__init__[]
@@ -147,7 +150,11 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 
 |[[api-memory-slices]]`slices`
 |`+Slices+`
-|Select a slice or refresh a local copy. See xref:how-to/pull-and-push.adoc[].
+|Refresh a local copy with `local.enabled`. Export from the server through `session.slices`. See xref:how-to/pull-and-push.adoc[].
+
+|[[api-memory-curation]]`curation`
+|`+CurationMemory+`
+|Promotion, demotion and removal when `curation.enabled` is on.
 
 |[[api-memory-review]]`review`
 |`+ReviewMemory+`
@@ -382,6 +389,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set.
 
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A proposed item disappeared during automatic promotion.
+
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
 |After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
 
@@ -393,6 +403,9 @@ A coroutine: call it with `await`.
 
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
+
+|`ValueError`
+|A curation input or hook result is invalid.
 
 |===
 
@@ -1206,17 +1219,17 @@ async def run_stage(
     memory: Memory,
     stage: str,
     scope: Scope,
-    message_ids: Sequence[str],
+    message_ids: Sequence[str] = (),
 ) -> StageReport
 ----
 
 From `neo4j_agent_memory.engine`.
 
-For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
+For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
 
 A coroutine: call it with `await`.
 
-*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs.
+*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`.
 
 *Needs.* The named stage's model, embedder, or other configuration requirements, as for `flush()`.
 
@@ -1233,17 +1246,17 @@ A coroutine: call it with `await`.
 |`+stage+`
 |`+str+`
 |required
-|The name of a stage that processes messages, or `skills` for requested distillation with agents enabled. The outcome stage judges traces and conversations and cannot run here.
+|A message stage, `skills` for requested distillation with agents enabled, or `curation` with `curation.enabled`. The outcome stage judges traces and conversations and cannot run here.
 
 |`+scope+`
 |`+Scope+`
 |required
-|The conversation to process, or the agent or workspace that can read the skill job.
+|The conversation to process, the agent or workspace that can read the skill job, or the scope to reconsider for curation.
 
 |`+message_ids+`
 |`+Sequence[str]+`
-|required
-|One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored.
+|`+()+`
+|One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored. For `curation`, omit this argument.
 
 |===
 
@@ -1257,6 +1270,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|Curation can run only on the server. Local caches cannot approve or publish items.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested skill job is missing or inaccessible.
 
@@ -1267,10 +1283,10 @@ A coroutine: call it with `await`.
 |The store could not read or save a requested job.
 
 |`TypeError`
-|`stage` is not a string; stage objects are internal.
+|`stage` is not a string or the curation scope is invalid.
 
 |`ValueError`
-|`message_ids` is empty.
+|A message stage received no message ids or the curation stage received a nonempty list.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller cannot read the required space.

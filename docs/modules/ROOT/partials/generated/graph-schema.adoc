@@ -1498,6 +1498,11 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |on promotion
 |The source of this promoted item.
 
+|`teamId`
+|STRING
+|on promotion to a team
+|Team named by the space key.
+
 |`stage`
 |STRING
 |when the writer is known
@@ -1690,6 +1695,11 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |STRING
 |on promotion
 |The source of this promoted item.
+
+|`teamId`
+|STRING
+|on promotion to a team
+|Team named by the space key.
 
 |`stage`
 |STRING
@@ -4226,8 +4236,18 @@ Written: When curation finds eligible memories. Review and erasure update the re
 
 |`supersedesId`
 |STRING
-|when applicable
-|Curated fact that the decision would close.
+|on a conflict
+|Curated fact in dispute. Only a closing decision sets its validity end.
+
+|`comparisonRevs`
+|LIST<STRING>
+|on comparison
+|Revisions of the curated comparison items, in id order.
+
+|`closeEarlier`
+|BOOLEAN
+|on comparison
+|Whether reconciliation would close the earlier fact on promotion.
 
 |`reviewText`
 |STRING

@@ -23,7 +23,7 @@ _SUPPORT = (
     # can change the zone representation or discard sub-microsecond precision.
     "WITH e, collect(properties(c)) AS contributions, collect(CASE WHEN c IS NOT NULL THEN "
     "{id:c.id, rev:c.rev, agent:c.agentId, source:c.source, runs:coalesce(c.runIds,[]), "
-    "description:c.description, created:coalesce(toString(c.createdAt),''), "
+    "description:coalesce(c.description,''), created:coalesce(toString(c.createdAt),''), "
     "updated:coalesce(toString(c.updatedAt),'')} END) AS versions "
     "OPTIONAL MATCH (e)-[:MENTIONS|EXTRACTED_FROM]-(m:Message) "
     "OPTIONAL MATCH (r:Conversation {id:m.conversationId}) "

@@ -648,9 +648,13 @@ async def test_agent_fact_keeps_identity_and_adopts_server_origin(sync):
 
 @pytest.mark.parametrize("erase", [True, False], ids=["remove", "demote"])
 async def test_scored_workspace_fact_leaves_an_unrelated_agents_slice(sync, erase):
-    from test_curation_proposals import W, pair
+    from test_curation_proposals import W, evidence, scripted as curator
 
-    memory, proposal = await pair(sync.server.store, sync.server.config)
+    memory = await curator(sync.server.store, sync.server.config, clock=sync.clock)
+    await evidence(memory, "sam", "a")
+    await evidence(memory, "lee", "b")
+    await memory.flush()
+    [proposal] = await memory.review.pending(W, kind="promotion")
     assert proposal.score == pytest.approx(0.48)
     await memory.review.decide(W, proposal.id, "promote", by="desk reviewer")
     [row] = await memory.store.read(

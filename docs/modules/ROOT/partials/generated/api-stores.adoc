@@ -904,7 +904,7 @@ A coroutine: call it with `await`.
 |`convert_judgements` must be a boolean.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is at a newer schema version than this library supports, or at another draft of this library's version.
+|The store uses a newer schema version or a development draft. Rebuild stores created with a version 2 draft.
 
 |===
 
