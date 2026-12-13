@@ -14,11 +14,12 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-def _require(memory: Memory, scope: Scope, permission: str) -> None:
+def _require(memory: Memory, scope: Scope, *permissions: str) -> None:
     if not memory.config.agents.enabled:
         raise ConfigError("workspace operations require agents.enabled")
     if isinstance(scope, _SessionScope):
-        check(scope, permission, "org:")
+        for permission in permissions:
+            check(scope, permission, "org:")
     elif scope._wide != "workspace":
         raise VisibilityError("workspace scope required")
 
@@ -36,7 +37,7 @@ async def counts(memory: Memory, scope: Scope) -> Counts:
 
 
 async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
-    _require(memory, scope, "forget")
+    _require(memory, scope, "forget", "read")
     memory._writable()
     if type(keep_workbench) is not bool:
         raise TypeError("keep_workbench must be a bool")

@@ -3,7 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import (
-    ConfigError, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, engine,
+    ConfigError, Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, engine,
 )
 from neo4j_agent_memory.spaces import grants_agent_wide, grants_user_agent, grants_workspace
 from support.recording import dump
@@ -125,6 +125,48 @@ async def test_session_authorization(store, config):
     assert (await wide.skills.list())[0].name == "booking"
     await member.skills.unpublish(sid)
     assert not (await wide.skills.get(sid)).steps
+
+
+@pytest.mark.parametrize(("audience", "space", "other"), [
+    ("agent", "agent:a", "org:"),
+    ("workspace", "org:", "agent:a"),
+])
+async def test_unpublish_checks_the_current_space_before_changing_anything(store, config, audience, space, other):
+    memory = await setup(store, config)
+    await run(memory, "r")
+    sid = await finish(memory, A, await memory.skills.distill(A))
+    published = await memory.skills.publish(W, sid, audience=audience)
+    assert published.space == space
+    read, share = Grant(space, "read"), Grant(space, "share")
+    before = await dump(store)
+    for grants, error in [
+        (grants_agent_wide("a"), VisibilityError),
+        (grants_user_agent("u", "a"), VisibilityError),
+        ((read, Grant(other, "share")), VisibilityError),
+        ((read, Grant("agent:b", "share")), VisibilityError),
+        ((share,), NotFoundError),
+        ((share, Grant(other, "read")), NotFoundError),
+    ]:
+        with pytest.raises(error):
+            await session(memory, grants).skills.unpublish(sid)
+        assert await dump(store) == before
+    with pytest.raises(VisibilityError):
+        await memory.skills.unpublish(A, sid)
+    assert await dump(store) == before
+    assert (await memory.skills.recall(W, "booking"))[0].id == sid
+
+    # Read and share on the current space suffice, even if the reviewer
+    # cannot read the agent space to which a workspace publication returns.
+    reviewer = session(memory, (read, share))
+    result = await reviewer.skills.unpublish(sid)
+    assert result.status == "unpublished" and result.space == "agent:a"
+    assert not result.steps and result.name is None
+    assert not await memory.skills.recall(W, "booking")
+    assert await store.read("MATCH (w:Withdrawal) RETURN w.space AS space", {}) == (
+        [{"space": "org:"}] if audience == "workspace" else [])
+    if audience == "workspace":
+        with pytest.raises(NotFoundError):
+            await reviewer.skills.get(sid)
 
 
 async def test_validation_and_empty_job(store, config):
