@@ -75,7 +75,7 @@ def _tamper(case, h, rows):
         mutate[case]()
 
 
-@pytest.mark.parametrize("cases", [
+HOSTILE_CASES = [
     ("format", "version", "incomplete"),
     ("origin", "agent"),
     ("schema", "model", "dimensions"),
@@ -88,7 +88,10 @@ def _tamper(case, h, rows):
     ("identifier", "revision", "actor", "space-on-tombstone", "wrong-erasure", "wrong-reason", "wrong-withdrawal"),
     ("retired", "rev-retired", "withdrawn", "pre-erasure"),
     ("old", "expired"),
-], ids=[f"check{i}" for i in range(1, 13)])
+]
+
+
+@pytest.mark.parametrize("cases", HOSTILE_CASES, ids=[f"check{i}" for i in range(1, len(HOSTILE_CASES) + 1)])
 async def test_hostile_slices_leave_cache_untouched(store, cache, config, tmp_path, cases):
     now = NOW
     memory = await server(store, config, clock=lambda: now)
