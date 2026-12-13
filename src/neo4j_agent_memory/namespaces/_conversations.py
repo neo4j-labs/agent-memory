@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.namespaces._ids import Read
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 
 Op = tuple[str, Mapping[str, Any]]
 
@@ -51,4 +51,5 @@ async def ensure_conversation(read: Read, scope: Scope, now: datetime) -> list[O
     if scope.conversation_id is None:
         return []
     await refuse_foreign_conversation(read, scope)
-    return [(Q.CONVERSATION_ENSURE, {**scope.params(), "now": now})]
+    statement = Q.SESSION_CONVERSATION_ENSURE if isinstance(scope, _SessionScope) else Q.CONVERSATION_ENSURE
+    return [(statement, {**scope.params(), "now": now})]

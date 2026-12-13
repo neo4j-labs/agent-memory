@@ -53,7 +53,7 @@ from neo4j_agent_memory.models import (
     Trace,
 )
 from neo4j_agent_memory.schema import SchemaStatus, migrate, setup
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Grant, Principal, Scope, SessionContext
 
 __all__ = [
     # The write path (ADR 0076).
@@ -107,6 +107,9 @@ __all__ = [
     "SchemaError",
     "SchemaStatus",
     "Scope",
+    "Grant",
+    "Principal",
+    "SessionContext",
     "ScopeError",
     "SearchConfig",
     "SearchResult",

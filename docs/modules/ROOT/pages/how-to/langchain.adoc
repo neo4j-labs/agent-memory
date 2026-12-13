@@ -79,7 +79,10 @@ xref:how-to/sync-code.adoc[] covers `SyncMemory`.
 
 == Keep a conversation's history
 
-`MemoryChatMessageHistory` reads and writes one conversation: give it a scope that names one.
+Give `MemoryChatMessageHistory` a scope that names one conversation.
+Alternatively, pass a xref:reference/scope.adoc[`SessionContext`] as the scope to the history, `MemoryRetriever` or `memory_tools()`.
+Use a memory that supports sessions. The history uses `session_id` as the conversation id, so `clear()` erases just that conversation.
+The retriever reads with the session's conversation, while tools use the `read` option described below.
 Read `messages` to build the prompt, and add each turn with `add_messages()`:
 
 [source,python]
