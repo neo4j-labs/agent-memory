@@ -42,7 +42,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import derived_id, mint
+from neo4j_agent_memory._render import is_user
+from neo4j_agent_memory.keys import derived_id, mint, normalise_name
 from neo4j_agent_memory.write.linking import about_links
 from neo4j_agent_memory.write.llm import parse
 from neo4j_agent_memory.write.windows import Window, WindowMessage, WindowSpec
@@ -206,6 +207,12 @@ class DistillOutput:
     dropped: Counter = field(default_factory=Counter)
 
 
+def speaker_reference(name: str | None) -> bool:
+    """Recognize the canonical user entity and the prompt's own spelling, "the user"."""
+    norm = normalise_name(name or "")
+    return norm == "the user" or is_user({"normName": norm, "type": "Person"})
+
+
 def validate(output: Distilled | DistilledV3, window: Window, config: DistillConfig) -> DistillOutput:
     """The checks, item by item and in order. Fields that do
     not belong to an item's kind are ignored, not stored."""
@@ -263,11 +270,7 @@ def validate(output: Distilled | DistilledV3, window: Window, config: DistillCon
         statement_id = derived_id("statement", "distill", config.prompt, message.id, item.kind, str(ordinal))
         personal = True
         if isinstance(item, SpeakerItem) and item.kind in ("fact", "decision"):
-            from neo4j_agent_memory._render import is_user
-
-            personal = item.about_speaker or any(
-                is_user({"name": name, "type": "Person"}) for name in (subject, obj) if name
-            )
+            personal = item.about_speaker or speaker_reference(subject) or speaker_reference(obj)
         result.statements.append(DistilledStatement(statement_id, item.kind, LABELS[item.kind], message, props, personal))
     return result
 

@@ -1,15 +1,17 @@
-"""Workbench review of the resolver's pending pairs and bound statements."""
+"""Workbench review of entity pairs, promotion proposals and bound statements."""
 
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
 from neo4j_agent_memory.checks import check_count
-from neo4j_agent_memory.errors import NotFoundError
+from neo4j_agent_memory.errors import ConfigError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.models import ReleaseResult, ReviewItem
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
@@ -39,6 +41,19 @@ def _access(scope: Scope) -> None:
         check(scope, "read", "org:")
 
 
+def _promotion_target(scope: Scope, level: str) -> str:
+    workspace(scope)
+    if level == "workspace":
+        return "org:"
+    if level != "team":
+        raise ValueError("level must be workspace or team")
+    if not isinstance(scope, _SessionScope) or not scope.team_id:
+        raise ScopeError("team promotion requires a session with team_id")
+    target = "team:" + scope.team_id
+    check(scope, "share", target)
+    return target
+
+
 def _decision(scope: Scope, by: str | None, reason: str | None = None) -> dict[str, Any]:
     actor = scope._session.principal if isinstance(scope, _SessionScope) else None
     return dict(reviewedBy=actor.id if actor else _text_arg(by, "by"),
@@ -64,11 +79,70 @@ def _item(row: dict) -> ReviewItem:
     )
 
 
+async def _promotion_rows(memory: Memory, scope: Scope, proposals: list[dict]) -> list[ReviewItem]:
+    """Apply the exact-read filter to each source separately, including bound statements.
+
+    For a summary, return only the redacted text from the proposal. Never
+    read a summary's original content or the text of a source message.
+    """
+    from neo4j_agent_memory._lookup import _visible, visibility
+    from neo4j_agent_memory.write.curation import LABELS
+
+    allowed = await visibility(memory, scope)
+    texts = {}
+    for label in set(LABELS.values()):
+        ids = {i for p in proposals if LABELS[p["kind"]] == label for i in p["supportIds"]}
+        if label == "Statement":
+            ids.update(p[k] for p in proposals for k in ("targetId", "supersedesId") if p.get(k))
+        if not ids or not allowed.keys[label]:
+            continue
+        text = "n.text" if label == "Statement" else "null"
+        query = (f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WHERE " + _visible(label, allowed) +
+                 f" RETURN n.id AS id, {text} AS text")
+        rows = await memory._read(query, {**allowed.params, "ids": sorted(ids)})
+        texts.update(((label, r["id"]), r["text"]) for r in rows)
+
+    result = []
+    for p in proposals:
+        inputs = json.loads(p["inputs"])
+        label = LABELS[p["kind"]]
+
+        def quoted(i: str) -> str | None:
+            if (label, i) not in texts:
+                return None
+            text = texts[label, i] if label == "Statement" else p.get("reviewText")
+            return quote_block(text) if text is not None else None
+
+        support = tuple({**row, "text": quoted(row["id"])} for row in inputs.pop("support", ()))
+        target = p.get("targetId") or p.get("supersedesId") or ""
+        target_text = texts.get(("Statement", target))
+        result.append(ReviewItem(
+            id=p["id"], kind="promotion", source_id=p["itemId"], target_id=target,
+            source_name="", target_name=quote_block(target_text) if target_text else "",
+            entity_type="", similarity=0.0, method=None, evidence=None,
+            status=p["status"], reason=quote_block(p["reason"]) if p.get("reason") else None,
+            decided_by=p.get("decidedBy"), decided_at=p.get("decidedAt"), created_at=p["createdAt"],
+            target_type="fact" if target else "", decided_by_kind=p.get("decidedByKind"),
+            item_id=p["itemId"], item_kind=p["kind"], text=quoted(p["itemId"]), score=p["score"],
+            inputs=inputs, support=support, target_space=p["targetSpace"], stage=p["stage"], rule=p.get("rule"),
+        ))
+    return result
+
+
 class ReviewMemory:
-    """Apply a member's decision with the resolver's merge rules."""
+    """Review shared entity pairs and proposals to publish agent memories."""
 
     def __init__(self, memory: Memory) -> None:
         self._m = memory
+
+    async def remove_by_agent(self, scope: Scope, agent_id: str, since: datetime, *,
+                              reason: str = "error", by: str | None = None) -> int:
+        """Remove workspace entity contributions from one agent since the given time."""
+        if not self._m.config.curation.enabled:
+            raise ConfigError("agent contribution removal requires curation.enabled")
+        from neo4j_agent_memory.namespaces.curation import remove_by_agent
+
+        return await remove_by_agent(self._m, scope, agent_id, since, reason=reason, by=by)
 
     async def _pairs(self, scope: Scope) -> list[ReviewItem]:
         _access(scope)
@@ -78,8 +152,21 @@ class ReviewMemory:
                       limit: int = 100) -> list[ReviewItem]:
         _access(scope)
         check_count(limit, "limit", minimum=0)
+        if kind == "promotion":
+            if not self._m.config.curation.enabled:
+                raise ConfigError("promotion review requires curation.enabled")
+            from neo4j_agent_memory.write.curation import current
+
+            if min_similarity is not None:
+                raise ValueError("min_similarity is only available for entity pairs")
+            rows = await self._m._read(
+                "MATCH (p:Proposal {status:'proposed'})-[:PROPOSES]->(n) "
+                "WHERE n.space = 'agent:' + p.agentId AND n.mergedInto IS NULL "
+                "RETURN properties(p) AS proposal ORDER BY p.createdAt DESC, p.id", {})
+            live = await current(self._m, [row["proposal"] for row in rows])
+            return await _promotion_rows(self._m, scope, live[:limit])
         if kind != "entity_pair":
-            raise ValueError("kind must be entity_pair")
+            raise ValueError("kind must be entity_pair or promotion")
         threshold = 0 if min_similarity is None else min_similarity
         _validate("confirm", threshold)
         pairs = [p for p in await self._pairs(scope) if p.status == "pending" and p.similarity >= threshold]
@@ -103,9 +190,64 @@ class ReviewMemory:
                 totals[p.status] += 1
         return totals
 
+    async def _proposal(self, item_id: str) -> dict | None:
+        rows = await self._m._read("MATCH (p:Proposal {id:$id}) RETURN properties(p) AS proposal", {"id": item_id})
+        return rows[0]["proposal"] if rows else None
+
+    async def _decide_promotion(self, scope: Scope, proposal: dict, decision: str, target: str,
+                                reason: str | None, by: str | None) -> ReviewItem:
+        from neo4j_agent_memory.write.curation import current
+
+        if isinstance(scope, _SessionScope):
+            check(scope, "read", "agent:" + proposal["agentId"])
+        if proposal["status"] != "proposed" or not await current(self._m, [proposal]):
+            raise ValueError("review item is no longer pending")
+        [item] = await _promotion_rows(self._m, scope, [proposal])
+        if item.text is None:
+            raise VisibilityError("read permission required on the proposed item")
+        review = _decision(scope, by, reason)
+        if decision == "reject":
+            from neo4j_agent_memory.write.curation import commit
+
+            props = dict(status="rejected", decidedBy=review["reviewedBy"], decidedByKind=review["reviewedByKind"],
+                         reason=review["reviewReason"], decidedAt=self._m._now())
+            # A second reviewer or worker may change a row after the visibility
+            # checks. Never report that other decision as this caller's success.
+            reject = (
+                "MATCH (p:Proposal {id:$id, status:'proposed'}) "
+                "WHERE p.inputs=$inputs AND p.supportRevs=$revs SET p += $props",
+                {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"],
+                 "props": props},
+            )
+            if not await commit(self._m, proposal, [reject]):
+                raise ValueError("review item is no longer pending")
+        else:
+            from neo4j_agent_memory.namespaces.curation import move
+
+            await move(self._m, scope, proposal, target=target, reason=review["reviewReason"], by=by)
+        updated = await self._proposal(proposal["id"])
+        if updated is None:
+            raise NotFoundError("unknown review item")
+        if decision == "reject" and any(updated.get(k) != v for k, v in props.items()):
+            raise ValueError("review item is no longer pending")
+        return (await _promotion_rows(self._m, scope, [updated]))[0]
+
     async def decide(self, scope: Scope, item_id: str, decision: str, *, reason: str | None = None,
-                     by: str | None = None) -> ReviewItem:
+                     by: str | None = None, level: str = "workspace") -> ReviewItem:
+        if decision == "promote" or (decision == "reject" and self._m.config.curation.enabled):
+            target = _promotion_target(scope, level)
+            if not self._m.config.curation.enabled:
+                raise ConfigError("promotion review requires curation.enabled")
+            self._m._writable()
+            async with self._m._flush_lock():
+                proposal = await self._proposal(item_id)
+                if proposal is not None:
+                    return await self._decide_promotion(scope, proposal, decision, target, reason, by)
+                if decision == "promote":
+                    raise NotFoundError("unknown review item")
         _access(scope)
+        if level != "workspace":
+            raise ValueError("level is only available for promotion decisions")
         _validate(decision)
         self._m._writable()
         async with self._m._flush_lock():

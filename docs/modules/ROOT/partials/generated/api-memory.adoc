@@ -142,6 +142,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+RetentionMemory+`
 |What retention archived or demoted, and its undo: xref:reference/namespaces.adoc#api-retention[`memory.retention`].
 
+|[[api-memory-curation]]`curation`
+|`+CurationMemory+`
+|Promotion, demotion and removal when `curation.enabled` is on.
+
 |[[api-memory-review]]`review`
 |`+ReviewMemory+`
 |Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[].
@@ -365,6 +369,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set.
 
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A proposed item disappeared during automatic promotion.
+
 |xref:reference/errors.adoc#api-processingerror[`ProcessingError`]
 |After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`.
 
@@ -376,6 +383,9 @@ A coroutine: call it with `await`.
 
 |`TypeError`
 |`scope` is neither a `Scope` nor `None`; raised before store access.
+
+|`ValueError`
+|A curation input or hook result is invalid.
 
 |===
 
@@ -1171,7 +1181,7 @@ async def run_stage(
     memory: Memory,
     stage: str,
     scope: Scope,
-    message_ids: Sequence[str],
+    message_ids: Sequence[str] = (),
 ) -> StageReport
 ----
 
@@ -1207,7 +1217,7 @@ A coroutine: call it with `await`.
 
 |`+message_ids+`
 |`+Sequence[str]+`
-|required
+|`+()+`
 |One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored.
 
 |===

@@ -279,3 +279,19 @@ duplicates before making changes and fills missing path and grounding ids in bat
 See ADR 0351 and `tests/test_schema_v2.py`. NAMS needs a workspace migration.
 Its writers must supply the stable id on every `CREATE` of a keyed relationship
 and populate node keys, including the entity resolution key.
+
+### Draft 18 (2026-12-12)
+
+Curation adds uniqueness on `Proposal.id`. Each proposal records its evidence,
+destination, comparison revisions and review decision. Private proposal fields
+hold the former binding and prior promotion for one-step demotion. A team
+statement, observation or reflection carries its team's id. `PROPOSES` identifies the candidate and
+`TARGETS` an equivalent curated fact. Hidden statements have `mergedInto` and a
+`PROMOTED_FROM` link to the curated item. The item keeps its public identifier
+across moves. Promotions and demotions use the existing revision history,
+withdrawals and tombstones. A skill version records whether the draft passed
+through a redaction hook. See the promotion, redaction and erasure tests.
+
+Rebuild earlier draft stores. Migration from version 1 checks proposal ids
+and creates the constraint and its backing index. NAMS writers that support
+curation must maintain proposal ids and preserve the review and merge links.

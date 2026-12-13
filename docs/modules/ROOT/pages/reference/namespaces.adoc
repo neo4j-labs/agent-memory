@@ -13,6 +13,7 @@ A `Memory` has four namespaces of explicit methods by default.
 Set `agents.enabled` to use the workbench namespaces, including xref:how-to/record-runs.adoc[`memory.runs`] and xref:how-to/manage-agents.adoc[`memory.agents`].
 Use xref:how-to/judge-runs.adoc[`memory.verdicts`] to assess runs and xref:how-to/compare-run-sets.adoc[`memory.run_sets`] to compare frozen samples.
 Use xref:how-to/ontologies-per-agent.adoc[`memory.ontologies`] to select an extraction schema, xref:how-to/review-entity-pairs.adoc[`memory.review`] to resolve possible duplicates and xref:how-to/distill-skills.adoc[`memory.skills`] to distil and publish procedures.
+Enable `curation.enabled` to use xref:how-to/curate-organizational-memory.adoc[`memory.curation`].
 Accessing them while agents are off raises `ConfigError`.
 
 The default namespaces write exactly what you give them and call no model but the embedder, which, when `Memory` has one, embeds the text of messages, entities, facts, preferences, trace tasks and decisions as they are written.
@@ -170,6 +171,8 @@ include::partial$generated/api-namespaces.adoc[tag=AgentsMemory]
 include::partial$generated/api-namespaces.adoc[tag=OntologiesMemory]
 
 include::partial$generated/api-namespaces.adoc[tag=ReviewMemory]
+
+include::partial$generated/api-namespaces.adoc[tag=CurationMemory]
 
 include::partial$generated/api-namespaces.adoc[tag=RunsMemory]
 

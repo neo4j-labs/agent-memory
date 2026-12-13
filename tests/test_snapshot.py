@@ -168,7 +168,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     await snapshot_graph(store, path)
     header, *rest = path.read_text().splitlines()
     meta = json.loads(header)["meta"]
-    assert meta == {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+    assert meta == {"schemaVersion": 2, "schemaDraft": 18, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
     if draft == "absent":
         del meta["schemaDraft"]
     else:
@@ -177,7 +177,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     target = await RelateStore.open(tmp_path / "target.rl")
     try:
         await Memory(target, config=config).setup()
-        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 17\)"):
+        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 18\)"):
             await restore_graph(target, path)
     finally:
         await target.close()
@@ -385,3 +385,117 @@ async def test_restore_of_a_header_without_origin_keeps_the_target_origin(store,
     await restore_graph(store, path)
     await memory.setup()
     assert memory.origin == original
+
+
+@pytest.fixture
+async def recovery_store(tmp_path, config):
+    # Restore without enabling curation. Deletion evidence still applies.
+    store = await RelateStore.open(tmp_path / "recovery.rl")
+    try:
+        await Memory(store, config=config).setup()
+        yield store
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize("lost", ["candidate", "supporter"])
+async def test_recovery_cannot_restore_stale_review_evidence(store, config, tmp_path, recovery_store, lost):
+    from test_curation_proposals import W, pair
+
+    memory, proposal = await pair(store, config)
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    if lost == "candidate":
+        await memory.forget(Scope("sam"))
+        survivor = proposal.support[1]["id"]
+    else:
+        # An unmerged supporter occurs only in the proposal's arrays and inputs.
+        [item] = await store.read(
+            "MATCH (s:Statement {id:$id}) RETURN s.identifier AS identifier, s.rev AS rev",
+            {"id": proposal.support[1]["id"]})
+        await memory.forget_memory(W, item["identifier"], rev=item["rev"], reason="user_request")
+        survivor = proposal.item_id
+    await restore_graph(recovery_store, before, forgotten=store)
+    assert not await recovery_store.read("MATCH (p:Proposal) RETURN p.id", {})
+    assert await recovery_store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": survivor}]
+
+
+@pytest.mark.parametrize("denial", [False, True])
+async def test_recovery_invalidates_a_proposal_after_its_comparison_is_removed(
+        store, config, tmp_path, recovery_store, denial):
+    from test_curation_agent_erasure import W, _compared
+
+    memory, proposal = await _compared(store, config, denial)
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    await memory.curation.remove(W, [proposal.target_id])
+    await restore_graph(recovery_store, before, forgotten=store)
+    assert not await recovery_store.read("MATCH (p:Proposal) RETURN p.id", {})
+    assert {r["id"] for r in await recovery_store.read("MATCH (s:Statement) RETURN s.id AS id", {})} == {
+        row["id"] for row in proposal.support
+    }
+
+
+async def test_recovery_drops_erased_summary_copies_and_keeps_other_reviews(store, config, tmp_path, recovery_store):
+    from test_curation_proposals import W, evidence
+    from write_fakes import ScriptedLLM
+
+    settings = {"agents.enabled": True, "curation.enabled": True, "summarize.enabled": True,
+                "summarize.reflect_min_observations": 1, "curation.redact": lambda text: text}
+    memory = Memory(store, config=config.with_values(settings),
+                    llm=ScriptedLLM(by_format={"Summary": lambda _: '{"summary":"review copy"}'}))
+    await memory.setup()
+    await evidence(memory, "sam", "a")
+    await evidence(memory, "lee", "b")
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert len(rows) == 4
+    private = next(row for row in rows if row.support[0]["agent_id"] == "a")
+    await memory.review.decide(W, private.id, "reject", reason="private review note")
+    before, after = tmp_path / "before.jsonl", tmp_path / "after.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget(Scope("sam"))
+    await snapshot_graph(store, after)
+    await restore_graph(recovery_store, before, forgotten=after)
+    query = "MATCH (p:Proposal) RETURN properties(p) AS props ORDER BY p.id"
+    survivors = await store.read(query, {})
+    assert len(survivors) == 2 and all(r["props"]["agentId"] == "b" for r in survivors)
+    assert await recovery_store.read(query, {}) == survivors
+
+
+@pytest.mark.parametrize("remove_group", [False, True])
+async def test_recovery_accounts_for_merged_support(store, config, tmp_path, recovery_store, remove_group):
+    from neo4j_agent_memory import queries as Q
+
+    memory = Memory(store, config=config.with_values({
+        "agents.enabled": True, "curation.enabled": True, "curation.direct_writes": True,
+    }))
+    await memory.setup()
+    for user in ("u", "v"):
+        await memory.remember(Scope(user, "run-" + user, agent_id="a"),
+                              [{"id": "m-" + user, "role": "user", "content": "source " + user}])
+    owner = await memory.long_term.add_fact(Scope(""), "Museum", "opens", "daily")
+    member = await memory.long_term.add_fact(Scope("v", agent_id="a"), "Museum", "opens", "daily", level="agent")
+    await store.write_batch([
+        (Q.CURATION_MERGE_MEMBERS, {"id": owner.id, "ids": [member.id]}),
+        ("MATCH (s:Statement {id:$id}), (m:Statement {id:$member}), (u:Message {id:'m-u'}), (v:Message {id:'m-v'}) "
+         "SET s.conversationId='run-u' CREATE (s)-[:EXTRACTED_FROM]->(u), (m)-[:EXTRACTED_FROM]->(v) "
+         "CREATE (:Proposal {id:'p',status:'promoted',itemId:$id,kind:'fact',supportIds:$ids,"
+         "inputs:'private inputs',reviewText:'private text',previousBinding:'u'})-[:PROPOSES]->(s)",
+         {"id": owner.id, "member": member.id, "ids": [owner.id, member.id]}),
+    ])
+    before = tmp_path / "before.jsonl"
+    await snapshot_graph(store, before)
+    if remove_group:
+        await memory.curation.remove(Scope.workspace(), [owner.id])
+    else:
+        await memory.forget(Scope("u"))
+    await restore_graph(recovery_store, before, forgotten=store)
+    assert not await recovery_store.read("MATCH (p:Proposal) RETURN p.id", {})
+    query = ("MATCH (m:Statement)-[:PROMOTED_FROM]->(s:Statement) "
+             "RETURN m.id AS member, m.mergedInto AS owner, s.id AS id, s.conversationId AS run")
+    expected = [] if remove_group else [{"member": member.id, "owner": owner.id, "id": owner.id, "run": None}]
+    assert await store.read(query, {}) == expected
+    assert await recovery_store.read(query, {}) == expected
+    if remove_group:
+        assert not await recovery_store.read("MATCH (s:Statement) RETURN s.id", {})

@@ -210,7 +210,10 @@ async def _precedent_items(memory: Memory, scope: Scope, legs: Sequence[tuple[st
         rules = [r for r in own if r["type"] == "GOVERNED_BY"]
         precedents = sorted((r for r in own if r["type"] == "HAS_PRECEDENT"),
                             key=lambda r: (r.get("method") != "explicit", -(r.get("score") or 0.0), r["targetId"]))
-        pieces = [f"Past decision: {_end(collapse(d.get('text')))}"]
+        from neo4j_agent_memory._lookup import publication
+
+        prefix = publication(d.get("agent")) + " " if d.get("curated") else ""
+        pieces = [f"{prefix}Past decision: {_end(collapse(d.get('text')))}"]
         chosen = collapse(d.get("chosen"))
         if chosen:
             alternatives = [collapse(a) for a in d.get("alternatives") or () if collapse(a)]
@@ -223,7 +226,9 @@ async def _precedent_items(memory: Memory, scope: Scope, legs: Sequence[tuple[st
         if collapse(d.get("outcome")):
             pieces.append(f" Outcome: {_end(collapse(d.get('outcome')))}")
         if precedents and collapse(precedents[0].get("targetText")):
-            pieces.append(f" It followed: {collapse(precedents[0]['targetText'])}")
+            prior = precedents[0]
+            mark = publication(prior.get("agent")) + " " if prior.get("curated") else ""
+            pieces.append(f" It followed: {mark}{collapse(prior['targetText'])}")
         grounded = [r["targetId"] for r in _by_time([r for r in own if r["type"] in ("GROUNDED_IN", "EXTRACTED_FROM")])]
         sources = (row["id"], *grounded, *(r["targetId"] for r in rules))
         items.append(Item("precedent", row["id"], score, pieces, sources))

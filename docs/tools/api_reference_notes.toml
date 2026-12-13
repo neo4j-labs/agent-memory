@@ -22,6 +22,7 @@
 [Memory]
 text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]
+curation = "Promotion, demotion and removal when `curation.enabled` is on."
 review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
 ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
 run_sets = "Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`]."
@@ -110,6 +111,8 @@ returns = "One report per stage, pass and unindexed message counts, and work hel
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
+NotFoundError = "A proposed item disappeared during automatic promotion."
+ValueError = "A curation input or hook result is invalid."
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
 ProcessingError = "After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
@@ -447,6 +450,7 @@ name = "The entity's name."
 entity_type = "The type, such as `person` or `location`. The key uses the lower-case form. An existing entity keeps the spelling first stored."
 description = "A short description. `None`: the stored description, if any, is kept."
 ["LongTermMemory.add_entity".raises]
+VisibilityError = "The caller cannot write a workspace entity directly."
 TypeError = "The writer id `by` must be a string when supplied."
 QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -509,6 +513,7 @@ target_id = "The id of the entity it points to."
 relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
 properties = "Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here."
 ["LongTermMemory.add_relationship".raises]
+VisibilityError = "A direct workspace write with agents enabled requires `curation.direct_writes`."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written."
@@ -545,6 +550,7 @@ source_id = "The entity to merge away."
 target_id = "The entity that remains."
 canonical_name = "A new canonical name for the target. `None`: the target's is kept."
 ["LongTermMemory.merge_duplicate_entities".raises]
+VisibilityError = "A direct workspace merge with agents enabled requires `curation.direct_writes`."
 TypeError = "The writer id `by` must be a string when supplied."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -1147,6 +1153,7 @@ skill_md = "The Markdown body of this version, when present."
 [Fact]
 text = "A fact: a subject, a predicate and an object."
 [Fact.fields]
+merged_into = "On exact lookup of a hidden member, the internal id of its curated fact."
 identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
 rev = "The opaque revision id for this content, when present."
 id = "The fact's id."
@@ -2732,10 +2739,10 @@ ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 [ReviewItem]
-text = "A possible match between two entities or the decision made on that pair."
+text = "An entity match or a proposal to publish a memory, with any recorded decision."
 [ReviewItem.fields]
-id = "Stable id derived from the ordered pair of entity ids."
-kind = "The string `entity_pair`."
+id = "The review item id. For a pair it is derived from the ordered entity ids."
+kind = "Either `entity_pair` or `promotion`."
 source_id = "Id of the entity at the start of the review link."
 target_id = "Id of the entity at the end of the link."
 source_name = "Name of the source entity."
@@ -2745,12 +2752,21 @@ target_type = "Type of the target entity."
 similarity = "The resolver's confidence from zero to one."
 method = "How the resolver found the match."
 evidence = "The resolver's evidence, when recorded."
-status = "One of `pending`, `confirmed` and `rejected`."
+status = "A pair can be `pending`, `confirmed` or `rejected`. A proposal begins as `proposed` and can be promoted or rejected."
 reason = "The reviewer's reason, when provided."
 decided_by = "The reviewer's id, the automatic decider or `None` when absent."
 decided_by_kind = "The session principal's kind, when present."
 decided_at = "When the decision was recorded."
-created_at = "When the pair first entered the queue."
+created_at = "When the item first entered the queue."
+item_id = "Internal id of the proposed memory."
+item_kind = "Memory kind of the proposed item."
+text = "Quoted proposal text when readable. A summary shows its redacted text."
+score = "Promotion score from zero to one when scored."
+inputs = "Evidence totals and reasons a promotion was blocked."
+support = "Supporting item ids, contributing agents, run and verdict counts and readable text."
+target_space = "Proposed or chosen destination space."
+stage = "Stage that created the proposal."
+rule = "Automatic decision rule when one was used."
 
 [ReleaseResult]
 text = "What happened to each requested id during release."
@@ -2780,7 +2796,7 @@ created_by = "Who created it, when supplied."
 created_by_kind = "The kind of the session principal, when present."
 
 [ReviewMemory]
-text = "List and decide entity matches and release statements. Requires `agents.enabled`."
+text = "Review entity pairs, release statements and manage promotion proposals. Promotion and removal by agent require `curation.enabled`."
 
 [OntologiesMemory]
 text = "Store extraction schemas and assign them to agents. Requires `agents.enabled`."
@@ -2797,16 +2813,19 @@ ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 
 ["ReviewMemory.decide"]
-text = "Confirms a pending pair with the resolver's merge or records a rejection."
+text = "Confirms an entity pair, promotes a proposed memory or records a rejection."
 scope = "Use a workspace scope or a session with read and share permission on `org:`."
 returns = "The newly decided item."
 ["ReviewMemory.decide".params]
+level = "Destination level for a promotion. The default is `workspace`."
 scope = "The caller's scope. Omit it through a session."
 item_id = "The review item id from the pending list."
-decision = "Either `confirm` or `reject`."
+decision = "Use `confirm` for pairs, `promote` for proposals or `reject` for either."
 reason = "Optional explanation for the decision."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.decide".raises]
+ScopeError = "The selected destination needs a team on the session."
+ConfigError = "Promotion review requires curation to be enabled."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
@@ -2840,22 +2859,23 @@ scope = "Use a workspace scope or a session with read and share permission on `o
 returns = "The newest decisions first."
 ["ReviewMemory.history".params]
 scope = "The caller's scope. Omit it through a session."
-limit = "Maximum number of pairs to return. Zero returns an empty list."
+limit = "Maximum number of items to return. Zero returns an empty list."
 ["ReviewMemory.history".raises]
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
 
 ["ReviewMemory.pending"]
-text = "Lists undecided pairs of live entities, newest first."
+text = "Lists undecided entity pairs or promotion proposals, newest first."
 scope = "Use a workspace scope or a session with read and share permission on `org:`."
 returns = "The filtered review items."
 ["ReviewMemory.pending".params]
 scope = "The caller's scope. Omit it through a session."
-kind = "Only `entity_pair` is supported."
+kind = "Use `entity_pair` for resolver matches or `promotion` with curation enabled."
 min_similarity = "Inclusive confidence threshold from zero to one."
 limit = "Maximum number of pairs to return. Zero returns an empty list."
 ["ReviewMemory.pending".raises]
+ConfigError = "Promotion review requires curation to be enabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, schema, decision or argument value is invalid."
 VisibilityError = "The caller lacks the required read or share permission."
@@ -3066,3 +3086,90 @@ nodes = "All nodes excluding `PipelineMeta`."
 relationships = "All relationships."
 indexes = "Index count including constraint-backed indexes."
 by_label = "Node count for each label. A node with multiple labels contributes once to each."
+
+[CurationMemory]
+text = "Manage shared memories with `curation.enabled`. The application owns review permissions."
+
+["CurationMemory.remove"]
+text = "Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone."
+scope = "Use a workspace scope or a session with read and forget permission on the affected space."
+returns = "Number of curated items removed."
+["CurationMemory.remove".params]
+scope = "Workspace scope. Omit through a session."
+reason = "Tombstone reason. Choose `error`, `legal`, `retention_expiry` or `user_request`."
+by = "Optional trusted program attribution. A session supplies its own principal."
+ids = "Internal ids of curated memories."
+["CurationMemory.remove".raises]
+NotFoundError = "A requested item is missing."
+EmbeddingLengthError = "An embedding has the wrong size."
+ReadOnlyError = "The store is read-only."
+SchemaError = "The schema record is missing."
+TypeError = "An argument has the wrong type."
+UpgradeRequiredError = "The store needs migration."
+ValueError = "An id or argument value is invalid."
+VisibilityError = "The caller lacks permission to remove the items."
+
+["ReviewMemory.remove_by_agent"]
+text = "Remove entity contributions from one agent. Delete exclusive entities and choose a surviving description for shared ones."
+scope = "Use a workspace scope or a session with read and forget permission on the affected space."
+returns = "Number of contributions removed."
+["ReviewMemory.remove_by_agent".params]
+scope = "Workspace scope. Omit through a session."
+reason = "Tombstone reason. Choose `error`, `legal`, `retention_expiry` or `user_request`."
+by = "Optional trusted program attribution. A session supplies its own principal."
+agent_id = "Agent whose contributions to remove."
+since = "Inclusive lower time bound with a time zone."
+["ReviewMemory.remove_by_agent".raises]
+ConfigError = "Curation is disabled."
+TypeError = "An argument has the wrong type."
+ValueError = "An id or argument value is invalid."
+VisibilityError = "The caller lacks permission to remove the items."
+
+["CurationMemory.promote"]
+text = "Publish current team items to the workspace. This human decision is attributed and unscored. Equivalent facts join the existing curated fact."
+scope = "Use a workspace scope or a session with read on each source team and share on the workspace."
+returns = "Number of distinct items processed."
+["CurationMemory.promote".params]
+scope = "Workspace scope. Omit through a session."
+ids = "Internal ids of team memories."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.promote".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."
+
+["CurationMemory.demote"]
+text = "Withdraw each item to its previous space. A direct administrative write or a later edit prevents demotion."
+scope = "Use a workspace scope or a session with read and share on each space the items leave."
+returns = "Number of distinct items processed."
+["CurationMemory.demote".params]
+scope = "Workspace scope. Omit through a session."
+ids = "Internal ids of unchanged promoted memories."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.demote".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."
+
+["CurationMemory.demote_by_agent"]
+text = "Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members."
+scope = "Use a workspace scope or a session with read and share on the workspace."
+returns = "Number of distinct items processed."
+["CurationMemory.demote_by_agent".params]
+scope = "Workspace scope. Omit through a session."
+agent_id = "Source agent of the supporting memories."
+since = "Inclusive lower bound on creation time, with a time zone."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.demote_by_agent".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."

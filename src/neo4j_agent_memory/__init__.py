@@ -10,7 +10,7 @@ from neo4j_agent_memory.config import CommunitiesConfig
 from neo4j_agent_memory.config import ReconcileConfig, SummarizeConfig
 from neo4j_agent_memory.config import AnalyticsConfig, PathEmbeddingsConfig, SalienceConfig, StructuralConfig
 from neo4j_agent_memory.config import BetweennessConfig, LinkPredictionConfig
-from neo4j_agent_memory.config import LearnConfig, ProceduresConfig, SkillsConfig
+from neo4j_agent_memory.config import CurationConfig, LearnConfig, ProceduresConfig, SkillsConfig
 from neo4j_agent_memory.config import AgentsConfig, RetentionConfig, RunsConfig
 from neo4j_agent_memory.errors import (
     AgentMemoryError,
@@ -98,6 +98,7 @@ __all__ = [
     "RetentionConfig",
     "AgentsConfig", "RunsConfig", "CriterionResult", "Verdict",
     # Procedural memory (ADR 0097).
+    "CurationConfig",
     "LearnConfig",
     "ProceduresConfig",
     "AgentMemoryError",

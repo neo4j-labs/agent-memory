@@ -181,6 +181,10 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         routing = {k: props[k] for k in ("boundUserId", "conversationId", "conflictId") if k in props}
         if label in ("Observation", "Reflection") and props.get("userId") and props["space"].startswith("agent:"):
             routing["userId"] = props["userId"]
+        if label in ("Observation", "Reflection") and props.get("curated"):
+            # The access check for a shared summary needs this mark even for
+            # an empty head, e.g. when retrying an acknowledged deletion.
+            routing["curated"] = True
         shell = {**emptied(props), **routing, "kind": kind, "id": identifier + ":" + rev, "head": True}
         transfer = (f"MATCH (m:{label} {{identifier:$identifier}}) CREATE (r:MemoryRevision) SET r += $props "
                     "WITH m,r MATCH (m)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
@@ -190,6 +194,39 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
     if any(rev in (p.get("parentRevs") or ()) for p in [props, *(r["props"] for r in rows)]):
         return []
     raise ValueError("rev is not held or a parent of a held revision")
+
+
+async def _forget_published_head(memory: Memory, label: str, props: dict, context: dict, ops: list[Op]) -> None:
+    """Erase just this revision. Retain older revisions and independent members."""
+    from neo4j_agent_memory.namespaces.curation import _ABORT
+
+    params = {k: props[k] for k in ("identifier", "rev", "space")}
+    owner = f"MATCH (n:{label} {{identifier:$identifier, rev:$rev, space:$space, curated:true}}) "
+    # A peer may have moved or edited the authorized head since lookup.
+    # Serialize with curation and reject the entire batch if the head changed.
+    before = [
+        (Q._FORGET_LOCK + owner + _ABORT, params),
+        (owner + "MATCH (p:Proposal)-[:PROPOSES|TARGETS]->(n) "
+         "SET p.status='erased', p.inputs='{}', p.supportIds=[], p.supportRevs=[], "
+         "p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind "
+         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score, p.reason",
+         {**params, "at": context["at"], "by": context["by"], "kind": context["by_kind"]}),
+    ]
+    if label == "Statement":
+        # These members have their own identifiers. Deleting the owner will
+        # detach the links, so restore visibility while we can still follow them.
+        before.append((owner + "MATCH (m:Statement)-[:PROMOTED_FROM]->(n) "
+                       "WHERE m.mergedInto=n.id REMOVE m.mergedInto", params))
+        earlier = await memory._read(owner + "MATCH (s:Statement)-[:SUPERSEDED_BY {closed:true}]->(n) "
+                                     "RETURN DISTINCT s.id AS id", params)
+        if earlier:
+            ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in earlier]}))
+    try:
+        await memory._write_metadata([*before, *ops])
+    except Exception:
+        if not await memory._read(owner + "RETURN n.id AS id", params):
+            raise ValueError("curated revision changed before forget") from None
+        raise
 
 
 async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
@@ -242,8 +279,26 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             raise ValueError("rev must be a non-empty string")
         if await forgotten(memory, [(identifier, rev)]):
             return
+        if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
+            # Retire the entire promoted group even after curation is switched off.
+            from neo4j_agent_memory.namespaces.curation import removal
+
+            async with removal(memory, [dict(props, label=label)], context) as ops:
+                await memory._write_metadata(ops)
+            return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
+        if (label in ("Statement", "Observation", "Reflection")
+                and props.get("space", "").startswith("agent:") and rev in (None, props["rev"])):
+            # A review row can hold a redacted summary or name an unmerged
+            # supporter with no graph link. Forget those copies in this batch.
+            from neo4j_agent_memory._erase_levels import _proposals
+
+            gone = {props["id"]}
+            ops.extend(await _proposals(memory, gone, gone, gone, [], None, scope.user_id, context))
         ops.append(record_op([{**props, "revision": rev}], **context))
+        if props.get("curated") and label in ("Statement", "Observation", "Reflection") and rev == props["rev"]:
+            await _forget_published_head(memory, label, props, context, ops)
+            return
         await memory._write_metadata(ops)
 
 

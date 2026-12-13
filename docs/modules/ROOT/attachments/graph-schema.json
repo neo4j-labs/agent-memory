@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 17,
+  "schemaDraft": 18,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -1411,6 +1411,34 @@
       "extends": null,
       "properties": [
         {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "present": "on curated items",
+          "always": false,
+          "about": "Marks a published item or a direct workspace write."
+        },
+        {
+          "name": "promotedAt",
+          "type": "ZONED DATETIME",
+          "present": "on promotion",
+          "always": false,
+          "about": "Time the current publication took effect."
+        },
+        {
+          "name": "promotedFrom",
+          "type": "STRING",
+          "present": "on promotion",
+          "always": false,
+          "about": "The source of this promoted item."
+        },
+        {
+          "name": "teamId",
+          "type": "STRING",
+          "present": "on promotion to a team",
+          "always": false,
+          "about": "Team named by the space key."
+        },
+        {
           "name": "stage",
           "type": "STRING",
           "present": "when the writer is known",
@@ -1630,6 +1658,34 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "present": "on curated items",
+          "always": false,
+          "about": "Marks a published item or a direct workspace write."
+        },
+        {
+          "name": "promotedAt",
+          "type": "ZONED DATETIME",
+          "present": "on promotion",
+          "always": false,
+          "about": "Time the current publication took effect."
+        },
+        {
+          "name": "promotedFrom",
+          "type": "STRING",
+          "present": "on promotion",
+          "always": false,
+          "about": "The source of this promoted item."
+        },
+        {
+          "name": "teamId",
+          "type": "STRING",
+          "present": "on promotion to a team",
+          "always": false,
+          "about": "Team named by the space key."
+        },
         {
           "name": "stage",
           "type": "STRING",
@@ -2085,6 +2141,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "redacted",
+          "type": "BOOLEAN",
+          "present": "on a requested draft",
+          "always": false,
+          "about": "Whether a redaction hook processed the draft before storage."
+        },
+        {
           "name": "emptied",
           "type": "BOOLEAN",
           "present": "after erasure",
@@ -2537,6 +2600,34 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "present": "on curated items",
+          "always": false,
+          "about": "Marks a published item or a direct workspace write."
+        },
+        {
+          "name": "promotedAt",
+          "type": "ZONED DATETIME",
+          "present": "on promotion",
+          "always": false,
+          "about": "Time the current publication took effect."
+        },
+        {
+          "name": "promotedFrom",
+          "type": "STRING",
+          "present": "on promotion",
+          "always": false,
+          "about": "The source of this promoted item."
+        },
+        {
+          "name": "mergedInto",
+          "type": "STRING",
+          "present": "on hidden supporting statements",
+          "always": false,
+          "about": "Internal id of the curated fact absorbing this member."
+        },
         {
           "name": "stage",
           "type": "STRING",
@@ -3315,6 +3406,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "present": "on an emptied promoted summary head",
+          "always": false,
+          "about": "Preserves the access check for a repeated revision deletion."
+        },
+        {
           "name": "boundUserId",
           "type": "STRING",
           "present": "on an emptied, bound statement head",
@@ -4009,14 +4107,14 @@
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "The source agent, empty for Unassigned."
+          "about": "The source agent, empty for Unassigned or an administrator."
         },
         {
           "name": "source",
           "type": "STRING",
           "present": "always",
           "always": true,
-          "about": "Extracted (`extract`) or supplied by `add_entity()` (`explicit`)."
+          "about": "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)."
         },
         {
           "name": "description",
@@ -4358,6 +4456,219 @@
           "present": "always",
           "always": true,
           "about": "Creation time."
+        }
+      ]
+    },
+    {
+      "name": "Proposal",
+      "about": "A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids.",
+      "written": "When curation finds eligible memories. Review and erasure update the record.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique review item id."
+        },
+        {
+          "name": "kind",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Kind of the candidate memory."
+        },
+        {
+          "name": "itemId",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Internal id of the candidate."
+        },
+        {
+          "name": "agentId",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Agent that supplied the candidate."
+        },
+        {
+          "name": "score",
+          "type": "FLOAT",
+          "present": "when applicable",
+          "always": false,
+          "about": "Weighted evidence score."
+        },
+        {
+          "name": "inputs",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "JSON containing aggregate evidence, contributing agents and blocked conditions."
+        },
+        {
+          "name": "band",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Automatic or manual review band."
+        },
+        {
+          "name": "status",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Current decision or disposition after erasure."
+        },
+        {
+          "name": "rule",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Rule that promoted the item automatically."
+        },
+        {
+          "name": "stage",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Stage that created the proposal."
+        },
+        {
+          "name": "targetSpace",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Destination space."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the candidate entered the queue."
+        },
+        {
+          "name": "decidedAt",
+          "type": "ZONED DATETIME",
+          "present": "when applicable",
+          "always": false,
+          "about": "When the latest decision was recorded."
+        },
+        {
+          "name": "decidedBy",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Id of the reviewer."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Explanation for review, refusal or removal."
+        },
+        {
+          "name": "supportIds",
+          "type": "LIST<STRING>",
+          "present": "when applicable",
+          "always": false,
+          "about": "Memory ids used to assess the candidate."
+        },
+        {
+          "name": "targetId",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Existing equivalent curated fact."
+        },
+        {
+          "name": "supportRevs",
+          "type": "LIST<STRING>",
+          "present": "when applicable",
+          "always": false,
+          "about": "Revisions corresponding to the support ids at scoring."
+        },
+        {
+          "name": "decidedByKind",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Kind of the session principal."
+        },
+        {
+          "name": "autoAgents",
+          "type": "LIST<STRING>",
+          "present": "when applicable",
+          "always": false,
+          "about": "Agents counted against the daily limit."
+        },
+        {
+          "name": "autoAt",
+          "type": "ZONED DATETIME",
+          "present": "when applicable",
+          "always": false,
+          "about": "Time of automatic promotion for the daily limit."
+        },
+        {
+          "name": "supersedesId",
+          "type": "STRING",
+          "present": "on a conflict",
+          "always": false,
+          "about": "Curated fact in dispute. Only a closing decision sets its validity end."
+        },
+        {
+          "name": "comparisonRevs",
+          "type": "LIST<STRING>",
+          "present": "on comparison",
+          "always": false,
+          "about": "Revisions of the curated comparison items, in id order."
+        },
+        {
+          "name": "closeEarlier",
+          "type": "BOOLEAN",
+          "present": "on comparison",
+          "always": false,
+          "about": "Whether reconciliation would close the earlier fact on promotion."
+        },
+        {
+          "name": "reviewText",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Redacted text of a summary offered for review."
+        },
+        {
+          "name": "sourceSpace",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Space the item left during promotion."
+        },
+        {
+          "name": "promotedRev",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Revision produced by the move."
+        },
+        {
+          "name": "previousBinding",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Prior binding for restoration on demotion."
+        },
+        {
+          "name": "priorPromotion",
+          "type": "STRING",
+          "present": "when applicable",
+          "always": false,
+          "about": "Previous promotion needed to restore a team item."
         }
       ]
     }
@@ -6386,6 +6697,61 @@
           "about": "Unique membership id."
         }
       ]
+    },
+    {
+      "name": "PROPOSES",
+      "about": "The memory considered for publication.",
+      "written": "From the proposal to its candidate.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": []
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "TARGETS",
+      "about": "An existing curated fact that could absorb the candidate.",
+      "written": "From a proposal to a matching curated fact.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Proposal"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "PROMOTED_FROM",
+      "about": "A hidden member supporting a curated fact.",
+      "written": "From the member to the curated fact on promotion. Demotion removes the link.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "configurable": false,
+      "ends": [
+        {
+          "from": [
+            "Statement"
+          ],
+          "to": [
+            "Statement"
+          ]
+        }
+      ],
+      "properties": []
     }
   ],
   "indexes": [
@@ -7560,6 +7926,15 @@
       "type": "uniqueness",
       "entity": "node",
       "on": "RunSet",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "proposal_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "Proposal",
       "properties": [
         "id"
       ]

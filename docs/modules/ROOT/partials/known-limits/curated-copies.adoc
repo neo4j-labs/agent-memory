@@ -1,0 +1,8 @@
+[NOTE]
+.Known limit
+====
+Demotion and removal affect the current store.
+A local copy can keep serving the old revision until it receives the withdrawal or tombstone on a later pull, or its slice expires.
+An observation, reflection or skill can also quote the old fact without linking to it.
+Inspect such text separately and account for copies when deciding how quickly a correction needs to take effect.
+====

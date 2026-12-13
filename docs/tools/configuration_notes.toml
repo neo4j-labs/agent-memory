@@ -700,3 +700,33 @@ outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" 
 [skills]
 _about = "Quality checks for requested skill distillation with agents enabled."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
+
+[curation]
+_about = "Review and share memories across agents. See xref:explanation/curated-memory.adoc[]."
+enabled = "Score eligible agent memories during a flush and enable promotion review. Requires `agents.enabled`."
+promote_at = "Minimum score for automatic promotion after all safeguards pass. A value above one keeps automatic promotion off."
+review_at = "Minimum score to send a comparable claim to review. Items without an automatic rule require a reviewer."
+reopen_delta = "A rejected claim can return to review once its score changes by more than this amount."
+direct_writes = "Allow trusted programs and sessions with workspace write permission to bypass curation and redaction for workspace writes. Requires `agents.enabled`."
+max_auto_per_agent_per_day = "Maximum automatic promotions per agent per UTC day. Zero requires human approval. Human decisions consume no allowance."
+redact = "A synchronous function that accepts and returns text. It runs before publication and before storing skill drafts. Without it, observations and reflections are excluded from proposals."
+
+[accepts."curation.enabled"]
+text = "a boolean, true only with agents enabled"
+inside = [{ "agents.enabled" = true, "curation.enabled" = true }]
+outside = [{ "curation.enabled" = true }]
+
+[accepts."curation.direct_writes"]
+text = "a boolean, true only with agents enabled"
+inside = [{ "agents.enabled" = true, "curation.direct_writes" = true }]
+outside = [{ "curation.direct_writes" = true }]
+
+[accepts."curation.promote_at"]
+text = "a finite number at least as large as the review threshold"
+inside = [{ "curation.promote_at" = 0.4 }, { "curation.promote_at" = 1.01 }]
+outside = [{ "curation.promote_at" = 0.39 }]
+
+[accepts."curation.reopen_delta"]
+text = "a number above zero and at most one"
+inside = [{ "curation.reopen_delta" = 1 }]
+outside = [{ "curation.reopen_delta" = 0 }, { "curation.reopen_delta" = 1.1 }]

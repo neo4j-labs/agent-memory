@@ -1,0 +1,153 @@
+= Curate organizational memory
+:description: Review an agent's facts, promote them to a team or workspace, redact text and withdraw or remove incorrect information.
+
+include::partial$unreleased.adoc[]
+
+Use curation to check an agent's information before sharing it with other agents.
+These examples use temporary Relate stores and need no model.
+They discard all changes when the scripts finish.
+
+== Review an agent's proposal
+
+Enable both `agents.enabled` and `curation.enabled`.
+Keep the default thresholds to review every promotion yourself.
+In this example the guide enters a fact directly.
+It has no supporting run evidence for automatic promotion.
+The call to `flush()` runs the curation stage and queues it for review.
+
+Save the script as `review.py` and run it with Python.
+Check the text and choose `team` to share it with visitor services, `workspace` to share it with all agents or `reject` to keep it private.
+Press Enter to leave the proposal pending.
+
+[source,python]
+----
+include::example$curation/review.py[]
+----
+
+The recording uses `team` and then `workspace`.
+The two demotions undo those moves in reverse order.
+The public identifier still locates the notice after each move.
+
+[source,text]
+----
+include::example$curation/review.out[]
+----
+
+When working with existing data, list proposals with `review.pending(kind="promotion")`.
+Check the target, the score inputs and the agents, run counts and verdicts in `support`.
+Source messages are omitted.
+The reviewer sees an item's text only when they can read it, including any binding to a particular user.
+Leave a proposal pending if you cannot verify it.
+
+Pass the proposal's `id` to `review.decide()`.
+Use `"promote"` or `"reject"` and give a `reason`.
+The default promotion destination is the workspace.
+The `level="team"` option uses the deciding session's `team_id`.
+An unresolved conflict between revisions prevents promotion.
+To run just the scoring stage from a trusted program, call `engine.run_stage(memory, "curation", Scope.workspace())` using `neo4j_agent_memory.engine`.
+
+[#redact]
+== Write a redaction hook
+
+Pass a synchronous function from text to text as `curation.redact`.
+Make it safe to run more than once.
+The example strips a known case number.
+Use a policy suitable for your data and test it on each field in isolation.
+A name or case number can appear in the subject or object as well as in the complete sentence.
+Avoid logging the input or including sensitive material in exception messages.
+
+Redaction runs before publication and the library computes a fresh embedding from the redacted text when an embedder is present.
+If a hook raises during promotion, the item stays in review.
+When redaction changes a statement, the library empties earlier revisions in the same transaction.
+Each emptied revision leaves a `user_request` tombstone and can no longer be read by `lookup()`.
+Demotion brings back the redacted text.
+The hook does not scrub the original messages or the shared entity graph.
+
+Observations and reflections require the hook even to enter review.
+Their review text already reflects its changes.
+For skill drafts, check the version's `redacted` flag before xref:how-to/distill-skills.adoc[publishing].
+
+include::partial$known-limits/promotion-publishes-text.adoc[]
+
+== Move a team memory to the workspace or undo a move
+
+Pass a list of internal memory ids to `curation.promote()` for the team-to-workspace step.
+Use `row.item_id` from a proposal or the `id` of a memory you wrote.
+Reserve the public `identifier` for exact lookup and revision checks.
+
+Use `curation.demote()` with the item ids and a reason to go back one step.
+For an item that went from an agent to a team and then to the workspace, demote it twice to return it to the agent.
+Each step leaves a withdrawal recording the revision and the space it left.
+The returned memory can be promoted again.
+An item written directly by an administrator has no previous space.
+Demotion also fails if someone has edited the item since promotion.
+
+[#remove]
+== Remove incorrect information
+
+Stop the source of bad data first.
+Use a timezone-aware `since` value for operations that apply to a source agent.
+Both bulk calls include the cutoff instant.
+For demotion, use the time the agent created the supporting item, including a merged member.
+For entity removal, use the time the agent created the contribution.
+The script simulates accepting two facts before finding an error, then uses three different operations.
+
+. Use `curation.demote_by_agent()` to withdraw curated items supported by that agent during the affected period.
+. Use `curation.remove()` to erase a particular curated item, including all its revisions and any merged members.
+Each removed memory leaves a tombstone, and an identical fact written later gets a new identifier.
+. Use `review.remove_by_agent()` to remove the agent's contributions to shared entities.
+An entity with no other support disappears. Where another contribution remains, the library chooses a description again.
+
+The two removal calls default to `reason="error"`.
+Other valid reasons are `user_request`, `legal` and `retention_expiry`.
+Removal is permanent.
+Run this example only on its disposable data.
+
+[source,python]
+----
+include::example$curation/remove.py[]
+----
+
+[source,text]
+----
+include::example$curation/remove.out[]
+----
+
+include::partial$known-limits/curated-copies.adoc[]
+
+== Grant the reviewer access
+
+A trusted program uses `Scope.workspace()` for curation and review.
+It may supply `by` to identify the reviewer.
+A session takes the principal from `SessionContext` and refuses a `by` argument.
+Build sessions only after authenticating the caller and deciding which spaces they may access.
+
+[cols="2,3",options="header"]
+|===
+|Operation |Session permissions
+|List promotion proposals |`read` and `share` on `org:`.
+|Decide a workspace promotion |`share` on `org:` and read access to the proposed agent item.
+|Decide a team promotion |Read access to the proposed agent item and `share` on both `org:` and the session's team.
+|Promote from a team to the workspace |`read` on the team and `share` on `org:`.
+|Demote a memory |`read` and `share` on the space it leaves.
+|Demote by source agent |`read` and `share` on `org:`.
+|Remove a curated item |`read` and `forget` on the space being cleared.
+|Remove entity contributions by source agent |`read` and `forget` on `org:`.
+|===
+
+The `grants_workspace()` set covers review, promotion and demotion.
+It also covers team removal.
+For workspace removal use `grants_workspace_admin()` or the specific grants above.
+Where section 5.3 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft] requires `write` on the promotion target, this library uses `share`.
+
+Keep `curation.direct_writes` off unless you need direct administrative writes.
+With that switch on, a session holding `write` on `org:` can write a workspace statement directly using `level="workspace"`.
+A trusted program can write directly using `Scope("")`.
+These writes bypass curation and its guards, including redaction.
+
+== Related
+
+* xref:explanation/curated-memory.adoc[]
+* xref:how-to/forget-and-delete.adoc[]
+* xref:reference/scope.adoc#grant-sets[Session grant sets]
+* xref:reference/configuration.adoc[]

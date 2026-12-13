@@ -77,6 +77,8 @@ def _scoped_methods(memory):
             continue
         if isinstance(inspect.getattr_static(memory, key), property) and not memory.config.agents.enabled:
             continue
+        if key == "curation" and not memory.config.curation.enabled:
+            continue
         value = getattr(memory, key)
         if type(value).__module__.startswith("neo4j_agent_memory.namespaces"):
             targets[key] = value
@@ -87,9 +89,13 @@ def _scoped_methods(memory):
                 yield namespace, name, method
 
 
-@pytest.mark.parametrize("enabled", (False, True))
-async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the_binding(store, config, monkeypatch, enabled):
-    memory = Memory(store, config=config.with_values({"agents.enabled": enabled}))
+@pytest.mark.parametrize(("enabled", "curation"), ((False, False), (True, False), (True, True)))
+async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the_binding(
+    store, config, monkeypatch, enabled, curation,
+):
+    memory = Memory(store, config=config.with_values({
+        "agents.enabled": enabled, "curation.enabled": curation,
+    }))
     with pytest.raises(TypeError, match="SessionContext"):
         memory.session(CHAT)
     await memory.setup()
@@ -117,6 +123,7 @@ async def test_every_scoped_call_has_a_session_form_and_nothing_can_override_the
     assert {"", "short_term", "long_term", "reasoning", "retention"} <= seen
     if enabled:
         assert {"agents", "runs", "review", "skills", "ontologies"} <= seen
+    assert ("curation" in seen) == curation
     with pytest.raises(ValueError, match="Scope"):
         await session.remember([{**MESSAGE, "metadata": {"data": [Scope("other")]}}])
     with pytest.raises(ValueError, match="Scope"):

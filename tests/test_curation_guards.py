@@ -1,0 +1,137 @@
+"""What may leave an agent space, and which moves need human approval."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from neo4j_agent_memory import Memory, Scope
+from test_curation_proposals import W, evidence, scripted
+from write_fakes import ScriptedLLM, item, items_reply
+
+
+async def test_personal_and_raw_inputs_are_never_proposed(store, config):
+    outputs = items_reply(
+        item("fact", 1, "My flight", subject="Ada", predicate="flies", object="Monday", about_speaker=True),
+        item("decision", 1, "I will fly", chosen="fly", about_speaker=True),
+        item("fact", 1, "Flies", subject="user", predicate="flies", object="Monday", about_speaker=False),
+        item("fact", 1, "Calls", subject="Ada", predicate="calls", object="the user", about_speaker=False),
+        item("instruction", 1, "Remind me", about_speaker=False),
+        item("preference", 1, "Aisle seat", about_speaker=False),
+        item("decision", 1, "Use Acme", chosen="Acme", about_speaker=False),
+    )
+    memory = await scripted(store, config, fields=outputs,
+                            extra={"curation.review_at": 0., "curation.promote_at": 0.})
+    await evidence(memory, "sam", "a")
+    scope = Scope("sam", "run-a", agent_id="a")
+    # Explicit facts bypass the distiller's speaker check.
+    for subject, obj in [("USER", "Ada"), ("Ada", "The User"), ("Ada", "Sam")]:
+        await memory.long_term.add_fact(scope, subject, "likes", obj, level="agent")
+    await store.write("MATCH (n:Statement {object:'Sam'}) SET n.aboutSpeaker=true", {})
+    await memory.long_term.add_fact(scope, "Acme is operational", "", "", level="agent")
+    await memory.flush()
+    assert await store.read("MATCH (n:Statement) RETURN count(n) AS n", {}) == [{"n": 11}]
+    rows = await memory.review.pending(W, kind="promotion")
+    assert sorted((p.item_kind, p.text.strip()) for p in rows) == [
+        ("decision", "Use Acme"), ("fact", "Acme is operational")]
+    assert all("structured_fact" in p.inputs["blocked"] for p in rows)
+    assert await store.read("MATCH (p:Proposal) RETURN count(p) AS n", {}) == [{"n": 2}]
+
+
+async def test_guard_rechecks_support_at_creation(store, config, monkeypatch):
+    from neo4j_agent_memory.write import curation
+
+    original = curation._write
+
+    async def changed(memory, proposal, items):
+        # Simulate an older writer flagging a non-representative member after discovery.
+        await store.write("MATCH (n:Statement {id:$id}) SET n.aboutSpeaker=true", {"id": items[1]["id"]})
+        return await original(memory, proposal, items)
+
+    monkeypatch.setattr(curation, "_write", changed)
+    memory = await scripted(store, config)
+    await evidence(memory, "sam", "a")
+    await evidence(memory, "lee", "b")
+    await memory.flush()
+    assert await store.read("MATCH (s:Statement {aboutSpeaker:true}) RETURN count(s) AS n", {}) == [{"n": 1}]
+    assert not await store.read("MATCH (p:Proposal) RETURN p", {})
+
+
+async def test_summaries_are_review_only_and_only_after_redaction(store, config):
+    settings = {"agents.enabled": True, "curation.enabled": True, "summarize.enabled": True,
+                "summarize.reflect_min_observations": 1, "curation.review_at": 0., "curation.promote_at": 0.}
+    memory = Memory(store, config=config.with_values(settings),
+                    llm=ScriptedLLM(by_format={"Summary": lambda _: '{"summary":"Acme private"}'}))
+    await memory.setup()
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    for label in ("Observation", "Reflection"):
+        assert await store.read(f"MATCH (n:{label}) RETURN n.content AS text", {}) == [{"text": "Acme private"}]
+    assert not await store.read("MATCH (p:Proposal) RETURN p", {})
+    settings["curation.redact"] = lambda text: text.replace("private", "\nremoved")
+    settings["summarize.enabled"] = False
+    memory = Memory(store, config=config.with_values(settings))
+    await memory.setup()
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert {row.item_kind for row in rows} == {"observation", "reflection"}
+    assert all(row.text == "Acme \n    removed" and row.support[0]["text"] == row.text for row in rows)
+    assert "private" not in repr(await store.read("MATCH (p:Proposal) RETURN properties(p) AS props", {}))
+
+
+@pytest.mark.parametrize("case,block", [
+    ("same-user", "users"), ("one-agent", "agents"), ("tool", "trusted"), ("disabled", "daily_cap")])
+async def test_no_single_user_agent_or_tool_can_publish(store, config, case, block):
+    memory = await scripted(store, config, extra={"curation.review_at": .25, "curation.promote_at": .3,
+                                                  "curation.max_auto_per_agent_per_day": 0 if case == "disabled" else 50})
+    await evidence(memory, "sam", "a", verdict="success")
+    await evidence(memory, "sam" if case == "same-user" else "lee", "a" if case == "one-agent" else "b",
+                   run="other", role="tool" if case == "tool" else "assistant", verdict="success")
+    await memory.flush()
+    [row] = await memory.review.pending(W, kind="promotion")
+    assert row.score >= .3 and row.inputs["blocked"] == [block]
+    assert row.inputs["runs"] == 2 and row.inputs["trusted"] == (case != "tool")
+    assert row.inputs["users"] == (1 if case == "same-user" else 2)
+    assert row.inputs["agents"] == (1 if case == "one-agent" else 2)
+    assert not await store.read("MATCH (n:Statement {space:'org:'}) RETURN n", {})
+
+
+async def test_opposing_claims_never_share_support_or_close_curated_item(store, config):
+    memory = await scripted(store, config)
+    for agent in "abcd":
+        await evidence(memory, "u-" + agent, agent, verdict="success", denial=agent in "cd")
+    await memory.flush()
+    rows = await memory.review.pending(W, kind="promotion")
+    assert sorted(p.inputs["agent_ids"] for p in rows) == [["a", "b"], ["c", "d"]]
+    assert all(p.score == pytest.approx(.68) and p.inputs["users"] == 2 for p in rows)
+    first = next(p for p in rows if p.inputs["agent_ids"][0] == "a")
+    await memory.review.decide(W, first.id, "promote")
+    memory = await scripted(store, config, extra={"curation.promote_at": .6})
+    await memory.flush()
+    [other] = await memory.review.pending(W, kind="promotion")
+    assert other.inputs["contradicts_curated"] == 1 and other.inputs["blocked"] == ["contradicts_curated"]
+    assert other.target_id == first.item_id and other.target_name == first.text
+    assert await store.read(
+        "MATCH (s:Statement {space:'org:'}) RETURN s.id AS id, s.validUntil AS until",
+        {}) == [{"id": first.item_id, "until": None}]
+
+
+async def test_fifty_first_auto_promotion_waits_for_next_utc_day(store, config):
+    # 16:59 local time, just before the UTC day changes.
+    now = datetime(2026, 12, 10, 16, 59, tzinfo=timezone(timedelta(hours=-7)))
+    fields = items_reply(*(item("fact", 1, f"Acme supports product {n}", subject="Acme", predicate="supports",
+                               object=f"product {n}", about_speaker=False) for n in range(51)))
+    memory = await scripted(store, config, fields=fields, extra={"curation.promote_at": .6}, clock=lambda: now)
+    await evidence(memory, "sam", "a", verdict="success")
+    await evidence(memory, "lee", "b", verdict="success")
+    await memory.flush()
+    [blocked] = await memory.review.pending(W, kind="promotion")
+    assert blocked.inputs["blocked"] == ["daily_cap"] and blocked.score == pytest.approx(.68)
+    assert await store.read("MATCH (p:Proposal {status:'promoted'}) RETURN count(p) AS n", {}) == [{"n": 50}]
+    await memory.flush()
+    assert await memory.review.pending(W, kind="promotion") == [blocked]
+    now += timedelta(minutes=2)
+    await memory.flush()
+    assert not await memory.review.pending(W, kind="promotion")
+    assert await store.read(
+        "MATCH (p:Proposal {status:'promoted', rule:'score'}) WHERE p.decidedBy IS NULL RETURN count(p) AS n",
+        {}) == [{"n": 51}]

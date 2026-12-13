@@ -58,7 +58,8 @@ include::example$forget-and-delete/forget.py[tags=revision]
 
 Choose a `reason` of `user_request`, `legal`, `retention_expiry` or `error`.
 It is required for `forget_memory()`.
-The other deletion methods default to `user_request`.
+Conversation, message and user deletion default to `user_request`.
+The curation and entity removal operations default to `error`.
 A program can supply a writer id with `by`.
 A session records its own principal and rejects `by`.
 
@@ -93,6 +94,20 @@ include::example$forget-and-delete/forget_team_memory.py[]
 ----
 include::example$forget-and-delete/forget_team_memory.out[]
 ----
+
+== Withdraw or remove a curated memory
+
+To undo one promotion, use `curation.demote()` with a list of item ids and a reason.
+This returns the item to its previous space and records a withdrawal for the revision that left.
+To erase a curated item, use `curation.remove()` instead.
+It also deletes any merged members in the contributing agents' spaces.
+The curated item and each deleted member leave separate whole-memory tombstones.
+Use `review.remove_by_agent()` to remove a source agent's contributions to the shared entity graph since a given time.
+See xref:how-to/curate-organizational-memory.adoc#remove[Remove incorrect information] for a runnable example and the required permissions.
+
+When forgetting a user, the library follows the evidence into team and workspace memory even if curation is now off.
+It removes curated memories that relied solely on that user and cuts that user's links from those with independent support.
+Check for text that another memory quoted without keeping a source link.
 
 == Forget a conversation or a user
 

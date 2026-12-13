@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 17
+SCHEMA_DRAFT = 18
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -94,13 +94,25 @@ ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
-WORKBENCH_LABELS += ("Verdict", "RunSet")
+WORKBENCH_LABELS += ("Verdict", "RunSet", "Proposal")
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
 ADDED_PROPERTIES["Verdict"] = (
     "id", "source", "value", "score", "rationale", "criteria", "criteriaRevisionId",
     "model", "prompt", "by", "byKind", "createdAt",
 )
+WORKBENCH_RELATIONSHIPS += ("PROPOSES", "TARGETS", "PROMOTED_FROM")
+ADDED_PROPERTIES["Proposal"] = (
+    "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
+    "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
+    "supportRevs", "comparisonRevs", "closeEarlier", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
+)
+for _label in ("Statement", "Observation", "Reflection"):
+    ADDED_PROPERTIES[_label] += ("curated", "promotedAt", "promotedFrom")
+ADDED_PROPERTIES["Statement"] += ("mergedInto",)
+for _label in ("Observation", "Reflection"):
+    ADDED_PROPERTIES[_label] += ("teamId",)
+ADDED_PROPERTIES["SkillVersion"] += ("redacted",)
 ADDED_PROPERTIES["RunSet"] = ("id", "agentId", "name", "description", "createdAt", "filter", "heldOut", "erasedMembers")
 ADDED_PROPERTIES["INCLUDES"] = ("id",)
 ADDED_PROPERTIES["GROUNDED_IN"] = ("id",)
@@ -140,7 +152,7 @@ for _label in (*MEMORY_LABELS, "SkillVersion", MEMORY_REVISION_LABEL, "EntityCon
     ADDED_PROPERTIES[_label] += STAMP_PROPERTIES
 ADDED_PROPERTIES["PipelineMeta"] += ("erasedAt", "erasureReason", "erasedBy", "erasedByKind")
 ADDED_PROPERTIES["SkillVersion"] += ("emptied",)
-ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space", "boundUserId", "userId", "conversationId")
+ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("curated", "emptied", "space", "boundUserId", "userId", "conversationId")
 ADDED_PROPERTIES["Tombstone"] = (
     "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind",
 )
