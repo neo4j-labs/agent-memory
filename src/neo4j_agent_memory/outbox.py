@@ -166,10 +166,12 @@ class Outbox:
     async def push(self, remote: MemoryRemote) -> PushReport:
         """Push pending entries to the source of the local slice."""
         from neo4j_agent_memory.slices import record
+        from neo4j_agent_memory._expiry import check
 
         memory = self._m
         memory._writable()
         async with memory._serial("outbox"):
+            await check(memory, maintenance=True)
             pending = await entries(memory, ["pending"])
             if not pending:
                 return PushReport()
