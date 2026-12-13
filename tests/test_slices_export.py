@@ -243,3 +243,52 @@ async def test_user_erasure_during_selection_never_publishes_stale_bytes(store, 
     with pytest.raises(VisibilityError, match="erasure"):
         await session(memory).slices.export(path=path, users=["sam"])
     assert not path.exists()
+
+
+async def test_published_skill_does_not_export_private_grounding(store, config, tmp_path):
+    from test_skills_namespace import finish, run, setup
+    from neo4j_agent_memory.stores import RelateStore
+
+    memory = await setup(store, config)
+    owner, workspace = Scope.agent("a"), Scope.workspace()
+    trace_ids = [await run(memory, cid) for cid in ("private-first", "private-second")]
+    job = await memory.skills.distill(owner, conversation_ids=["private-first", "private-second"])
+    skill = await finish(memory, owner, job)
+    context = SessionContext("export", "", "a", memory.origin, Principal("a", "agent"),
+                             grants_user_agent("unrelated", "a"))
+    export = memory.session(context).slices.export
+    path = tmp_path / "skills"
+    await export(path=path)
+    assert skill not in path.read_text()
+    await memory.skills.publish(workspace, skill, audience="workspace")
+    await export(path=path)
+    rows = read(path)[1]
+    assert any("SkillVersion" in row.get("labels", ()) for row in rows)
+    assert not any(i in path.read_text() for i in trace_ids)
+    assert "provenanceJson" not in path.read_text() and "leaderTraceId" not in path.read_text()
+    cache = Memory(await RelateStore.open(tmp_path / "skills.rl"), clock=memory._now,
+                   config=memory.config.with_values({"local.enabled": True}))
+    try:
+        await cache.setup()
+        await cache.slices.apply(path)
+        published = await cache.skills.get(Scope("unrelated", agent_id="a"), skill)
+        assert published.steps == ("Do search.", "Do book.") and not published.grounding
+    finally:
+        await cache.close()
+
+
+async def test_shared_content_only_names_readable_source_runs(store, config, tmp_path):
+    memory = await server(store, config)
+    private = Scope("sam", "private-source-run", agent_id="desk", team_id="red")
+    released = await memory.long_term.add_fact(private, "One", "is", "public", level="agent")
+    team = await memory.long_term.add_fact(private, "Two", "is", "shared", level="team")
+    assert (await memory.review.release(Scope.workspace(), [released.id], by="reviewer")).released == (released.id,)
+    path = tmp_path / "slice"
+    for users in ([], ["sam"]):
+        await session(memory).slices.export(path=path, users=users)
+        _, rows = read(path)
+        facts = {row["key"]: row["props"] for row in rows if "Fact" in row.get("labels", ())}
+        assert facts.keys() == {released.id, team.id}
+        assert all(fact.get("conversationId") == (private.conversation_id if users else None)
+                   for fact in facts.values())
+        assert (private.conversation_id in path.read_text()) == bool(users)

@@ -18,7 +18,9 @@ FORMAT = "neo4j-agent-memory-slice"
 VERSION = 1
 COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "tombstone": "tombstones",
           "withdrawal": "withdrawals", "erasure": "erasures"}
-RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
+# Skill publication releases the procedure. Its training trace and step IDs remain private.
+RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
+            "leaderTraceId", "provenanceJson"}
 
 
 @dataclass(frozen=True, slots=True)

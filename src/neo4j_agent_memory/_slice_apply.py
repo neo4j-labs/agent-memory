@@ -10,7 +10,7 @@ from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._slice_format import (
-    COUNTS, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, read, require, string, timestamp,
+    COUNTS, RESERVED, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, read, require, string, timestamp,
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
@@ -79,7 +79,7 @@ def _node(h: dict, node: dict) -> tuple[str, str]:
     else:
         require(len(labels) == 1 and label not in ("Fact", "Preference", "Decision"), "invalid node labels")
     p = node["props"]
-    _properties(p, set().union(*(LABELS[l] for l in labels)), h)
+    _properties(p, set().union(*(LABELS[l] for l in labels)) - RESERVED, h)
     require(string(node["key"]) and p[Q.snapshot_key(label)] == node["key"], "invalid node key")
     if label in _OWNERS:
         require(_uuid(p["identifier"]) and string(p["rev"]) and isinstance(p["parentRevs"], list)

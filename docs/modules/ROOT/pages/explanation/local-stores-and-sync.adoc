@@ -27,6 +27,8 @@ Access to a list of individual users leaves those records out of the slice, even
 So are teams the key can read, including every team for a wildcard read.
 The personal part includes the named users' conversations with this agent and their personal memory.
 An agent item still bound to a particular user travels only when the request names that user.
+Shared claims omit references to private runs and sources the key cannot read.
+Published skills carry the procedure without the private trace and step ids used to train it.
 Workspace and agent embeddings travel with their items.
 Personal vectors are optional, so a local search can use keywords and graph links even when personal vector matches are unavailable.
 The file carries current revisions and conflict ids, leaving out revision history, draft skills, review proposals and processing cursors.
