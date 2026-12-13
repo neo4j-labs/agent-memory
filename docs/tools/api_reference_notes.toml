@@ -3287,6 +3287,7 @@ reason = "Tombstone reason. Choose `error`, `legal`, `retention_expiry` or `user
 by = "Optional trusted program attribution. A session supplies its own principal."
 ids = "Internal ids of curated memories."
 ["CurationMemory.remove".raises]
+LocalStoreError = "A local cache cannot remove curated memories."
 NotFoundError = "A requested item is missing."
 EmbeddingLengthError = "An embedding has the wrong size."
 ReadOnlyError = "The store is read-only."
