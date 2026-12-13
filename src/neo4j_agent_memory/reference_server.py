@@ -198,6 +198,9 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
                 return await _push(memory, token, data, audit)
             if not isinstance(data, dict):
                 return _error(400, "Expected a slice request")
+            # A client-supplied identity has no bearing on the token's session.
+            # Keep all other unknown fields subject to strict request validation.
+            data.pop("agent_id", None)
             try:
                 selection = PullRequest.from_dict(data)
             except (ValueError, TypeError):

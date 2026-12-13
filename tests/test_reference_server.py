@@ -72,6 +72,19 @@ async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
         assert client.get("/v1/meta").json()["users"] == ["*"]
 
 
+async def test_slice_request_uses_only_token_identity(store, config, tmp_path):
+    memory = await server(store, config)
+    app = create_app(memory, _file(tmp_path))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        response = await client.post("/v1/slices", json={"agent_id": "other", "users": ["sam"]})
+        assert response.status_code == 200
+        header = json.loads(response.content.splitlines()[0])
+        assert header["agent"] == "desk"
+        assert header["spaces"] == ["org:", "agent:desk", "team:red", "user:sam"]
+        refused = await client.post("/v1/slices", json={"agent_id": "other", "users": ["lee"]})
+        assert refused.status_code == 403
+
+
 async def test_unauthenticated_and_unbound_requests_do_not_touch_the_store(store, config, tmp_path, monkeypatch, caplog):
     def unexpected(*args, **kwargs):
         pytest.fail("the server should have refused the request before calling the store or replay")
@@ -91,7 +104,7 @@ async def test_unauthenticated_and_unbound_requests_do_not_touch_the_store(store
                 assert TOKEN not in response.text
         for body in ({"users": ["lee"]}, {"users": ["sam", "lee"]}):
             assert client.post("/v1/slices", headers=AUTH, json=body).status_code == 403
-        for body in ({"agent_id": "other"}, {"users": "sam"}, {"pinned": ["*"]}, [], {"budget": False}):
+        for body in ({"agent_id": "other", "space": "org:"}, {"users": "sam"}, {"pinned": ["*"]}, [], {"budget": False}):
             assert client.post("/v1/slices", headers=AUTH, json=body).status_code == 400
         assert client.post("/v1/slices", headers=AUTH, content=b"{").status_code == 400
         entry = _entry().to_dict()
