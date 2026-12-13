@@ -6923,14 +6923,23 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The store has no origin. Run setup on the server first.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The server has no schema record.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The principal does not match the agent or a named user lacks authorization.
 
 |`TypeError`
 |An argument has the wrong type.
 
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The server has an incompatible version or draft. Migrate a supported older version or rebuild a draft.
+
 |`ValueError`
 |An identifier or grant is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The authenticated agent cannot read a requested space.
 
 |===
 

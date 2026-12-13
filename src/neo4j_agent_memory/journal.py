@@ -10,7 +10,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import keys, queries as Q
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -97,6 +97,12 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
     now = memory._now()
     args = _fixed(operation, supplied, now)
     scope = args.pop("scope")
+    # A bound start_trace supplies the conversation id. Replay derives that
+    # binding from the authorized scope, never from user-controlled arguments.
+    session = {}
+    if isinstance(scope, _SessionScope) and operation == "reasoning.start_trace":
+        args.pop("session_id", None)
+        session["session_id"] = scope._session.session_id
     if args.get("by") is not None or args.get("session_id") is not None:
         raise LocalStoreError("local identity comes from the slice")
     args.pop("by", None)
@@ -109,7 +115,7 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
     async with memory._serial("outbox"):
         token = _active.set(pending)
         try:
-            return await fn(scope=scope, **args)
+            return await fn(scope=scope, **args, **session)
         finally:
             _active.reset(token)
 
@@ -150,9 +156,15 @@ def _marks(nodes: dict, entry_id: str) -> list:
             match = "MATCH ()-[n]->() WHERE n.id IN $ids"
         else:
             match = f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WHERE coalesce(n.syncState,'')<>'pulled'"
-        # A later child can be rejected while the conversation's own write is accepted.
-        owner = "coalesce(n.journalId,$entry)" if label == "Conversation" else "$entry"
+        # A rejected child or completion must not hide an accepted parent.
+        owner = "coalesce(n.journalId,$entry)" if label in ("Conversation", "ReasoningTrace") else "$entry"
         marks.append((match + " SET n.syncState='local', n.journalId=" + owner, {"ids": ids, "entry": entry_id}))
+        if label in ("Statement", "Entity"):
+            # An offline edit may also archive the previous content. Keep it
+            # with the owner through rejection, retry and cache replacement.
+            marks.append((f"UNWIND $ids AS id MATCH (n:{label} {{id:id, journalId:$entry}})"
+                          "-[:EARLIER_REVISION]->(r:MemoryRevision) SET r.syncState='local', r.journalId=$entry",
+                          {"ids": ids, "entry": entry_id}))
     return marks
 
 
@@ -232,10 +244,11 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
                 {"identifier": item["identifier"]})
             origin = source["origin"] if rows else memory.origin
             key = keys.derived_id("tombstone", origin, item["identifier"], item.get("rev") or "")
-            out.append((query, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)]}))
-            if not local_only:
-                out.append(("MATCH (t:Tombstone {id:$id}) SET t.provisionalEntry=$entry",
-                            {"id": key, "entry": pending.id}))
+            # Extend ON CREATE SET so a duplicate cannot turn an authoritative
+            # mark into a provisional one that discard could later remove.
+            mark = query if local_only else query + ", t.provisionalEntry=$entry"
+            out.append((mark, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)],
+                               "entry": pending.id}))
     if local_only:
         out.append(("MATCH (j:JournalEntry {identifier:$identifier}) DETACH DELETE j", {"identifier": identifier}))
     elif pending.operation == "forget":

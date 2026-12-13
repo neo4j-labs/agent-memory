@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
-    FORMAT, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, require, string, write,
+    FORMAT, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, pin_id, require, string, write,
 )
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.schema import v1, v2
@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 
 
 def _ids(values: Sequence[str], name: str) -> tuple[str, ...]:
-    if isinstance(values, str) or not isinstance(values, Sequence) or not all(map(string, values)):
+    valid = pin_id if name == "pinned" else string
+    if isinstance(values, str) or not isinstance(values, Sequence) or not all(map(valid, values)):
         raise ValueError(f"{name} must be a sequence of exact ids")
     return tuple(dict.fromkeys(values))
 
@@ -139,10 +140,6 @@ class _Selection:
             for row in await self.memory._read(clause + " RETURN labels(n) AS labels, properties(n) AS props", params):
                 self._add(row)
 
-        rows = await self.memory._read(
-            "MATCH (:Conversation {agentId:$agent})-[:HAS_MESSAGE]->(:Message)-[:MENTIONS]->(e:Entity) "
-            "RETURN DISTINCT e.id AS id", {"agent": agent})
-        self.mentioned = {row["id"] for row in rows}
         self._sources()
         await self._links()
 
@@ -173,6 +170,10 @@ class _Selection:
                 if target not in self.nodes:
                     continue
                 kind = row["type"]
+                # Ranking must not disclose a mention in a different user's
+                # run. Only the agent's selected messages reach this point.
+                if kind == "MENTIONS" and source_label == "Message" and target_label == "Entity":
+                    self.mentioned.add(row["target"])
                 entity_relation = source_label == target_label == "Entity"
                 if kind not in RELATIONSHIPS and not (entity_relation and kind in self.memory.config.long_term.allowed_relations):
                     continue

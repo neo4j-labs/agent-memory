@@ -71,6 +71,36 @@ async def test_budget_and_pin(store, config, tmp_path):
         assert entity.id in path.read_text()
 
 
+async def test_program_export_requires_bound_agent_and_current_grants(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import ScopeError
+
+    memory = await server(store, config)
+    await seed(memory)
+    path = tmp_path / "slice"
+    agent = Principal("desk", "agent")
+    grants = grants_user_agent("sam", "desk", "red")
+    export = memory.slices.export
+    result = await export("desk", principal=agent, grants=grants, users=["sam"], path=path)
+    assert result.spaces == ("org:", "agent:desk", "team:red", "user:sam")
+    assert "grants" not in path.read_text()
+    original = path.read_bytes()
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("the key must be authorized before reading the store")
+
+    monkeypatch.setattr(memory.store, "read", forbidden)
+    with pytest.raises(TypeError):
+        await export("desk", users=["sam"], path=path)
+    for principal in (Principal("desk", "human"), Principal("other", "agent")):
+        with pytest.raises(ScopeError):
+            await export("desk", principal=principal, grants=grants, path=path)
+    with pytest.raises(ScopeError):
+        await export("desk", principal=agent, grants=grants, users=["lee"], path=path)
+    with pytest.raises(VisibilityError):
+        await export("desk", principal=agent, grants=[Grant("user:sam", "write")], users=["sam"], path=path)
+    assert path.read_bytes() == original
+
+
 async def test_grant_failures_precede_store_reads(store, config, tmp_path, monkeypatch):
     memory = await server(store, config)
     def forbidden(*args, **kwargs):
@@ -118,12 +148,19 @@ async def test_vectors_and_workspace_budget_order(store, config, tmp_path):
     memory = await server(store, config)
     first = await seed(memory)
     high = await memory.long_term.add_entity(A, "Delta", "organization")
+    await store.write("MATCH (n:Entity {id:$id}) SET n.salience=50.0", {"id": high.id})
+    # A mention by the same agent for a different user, or by another
+    # agent for the same user, must not influence the caller's ranking.
+    await store.write("MATCH (m:Message), (n:Entity {id:$id}) WHERE m.id IN ['m-run-b','m-run-c'] "
+                      "MERGE (m)-[:MENTIONS]->(n)", {"id": first.id})
+    path = tmp_path / "export"
+    await session(memory).slices.export(path=path, users=["sam"], budget=SliceBudget(1, 100000))
+    _, rows = read(path)
+    assert [r["key"] for r in rows if "Entity" in r.get("labels", [])] == [high.id]
     await store.write("MATCH (m:Message {id:'m-run-a'}), (n:Entity {id:$id}) "
                       "SET m.embedding=$vector, n.embedding=$vector MERGE (m)-[:MENTIONS]->(n)",
                       {"id": first.id, "vector": [1.0] * config.embedding.dimensions})
-    await store.write("MATCH (n:Entity {id:$id}) SET n.salience=50.0", {"id": high.id})
     for personal in (False, True):
-        path = tmp_path / "export"
         await session(memory).slices.export(path=path, users=["sam"], personal_vectors=personal,
                                             budget=SliceBudget(1, 100000))
         _, rows = read(path)
@@ -222,6 +259,10 @@ async def test_interrupted_upgrade_cannot_export(store, config, tmp_path):
     path = tmp_path / "unmigrated.jsonl"
     with pytest.raises(UpgradeRequiredError):
         await SessionSlices(memory, context).export(path=path)
+    with pytest.raises(UpgradeRequiredError):
+        await memory.slices.export("desk", principal=context.principal, grants=context.grants, path=path)
+    with pytest.raises(VisibilityError):
+        await memory.slices.export("desk", principal=context.principal, grants=(), path=path)
     assert not path.exists()
 
 

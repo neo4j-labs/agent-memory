@@ -11,6 +11,13 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
+# History has no independent owner or space. A cache eviction must remove
+# earlier content along with the owner, even for an unjournalled local edit.
+EVICT_UNOWNED_HISTORY = (
+    "MATCH (r:MemoryRevision) WHERE NOT EXISTS { MATCH ()-[:EARLIER_REVISION]->(r) } DETACH DELETE r"
+)
+
+
 async def check(memory: Memory, *, maintenance: bool = False) -> None:
     """Read the persisted record under the same lock as refresh, never a slice's local file."""
     async with memory._serial("local"):
@@ -28,10 +35,14 @@ async def _purge(memory: Memory, key: str) -> None:
     ops = [
         ("MATCH (n) WHERE n.syncState IN ['pulled','derived'] "
          "AND NOT n:Tombstone AND NOT n:Withdrawal AND NOT n:PipelineMeta DETACH DELETE n", {}),
+        # Quarantine replaces space. The original owner is still personal.
+        ("MATCH (n {syncState:'local'}) WHERE n.space STARTS WITH 'user:' "
+         "OR n.priorSpace STARTS WITH 'user:' DETACH DELETE n", {}),
         ("MATCH (j:JournalEntry) WHERE j.state IN ['duplicate','applied'] "
          "WITH collect(j.id) AS acknowledged MATCH (n {syncState:'local'}) "
-         "WHERE n.journalId IN acknowledged AND n.space STARTS WITH 'user:' DETACH DELETE n", {}),
+         "WHERE n.journalId IN acknowledged DETACH DELETE n", {}),
         ("MATCH (j:JournalEntry) WHERE j.state IN ['duplicate','applied'] DELETE j", {}),
+        (EVICT_UNOWNED_HISTORY, {}),
         ("MATCH (p:PipelineMeta {id:$key, workspaceId:''}) SET p.expired=true", {"key": key}),
     ]
     await memory._prepare_write(ops)
