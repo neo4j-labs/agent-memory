@@ -494,6 +494,22 @@ _OLD_SKILL_STEPS_WRITE = (
 )
 
 RECORDING_STATEMENTS: tuple[Replacement, ...] = (
+    Replacement("0351",
+                "MATCH (a:Entity {id: $fromId}), (b:Entity {id: $toId}) WHERE "
+                "(a.userId = $userId OR ($userId IS NULL AND a.userId IS NULL)) AND "
+                "(b.userId = $userId OR ($userId IS NULL AND b.userId IS NULL)) AND NOT EXISTS { MATCH "
+                "(a)-[:SAME_AS]-(b) } CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now",
+                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"})),
+    *(Replacement("0351",
+                  f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
+                  "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props",
+                  (query,), frozenset({"learn_judged"}))
+      for source, target, query in (
+          ("Statement", "Message", Q.STATEMENT_GROUNDING_TO_MESSAGE),
+          ("Statement", "ToolCall", Q.STATEMENT_GROUNDING_TO_TOOLCALL),
+          ("SkillStep", "ToolCall", Q.SKILL_STEP_GROUNDING_TO_TOOLCALL),
+          ("SkillComponent", "ToolCall", Q.SKILL_COMPONENT_GROUNDING_TO_TOOLCALL),
+      )),
     Replacement("spaces", _OLD_TRACE_WRITE, (Q.TRACE_WRITE,),
                 frozenset({"reasoning"})),
     Replacement("spaces", _OLD_STEP_WRITE, (Q.STEP_WRITE,),
