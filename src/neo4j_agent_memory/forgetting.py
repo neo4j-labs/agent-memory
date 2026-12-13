@@ -246,9 +246,10 @@ async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason
             return
         if rev is None and props.get("curated") and label in ("Statement", "Observation", "Reflection"):
             # Retire the entire promoted group even after curation is switched off.
-            from neo4j_agent_memory.namespaces.curation import remove_group
+            from neo4j_agent_memory.namespaces.curation import removal
 
-            await remove_group(memory, [dict(props, label=label)], context, status="removed")
+            async with removal(memory, [dict(props, label=label)], context) as ops:
+                await memory._write_metadata(ops)
             return
         ops = remove_ops(label, identifier) if rev is None else await _revision_ops(memory, label, props, rev)
         if (label in ("Statement", "Observation", "Reflection")

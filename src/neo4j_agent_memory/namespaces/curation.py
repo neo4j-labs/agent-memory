@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
@@ -147,8 +149,9 @@ def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
     return checks
 
 
-async def remove_group(memory: Memory, items: Sequence[dict], context: dict, *, status: str) -> None:
-    """Delete the whole group, including each member's revisions, without storing their text."""
+@asynccontextmanager
+async def removal(memory: Memory, items: Sequence[dict], context: dict) -> AsyncIterator[list[Op]]:
+    """Prepare the removal and report a stale selection only if its transaction fails."""
     owners = [i["id"] for i in items if i["label"] == "Statement"]
     members = await memory._read(
         "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
@@ -164,7 +167,7 @@ async def remove_group(memory: Memory, items: Sequence[dict], context: dict, *, 
         "SET p.status=$status, p.decidedAt=$at, p.decidedBy=$by, p.decidedByKind=$kind, "
         "p.inputs='{}', p.supportIds=[], p.supportRevs=[], p.reason=$reason "
         "REMOVE p.reviewText, p.previousBinding, p.priorPromotion, p.score",
-        dict(ids=ids, owners=owners, status=status, by=context["by"], kind=context["by_kind"],
+        dict(ids=ids, owners=owners, status="removed", by=context["by"], kind=context["by_kind"],
              reason=context["reason"], at=context["at"]),
     )]
     for item in targets:
@@ -180,7 +183,7 @@ async def remove_group(memory: Memory, items: Sequence[dict], context: dict, *, 
              "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
     guards = [(Q._FORGET_LOCK + query + abort, params) for query, params in checks]
     try:
-        await memory._write_metadata([*guards, *ops])
+        yield [*guards, *ops]
     except Exception:
         for query, params in checks:
             if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
@@ -206,5 +209,6 @@ class CurationMemory:
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):
                     raise ValueError("remove requires a curated item")
             if items:
-                await remove_group(self._m, items, context, status="removed")
+                async with removal(self._m, items, context) as ops:
+                    await self._m._write_metadata(ops)
         return len(items)

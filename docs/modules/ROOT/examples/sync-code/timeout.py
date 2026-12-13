@@ -1,7 +1,6 @@
 """A timeout on every call of the wrapper, shown with a store that answers slowly."""
 
 import asyncio
-import time
 
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory.stores import RelateStore
@@ -30,14 +29,13 @@ class SlowStore:
 
 store = SlowStore(RelateStore("./slow.rl"))
 # tag::timeout[]
-with SyncMemory(Memory(store), timeout=0.5) as memory:
+with SyncMemory(Memory(store), timeout=2.0) as memory:
     memory.setup()
-    store.delay = 2.0  # every read now takes two seconds
-    started = time.monotonic()
+    store.delay = 6.0  # the read takes longer than the timeout
     try:
         memory.search("budget", Scope("alice"))
     except TimeoutError as error:
-        print(f"TimeoutError after {time.monotonic() - started:.1f} s: {error}")
+        print(f"TimeoutError: {error}")
 
     store.delay = 0.0
     print("next call:", len(memory.search("budget", Scope("alice")).hits), "hits")
