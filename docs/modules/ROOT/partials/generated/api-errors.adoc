@@ -5,6 +5,7 @@
 .The error classes
 
 * xref:reference/errors.adoc#api-agentmemoryerror[`AgentMemoryError`]
+** xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
 ** xref:reference/errors.adoc#api-configerror[`ConfigError`] (also a `ValueError`)
 ** xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`] (also a `ValueError`)
 ** xref:reference/errors.adoc#api-storeerror[`StoreError`]
@@ -36,6 +37,35 @@ Raised by: xref:reference/namespaces.adoc#api-long-term-add-entity[`memory.long_
 
 // end::AgentMemoryError.head[]
 // end::AgentMemoryError[]
+
+// tag::RemoteError[]
+// tag::RemoteError.head[]
+[#api-remoteerror]
+== `RemoteError`
+
+`RemoteError`, from `neo4j_agent_memory`. Subclass of `AgentMemoryError`.
+
+A request to a remote service failed, or the response was invalid.
+
+Raised by no call documented in this reference.
+
+.Attributes of `RemoteError`
+[cols="2,3,7",options="header"]
+|===
+|Attribute |Type |Meaning
+
+|[[api-remoteerror-status]]`status`
+|`+int \| None+`
+|The HTTP status code when available, otherwise `None`.
+
+|[[api-remoteerror-message]]`message`
+|`+str+`
+|The service's error message or a description of the transport or response problem.
+
+|===
+
+// end::RemoteError.head[]
+// end::RemoteError[]
 
 // tag::ConfigError[]
 // tag::ConfigError.head[]

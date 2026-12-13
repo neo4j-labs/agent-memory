@@ -1384,6 +1384,12 @@ applied = "The migrations applied, by description; empty when none was."
 [AgentMemoryError]
 text = "The base class of every error the library raises itself. Errors from the database driver, the embedder or the LLM are not wrapped: they reach the caller unchanged."
 
+[RemoteError]
+text = "A request to a remote service failed, or the response was invalid."
+[RemoteError.attributes]
+status = "The HTTP status code when available, otherwise `None`."
+message = "The service's error message or a description of the transport or response problem."
+
 [ConfigError]
 text = "A configuration value, or something given to `Memory`, is invalid or cannot work with the rest. Also a `ValueError`."
 

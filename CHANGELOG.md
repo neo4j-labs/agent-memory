@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The optional `nams` HTTP client and `server` reference sync service target
+  `/v1` revision `1.0`. Tests use the in-process reference server and mock
+  HTTP responses. No live hosted service was exercised. New fields and
+  minor revisions are accepted within major 1.
+
 - **1.0 Foundations:** Scope `flush()` to a user, conversation or the shared
   partition. Use `neo4j_agent_memory.engine` for direct stage runs, resets,
   and individual analyses.

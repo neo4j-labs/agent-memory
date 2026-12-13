@@ -11,6 +11,9 @@ The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Founda
 | `MemoryConfig` and model integrations | Select optional model calls and processing. The deterministic core works without a model or server when using Relate. |
 | `GraphStore` | Execute reads, writes and transactional batches. The supplied stores wrap Neo4j and embedded Relate. |
 | `MemoryAPI` and `SyncMemoryAPI` | Let separate framework adapters consume memory operations without depending on a concrete store. |
+| `MemoryRemote` | A dependency-free protocol for metadata, scoped slices and ordered journal batches. |
+| `nams` extra | An asynchronous HTTP implementation of `MemoryRemote` and the hosted REST client. |
+| `server` extra | An ASGI reference server over one operator-managed `Memory`. Bearer credentials identify the principal and its grants. |
 | `typescript/` | Independent TypeScript client for hosted Neo4j Agent Memory Service. |
 
 Portable Cypher and shared scope binding keep the backends aligned. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 is still a draft. Verify the store with `setup()` before use. Earlier version 2 drafts require a rebuild.

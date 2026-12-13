@@ -23,6 +23,10 @@ include::partial$generated/api-errors.adoc[tag=hierarchy]
 
 include::partial$generated/api-errors.adoc[tag=AgentMemoryError]
 
+include::partial$generated/api-errors.adoc[tag=RemoteError]
+
+See xref:how-to/connect-hosted-service.adoc[] for HTTP status handling.
+
 include::partial$generated/api-errors.adoc[tag=ConfigError]
 
 include::partial$generated/api-errors.adoc[tag=EmbeddingLengthError]

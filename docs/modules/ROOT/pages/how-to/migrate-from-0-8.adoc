@@ -4,7 +4,7 @@
 include::partial$unreleased.adoc[]
 
 Use this guide to move an application written for version 0.8 of {product} to 1.0.
-1.0 keeps the package name and the import name, `neo4j_agent_memory`, but it is a different library: none of 0.8's entry points exist in it, it has no layer that translates 0.8's calls, and it does not open a database that 0.8 wrote.
+1.0 keeps the package name and the import name, `neo4j_agent_memory`, but changes the API and stored graph. There is no automatic translation of 0.8 calls or data.
 Migrating means rewriting the calls into memory and, if you want to keep what 0.8 stored, copying it into a new store.
 Why 1.0 is a rewrite and what it kept from 0.8 is explained in xref:explanation/hosted-service-and-0-8.adoc[].
 
@@ -22,8 +22,12 @@ While you migrate, keep 1.0 in a virtual environment of its own, and keep 0.8 wh
 
 == Know what 0.8 code does in 1.0
 
-0.8 code stops at its first import.
-This script imports four of 0.8's top-level names and three of its modules, then constructs `EmbeddingConfig`, a name both versions export, with 0.8's fields:
+For a direct database connection, use `Memory` with `Neo4jStore` or `RelateStore`.
+The name `MemoryClient` now refers to an optional HTTP client.
+Install the `nams` extra before importing it. Supplying 0.8's Bolt settings raises `ConfigError` with migration instructions.
+See xref:how-to/connect-hosted-service.adoc[].
+
+This script tries three of 0.8's removed top-level names and two of its removed modules, then constructs `EmbeddingConfig`, a name both versions export, with 0.8's fields:
 
 [source,python]
 ----
@@ -35,21 +39,21 @@ include::example$migrate-from-0-8/old_names.py[tags=**]
 include::example$migrate-from-0-8/old_names.out[]
 ----
 
-* *Removed names* raise `ImportError`: `MemoryClient`, `MemorySettings`, `BoltSettings`, `NamsSettings`, `connect`, `MemoryIntegration`, `Neo4jClient`, `SchemaManager` and the other names 0.8 exported for its client, settings, providers, ontology and graph export.
-* *Removed modules* raise `ModuleNotFoundError`: `neo4j_agent_memory.integrations` and everything under it, `neo4j_agent_memory.mcp`, `neo4j_agent_memory.nams`, `neo4j_agent_memory.cli`, `neo4j_agent_memory.config.settings` and the others. In 1.0, `neo4j_agent_memory.config` is a module, not a package.
+* *Removed names* raise `ImportError`: `MemorySettings`, `BoltSettings`, `NamsSettings`, `connect`, `MemoryIntegration`, `Neo4jClient`, `SchemaManager` and the other names 0.8 exported for its client, settings, providers, ontology and graph export.
+* *Removed modules* raise `ModuleNotFoundError`: `neo4j_agent_memory.integrations` and everything under it, `neo4j_agent_memory.mcp`, `neo4j_agent_memory.cli`, `neo4j_agent_memory.config.settings` and the others. In 1.0, `neo4j_agent_memory.config` is a module, not a package.
 * *Names that exist in both versions* import without error and are different classes: `Message`, `Conversation`, `Entity`, `Fact`, `Preference`, `Relationship`, `ToolCall`, `ToolStats`, `MemoryConfig`, `EmbeddingConfig`, `SearchConfig`, `SchemaError` and `NotFoundError`. Code that uses them gets past the import and fails later, on 0.8's fields or arguments, as `EmbeddingConfig` does above. 0.8's `ReasoningTrace` and `ReasoningStep` are `Trace` and `Step` in 1.0.
 
 [NOTE]
-.Known limit: the errors do not name the replacement
+.Known limit: errors for removed imports do not name the replacement
 ====
-An `ImportError` or `ModuleNotFoundError` from a 0.8 name is Python's own: it does not say that the name belonged to 0.8 or what replaces it in 1.0.
+An `ImportError` or `ModuleNotFoundError` from one of the removed names is Python's own: it does not say that the name belonged to 0.8 or what replaces it in 1.0.
 Use the table in the next section to find the replacement.
 ====
 
 == Map 0.8's calls to 1.0's
 
-The table gives the 1.0 name for each of 0.8's main calls; the example after it makes the same calls in 1.0.
-In 1.0 every call that reads or writes memory takes a `Scope`: the user the memory belongs to and, where it matters, the conversation (xref:how-to/scope-memory.adoc[]).
+For direct store connections, the table gives the 1.0 name for each of 0.8's main calls; the example after it makes the same calls in 1.0.
+In the examples each call that reads or writes memory takes a `Scope`: the user the memory belongs to and, where it matters, the conversation (xref:how-to/scope-memory.adoc[]).
 In 0.8, short-term and reasoning calls took a `session_id` string, and entities and facts took no user at all.
 
 [cols="3,3,4",options="header"]
@@ -143,8 +147,8 @@ Facts, preferences, entities and traces reach the context through sections that 
 
 These parts of 0.8 have no counterpart in 1.0:
 
-* *The hosted service backend*: `backend="nams"`, `NamsSettings`, `NamsMemoryClient`, `client.auth` and the `MEMORY_API_KEY` variable. 1.0 contains no client for the hosted Neo4j Agent Memory Service.
-* *Client-wide calls*: `get_stats`, `get_graph`, `get_locations`, and the accessors `users`, `buffered`, `consolidation`, `eval`, `schema` (with its `adopt_existing_graph`) and `ontology`. 1.0 has no ontology API or store; the nearest thing is `extract.schema`, which gives the extract stage a neo4j-graphrag graph schema (xref:reference/configuration.adoc[]).
+* *The hosted service backend switch* and related settings, including `backend="nams"`, `NamsSettings`, `NamsMemoryClient` and `client.auth`. For HTTP connections use the separate `MemoryClient` in the `nams` extra.
+* *Client-wide calls*: `get_stats`, `get_graph`, `get_locations`, and the accessors `users`, `buffered`, `consolidation`, `eval`, `schema` (with its `adopt_existing_graph`) and `ontology`. See xref:how-to/ontologies-per-agent.adoc[] for 1.0's per-agent schemas.
 * *Calls of the namespaces*: `create_conversation` (1.0 creates a conversation with its first message or trace), `list_conversations` across users, `get_conversation_summary`, `get_observations`, `get_reflections`, `extract_entities_from_session`, `wait_for_extraction` (in 1.0, `flush()` returns when nothing is pending), `get_preferences_for`, `get_facts_about`, `supersede_preference`, `get_entity_relationships`, `get_entity_provenance`, `set_entity_feedback`, `get_entity_history`, `search_steps` and `link_trace_to_message`.
 * *Features*: buffered writes (`write_mode`), geocoding, enrichment, the streaming trace recorder `StreamingTraceRecorder`, the MCP server `Neo4jMemoryMCPServer`, and the `neo4j-agent-memory` command.
 
@@ -280,8 +284,11 @@ This is read from the packages' requirements and imports; it was not run.
 |`MemorySettings.search`, `memory`
 |`SearchConfig`, `ContextConfig` and the other sections of `MemoryConfig`; the values are not the same (xref:reference/configuration.adoc[]).
 
-|`MemorySettings.geocoding`, `enrichment`, `nams`, `backend`; `MEMORY_API_KEY`, `MEMORY_ENDPOINT`, `MEMORY_WORKSPACE_ID`
+|`MemorySettings.geocoding`, `enrichment`, `nams`, `backend` and `MEMORY_WORKSPACE_ID`
 |None.
+
+|`MEMORY_API_KEY` and `MEMORY_ENDPOINT`
+|Use the key and endpoint with the `nams` extra. The direct store API ignores them.
 |===
 
 == Pitfalls
