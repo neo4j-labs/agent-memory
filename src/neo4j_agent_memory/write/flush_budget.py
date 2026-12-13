@@ -7,6 +7,7 @@ import time
 from typing import TYPE_CHECKING, Any, Mapping
 
 from neo4j_agent_memory.model_calls import Usage, estimate_tokens
+from neo4j_agent_memory.write.leases import FlushLeases
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -42,6 +43,7 @@ class FlushBudget:
 
     def __init__(self, memory: Memory) -> None:
         self.memory = memory
+        self.leases = FlushLeases(memory)
         self.calls = 0
         self.tokens = 0
         self.count_tokens = memory.config.flush.max_input_tokens is not None

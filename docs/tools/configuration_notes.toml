@@ -167,6 +167,8 @@ max_input_tokens = "Input tokens one `flush()` may send: with a `ModelCaller` gi
 deadline_seconds = "Seconds from the start of one `flush()` call. Checked, and a flush deferred, as `max_model_calls` is; the work in flight when the deadline passes still finishes and is written. `None`: no deadline."
 call_timeout_seconds = "Seconds each stage chat call may take, each try of a window separately. A call that runs past it fails as a timeout: retried like any window failure, and never counted towards `max_failures`, while the ledger records a failed request. `None`: wait for the LLM, whose own client timeout applies."
 
+lease_seconds = "Seconds a claim on a stage cursor or per-user analysis record lasts without renewal. Allow enough time for a pass including retries. After a worker crashes, another can claim its work at expiry. Keep workers’ clocks aligned."
+
 [distill]
 _about = "The distill stage: a model turns windows of messages into statements (facts, preferences, instructions and decisions)."
 _needs = "An LLM with structured output, given to `Memory` as `llm`."

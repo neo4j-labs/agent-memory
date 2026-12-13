@@ -41,7 +41,7 @@ class Recorder:
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 18, "embeddingModel": None, "embeddingDimensions": 8}]
         if "RETURN m.origin AS origin" in cypher:
             return [{"origin": "store:test"}]
         if " RETURN " in cypher and "DELETE " not in cypher:
@@ -86,22 +86,21 @@ async def fill(store: Any, user: str, prefix: str) -> dict[str, str]:
     # explicit relation with no sourceMessages.
     await store.write(
         "MATCH (a:Entity {id: $a}), (b:Entity {id: $b}), (c:Entity {id: $c}) "
-        "MERGE (a)-[r:KNOWS]->(b) SET r.sourceMessages = [$m1, $m2] "
-        "MERGE (a)-[q:LIVES_WITH]->(c) SET q.sourceMessages = [$m1] "
-        "MERGE (b)-[:WORKS_WITH]->(c)",
+        "MERGE (a)-[r:KNOWS]->(b) SET r.id=$a + ':knows', r.sourceMessages = [$m1, $m2] "
+        "MERGE (a)-[q:LIVES_WITH]->(c) SET q.id=$a + ':lives', q.sourceMessages = [$m1] "
+        "MERGE (b)-[s:WORKS_WITH]->(c) SET s.id=$b + ':works'",
         {"a": ids["Dmitri"], "b": ids["Eva"], "c": ids["Femi"], "m1": first, "m2": ids["m:c2:a"]})
     # Verbatim rules as ADR 0103 writes them: one from c1's message only, one from messages of
     # both conversations, and one grounded in nothing (left as it is).
     await store.write(
-        "MATCH (m1:Message {id: $m1}), (m2:Message {id: $m2}) "
-        "CREATE (only:Statement:Rule {id: $only, userId: $u, text: 'only in the first'}) "
-        "CREATE (both:Statement:Rule {id: $both, userId: $u, text: 'in both'}) "
-        "CREATE (none:Statement:Rule {id: $none, userId: $u, text: 'grounded in nothing'}) "
-        "CREATE (only)-[:GROUNDED_IN {sourceType: 'Message'}]->(m1) "
-        "CREATE (both)-[:GROUNDED_IN {sourceType: 'Message'}]->(m1) "
-        "CREATE (both)-[:GROUNDED_IN {sourceType: 'Message'}]->(m2)",
-        {"m1": first, "m2": ids["m:c2:a"], "u": user, "only": f"rule-only-{user}", "both": f"rule-both-{user}",
-         "none": f"rule-none-{user}"})
+        "CREATE (:Statement:Rule {id: $only, identifier: $only, userId: $u, text: 'only in the first'}) "
+        "CREATE (:Statement:Rule {id: $both, identifier: $both, userId: $u, text: 'in both'}) "
+        "CREATE (:Statement:Rule {id: $none, identifier: $none, userId: $u, text: 'grounded in nothing'})",
+        {"u": user, "only": f"rule-only-{user}", "both": f"rule-both-{user}", "none": f"rule-none-{user}"})
+    await store.write(Q.STATEMENT_GROUNDING_TO_MESSAGE, {"links": [
+        {"sourceId": f"rule-{rule}-{user}", "targetId": message, "props": {"sourceType": "Message"}}
+        for rule, message in (("only", first), ("both", first), ("both", ids["m:c2:a"]))
+    ]})
     return ids
 
 
@@ -293,6 +292,31 @@ async def test_a_read_only_memory_refuses_forget(store, scope):
 
     with pytest.raises(ReadOnlyError):
         await Memory(store, None, BASE, read_only=True).forget(scope)
+
+
+async def test_forget_waits_for_a_different_memorys_live_lease(store):
+    from test_forget_write_barrier import DelayedStage
+    from neo4j_agent_memory.write import runner
+
+    worker, eraser = Memory(store), Memory(store)
+    await worker.setup()
+    await worker.remember(Scope("alice", conversation_id="a"), [{"role": "user", "content": "delayed work"}])
+    stage = DelayedStage("late")
+    processing = asyncio.create_task(runner.flush(worker, stages=[stage]))
+    await asyncio.wait_for(stage.started.wait(), 10)
+    erasing = asyncio.create_task(eraser.forget(Scope("alice")))
+    try:
+        async with asyncio.timeout(10):
+            while not await store.read(Q.FORGET_JOB, {"jobId": "forget:alice"}):
+                await asyncio.sleep(0.01)
+        # The user is already hidden, but no deletion may discard the peer's lease.
+        await asyncio.sleep(0.1)
+        assert not erasing.done()
+        assert await store.read(Q.FLUSH_USER_LEASES, {"userId": "alice"})
+    finally:
+        stage.release.set()
+        await asyncio.wait_for(asyncio.gather(processing, erasing), 30)
+    assert await store.read("MATCH (n {userId: 'alice'}) RETURN count(n) AS n", {}) == [{"n": 0}]
 
 
 @pytest.mark.parametrize("batched", [False, True])

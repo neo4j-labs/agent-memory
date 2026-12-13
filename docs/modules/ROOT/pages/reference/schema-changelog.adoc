@@ -38,7 +38,8 @@ On one `PipelineMeta` node with `id` `schema` and `workspaceId` the empty string
 
 == What `setup()` does with a store
 
-`setup()` (also `Memory.setup()`) changes a store only when the store is empty, and, in one case, to record the embedding model.
+`setup()` (also `Memory.setup()`) creates the schema on an empty store.
+On a writable existing store, it can record a missing embedding model and add constraints for newly allowed relationship types.
 It never alters a store at another version: it raises an exception and leaves the store as it was.
 It returns a `SchemaStatus`, whose `action` is `created` or `verified`.
 
@@ -51,7 +52,9 @@ It returns a `SchemaStatus`, whose `action` is `created` or `verified`.
 Action `created`.
 
 |At the library's version and draft
-|Checks the embedding configuration against the store, and that every index and constraint of the version exists and none failed to build, raising `SchemaError` naming any that does not; it changes nothing.
+|Checks the embedding configuration, the indexes and constraints of the version and the presence of each node's key properties.
+`SchemaError` names missing or failed schema objects and reports missing node keys by label and count.
+If `long_term.allowed_relations` includes extra types, it creates any missing constraints for those types. A read-only check raises `SchemaError` if they are missing.
 Action `verified`.
 If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
 
@@ -118,13 +121,16 @@ The second brings a store at version 1 to version 2, draft {schema-draft}.
 A uniqueness constraint cannot be created while two nodes of its label share a value, on either engine, so it first looks, reading only, for what would make one fail: for every key version 2 adds, the values held by more than one node; an `Alias` whose `entityId` or `norm` is not a string; and an `Alias` id, as the step would derive it from `entityId` and `norm`, that more than one alias would then hold (a repeated pair, two pairs whose parts join to the same text, or an alias already holding that id).
 When there are any it raises `SchemaError` naming each with its counts, and changes nothing; the store stays at version 1 until they are removed or corrected and `migrate()` runs again.
 Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names, in batches (an alias whose entity is shared gets an `id` and no `userId`; one whose entity is gone keeps the `userId` it holds, if any; one missing `entityId` or `norm` gets neither); drops each range index version 1 keeps on a key and creates the key's constraint in its place; and creates the indexes version 2 adds.
-A store written by the hosted service goes through both steps in one call; when its ids repeat, it is left at version 1 with the report.
+The step checks for duplicate relationship ids before writing, including ids it would derive for `THROUGH` and `GROUNDED_IN`.
+It fills in missing ids on those two types in batches.
+A store written by the hosted service goes through both steps in one call. When its ids repeat, it is left at version 1 with the report.
+After migration, run `setup()` and check for missing node keys. A hosted writer may have omitted `Entity.key`, which migration cannot infer reliably.
 How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
 
 == Version 2 (draft {schema-draft})
 
 The schema version of this release, in development.
-An empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
+With the default configuration, an empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
 It is version 1 with these changes:
 
 * Range indexes on `space` speed up reads of `Conversation`, `ReasoningTrace`, `Message`, `Statement`, `Entity`, `Reflection` and `Community` records.
@@ -134,6 +140,9 @@ It is version 1 with these changes:
 * A `PipelineMeta` record with id `store` and empty `workspaceId` carries the store's `origin`.
 * Each memory has an `identifier`, `rev`, `revAt` and, after an edit, `parentRevs`. Each memory label has its own uniqueness constraint on `identifier`. Skill versions carry `rev` and `parentRevs`. Migration assigns missing identities in batches.
 * A `MemoryRevision` is unique by `identifier` and `rev` together. It holds an earlier statement revision or an additional head, linked by `EARLIER_REVISION`. Concurrent heads share a `conflictId`.
+* `INCLUDES`, `THROUGH`, `GROUNDED_IN`, `RELATED_TO` and typed entity relationships have unique ids per type.
+The path id and position distinguish repeated occurrences of an entity. Both endpoint labels and ids plus the role distinguish grounding links.
+Activating an ontology creates constraints for its relationship types. These constraints remain when you switch ontologies.
 
 * a uniqueness constraint on the key of every label the library writes that had none: `id` on `Conversation`, `Message`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Observation`, `Reflection`, `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `DistillationRun`, `Community`, `EntityPath` and `Alias`, and `toolName` on `Tool`. On Neo4j, two writers creating the same node at the same moment make one node. Where version 1 has a range index on the key, the constraint's own index takes its place, under the constraint's name;
 * range indexes on `Community.userId`, `EntityPath.userId`, `Reflection.userId`, `Skill.userId`, `Alias.userId` and `Entity.mergedInto`, which reading or forgetting a user's communities, paths, reflections, skills and aliases, and merged-away entities, use;

@@ -815,7 +815,7 @@ A coroutine: call it with `await`.
 |`read_only` is `True` and the store is empty.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record; an index or constraint of the store's schema version is missing (nothing is re-created); an index failed or did not come online within `index_timeout`; or `migrations` is inconsistent.
+|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
@@ -889,7 +889,7 @@ A coroutine: call it with `await`.
 |The store was opened read-only and would have to be written: it is at an older schema version, or it is empty. Nothing is written.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record and no data of the hosted service's schema; its schema record holds an invalid version; a version 1 store holds duplicate values of a key that version 2 makes unique, or aliases whose `entityId` or `norm` is not a string (the message names each label, key and count, and the store is left at version 1, unchanged); an index failed or did not come online within `index_timeout`; or no migration leads from the store's version.
+|The store has an unknown schema, an invalid version or no migration path, or an index failed to come online within `index_timeout`. The step from version 1 also reports duplicate node or relationship keys, including prospective keys, malformed aliases and links whose ids cannot be derived. It leaves the version 1 store unchanged in these cases.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

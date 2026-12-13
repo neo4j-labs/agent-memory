@@ -669,9 +669,12 @@ class FlushConfig:
     deadline_seconds: float | None = None
     # Seconds each stage chat call may take (each try separately). None: wait for the LLM.
     call_timeout_seconds: float | None = None
+    # Time another flusher waits for a claim whose holder stopped renewing it.
+    lease_seconds: int = 300
 
     def __post_init__(self) -> None:
-        _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes")
+        _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes",
+                        "lease_seconds")
         _check_optional_positive("flush", self, "max_model_calls", "max_input_tokens")
         _check_optional_positive_number("flush", self, "deadline_seconds", "call_timeout_seconds")
 

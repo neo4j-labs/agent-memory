@@ -27,7 +27,9 @@ class _WriteIntent:
 
 
 class ForgetJobs:
-    def __init__(self, store: Callable[[], GraphStore], batch_nodes: int | None) -> None:
+    def __init__(self, store: Callable[[], GraphStore], batch_nodes: int | None, now: Callable[[], datetime]) -> None:
+        self.now = now
+        self._local_holders: set[str] = set()
         self._store = store
         self.batch_nodes = batch_nodes
         self._active_jobs: set[str] = set()
@@ -76,11 +78,15 @@ class ForgetJobs:
         return self._active_jobs | self._during_flush | {row["id"][len(_FORGET_PREFIX):] for row in rows}
 
     @asynccontextmanager
-    async def flush(self) -> AsyncIterator[None]:
+    async def flush(self, holder: str | None = None) -> AsyncIterator[None]:
         self._flushes += 1
+        if holder is not None:
+            self._local_holders.add(holder)
         try:
             yield
         finally:
+            if holder is not None:
+                self._local_holders.remove(holder)
             self._flushes -= 1
             if not self._flushes:
                 self._during_flush.clear()
@@ -131,10 +137,22 @@ class ForgetJobs:
             for intent in self._intents.get(user, ()):
                 intent.forgotten = True
             hide_retrievals()
+            # Erasing progress also deletes the lease. Drain other workers before
+            # the first deletion, including on resumption of an interrupted job.
+            await self.wait_for_leases(user)
             await prepare()
             await self._finish(scope, job, context)
         finally:
             self._active_jobs.remove(user)
+
+    async def wait_for_leases(self, user: str) -> None:
+        """Local work is already cancelled by the in-process write barrier."""
+        while True:
+            rows = await self.store.read(Q.FLUSH_USER_LEASES, {"userId": user or None})
+            if not any(row["leaseHolder"] not in self._local_holders and row["leaseUntil"] > self.now()
+                       for row in rows):
+                return
+            await asyncio.sleep(0.05)
 
     async def _finish(self, scope: Scope, job: dict[str, str], context: dict) -> None:
         steps = Q.user_forget_steps()

@@ -160,6 +160,8 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 It returns nothing; an unknown or already forgotten scope is not an error.
 
 By default, forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
+Before deleting progress the job waits for other workers to release the user's flush leases or for those leases to expire.
+The same `Memory` discards its own in-flight work for the user without waiting for model calls.
 Calling `forget()` for the same user resumes its job.
 `neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished.
 Completion clears the progress marker and keeps the job record as evidence of erasure.

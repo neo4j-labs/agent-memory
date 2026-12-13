@@ -28,6 +28,7 @@ from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
 from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema.shared import grounding_id, through_id
 from neo4j_agent_memory.scope import Scope
 
 # --- Schema record and introspection ------------------------------------------
@@ -1092,6 +1093,42 @@ MESSAGES_THROUGH_COUNT = (
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) RETURN count(m) AS n"
 )
 
+# Write a property in terms of itself to acquire the node lock *before* reading the
+# lease predicate. Two writers can find the same existing MERGE target concurrently.
+# The first claim may precede any progress. Keep identity for reset and erasure.
+_LEASE_ROW = (
+    # An erase job can start after discovery and before this claim. Check again
+    # in the claim statement so the worker does not start stale delayed work.
+    "WITH p OPTIONAL MATCH (job:PipelineMeta {id: $jobId, workspaceId: ''}) "
+    "RETURN job.nextStatement AS erasing, p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
+    "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
+    "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
+    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
+)
+FLUSH_CLAIM = (
+    "MERGE (p:PipelineMeta {id: $recordId, workspaceId: ''}) ON CREATE SET p += $identity "
+    "SET p.id = p.id WITH p "
+    "WHERE p.leaseUntil IS NULL OR p.leaseUntil <= $now OR p.leaseHolder = $leaseHolder "
+    "SET p.leaseHolder = $leaseHolder, p.leaseUntil = $leaseUntil " + _LEASE_ROW
+)
+# A GraphStore wrapper with only the public protocol has no write-with-result.
+FLUSH_CLAIM_READ = (
+    "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) WHERE p.leaseHolder = $leaseHolder " + _LEASE_ROW
+)
+FLUSH_RELEASE = (
+    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
+    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
+    "REMOVE p.leaseHolder, p.leaseUntil WITH p "
+    "WHERE p.updatedAt IS NULL AND p.lockedAt IS NULL AND p.throughIndex IS NULL AND p.runConfig IS NULL "
+    "DELETE p"
+)
+FLUSH_USER_LEASES = scoped(" UNION ALL ".join(
+    f"MATCH (p:PipelineMeta) WHERE p.workspaceId = '' AND p.id STARTS WITH '{prefix}' AND {_in_user('p')} "
+    "AND p.leaseHolder IS NOT NULL AND p.leaseUntil IS NOT NULL "
+    "RETURN p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil"
+    for prefix in (v1.STAGE_CURSOR_ID_PREFIX, v1.ANALYSIS_ID_PREFIX)
+))
+
 # Every cursor property is set from $cursor; a null value removes the property.
 CURSOR_WRITE = "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor"
 
@@ -1392,7 +1429,7 @@ SAME_AS_UPDATE = scoped(
 SAME_AS_CREATE = scoped(
     f"MATCH (a:Entity {{id: $fromId}}), (b:Entity {{id: $toId}}) WHERE {_in_user('a')} AND {_in_user('b')} "
     "AND NOT EXISTS { MATCH (a)-[:SAME_AS]-(b) } "
-    "CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now"
+    "MERGE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now"
 )
 
 # NAMS materialises an Alias node per surface form on merge (norm and entityId). Since schema
@@ -1957,12 +1994,12 @@ USER_REFLECTION_GROUNDED_IN_REFLECTIONS = (
     "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
     "MATCH (t:Reflection) WHERE t.id IN $sourceIds AND t.id <> r.id AND ((t.conversationId IS NULL AND t.userId = $userId) "
     "OR EXISTS { MATCH (c:Conversation)-[:HAS_REFLECTION]->(t) WHERE c.userId = $userId }) "
-    "MERGE (r)-[:GROUNDED_IN]->(t)"
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
 )
 USER_REFLECTION_GROUNDED_IN_OBSERVATIONS = (
     "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
     "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(t:Observation) WHERE c.userId = $userId AND t.id IN $sourceIds "
-    "MERGE (r)-[:GROUNDED_IN]->(t)"
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
 )
 USER_REFLECTIONS_DELETE = (
     "MATCH (r:Reflection) WHERE r.id IN $reflectionIds AND r.conversationId IS NULL " + delete_with_revisions("r")
@@ -2806,7 +2843,8 @@ def _grounding_write(source: str, target: str) -> str:
     statement per pair of labels, so no label is interpolated from data."""
     return (
         f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
-        "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props"
+        f"WITH row, a, x, {grounding_id('a', 'x', 'row.props.role')} AS linkId "
+        "MERGE (a)-[r:GROUNDED_IN {id:linkId}]->(x) SET r += row.props"
     )
 
 
@@ -3298,7 +3336,7 @@ for _label in _STRUCT_LABELS:
         STRUCT_EDGES_WRITE[(_label, _other)] = globals()[f"STRUCT_EDGES_WRITE_{_upper}_{_other.upper()}"] = (
             f"UNWIND $rows AS row MATCH (a:{_label} {{id: row.a}}) WHERE a.userId = $userId "
             f"MATCH (b:{_other} {{id: row.b}}) WHERE b.userId = $userId "
-            "CREATE (a)-[:STRUCT_SIMILAR {score: row.score, runHash: $runHash}]->(b)")
+            "MERGE (a)-[r:STRUCT_SIMILAR]->(b) SET r.score = row.score, r.runHash = $runHash")
     STRUCT_NEIGHBOURS[(_label, "message")] = globals()[f"STRUCT_NEIGHBOURS_FROM_{_upper}_TO_MESSAGE"] = scoped(
         f"MATCH (s:{_label})-[r:STRUCT_SIMILAR]->(t:Message) WHERE s.id IN $seedIds AND s.userId = $userId "
         f"AND {_in_user('t')} AND {_in_conversation('t')} RETURN s.id AS seedId, t.id AS id, r.score AS score "
@@ -3339,7 +3377,7 @@ PATHS_WRITE = (
     "p.length = row.length, p.entityIds = row.entityIds, p.weight = row.weight, p.runHash = $runHash, p.updatedAt = $now "
     "WITH p, row UNWIND range(0, size(row.entityIds) - 1) AS i "
     "MATCH (e:Entity {id: row.entityIds[i]}) WHERE e.userId = $userId "
-    "MERGE (p)-[:THROUGH {position: i}]->(e)"
+    "MERGE (p)-[link:THROUGH {position: i}]->(e) ON CREATE SET link.id = " + through_id("p", "i")
 )
 PATHS_THROUGH_ANCHORS = (
     "MATCH (p:EntityPath)-[:THROUGH]->(e:Entity) WHERE p.userId = $userId AND e.userId = $userId "
@@ -3531,8 +3569,8 @@ SUGGESTIONS_DELETE = "MATCH (a:Entity)-[r:SUGGESTED_RELATION]->() WHERE a.userId
 SUGGESTIONS_WRITE = (
     "UNWIND $rows AS row MATCH (a:Entity {id: row.a}) WHERE a.userId = $userId AND a.mergedInto IS NULL "
     "MATCH (b:Entity {id: row.b}) WHERE b.userId = $userId AND b.mergedInto IS NULL "
-    "CREATE (a)-[:SUGGESTED_RELATION {id: row.id, score: row.score, method: 'fastrp-knn', "
-    "commonNeighbours: row.common, runHash: $runHash, createdAt: $now}]->(b)"
+    "MERGE (a)-[r:SUGGESTED_RELATION]->(b) SET r.id = row.id, r.score = row.score, r.method = 'fastrp-knn', "
+    "r.commonNeighbours = row.common, r.runHash = $runHash, r.createdAt = $now"
 )
 USER_SUGGESTIONS = (
     "MATCH (a:Entity)-[r:SUGGESTED_RELATION]->(b:Entity) WHERE a.userId = $userId "
@@ -3863,30 +3901,30 @@ class Workbench:
     )
     ONTOLOGY_CREATE = "CREATE (o:Ontology {id:$id, name:$name, source:$source, createdAt:$at, workspaceDefault:false})"
     ONTOLOGY_REVISE = (
-        "MATCH (o:Ontology {id:$id}) CREATE (o)-[:HAS_REVISION]->(r:OntologyRevision) SET r += $revision"
+        "MATCH (o:Ontology {id:$id}) CREATE (r:OntologyRevision) SET r += $revision MERGE (o)-[:HAS_REVISION]->(r)"
     )
     ONTOLOGY_ASSIGN = (
-        "MATCH (a:Agent {id:$agent}), (r:OntologyRevision {id:$revision}) CREATE (a)-[:USES_ONTOLOGY]->(r)"
+        "MATCH (a:Agent {id:$agent}), (r:OntologyRevision {id:$revision}) MERGE (a)-[:USES_ONTOLOGY]->(r)"
     )
     AGENT_CREATE = "CREATE (a:Agent {id: $agentId}) SET a += $props"
     AGENT_UPDATE = "MATCH (a:Agent {id: $agentId}) SET a += $props"
     CRITERIA = (
         "MATCH (a:Agent {id: $agentId}) CREATE (r:CriteriaRevision {id: $id}) SET r += $props "
-        "CREATE (a)-[:HAS_CRITERIA]->(r)"
+        "MERGE (a)-[:HAS_CRITERIA]->(r)"
     )
     VERDICT_APPEND = (
         "MATCH (c:Conversation {id: $conversationId}) "
-        "CREATE (c)-[:HAS_VERDICT]->(v:Verdict) SET v += $props"
+        "CREATE (v:Verdict) SET v += $props MERGE (c)-[:HAS_VERDICT]->(v)"
     )
     VERDICT_JUDGE = (
         "MATCH (c:Conversation {id: $conversationId}) WHERE toString(c.judgeRequestedAt) = $request "
         "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(j:Verdict) WHERE j.source = 'judge' AND j.createdAt >= c.judgeRequestedAt } "
-        "CREATE (c)-[:HAS_VERDICT]->(v:Verdict) SET v += $props REMOVE c.judgeFailures, c.judgeError"
+        "CREATE (v:Verdict) SET v += $props MERGE (c)-[:HAS_VERDICT]->(v) REMOVE c.judgeFailures, c.judgeError"
     )
     RUN_SET_CREATE = "CREATE (s:RunSet) SET s += $props"
     RUN_SET_INCLUDE = (
         "MATCH (s:RunSet {id: $id}) UNWIND $members AS member MATCH (c:Conversation {id: member.id}) "
-        "CREATE (s)-[:INCLUDES {id: member.key}]->(c)"
+        "MERGE (s)-[:INCLUDES {id: member.key}]->(c)"
     )
     MARKER = "CREATE (m:Marker {id: $id}) SET m += $props"
     DELETE_AGENT = (
@@ -3933,7 +3971,7 @@ AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(_in_user("c"), "coalesce
 AGENT_REFLECTION_GROUNDING = (
     "MATCH (r:Reflection {id:$reflectionId}) WHERE r.space = $space "
     "UNWIND $sourceIds AS source MATCH (t:Reflection|Observation {id:source}) WHERE t.space = $space "
-    "MERGE (r)-[:GROUNDED_IN]->(t)"
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
 )
 
 

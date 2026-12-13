@@ -102,3 +102,22 @@ def statements_of(objects: tuple[SchemaObject, ...], dimensions: int) -> tuple[s
 
 # How many rows one write of a migration step's backfill changes.
 BACKFILL_BATCH = 10_000
+
+
+def through_id(path: str, position: str) -> str:
+    """Cypher expression shared by the path writer and the schema migration."""
+    return f"{path}.id + ':' + toString({position})"
+
+
+def grounding_id(source: str, target: str, role: str = "''") -> str:
+    """Distinguish parallel roles and ids reused across endpoint labels.
+
+    Lengths delimit caller-supplied ids, including those containing colons.
+    Statement sublabels are never part of the key. Use the same expression
+    when checking a backfill, writing it and linking a newly created item.
+    """
+    def endpoint(node: str) -> str:
+        return (f"CASE WHEN {node}:Statement THEN 'Statement' ELSE labels({node})[0] END + ':' + "
+                f"toString(size({node}.id)) + ':' + {node}.id + ':'")
+
+    return f"{endpoint(source)} + {endpoint(target)} + coalesce({role}, '')"

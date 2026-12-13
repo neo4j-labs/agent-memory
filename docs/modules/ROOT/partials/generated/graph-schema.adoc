@@ -2,13 +2,13 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 17
+:schema-draft: 18
 :schema-label-count: 35
 :schema-written-label-count: 35
 :schema-relationship-type-count: 54
 :schema-index-count: 71
-:schema-constraint-count: 38
-:schema-statement-count: 109
+:schema-constraint-count: 49
+:schema-statement-count: 120
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -720,6 +720,16 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`leaseHolder`
+|STRING
+|on a leased cursor or analysis record
+|Random id of the flush that claimed this work. Cleared on release.
+
+|`leaseUntil`
+|ZONED DATETIME
+|on a leased cursor or analysis record
+|Expiry of the current claim. Another flush can claim the work at or after this time.
+
 |`erasedAt`
 |ZONED DATETIME
 |after a whole-user erasure
@@ -807,7 +817,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`conversationCreatedAt`
 |ZONED DATETIME
-|on cursors
+|on cursors with recorded progress
 |The conversation's `createdAt`.
 
 |`throughIndex`
@@ -822,17 +832,17 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`throughCount`
 |INTEGER
-|on cursors
+|on cursors with recorded progress
 |How many messages are at or before the cursor.
 
 |`prompt`
 |STRING
-|on cursors
+|on cursors with recorded progress
 |The prompt the stage processed them with.
 
 |`failures`
 |INTEGER
-|on cursors
+|on cursors with recorded progress
 |Consecutive failures on the next window.
 
 |`lastError`
@@ -4031,6 +4041,11 @@ What a node rests on: a reflection on the observations and reflections it was dr
 |===
 |Property |Type |Present |What it holds
 
+|`id`
+|STRING
+|always
+|Derived from both endpoints' labels and ids and the role, if any.
+
 |`sourceType`
 |STRING
 |from statements and skill parts
@@ -4337,6 +4352,11 @@ An entity path goes through an entity.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Derived from the path id and the entity's position in it.
 
 |`position`
 |INTEGER
@@ -4866,6 +4886,50 @@ A run selected when the set was created.
 
 |`includes_id`
 |`INCLUDES`
+|`id`
+
+|`rel_through_id`
+|`THROUGH`
+|`id`
+
+|`rel_grounded_in_id`
+|`GROUNDED_IN`
+|`id`
+
+|`rel_related_to_id`
+|`RELATED_TO`
+|`id`
+
+|`rel_works_at_id`
+|`WORKS_AT`
+|`id`
+
+|`rel_founded_by_id`
+|`FOUNDED_BY`
+|`id`
+
+|`rel_lives_in_id`
+|`LIVES_IN`
+|`id`
+
+|`rel_located_in_id`
+|`LOCATED_IN`
+|`id`
+
+|`rel_member_of_id`
+|`MEMBER_OF`
+|`id`
+
+|`rel_subsidiary_of_id`
+|`SUBSIDIARY_OF`
+|`id`
+
+|`rel_participated_in_id`
+|`PARTICIPATED_IN`
+|`id`
+
+|`rel_knows_id`
+|`KNOWS`
 |`id`
 
 |`statement_identifier`

@@ -90,6 +90,12 @@ class ResolveStructureStep:
             if user not in after.pairs and analyse.is_current(known.get(user), config, sizes.get(user, 0), 0.0):
                 run.count("users_current")
                 continue
+            record = await run.claim_user(user)
+            if record is None:
+                continue
+            if user not in after.pairs and analyse.is_current(record, config, sizes.get(user, 0), 0.0):
+                run.count("users_current")
+                continue
             # The judge's calls and the names' embeddings are the `resolve` stage's.
             inner = Run(memory, resolver, run.semaphore, run.selection, run.budget)
             try:

@@ -259,7 +259,28 @@ distinguish a later publication from a stale copy. Versions and steps record cov
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.
 
-### Version 2, draft 17 (2026-12-12)
+
+### Flush coordination (2026-12-12, no version or draft change)
+
+Stage cursors and per-user analysis records on `PipelineMeta` can carry the temporary
+`leaseHolder` and `leaseUntil` properties. The existing `(id, workspaceId)` key covers
+claims. No DDL, data migration or NAMS change is required. See [ADR 0349](../../../docs/adr/ADR/0349.md).
+
+### Draft 17 (2026-12-12)
+
+Relationship property uniqueness on `id` covers `RELATED_TO`, typed entity relations,
+`THROUGH`, `GROUNDED_IN` and `INCLUDES` (already constrained). Setup installs keys for
+additional allowlisted types. Activating an ontology installs keys for its types.
+Setup checks that nodes have every property required by their uniqueness constraints,
+including `Entity.key` on entities written by a hosted service.
+
+The step from version 1 checks existing and prospective relationship ids for
+duplicates before making changes and fills missing path and grounding ids in batches.
+See ADR 0351 and `tests/test_schema_v2.py`. NAMS needs a workspace migration.
+Its writers must supply the stable id on every `CREATE` of a keyed relationship
+and populate node keys, including the entity resolution key.
+
+### Draft 18 (2026-12-12)
 
 Curation adds uniqueness on `Proposal.id`. Each proposal records its evidence,
 destination and review decision. `PROPOSES` identifies the candidate and
@@ -270,4 +291,5 @@ withdrawals and tombstones. A skill version records whether the draft passed
 through a redaction hook. See the promotion, redaction and erasure tests.
 
 Rebuild earlier draft stores. Migration from version 1 checks proposal ids
-and creates the constraint and its backing index.
+and creates the constraint and its backing index. NAMS writers that support
+curation must maintain proposal ids and preserve the review and merge links.

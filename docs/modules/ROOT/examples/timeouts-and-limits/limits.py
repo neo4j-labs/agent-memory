@@ -25,7 +25,9 @@ async def main() -> None:
     # tag::deadline[]
     try:
         result = await memory.flush()
-        while result.deferred:  # a ceiling stopped it: the next flush() continues
+        while result.deferred:
+            if result.held:
+                await asyncio.sleep(1)
             result = await memory.flush()
     except ProcessingError as error:
         print("some windows failed; the next flush() tries them again:", error)

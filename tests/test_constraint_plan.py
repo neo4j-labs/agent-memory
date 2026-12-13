@@ -16,6 +16,18 @@ INDEX_STRICT = "CREATE INDEX probe_idx_id FOR (n:ConstraintProbe) ON (n.id)"
 CONSTRAINT = "CREATE CONSTRAINT probe_id FOR (n:ConstraintProbe) REQUIRE n.id IS UNIQUE"
 
 
+async def test_relationship_property_uniqueness_applies_across_different_endpoints(store):
+    try:
+        await store.write("CREATE CONSTRAINT probe_link_id FOR ()-[r:PROBE_LINK]-() REQUIRE r.id IS UNIQUE", {})
+        await store.write("CREATE (:ConstraintProbe)-[:PROBE_LINK {id:'one'}]->(:ConstraintProbe)", {})
+        with pytest.raises(Exception, match=r"(?i)probe_link_id|uniqueness|already exists"):
+            await store.write("CREATE (:ConstraintProbe)-[:PROBE_LINK {id:'one'}]->(:ConstraintProbe)", {})
+        assert await store.read("MATCH ()-[r:PROBE_LINK]->() RETURN r.id AS id", {}) == [{"id": "one"}]
+    finally:
+        await store.write("MATCH (n:ConstraintProbe) DETACH DELETE n", {})
+        await store.write("DROP CONSTRAINT probe_link_id IF EXISTS", {})
+
+
 async def test_a_uniqueness_constraint_needs_the_range_index_dropped_first(store):
     try:
         await store.write(INDEX, {})

@@ -105,8 +105,9 @@ async def test_pending_user_text_never_reaches_summary_redaction(store, config):
     await memory.flush()
     # A cross-run reflection may have no user on it. Follow its grounding.
     await store.write(
-        "MATCH (o:Observation) CREATE (r:Reflection {id:'period', rev:'r', agentId:'a', space:'agent:a', "
-        "content:'private'})-[:GROUNDED_IN]->(o)", {})
+        "MATCH (o:Observation) CREATE (r:Reflection {id:'period', identifier:'period-identifier', "
+        "rev:'r', agentId:'a', space:'agent:a', content:'private'})"
+        "-[:GROUNDED_IN {id:'period:' + o.id}]->(o)", {})
     await store.write(Q.FORGET_JOB_START, {"jobId": "forget:sam"})
 
     def redact(text):

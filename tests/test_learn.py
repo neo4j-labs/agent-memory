@@ -601,7 +601,7 @@ async def test_decisions_are_written_with_their_links_and_replaced_on_redistilla
     again = await make(store, ON.with_values({"learn.rules": True, "learn.prompt": "skills-v2", "learn.decisions": True}))
     assert "precedents" not in (await again.learn(Scope("u1"))).stage("learn").written  # checked once
     # Re-distilled with a reply that has no decisions: the learned ones are pruned, a distilled one stays.
-    await memory.store.write("CREATE (:Statement:Decision {id: 'explicit-d', userId: 'u1', text: 'Chose trains.', "
+    await memory.store.write("CREATE (:Statement:Decision {id: 'explicit-d', identifier:'explicit-d', userId: 'u1', text: 'Chose trains.', "
                              "chosen: 'trains', alternatives: ['planes']})", {})
     quiet_model = LearnLLM(lambda system, records: learn_reply(records, decisions=False), model_name="m2")
     quiet = await make(store, ON.with_values({"learn.rules": True, "learn.prompt": "skills-v2", "learn.decisions": True}), llm=quiet_model)
@@ -635,7 +635,7 @@ async def test_a_reused_decision_id_keeps_nothing_of_the_old_decision(store):
     assert first.written["precedents"] == 1 and first.written["decision_rules"] == 2
     ids = [r["id"] for r in await memory.store.read("MATCH (d:Statement) WHERE d:Decision RETURN d.id AS id ORDER BY id", {})]
     # A decision from elsewhere that took a learned one as its precedent.
-    await memory.store.write("MATCH (p:Statement {id: $p}) CREATE (:Statement:Decision {id: 'other-d', userId: 'u1', "
+    await memory.store.write("MATCH (p:Statement {id: $p}) CREATE (:Statement:Decision {id: 'other-d', identifier:'other-d', userId: 'u1', "
                              "text: 'Chose trains.', chosen: 'trains', alternatives: ['planes'], precedentCheckedAt: $t})"
                              "-[:HAS_PRECEDENT {method: 'similar', score: 0.9}]->(p)", {"p": ids[0], "t": T0})
     again = await make(store, cfg, llm=LearnLLM(_changed_decisions, model_name="m2"))

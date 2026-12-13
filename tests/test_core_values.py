@@ -188,6 +188,7 @@ def test_config_values_have_dotted_names():
         "flush.max_input_tokens": None,
         "flush.deadline_seconds": None,
         "flush.call_timeout_seconds": None,
+        "flush.lease_seconds": 300,
         "distill.enabled": False,
         "distill.model": None,
         "distill.prompt": "distill-v1",
