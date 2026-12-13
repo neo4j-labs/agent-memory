@@ -175,7 +175,7 @@ class Outbox:
                 return PushReport()
             source = await record(memory)
             peer = await remote.identify()
-            if not source or peer.origin != source["origin"] or peer.agent_id != source["agentId"]:
+            if not source or peer.origin != source["origin"] or peer.agent_id != source["agent"]:
                 raise ScopeError("remote does not match the local slice")
             size = memory.config.outbox.batch
             totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
