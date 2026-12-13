@@ -143,7 +143,22 @@ class _Selection:
             "MATCH (:Conversation {agentId:$agent})-[:HAS_MESSAGE]->(:Message)-[:MENTIONS]->(e:Entity) "
             "RETURN DISTINCT e.id AS id", {"agent": agent})
         self.mentioned = {row["id"] for row in rows}
+        self._sources()
         await self._links()
+
+    def _sources(self) -> None:
+        """Keep a shared claim readable without disclosing its private source ids."""
+        for (label, _), node in self.nodes.items():
+            if label not in ("Statement", "Observation", "Reflection"):
+                continue
+            props = node["props"]
+            for field, source in (("conversationId", "Conversation"), ("traceId", "ReasoningTrace")):
+                if field in props and (source, props[field]) not in self.nodes:
+                    del props[field]
+            for field, sources in (("sourceMsgIds", ("Message",)), ("sourceObsIds", ("Observation",)),
+                                   ("sourceIds", ("Observation", "Reflection"))):
+                if field in props:
+                    props[field] = [i for i in props[field] if any((kind, i) in self.nodes for kind in sources)]
 
     async def _links(self) -> None:
         selected = defaultdict(list)
