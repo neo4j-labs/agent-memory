@@ -2,7 +2,7 @@
 
 import pytest
 
-from neo4j_agent_memory import Memory, Scope, VisibilityError, queries as Q
+from neo4j_agent_memory import Memory, NotFoundError, Scope, VisibilityError, queries as Q
 from support.recording import dump
 
 
@@ -65,6 +65,108 @@ async def test_forget_memory_scrubs_pending_summary_copy(store, config, active_r
     for row in rows:
         await memory.forget_memory(W, row["id"], reason="user_request", rev=row["rev"] if active_revision else None)
     assert not await store.read("MATCH (p:Proposal) RETURN p.id", {})
+
+
+@pytest.mark.parametrize("level", ["team", "workspace", "team-then-workspace"])
+async def test_forget_published_summary_revision_scrubs_every_review_copy(store, config, level):
+    from test_curation_exit import reviewer
+    from test_curation_proposals import W, evidence
+    from write_fakes import ScriptedLLM
+
+    settings = {"agents.enabled": True, "curation.enabled": True, "summarize.enabled": True,
+                "summarize.reflect_min_observations": 1, "curation.redact": lambda text: text}
+    memory = Memory(store, config=config.with_values(settings),
+                    llm=ScriptedLLM(by_format={"Summary": lambda _: '{"summary":"Private text"}'}))
+    await memory.setup()
+    await evidence(memory, "sam", "a")
+    await memory.flush()
+    session = reviewer(memory, team="red")
+    pending = await memory.review.pending(W, kind="promotion")
+    assert {row.item_kind for row in pending} == {"observation", "reflection"}
+    for row in pending:
+        await session.review.decide(row.id, "promote", level="workspace" if level == "workspace" else "team")
+        if level == "team-then-workspace":
+            await session.curation.promote([row.item_id])
+    summaries = await store.read(
+        "MATCH (n:Observation|Reflection) WHERE n.curated=true RETURN n.identifier AS id, n.rev AS rev", {})
+    assert len(summaries) == 2
+    for item in summaries:
+        await memory.forget_memory(W, item["id"], rev=item["rev"], reason="legal", by="editor")
+        with pytest.raises(NotFoundError):
+            await memory.lookup(W, item["id"])
+    records = await store.read("MATCH (p:Proposal) RETURN properties(p) AS p", {})
+    assert len(records) == (4 if level == "team-then-workspace" else 2)
+    for record in records:
+        props = record["p"]
+        assert props["status"] == "erased" and props["decidedBy"] == "editor"
+        assert "Private text" not in str(props) and "previousBinding" not in props
+    assert await store.read("MATCH (t:Tombstone) RETURN count(t.rev) AS total", {}) == [{"total": 2}]
+    before = await dump(store)
+    for item in summaries:
+        await memory.forget_memory(W, item["id"], rev=item["rev"], reason="error")
+    assert await dump(store) == before
+
+
+async def test_forget_curated_head_keeps_history_and_releases_members(store, config):
+    from test_curation_proposals import W, pair
+
+    memory, proposal = await pair(store, config)
+    [owner, member] = [s["id"] for s in proposal.support]
+    [source] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS id, s.rev AS rev", {"id": owner})
+    [peer] = await store.read("MATCH (s:Statement {id:$id}) RETURN properties(s) AS props", {"id": member})
+    await memory.review.decide(W, proposal.id, "promote")
+    [published] = await memory.lookup(W, source["id"])
+    assert published.rev != source["rev"]
+    # The publication can have closed a different workspace fact.
+    await store.write(
+        "MATCH (n:Statement {id:$id}) CREATE (:Statement:Fact {id:'earlier',space:'org:',validUntil:$at})"
+        "-[:SUPERSEDED_BY {closed:true,stage:'curation'}]->(n)", {"id": owner, "at": memory._now()})
+    await memory.forget_memory(W, source["id"], rev=published.rev, reason="legal")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, source["id"])
+    [earlier] = await memory.lookup(W, source["id"], rev=source["rev"])
+    assert earlier.rev == source["rev"]
+    assert await store.read("MATCH (s:Statement {id:$id}) RETURN properties(s) AS props", {"id": member}) == [peer]
+    assert await store.read("MATCH (s:Statement {id:'earlier'}) RETURN s.validUntil AS until", {}) == [{"until": None}]
+    assert await store.read("MATCH (p:Proposal) RETURN p.status AS status", {}) == [{"status": "erased"}]
+    assert await store.read("MATCH (t:Tombstone) RETURN t.identifier AS id, t.rev AS rev", {}) == [
+        {"id": source["id"], "rev": published.rev}]
+
+
+async def test_forgetting_earlier_revision_leaves_current_publication_intact(store, config):
+    from test_curation_proposals import W, pair
+
+    memory, row = await pair(store, config)
+    [source] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS id, s.rev AS rev",
+                                {"id": row.item_id})
+    await memory.review.decide(W, row.id, "promote")
+    [published] = await memory.lookup(W, source["id"])
+    await memory.forget_memory(W, source["id"], rev=source["rev"], reason="user_request")
+    assert list(await memory.lookup(W, source["id"])) == [published]
+    assert await store.read("MATCH (p:Proposal) RETURN p.status AS status", {}) == [{"status": "promoted"}]
+    assert await store.read("MATCH (s:Statement)-[:PROMOTED_FROM]->(t:Statement) "
+                            "RETURN s.mergedInto AS owner, t.id AS id", {}) == [{"owner": row.item_id, "id": row.item_id}]
+
+
+async def test_forgetting_published_revision_rechecks_owner_at_commit(store, config, monkeypatch):
+    from test_curation_proposals import W, pair
+
+    memory, row = await pair(store, config)
+    await memory.review.decide(W, row.id, "promote")
+    [current] = await store.read("MATCH (s:Statement {id:$id}) RETURN s.identifier AS id, s.rev AS rev",
+                                 {"id": row.item_id})
+    commit = memory._write_metadata
+    after_peer = []
+
+    async def race(ops):
+        await store.write("MATCH (s:Statement {id:$id}) SET s.rev='updated'", {"id": row.item_id})
+        after_peer.append(await dump(store))
+        await commit(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    with pytest.raises(ValueError, match="changed"):
+        await memory.forget_memory(W, current["id"], rev=current["rev"], reason="legal")
+    assert after_peer == [await dump(store)]
 
 
 @pytest.mark.parametrize("active_revision", [False, True])

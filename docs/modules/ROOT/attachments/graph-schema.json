@@ -3406,6 +3406,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "present": "on an emptied promoted summary head",
+          "always": false,
+          "about": "Preserves the access check for a repeated revision deletion."
+        },
+        {
           "name": "boundUserId",
           "type": "STRING",
           "present": "on an emptied, bound statement head",
