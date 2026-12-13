@@ -612,7 +612,10 @@ class ResolveStage:
         ]
         if sources:
             ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
-        merge = {**params, **mint(), "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+        # Both writes belong to one merge. The description only advances the
+        # revision if the alias update did not already do so.
+        identity = mint()
+        merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
         ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
         target_norm = _norm_name(target)
         norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
@@ -625,7 +628,7 @@ class ResolveStage:
             embedding = None
             if memory.embedder is not None:
                 embedding = (await run.embed([f"{target['name']}: {source['description']}"]))[0]
-            ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {**mint(), **params, "targetId": target["id"],
+            ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {**identity, **params, "targetId": target["id"],
                                                        "description": source["description"], "embedding": embedding,
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER

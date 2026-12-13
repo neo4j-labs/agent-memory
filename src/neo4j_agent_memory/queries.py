@@ -1375,7 +1375,7 @@ RESOLVE_ALIASES_WRITE = scoped(
 # A merge gives the survivor the tombstone's description when it has none.
 RESOLVE_TARGET_DESCRIPTION = scoped(
     f"MATCH (t:Entity {{id: $targetId}}) WHERE {_in_user('t')} AND t.description IS NULL "
-    f"{identity.update('t', 'Entity', changed='$description IS NOT NULL')}"
+    f"{identity.update('t', 'Entity', changed='$description IS NOT NULL AND t.rev <> $rev')}"
     "SET t.description = $description, t.embedding = coalesce($embedding, t.embedding), t.updatedAt = $now"
 )
 
