@@ -94,7 +94,8 @@ With a `Neo4jStore`, let the wrapper own the memory and close it.
 == Put a timeout on every call
 
 Pass `timeout`, in seconds, to bound how long your thread waits for any call; a call that takes longer raises `TimeoutError`.
-The example uses a store that answers slowly, standing in for a database under load:
+The example uses a two-second timeout and delays reads by six seconds to simulate a database under load.
+After the first search times out, the next search uses the same wrapper without the delay.
 
 [source,python]
 ----
