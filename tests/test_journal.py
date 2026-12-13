@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from neo4j_agent_memory import LocalStoreError, Memory, Scope, ScopeError
-from neo4j_agent_memory.journal import dispatch
 from neo4j_agent_memory.outbox import JournalEntry, entries
 from neo4j_agent_memory.stores import RelateStore
 from test_slices_export import NOW, server, session
@@ -36,7 +35,7 @@ async def send(cache, op, **args):
     fn = cache
     for name in op.split("."):
         fn = getattr(fn, name)
-    return await dispatch(cache, op, {"scope": RUN, **args}, fn)
+    return await fn(RUN, **args)
 
 
 async def test_offline_workflow(offline):

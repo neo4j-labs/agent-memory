@@ -97,7 +97,7 @@ ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
     "conversationId", "identifier", "createdHere",
 )
-ADDED_PROPERTIES["PipelineMeta"] += ("seq",)
+ADDED_PROPERTIES["PipelineMeta"] += ("seq", "digest")
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
 ADDED_PROPERTIES["Verdict"] = (

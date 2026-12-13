@@ -540,6 +540,9 @@ class Memory:
         if self.config.outbox.enabled:
             from neo4j_agent_memory.journal import augment
             ops = await augment(self, ops)
+        elif self.config.agents.enabled:
+            from neo4j_agent_memory._replay import augment as receive
+            ops = receive(self, ops)
         if self.config.local.enabled:
             from neo4j_agent_memory.local import mark
 
@@ -569,6 +572,9 @@ class Memory:
                 if self.config.outbox.enabled:
                     from neo4j_agent_memory.journal import augment
                     ops = await augment(self, ops)
+                elif self.config.agents.enabled:
+                    from neo4j_agent_memory._replay import augment as receive
+                    ops = receive(self, ops)
                 if self.config.local.enabled:
                     from neo4j_agent_memory.local import mark
 
