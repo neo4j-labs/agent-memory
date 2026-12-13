@@ -312,6 +312,12 @@ def build() -> dict:
     every problem."""
     notes = tomllib.loads(NOTES.read_text(encoding="utf-8"))
     label_notes: dict = notes.get("label", {})
+    # Reuse the same metadata descriptions on each label that can carry them.
+    local = notes.get("local", {}).get("properties", {})
+    for label, names in current.LOCAL_PROPERTIES.items():
+        if label in label_notes:
+            props = label_notes[label].setdefault("properties", {})
+            props.update({name: local[name] for name in names if name in local})
     rel_notes: dict = notes.get("relationship", {})
     problems: list[str] = []
     found = written()

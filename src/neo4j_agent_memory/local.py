@@ -60,6 +60,10 @@ def mark(memory: Memory, ops, *, derived: bool):
     """Run in the data transaction. Existing records always retain their owner."""
     if not derived and _outbox(memory):
         return ops
+    if derived:
+        from neo4j_agent_memory._local_stages import WRITES
+
+        ops = [(WRITES.get(query, query), params) for query, params in ops]
     return [*ops, (
         "MATCH (n) WHERE n.syncState IS NULL AND NOT n:PipelineMeta AND NOT n:JournalEntry "
         "AND NOT n:Tombstone AND NOT n:Withdrawal SET n.syncState=$state",

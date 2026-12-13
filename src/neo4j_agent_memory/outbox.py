@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -97,6 +97,61 @@ _CONFIRM = (
 )
 
 
+_RUN_TEXT = ("task", "kind", "subject", "outcome")
+
+
+def _run_edit(fields: dict, args: dict) -> None:
+    """Apply only the public run fields, with the same partial updates as runs._save."""
+    from neo4j_agent_memory.namespaces._args import _text_arg
+
+    for key in _RUN_TEXT:
+        if args.get(key) is not None:
+            fields[key] = _text_arg(args[key], key)
+    if args.get("success") is not None:
+        fields["success"] = args["success"]
+    for arg, key in (("started_at", "startedAt"), ("completed_at", "completedAt")):
+        if args.get(arg):
+            fields[key] = datetime.fromisoformat(args[arg])
+    if fields.get("startedAt") and fields.get("completedAt"):
+        fields["durationMs"] = (fields["completedAt"] - fields["startedAt"]) // timedelta(milliseconds=1)
+
+
+async def _run_updates(memory: Memory, batch: Sequence[JournalEntry], accepted: set[str]) -> list:
+    """A rejected run edit must not quarantine its accepted parent or leave its changes visible."""
+    edits = [e for e in batch if e.op in ("runs.start", "runs.complete")]
+    if not edits:
+        return []
+    owners = {e.scope["conversation_id"]: e.scope for e in edits}
+    rollback = {e.scope["conversation_id"] for e in edits if e.id not in accepted}
+    # Until the first refresh the journal holds all accepted edits. Do
+    # not apply an older acknowledgement over a newer still-pending edit
+    # when the same conversation spans multiple requests.
+    history = await memory._read(
+        "MATCH (j:JournalEntry) WHERE j.conversationId IN $ids AND j.op IN ['runs.start','runs.complete'] "
+        "AND (j.state IN ['applied','duplicate'] OR (j.state='pending' AND j.seq>$last)) "
+        "RETURN j.conversationId AS id, j.args AS args, j.state AS state ORDER BY j.seq",
+        {"ids": list(owners), "last": batch[-1].seq})
+    changes = {cid: {} for cid in owners}
+    for row in history:
+        if row["state"] == "pending":
+            if row["id"] not in rollback:
+                changes.pop(row["id"], None)
+        else:
+            _run_edit(changes[row["id"]], json.loads(row["args"]))
+    for entry in edits:
+        cid = entry.scope["conversation_id"]
+        if entry.id in accepted and cid in changes:
+            _run_edit(changes[cid], entry.args)
+    # A refresh may have replaced the parent with its pulled copy. That
+    # copy is already authoritative: only a successful retry changes it.
+    rows = [dict(id=cid, user=owners[cid]["user_id"], agent=owners[cid]["agent_id"],
+                 rollback=cid in rollback, fields=fields) for cid, fields in changes.items()]
+    empty = dict.fromkeys((*_RUN_TEXT, "success", "startedAt", "completedAt", "durationMs"))
+    return [("UNWIND $rows AS row MATCH (c:Conversation {id:row.id, userId:row.user, agentId:row.agent}) "
+             "FOREACH (_ IN CASE WHEN row.rollback AND c.syncState='local' THEN [1] ELSE [] END | SET c += $empty) "
+             "SET c += row.fields", {"rows": rows, "empty": empty})] if rows else []
+
+
 async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequence[Ack]) -> list[JournalEntry]:
     """Accept a complete, ordered reply for exactly this batch or change nothing."""
     if len(batch) != len(acks) or any(
@@ -113,8 +168,12 @@ async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequ
     failures = [replace(e, state=a.result, acked_at=now, ack_result=a.result, error=a.reason)
                 for e, a in zip(batch, acks) if a.result in ("rejected", "blocked")]
     ops = [(_ACK, {"rows": rows, "now": now})]
+    ops.extend(await _run_updates(memory, batch, set(accepted)))
     if failures:
+        from neo4j_agent_memory._local_stages import invalidate
+
         ops.append((_HIDE, {"ids": [entry.id for entry in failures]}))
+        ops.extend(invalidate(failures))
     if denied:
         ops.append((_CANCEL_PROVISIONAL, {"ids": denied}))
     if accepted:
@@ -201,7 +260,10 @@ class Outbox:
                     raise ScopeError("remote returned invalid acknowledgements")
                 stream = iter(received)
                 acks = [Ack(e.id, "blocked", "blocked") if e.id in deferred else next(stream) for e in batch]
-                failed = await _acknowledge(memory, batch, acks)
+                # A flush that read pending work must finish before its outputs
+                # can be invalidated. Hold no processing lock over the network.
+                async with memory._flush_lock():
+                    failed = await _acknowledge(memory, batch, acks)
                 failures.extend(failed)
                 for entry in failed:
                     if conversation := entry.scope.get("conversation_id"):

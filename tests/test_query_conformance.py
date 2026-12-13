@@ -352,7 +352,10 @@ async def test_every_query_runs_and_returns_what_it_should(store, config):
     # record and the evidence records, which belong to no user.
     left = await store.read("MATCH (p:PipelineMeta) RETURN p.id AS id ORDER BY id", {})
     # The completed erasure record remains, without the pending cursor.
-    assert ids(left) == ["evidence:probe", "forget:alice", "schema", "stage:probe:c-shared", "store"]
+    assert ids(left) == ["evidence:probe", "forget:alice", "outbox-counter", "schema", "stage:probe:c-shared", "store"]
+    # Running the same journal append twice cannot replace an existing operation.
+    assert await store.read("MATCH (j:JournalEntry) RETURN j.id AS id, j.seq AS seq", {}) == [
+        {"id": "test-entry", "seq": 1}]
     # DECISIONS_WRITE wrote its own sample as alice's Statement:Decision; it has no conversation, so it stays.
     # MENTION_COUNTS_WRITE_USER counted e3's own mention (m2) and its tombstone's (m1).
     counts = await store.read("MATCH (e:Entity) WHERE e.id IN ['e1', 'e2', 'e3'] RETURN e.id AS id, e.mentionCount AS n ORDER BY id", {})

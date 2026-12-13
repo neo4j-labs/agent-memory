@@ -609,6 +609,10 @@ class Memory:
         return await self._forget.write(user_id, ops, delayed=True)
 
     async def _read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        if self.config.local.enabled:
+            from neo4j_agent_memory._local_stages import READS
+
+            cypher = READS.get(cypher, cypher)
         return await self.store.read(cypher, params)
 
     async def _embed(self, texts: Sequence[str | None]) -> list[list[float] | None]:

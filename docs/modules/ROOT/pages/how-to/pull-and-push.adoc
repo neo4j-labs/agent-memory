@@ -90,6 +90,10 @@ The cache hides affected nodes from normal reads.
 * For `forgotten`, respect the server's deletion. An inaccessible memory and an identifier the server never held both yield `unknown_identifier`, so the reply cannot disclose a private deletion.
 * For `conflict` or `stale`, inspect the current server revision before deciding whether a new edit is appropriate.
 
+Keep the original journal after a connection failure.
+A missing response can mean the server committed the batch.
+Retry the push with the same cache so the server recognizes accepted entries.
+
 After correcting a permission, call `await cache.outbox.retry(ids)` with the affected journal entry ids, including any blocked dependants.
 Then push again.
 To abandon failed entries and their local nodes permanently, use `await cache.outbox.discard(ids)`.

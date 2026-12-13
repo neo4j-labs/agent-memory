@@ -24,7 +24,7 @@ The agent's own items and published skills are outside this budget.
 The agent record, current criteria, assigned ontology revision and workspace default ontology also travel outside the budget when the key has agent-wide access.
 That requires a read on the agent's space and a `user:*` read, which may be limited to numbers.
 Access to a list of individual users leaves those records out of the slice, even when the list names every user the agent currently serves.
-So are teams the key can read, including every team for a wildcard read.
+Readable teams are outside the budget too. A wildcard read includes every team.
 The personal part includes the named users' conversations with this agent and their personal memory.
 An agent item still bound to a particular user travels only when the request names that user.
 Shared claims omit references to private runs and sources the key cannot read.
@@ -40,7 +40,14 @@ A small budget alone must never quarantine a local write.
 
 == What happens at the next refresh
 
-A complete refresh replaces the pulled graph and discards locally derived results.
+A complete refresh replaces the pulled graph, discards locally derived results and resets processing cursors.
+Local processing protects content the server supplied, including descriptions and summaries.
+
+A rejected write can also invalidate earlier processing.
+If a local flush used a message before the server rejected it, the cache clears derived data for the affected run.
+Later flushes omit rejected input and can rebuild results from the remaining messages.
+A derived entity shared by several runs may need a refresh or reprocessing of the surviving runs before it appears again.
+
 An item can disappear because the agent lost a permission, the budget changed or a person removed it.
 Deleting that cached copy creates no tombstone on the server.
 The cache keeps unacknowledged local work and hides an item whose referenced end was explicitly withdrawn or forgotten.
@@ -67,7 +74,8 @@ A local memory begins with the cache's origin.
 Replay preserves its public identifier on the server under the server's origin.
 After the next pull, exact lookup of that copy uses the server's origin.
 
-An expired store evicts pulled and locally derived data and clears acknowledged journal entries.
+When a writable store detects expiry, it evicts pulled and locally derived data and clears acknowledged journal entries.
+A read-only handle refuses access after expiry but cannot purge the database.
 It keeps the deletion records and the pending journal so a pull can try those operations before downloading fresh data.
 An expired file outside the application's control can still expose its contents.
 

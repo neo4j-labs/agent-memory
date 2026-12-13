@@ -1959,7 +1959,6 @@ returns = "The agent or `None`."
 scope = "The caller\u2019s scope."
 agent_id = "Id of the target agent."
 ["AgentsMemory.get".raises]
-ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
@@ -2007,7 +2006,6 @@ scope = "The caller\u2019s scope."
 agent_id = "Id of the target agent."
 revision = "Revision number. Omit for the current criteria."
 ["AgentsMemory.criteria".raises]
-ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
@@ -3127,6 +3125,7 @@ returns = "A `PushReport` with the counts and failures of this call."
 ["Outbox.push".params]
 remote = "The source of the cache, authenticated for its agent."
 ["Outbox.push".raises]
+TypeError = "A journalled run update has a non-text value in a text field."
 LocalStoreError = "The local store contains conflicting slice records."
 ScopeError = "The remote has a different origin or agent, or returned invalid acknowledgements."
 
@@ -3223,6 +3222,8 @@ returns = "The slice's scope and counts."
 ["Slices.apply".params]
 path = "Path of a completed slice."
 ["Slices.apply".raises]
+SchemaError = "Set up the receiving store before applying a slice."
+UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
 ConfigError = "Local mode is off."
 LocalStoreError = "The slice is invalid, expired, for another server or agent, or no newer than the held one."
 ValueError = "The clock returned a timestamp without a time zone."
@@ -3237,6 +3238,9 @@ budget = "Limits on the workspace selection. Omit for the server defaults."
 personal_vectors = "Request embeddings for personal content as well."
 
 ["Slices.pull".raises]
+SchemaError = "Set up the receiving store before applying a slice."
+UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
+TypeError = "A journalled run update has a non-text value in a text field."
 ValueError = "The request contains an invalid field."
 ScopeError = "The remote does not match the local cache or sent invalid acknowledgements."
 LocalStoreError = "The local record or the incoming slice failed validation."

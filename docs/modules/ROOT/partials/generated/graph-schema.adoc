@@ -343,6 +343,36 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 |while `outcome.conversations` is on
 |The last of those messages; the judgement is current while it and the count are unchanged.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
+
 |===
 
 [#schema-label-message]
@@ -480,6 +510,36 @@ Written: By `remember()` and `short_term.add_messages()`.
 |INTEGER
 |while `retention.record_retrievals` is on
 |How many times `context()` returned it.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
 
 |===
 
@@ -669,6 +729,36 @@ Written: By `long_term.add_entity()`, and by the extract stage while `extract.en
 |while `resolve.structure` is on
 |An embedding of the entity's neighbourhood, used as evidence when resolving duplicates.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
+
 |===
 
 [#schema-label-alias]
@@ -707,6 +797,21 @@ Written: By the resolve stage while `resolve.enabled` is on.
 |unless its entity is shared, or was gone, holding no userId, when the alias was given its id
 |The user of the entity it names. Forgetting the user removes the alias by it, as well as through its entity.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-pipelinemeta]
@@ -719,6 +824,41 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`sliceId`
+|STRING
+|after a refresh
+|Identifier of the most recent slice.
+
+|`issuedAt`
+|ZONED DATETIME
+|after a refresh
+|Server time of issue. A replacement must be newer.
+
+|`expiresAt`
+|ZONED DATETIME
+|after a refresh
+|At this instant the cache stops serving reads and writes until refreshed.
+
+|`agent`
+|STRING
+|after a refresh
+|Agent whose grants bounded the slice.
+
+|`users`
+|LIST<STRING>
+|after a refresh
+|End users selected for this cache.
+
+|`spaces`
+|LIST<STRING>
+|after a refresh
+|Exact spaces selected by the server.
+
+|`expired`
+|BOOLEAN
+|after expiry cleanup
+|True until a fresh slice is applied.
 
 |`seq`
 |INTEGER
@@ -772,8 +912,8 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`origin`
 |STRING
-|on the store record
-|The unique store origin, preserved on graph restore.
+|on the store and local slice records
+|The store record holds its own origin. The slice record separately holds the issuing server’s origin.
 
 |`id`
 |STRING
@@ -1048,6 +1188,36 @@ Written: By `reasoning.start_trace()`, and updated by `add_step()` and `complete
 |while `outcome.enabled` is on
 |The trace's `updatedAt` (else `completedAt`) as text, when it was judged; the judgement is current while it is unchanged.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
+
 |===
 
 [#schema-label-agentstep]
@@ -1110,6 +1280,36 @@ Written: By `reasoning.add_step()`.
 |ZONED DATETIME
 |always
 |When it was written.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
 
 |===
 
@@ -1189,6 +1389,36 @@ Written: By `reasoning.record_tool_call()`.
 |always
 |When it was recorded.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
+
 |===
 
 [#schema-label-tool]
@@ -1221,6 +1451,21 @@ Written: By `reasoning.record_tool_call()`, the first time a tool name is used.
 |ZONED DATETIME
 |always
 |When it was last used, by any user.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -1385,6 +1630,21 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |while `retention.record_retrievals` is on
 |How many times `context()` returned it.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-reflection]
@@ -1527,6 +1787,21 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 |ZONED DATETIME
 |on user-level reflections
 |When it was last rewritten; a user-level reflection is rewritten in place.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -1721,6 +1996,21 @@ Written: By `learn()` while `learn.enabled` is on.
 |always
 |When it was last written.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-skillversion]
@@ -1869,6 +2159,21 @@ Written: By `learn()` while `learn.enabled` is on.
 |while `learn.grounding` is on
 |JSON: the node ids each step and component rests on, the runs, the prompt and the model.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-skillstep]
@@ -1952,6 +2257,21 @@ Written: By `learn()` while `learn.enabled` is on.
 |when the model gave one
 |How to tell the step is done.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-skillcomponent]
@@ -2004,6 +2324,21 @@ Written: By `learn()` while `learn.enabled` is on.
 |STRING
 |always
 |The text.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -2250,6 +2585,36 @@ Written: With one of its other labels; see each.
 |INTEGER
 |while `retention.record_retrievals` is on
 |How many times `context()` returned it.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
 
 |===
 
@@ -2589,6 +2954,21 @@ Written: While `communities.enabled` or `communities.summaries` is on.
 |after a failed summary
 |The last error.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-entitypath]
@@ -2671,6 +3051,21 @@ Written: While `path_embeddings.enabled` is on.
 |ZONED DATETIME
 |always
 |When it was last written.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -2938,6 +3333,21 @@ Written: When a workspace member creates the ontology.
 |always
 |Whether unassigned runs use the latest revision.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-ontologyrevision]
@@ -2985,6 +3395,21 @@ Written: When the ontology is created or revised.
 |STRING
 |for a session
 |The principal's kind.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -3069,6 +3494,21 @@ Written: By the agents namespace.
 |when recorded
 |Last change.
 
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
+
 |===
 
 [#schema-label-criteriarevision]
@@ -3116,6 +3556,21 @@ Written: When an agent's criteria change.
 |STRING
 |when recorded
 |Author kind.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`sliceId`
+|STRING
+|on a pulled node
+|Slice that supplied the copy.
+
+|`pulledAt`
+|ZONED DATETIME
+|on a pulled node
+|Local time of application.
 
 |===
 
@@ -3252,6 +3707,26 @@ Written: When extraction or an explicit write supplies a description with agents
 |LIST<STRING>
 |after an edit
 |The previous revision of this contribution.
+
+|`syncState`
+|STRING
+|on cached nodes
+|Which data a refresh may replace. Values are `pulled`, `derived` and `local`.
+
+|`journalId`
+|STRING
+|for a journalled write
+|The operation responsible for this local copy.
+
+|`priorSpace`
+|STRING
+|during quarantine
+|Original space to restore after a successful retry.
+
+|`pendingLinks`
+|STRING
+|while waiting for related data
+|JSON describing links to restore if their targets become available.
 
 |===
 

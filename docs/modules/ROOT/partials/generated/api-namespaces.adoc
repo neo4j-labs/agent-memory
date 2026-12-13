@@ -6207,9 +6207,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
 |`TypeError`
 |An argument has the wrong type.
 
@@ -6326,9 +6323,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -6460,6 +6454,12 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The slice is invalid, expired, for another server or agent, or no newer than the held one.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
+
 |`ValueError`
 |The clock returned a timestamp without a time zone.
 
@@ -6526,8 +6526,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local record or the incoming slice failed validation.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The remote does not match the local cache or sent invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
 
 |`ValueError`
 |The request contains an invalid field.
@@ -6686,6 +6695,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The remote has a different origin or agent, or returned invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
 
 |===
 

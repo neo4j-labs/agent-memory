@@ -150,7 +150,9 @@ def _marks(nodes: dict, entry_id: str) -> list:
             match = "MATCH ()-[n]->() WHERE n.id IN $ids"
         else:
             match = f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WHERE coalesce(n.syncState,'')<>'pulled'"
-        marks.append((match + " SET n.syncState='local', n.journalId=$entry", {"ids": ids, "entry": entry_id}))
+        # A later child can be rejected while the conversation's own write is accepted.
+        owner = "coalesce(n.journalId,$entry)" if label == "Conversation" else "$entry"
+        marks.append((match + " SET n.syncState='local', n.journalId=" + owner, {"ids": ids, "entry": entry_id}))
     return marks
 
 
@@ -242,6 +244,33 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
     return out, local_only
 
 
+def on_success(op: str, ops: Sequence, additions: Sequence) -> list:
+    """Guard bookkeeping in the same transaction as a conditional child write.
+
+    A zero-row MATCH does not abort a batch. The normal public write checks its
+    result after commit, so the local journal and the server receipt must also
+    depend on the new child actually belonging to the specified parent.
+    """
+    if op == "reasoning.add_step":
+        params = ops[0][1]
+        guard = "MATCH (:AgentStep {id:$writtenId, traceId:$parentId}) "
+        values = {"writtenId": params["stepId"], "parentId": params["traceId"]}
+    elif op == "reasoning.record_tool_call":
+        params = ops[0][1]
+        guard = "MATCH (:ToolCall {id:$writtenId, stepId:$parentId}) "
+        values = {"writtenId": params["toolCallId"], "parentId": params["stepId"]}
+    elif op == "reasoning.complete_trace":
+        params = ops[-1][1]
+        guard = ("MATCH (written:ReasoningTrace {id:$writtenId, completedAt:$writtenAt}) "
+                 "WHERE (written.success=$ok OR (written.success IS NULL AND $ok IS NULL)) "
+                 "AND (written.outcome=$outcome OR (written.outcome IS NULL AND $outcome IS NULL)) ")
+        values = {"writtenId": params["traceId"], "writtenAt": params["now"],
+                  "ok": params["success"], "outcome": params["outcome"]}
+    else:
+        return list(additions)
+    return [(guard + "WITH 1 AS matched " + query, {**params, **values}) for query, params in additions]
+
+
 async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> Sequence:
     """Add local bookkeeping and a single monotonic journal record to the caller's batch."""
     pending = _active.get()
@@ -254,6 +283,10 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
     batch = list(ops)
     args = dict(pending.args)
     scope = pending.scope
+    additions = []
+    if pending.operation == "runs.complete":
+        # The receiving conversation may have been created days later.
+        args["started_at"] = next(p["props"]["startedAt"] for q, p in ops if q == Q.Workbench.RUN_UPDATE)
     if pending.operation in _DELETE:
         batch, local_only = await _deletions(memory, pending, batch)
         if local_only:
@@ -263,12 +296,11 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
         if refs:
             args["references"] = refs
         await _identities(memory, pending, batch, args)
-        batch.extend(_marks(_written(pending, ops), pending.id))
+        additions.extend(_marks(_written(pending, ops), pending.id))
     props = dict(id=pending.id, op=pending.operation, createdAt=pending.now, state="pending",
                  scope=dumps(dict(user_id=scope.user_id, conversation_id=scope.conversation_id,
                                   agent_id=scope.agent_id, team_id=scope.team_id, workspace_id=scope.workspace_id)),
                  args=dumps(args), conversationId=scope.conversation_id, identifier=args.get("identifier"),
                  createdHere="parentRevs" in args and not args["parentRevs"])
-    batch.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": "journal:seq"}))
-    return batch
-
+    additions.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": "journal:seq"}))
+    return [*batch, *on_success(pending.operation, ops, additions)]

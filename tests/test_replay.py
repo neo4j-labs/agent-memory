@@ -104,3 +104,24 @@ async def test_stale_push_cannot_undo_erasure(store, config):
     assert await apply(m, AGENT, GRANTS, [event(1)]) == [Ack("1", "rejected", "forgotten")]
     assert await dump(store) == before
 
+
+
+@pytest.mark.parametrize(("op", "args"), [
+    ("reasoning.add_step", dict(trace_id="absent", step_id="s")),
+    ("reasoning.record_tool_call", dict(step_id="absent", tool_call_id="t", tool_name="lookup", arguments={})),
+])
+async def test_missing_parent_cannot_leave_a_receipt(store, config, op, args):
+    memory = await server(store, config)
+    entry = event(1, op, created_at=NOW.isoformat(), **args)
+    before = await dump(store)
+    for _ in range(2):
+        assert await apply(memory, AGENT, GRANTS, [entry]) == [Ack("1", "rejected", "unknown_identifier")]
+        assert await dump(store) == before
+
+
+async def test_invalid_envelope_blocks_same_run_only(store, config):
+    memory = await server(store, config)
+    bad = dict(event(1).to_dict(), bogus=1)
+    assert await apply(memory, AGENT, GRANTS, [bad, event(2), event(3, cid="other")]) == [
+        Ack("1", "rejected", "invalid"), Ack("2", "blocked", "blocked"), Ack("3", "applied")]
+    assert not await store.read("MATCH (m:Message {id:'m2'}) RETURN m.id", {})

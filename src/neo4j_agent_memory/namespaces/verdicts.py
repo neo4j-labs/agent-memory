@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import keys
+from neo4j_agent_memory._scope_filter import RUN_SPACE
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Verdict
 from neo4j_agent_memory.namespaces._args import _text_arg
@@ -73,7 +74,7 @@ async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) ->
     else:
         cid = run_id(scope, cid)
     rows = await memory._read(
-        "MATCH (c:Conversation {id: $cid}) RETURN c.id AS id, c.userId AS userId, "
+        "MATCH (c:Conversation {id: $cid}) WHERE " + RUN_SPACE + " RETURN c.id AS id, c.userId AS userId, "
         "c.agentId AS agentId, c.judgeRequestedAt AS request, c.judgeError AS error", {"cid": cid},
     )
     if not rows:

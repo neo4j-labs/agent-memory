@@ -118,3 +118,28 @@ async def test_quarantined_dependency_chain_can_be_retried(pair, batch_size):
         assert [m.content for m in (await memory.short_term.get_conversation(RUN)).messages] == [
             "Tour schedule", "Afternoon"]
 
+
+
+@pytest.mark.parametrize("with_message", [False, True])
+async def test_complete_without_start_keeps_original_time_after_delay(pair, with_message):
+    cache, source, peer = pair
+    await cache.slices.pull(peer, users=["sam"])
+    if with_message:
+        await cache.remember(RUN, [dict(role="user", content="last minute")])
+    local = await cache.runs.complete(RUN, success=True)
+    source._clock = lambda: NOW + timedelta(days=1)
+    assert (await cache.outbox.push(peer)).applied == 1 + int(with_message)
+    saved = await source.runs.get(RUN)
+    assert (saved.started_at, saved.completed_at) == (local.started_at, local.completed_at)
+
+
+async def test_push_resolves_influenced_entity(pair):
+    cache, source, peer = pair
+    entity = await source.long_term.add_entity(RUN, "Botanic gardens", "Place")
+    await cache.slices.pull(peer, users=["sam"])
+    trace = await cache.reasoning.start_trace(RUN, task="book")
+    step = await cache.reasoning.add_step(RUN, trace.id, action="visit", influenced=[entity.id])
+    assert (await cache.outbox.push(peer)).applied == 2
+    assert await source.store.read(
+        "MATCH (s:AgentStep {id:$step})--(e:Entity {id:$entity}) RETURN e.id AS id",
+        {"step": step.id, "entity": entity.id})

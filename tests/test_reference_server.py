@@ -244,14 +244,15 @@ async def test_journal_replay_uses_token_identity_and_permissions(store, config,
 
     async with httpx.AsyncClient(base_url=URL, headers=AUTH, transport=httpx.ASGITransport(app)) as http:
         response = await http.post("/v1/journal", json=[
-            dict(event(5).to_dict(), origin="injected"), dict(event(6).to_dict(), state="applied"), valid.to_dict(),
+            dict(event(5).to_dict(), origin="injected"), dict(event(6, cid="independent").to_dict(), state="applied"), valid.to_dict(),
         ])
         assert response.status_code == 400  # out-of-order, refuse the whole batch
         response = await http.post("/v1/journal", json=[
-            valid.to_dict(), dict(event(5).to_dict(), origin="injected"), dict(event(6).to_dict(), state="applied"),
+            valid.to_dict(), dict(event(5).to_dict(), origin="injected"), dict(event(6, cid="independent").to_dict(), state="applied"),
+            event(7).to_dict(),
         ])
         assert response.json() == [Ack("2", "duplicate").to_dict(), Ack("5", "rejected", "invalid").to_dict(),
-                                   Ack("6", "rejected", "invalid").to_dict()]
+                                   Ack("6", "rejected", "invalid").to_dict(), Ack("7", "blocked", "blocked").to_dict()]
 
 
 async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store, config, tmp_path):

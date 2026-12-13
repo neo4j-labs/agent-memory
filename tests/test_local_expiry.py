@@ -17,7 +17,7 @@ async def test_reopen_purges_acknowledged_and_keeps_ledger(offline, tmp_path):
     assert (await cache.outbox.push(Peer(source, "applied"))).applied == 1
     await cache.store.write_batch([
         ("CREATE (:Withdrawal {id:'keep-w'}) CREATE (:PipelineMeta {id:'forget:former',workspaceId:''}) "
-         "CREATE (:Tombstone {id:'keep-t'}) CREATE (:Statement {id:'derived',syncState:'derived'})", {}),
+         "CREATE (:Tombstone {id:'keep-t'}) CREATE (:Statement {id:'derived',identifier:'id-derived',syncState:'derived'})", {}),
     ])
     then = NOW + timedelta(days=7)
     fresh = Memory(cache.store, config=cache.config, clock=lambda: then)

@@ -598,6 +598,13 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+sliceId = { type = "STRING", present = "after a refresh", about = "Identifier of the most recent slice." }
+issuedAt = { type = "ZONED DATETIME", present = "after a refresh", about = "Server time of issue. A replacement must be newer." }
+expiresAt = { type = "ZONED DATETIME", present = "after a refresh", about = "At this instant the cache stops serving reads and writes until refreshed." }
+agent = { type = "STRING", present = "after a refresh", about = "Agent whose grants bounded the slice." }
+users = { type = "LIST<STRING>", present = "after a refresh", about = "End users selected for this cache." }
+spaces = { type = "LIST<STRING>", present = "after a refresh", about = "Exact spaces selected by the server." }
+expired = { type = "BOOLEAN", present = "after expiry cleanup", about = "True until a fresh slice is applied." }
 seq = { type = "INTEGER", present = "on the local journal counter", about = "Highest assigned journal sequence, including entries already removed." }
 digest = { type = "STRING", present = "on a replay receipt", about = "Digest of the accepted operation. A retry must present the same data." }
 leaseHolder = { type = "STRING", present = "on a leased cursor or analysis record", about = "Random id of the flush that claimed this work. Cleared on release." }
@@ -608,7 +615,7 @@ erasedBy = { type = "STRING", present = "if known", about = "The requester id." 
 erasedByKind = { type = "STRING", present = "if known", about = "The requester kind." }
 ontologyRevision = { type = "STRING", present = "on a typed extraction cursor with agents enabled", about = "The ontology revision used for the last window." }
 used = { type = "INTEGER", present = "on a quota record", about = "Items written by the agent on that UTC date, for `quota:<date>:<agent>`." }
-origin = { type = "STRING", present = "on the store record", about = "The unique store origin, preserved on graph restore." }
+origin = { type = "STRING", present = "on the store and local slice records", about = "The store record holds its own origin. The slice record separately holds the issuing server’s origin." }
 id = { type = "STRING", present = "always", about = "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
 nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes." }
@@ -1168,3 +1175,12 @@ error = { type = "STRING", present = "on failure", about = "Reason code supplied
 conversationId = { type = "STRING", present = "for a conversation", about = "Allows a conversation forget to retire its pending writes." }
 identifier = { type = "STRING", present = "for a memory", about = "Public id used to match unpushed revisions during deletion." }
 createdHere = { type = "BOOLEAN", present = "always", about = "Whether the operation created a local memory." }
+
+# Declared once for all applicable local labels in schema.v2.LOCAL_PROPERTIES.
+[local.properties]
+syncState = { type = "STRING", present = "on cached nodes", about = "Which data a refresh may replace. Values are `pulled`, `derived` and `local`." }
+sliceId = { type = "STRING", present = "on a pulled node", about = "Slice that supplied the copy." }
+pulledAt = { type = "ZONED DATETIME", present = "on a pulled node", about = "Local time of application." }
+journalId = { type = "STRING", present = "for a journalled write", about = "The operation responsible for this local copy." }
+priorSpace = { type = "STRING", present = "during quarantine", about = "Original space to restore after a successful retry." }
+pendingLinks = { type = "STRING", present = "while waiting for related data", about = "JSON describing links to restore if their targets become available." }

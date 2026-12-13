@@ -40,6 +40,12 @@ Whole-user forget, and shared-partition forget with agents disabled, create a jo
 
 Recovery from an older graph snapshot can use a current store or a newer graph snapshot of the same origin to apply subsequent tombstones, withdrawals and whole-user erasures. A withdrawn publication can return only when the restored publication is provably newer. An earlier backup may still contain deleted messages or conversations. Coordinate other writers and manage external copies separately.
 
+## Local copies and delivery
+
+The server selects a slice using its own grants. Each refresh checks the originating store, agent, selection, schema, embedding settings, expiry and deletion records before replacing cached data in a single transaction. Offline authorization cannot grant access on the server. Local reads also exclude rejected children of otherwise accessible runs.
+
+With the outbox enabled, one local transaction writes the graph changes, ownership metadata and an ordered journal entry. The client verifies the remote identity before sending a batch. The server rechecks the agent and current grants at delivery and records a receipt in the write transaction. A client may retry an interrupted delivery without replacing later content. The cache retains failures for explicit handling. See [ADR 0352](docs/adr/ADR/0352.md) and [ADR 0354](docs/adr/ADR/0354.md).
+
 ## Milestones
 
 | Milestone | Branch status |
@@ -47,4 +53,4 @@ Recovery from an older graph snapshot can use a current store or a newer graph s
 | [W0 Foundations](https://github.com/neo4j-labs/agent-memory/milestone/1) | Implemented. Scoped processing, ceilings and timeouts, bounded erasure, replay and search behavior, and the regression gate are on this branch. |
 | [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2) | Implemented. Spaces, sessions, identity, erasure and workbench operations landed in [#468](https://github.com/neo4j-labs/agent-memory/pull/468), [#469](https://github.com/neo4j-labs/agent-memory/pull/469), [#470](https://github.com/neo4j-labs/agent-memory/pull/470) and [#471](https://github.com/neo4j-labs/agent-memory/pull/471). |
 | [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) | Planned. Proposals, review, promotion and privacy controls. |
-| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | Planned. Slices, journal replay, a reference server and final schema migration. |
+| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | In progress. Scoped refresh, offline delivery and the reference server are under test. The schema remains a draft. |

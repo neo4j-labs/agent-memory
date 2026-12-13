@@ -11,7 +11,7 @@ from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, revisions
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, ScopeError, VisibilityError
-from neo4j_agent_memory.journal import ALLOWED, _GENERATED, _MANY, _TIMES, candidate, dumps
+from neo4j_agent_memory.journal import ALLOWED, _GENERATED, _MANY, _TIMES, candidate, dumps, on_success
 from neo4j_agent_memory.outbox import JournalEntry
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 from neo4j_agent_memory.spaces import check
@@ -78,7 +78,7 @@ def _arguments(entry: JournalEntry, fn, now: datetime, settings) -> tuple[dict, 
                 or rev in parents or len(set(parents)) != len(parents) or not all(isinstance(i, str) and i for i in parents)):
             raise Reject("invalid")
         identity = dict(identifier=value, rev=rev, parentRevs=parents)
-    if "references" in args and entry.op not in ("reasoning.record_decision", "long_term.add_relationship"):
+    if "references" in args and entry.op not in ("reasoning.record_decision", "reasoning.add_step", "long_term.add_relationship"):
         raise Reject("invalid")
     refs = args.pop("references", {})
     if not isinstance(refs, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in refs.items()):
@@ -193,7 +193,8 @@ def augment(memory: Memory, ops):
             raise Reject("invalid")
         row["identifier"] = entry.args["identifier"]
         row["rev"] = entry.args["rev"]
-    return [*ops, ("CREATE (m:PipelineMeta {id:$id,workspaceId:'',digest:$digest})", receipt)]
+    added = [("CREATE (m:PipelineMeta {id:$id,workspaceId:'',digest:$digest})", receipt)]
+    return [*ops, *on_success(entry.op, ops, added)]
 
 
 async def _revision(memory: Memory, session, identity: dict) -> str | None:
@@ -289,16 +290,16 @@ async def replay(memory, principal, grants, entries, *, team_id=None):
             data = raw.to_dict() if isinstance(raw, JournalEntry) else raw
             if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
                 raise ValueError("a journal entry needs an id to acknowledge")
-            key = None
+            # Even a malformed envelope can identify a dependent conversation.
+            scope = data.get("scope")
+            conversation = scope.get("conversation_id") if isinstance(scope, dict) else None
+            key = conversation if isinstance(conversation, str) and conversation else None
+            if key is not None and key in blocked:
+                replies.append(Ack(data["id"], "blocked", "blocked"))
+                continue
             reason = None
             try:
                 entry = JournalEntry.from_dict(data)
-                conversation = entry.scope.get("conversation_id")
-                if isinstance(conversation, str) and conversation:
-                    key = conversation
-                if key is not None and key in blocked:
-                    replies.append(Ack(entry.id, "blocked", "blocked"))
-                    continue
                 result = await _one(memory, principal, grants, entry, team_id)
             except Reject as exc:
                 reason = exc.args[0]

@@ -1148,8 +1148,12 @@ _DELETE_SCOPE_CURSORS = ForgetStep(
 )
 DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
-# A graph snapshot carries the cursors, so a restored store is not processed again.
-SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) RETURN p.id AS id, properties(p) AS props ORDER BY id"
+# Retain durable progress, erasures, local access boundaries and delivery state.
+SNAPSHOT_CURSORS_READ = (
+    f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) "
+    "OR (p.workspaceId = '' AND (p.id STARTS WITH 'slice:' OR p.id = 'journal:seq' OR p.id STARTS WITH 'replay:')) "
+    "RETURN p.id AS id, properties(p) AS props ORDER BY id"
+)
 SNAPSHOT_CURSORS_WRITE = "UNWIND $rows AS row MERGE (p:PipelineMeta {id: row.id, workspaceId: ''}) SET p += row.props"
 
 # Evidence that a stage's model, or its embedder, works (ADR 0235): per stage, `evidence:<stage>`
@@ -3915,11 +3919,13 @@ class Workbench:
     RUN_UPDATE = "MATCH (c:Conversation {id: $conversationId}) SET c += $props"
     RUN_MESSAGES = (
         "MATCH (c:Conversation {id: $conversationId})-[:HAS_MESSAGE]->(m:Message) "
+        "WHERE m.space = c.space "
         f"RETURN {_MESSAGE_ROW}, m.afterStepId AS afterStepId, m.tokenCount AS tokenCount ORDER BY m.index, m.id"
     )
     RUN_STEPS = (
-        "MATCH (c:Conversation {id: $conversationId})-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
-        "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+        "MATCH (c:Conversation {id: $conversationId})-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+        "WHERE rt.space = c.space AND s.space = c.space "
+        "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) WHERE coalesce(tc.space, s.space) = c.space "
         f"RETURN {_STEP_ROW}, tc.id AS toolId, properties(tc) AS tool ORDER BY createdAt, stepNumber, id, tc.createdAt, tc.id"
     )
 CONTRIBUTION_MOVE = (
@@ -4028,6 +4034,7 @@ WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
 
 JOURNAL_APPEND = (
     "MERGE (counter:PipelineMeta {id:$counterId, workspaceId:''}) "
-    "SET counter.seq=coalesce(counter.seq,0)+1 WITH counter "
-    "CREATE (j:JournalEntry) SET j += $entry, j.seq=counter.seq"
+    "SET counter.seq=coalesce(counter.seq,0) + 1 WITH counter "
+    "MERGE (j:JournalEntry {id:$entry.id, op:$entry.op, args:$entry.args}) "
+    "ON CREATE SET j += $entry, j.seq=counter.seq"
 )

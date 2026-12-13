@@ -129,6 +129,20 @@ For backups of the database as a whole (consistent with the server's transaction
 They are documented by Neo4j.
 
 [#recovery]
+== Recover a sync store
+
+A graph snapshot preserves server replay receipts so a retried operation can be recognized after recovery.
+A local snapshot includes the cache's slice record, expiration time, journal sequence and queued operations.
+Protect it like the database itself.
+An offline operation can contain message text and tool arguments.
+Temporary worker leases are cleared during recovery.
+
+The same-origin check still applies to deletion records.
+A cache that has received tombstones or withdrawals from a different server origin cannot be restored from its graph snapshot.
+For that case, keep the original cache until you have sent pending work and resolved failed deliveries.
+Recover the server from its own backup and pull a fresh slice into a new cache.
+Never remove deletion records to make a restore pass.
+
 == Respect deletions made since a backup
 
 A graph snapshot includes verdict history, frozen run sets and their memberships, revisions, erasures, withdrawals and tombstones.

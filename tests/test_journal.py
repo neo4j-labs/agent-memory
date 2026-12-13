@@ -159,3 +159,17 @@ def test_wire_format_accepts_no_ack_fields():
         with pytest.raises(ValueError):
             JournalEntry.from_dict({**item.to_dict(), key: value})
 
+
+
+async def test_failed_children_do_not_create_pending_work(offline):
+    from neo4j_agent_memory import NotFoundError
+    from support.recording import dump
+
+    cache, _ = offline
+    await send(cache, "runs.start", task="book")
+    before = await dump(cache.store)
+    with pytest.raises(NotFoundError):
+        await send(cache, "reasoning.add_step", trace_id="missing", step_id="s")
+    with pytest.raises(NotFoundError):
+        await send(cache, "reasoning.record_tool_call", step_id="missing", tool_name="book", arguments={})
+    assert await dump(cache.store) == before

@@ -14,6 +14,7 @@ from neo4j_agent_memory._slice_format import (
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
+from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
 from neo4j_agent_memory.slices import record
 from neo4j_agent_memory.stores.relate_store import RelateStore
@@ -236,13 +237,17 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
     """Keep unacknowledged local work. A missing cache entry alone is never a withdrawal."""
     ops = []
     discard = set()
+    accepted = set()
     journal = await memory.store.read("MATCH (j:JournalEntry) RETURN properties(j) AS entry", {})
     for row in journal:
         entry = row["entry"]
         scope = json.loads(entry["scope"])
         user = scope.get("user_id") or scope.get("userId")
-        if entry["state"] in ("applied", "duplicate") or (user in erased and entry["createdAt"] < erased[user]):
+        if user in erased and entry["createdAt"] < erased[user]:
             discard.add(entry["id"])
+        elif entry["state"] in ("applied", "duplicate"):
+            accepted.add(entry["id"])
+    discard.update(accepted)
     if discard:
         ops.append(("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", {"ids": list(discard)}))
     local = await memory.store.read(
@@ -270,11 +275,15 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
         ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
     for outgoing in (True, False):
         pattern = "-[r]->" if outgoing else "<-[r]-"
+        # An acknowledged local parent becomes a pulled node at this refresh.
+        # Preserve edges from surviving children before deleting the old copy,
+        # just as for a parent that was already pulled.
         links = await memory.store.read(
-            "MATCH (l {syncState:'local'})" + pattern + "(p {syncState:'pulled'}) "
+            "MATCH (l {syncState:'local'})" + pattern + "(p) "
+            "WHERE p.syncState='pulled' OR (p.syncState='local' AND p.journalId IN $accepted) "
             "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
             "coalesce(p.id,p.toolName) AS pid, p.mergedInto AS survivor, p.identifier AS identifier, p.rev AS rev, "
-            "type(r) AS kind, properties(r) AS props", {})
+            "type(r) AS kind, properties(r) AS props", {"accepted": list(accepted)})
         for row in [*links, *(r for r in prior if r["outgoing"] == outgoing)]:
             local_key = Q.primary_label(row["source"]), row["lid"]
             if local_key in lost:
@@ -323,7 +332,10 @@ def _requested(request: PullRequest, h: dict, nodes: dict, links: dict, rows: li
 
 
 async def refresh(memory: Memory, path: Path, request: PullRequest | None = None) -> SliceInfo:
+    from neo4j_agent_memory._local_stages import RESET_CURSORS
+
     require(isinstance(memory.store, RelateStore), "a local store requires embedded Relate")
+    await require_schema_record(memory.store)
     h, rows = read(path)
     now = memory._now()
     try:
@@ -338,6 +350,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         raise LocalStoreError("invalid slice field") from exc
     ops += before
     ops.append(("MATCH (n) WHERE n.syncState IN ['pulled','derived'] DETACH DELETE n", {}))
+    ops.append((RESET_CURSORS, {}))
     groups = defaultdict(list)
     for (label, key), r in nodes.items():
         props = dict(r["props"], syncState="pulled", pulledAt=now, sliceId=h["sliceId"])

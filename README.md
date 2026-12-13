@@ -336,6 +336,24 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
 | `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
+### Offline work
+
+An application can keep a scoped, expiring copy in a separate embedded Relate store.
+Enable `agents.enabled` on both stores. On the cache, also set `local.enabled` and, before writing anything you want to send, `outbox.enabled`.
+The server can use either backend. A local store has a separate origin. Keep the database and slice files on protected storage because they can contain personal text.
+
+| Call | What it does |
+|---|---|
+| `session.slices.export(users=..., path=...)` | Write the authenticated agent's selection. Grants bound the selection, including pinned records. |
+| `cache.slices.apply(path)` | Validate and replace a cache from a file. This does not send local operations. |
+| `cache.outbox.push(remote)` | Deliver pending operations in sequence. Check the response for rejections and blocked work. |
+| `cache.slices.pull(remote, users=...)` | Deliver pending operations when journalling is enabled, then request and apply a fresh selection. |
+| `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
+
+A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed.
+Use [the file example](docs/modules/ROOT/examples/local-stores/refresh.py) or [the in-process delivery example](docs/modules/ROOT/examples/local-stores/deliver.py) to try the workflow without an HTTP service.
+The optional HTTP client and reference server use the `nams` and `server` extras respectively.
+
 ### Results
 
 All results are frozen dataclasses.
