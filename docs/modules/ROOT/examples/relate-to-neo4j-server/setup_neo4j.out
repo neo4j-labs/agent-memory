@@ -3,4 +3,4 @@ schema: created | version 2 | vector length 1536
 57 range indexes
 9 vector indexes
 36 node property uniqueness constraints
-1 relationship property uniqueness constraints
+12 relationship property uniqueness constraints
