@@ -427,6 +427,56 @@ async def test_derived_entity_key_collision_is_a_read_only_refusal(store, config
     assert (await dump(store), await schema_snapshot(store)) == before
 
 
+@pytest.mark.parametrize("agents", [False, True])
+async def test_fresh_entity_ids_keep_the_original_derivation(store, config, agents):
+    from neo4j_agent_memory.keys import derived_id, entity_key
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": agents}))
+    await memory.setup()
+    scope = Scope("ann", agent_id="guide" if agents else None)
+    key = entity_key(scope, "location", "Lima", level="workspace" if agents else None)
+    entity = await memory.long_term.add_entity(scope, "Lima", "location")
+    assert entity.id == derived_id("entity", key)
+
+
+@pytest.mark.parametrize("writer", ["explicit", "extraction", "graphrag"])
+async def test_migrated_user_prefix_cannot_be_reused_as_another_users_internal_id(store, config, writer):
+    from neo4j_graphrag.components.types import Neo4jGraph, Neo4jNode
+
+    from neo4j_agent_memory.graphrag import MemoryKGWriter
+    from neo4j_agent_memory.keys import derived_id, entity_key
+    from write_fakes import ScriptedLLM, ent, extract_reply
+
+    await make_version_1_store(store)
+    old_key = entity_key(Scope("p:ann"), "location", "Lima")
+    old_id = derived_id("entity", old_key)
+    await store.write(
+        "CREATE (:Entity {id:$id,key:$key,name:'Lima',type:'location',userId:'p:ann'})",
+        {"id": old_id, "key": old_key})
+    await migrate(store, config)
+    llm = ScriptedLLM(extract_reply([ent("Lima", "location")]))
+    memory = Memory(store, config=config.with_values({"extract.enabled": True}), llm=llm)
+    await memory.setup()
+    scope = Scope("ann")
+    if writer == "explicit":
+        await memory.long_term.add_entity(scope, "Lima", "location")
+    elif writer == "extraction":
+        visit = Scope("ann", "visit")
+        await memory.remember(visit, [{"role": "user", "content": "We stayed in Lima."}])
+        assert (await memory.flush(visit)).complete
+    else:
+        graph = Neo4jGraph(nodes=[Neo4jNode(id="city", label="Location", properties={"name": "Lima"})])
+        await MemoryKGWriter(memory, scope).run(graph)
+    rows = await store.read(
+        "MATCH (e:Entity {name:'Lima'}) RETURN e.userId AS user, e.key AS key, e.id AS id ORDER BY user", {})
+    assert rows == [
+        {"user": "ann", "key": old_key, "id": derived_id("entity-v2", old_key)},
+        {"user": "p:ann", "key": "p:" + old_key, "id": old_id},
+    ]
+    assert (await memory.long_term.add_entity(scope, "Lima", "location")).id == rows[0]["id"]
+    assert (await memory.long_term.add_entity(Scope("p:ann"), "Lima", "location")).id == old_id
+
+
 async def test_migration_assigns_every_memory_an_owner_and_searches_existing_vectors(store, config):
     class Probe:
         def embed_query(self, text):
@@ -471,6 +521,17 @@ class _InterruptAt(_FailOnConstraint):
         await self._inner.write(cypher, params)
         if self._fragment in cypher:
             raise RuntimeError("interrupted")
+
+
+async def test_missing_conversation_id_blocks_verdict_conversion_before_writes(store, config):
+    await make_version_1_store(store)
+    await store.write("CREATE (:Conversation {judgedVerdict:'failed'}), (:Message)", {})
+    before = await dump(store), await schema_snapshot(store)
+    with pytest.raises(SchemaError) as error:
+        # Stop a regression on its first attempt to create a keyless verdict.
+        await migrate(_InterruptAt(store, "CREATE (v:Verdict"), config, convert_judgements=True)
+    assert "Conversation: 1" in str(error.value) and "Message: 1" in str(error.value)
+    assert (await dump(store), await schema_snapshot(store)) == before
 
 
 @pytest.mark.parametrize("phase", [

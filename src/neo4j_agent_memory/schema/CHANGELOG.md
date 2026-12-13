@@ -85,7 +85,9 @@ take a native backup before calling `migrate()` on an existing store.
 One call takes a hosted-service store through version 1 and then version 2.
 The second step checks for duplicate and unusable keys before writing,
 establishes one persistent origin, assigns spaces and first revisions and
-rewrites entity keys while preserving ids and qualifiers. It fills in alias
+rewrites entity keys while preserving ids and qualifiers. On upgraded stores,
+new entity ids use a separate derivation domain to prevent collisions with
+legacy user names that resemble level prefixes. It fills in alias
 and relationship ids, replaces indexes on keys with uniqueness constraints,
 rebuilds the nine vector indexes and adds indexes. Search can miss results
 until the vector indexes finish rebuilding. Embeddings are reused.

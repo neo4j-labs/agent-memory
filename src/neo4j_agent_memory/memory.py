@@ -492,12 +492,18 @@ class Memory:
             raise ValueError("the clock must return timezone-aware datetimes")
         return now
 
-    async def _entity_level(self, scope: Scope) -> str | None:
-        if self.config.agents.enabled:
-            return "workspace"
-        if await _schema.uses_level_keys(self.store):
-            return "personal" if scope.user_id else "workspace"
-        return None
+    async def _entity_key_spec(self, scope: Scope, *, workspace: bool = False) -> tuple[str | None, str]:
+        """Return the level and UUID domain for new entities.
+
+        A level prefix may itself be part of a version 1 user id. Reusing
+        the old UUID domain after key rewriting can therefore alias two
+        owners. The existing entity keeps its id when a merge finds it.
+        """
+        migrated = await _schema.uses_level_keys(self.store)
+        level = "workspace" if workspace else None
+        if migrated and not workspace:
+            level = "personal" if scope.user_id else "workspace"
+        return level, "entity-v2" if migrated else "entity"
 
     def _writable(self) -> None:
         if self.read_only:

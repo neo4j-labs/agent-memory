@@ -249,10 +249,15 @@ def fresh_store_statements(dimensions: int) -> tuple[str, ...]:
     return statements_of(SCHEMA_OBJECTS, dimensions)
 
 
-def _missing_node_keys() -> str:
+def _missing_node_keys(*, before_backfill: bool = False) -> str:
     properties: dict[str, set[str]] = {}
     for obj in SCHEMA_OBJECTS:
         if obj.constraint and not obj.relationship:
+            if before_backfill and (obj.label in ("Entity", "Alias")
+                                    or (obj.label in MEMORY_LABELS and obj.properties == ("identifier",))):
+                # Separate read-only checks validate entity and alias inputs.
+                # The migration mints identifiers for the other memory labels.
+                continue
             properties.setdefault(obj.label, set()).update(obj.properties)
     return " UNION ALL ".join(
         f"MATCH (n:{label}) WHERE " + " OR ".join(f"n.{p} IS NULL" for p in sorted(props))
@@ -262,6 +267,7 @@ def _missing_node_keys() -> str:
 
 
 MISSING_NODE_KEYS = _missing_node_keys()
+MISSING_LEGACY_KEYS = _missing_node_keys(before_backfill=True)
 
 
 async def check_node_keys(store: GraphStore) -> None:
@@ -356,6 +362,8 @@ async def upgrade_from_v1(
 ) -> None:
     """Read-only preflight followed by resumable changes, with application writers stopped."""
     found = [*await _duplicate_keys(store, relations), *await _alias_refusals(store)]
+    for row in await store.read(MISSING_LEGACY_KEYS, {}):
+        found.append(f"{row['label']}: {row['missing']} nodes missing required key properties")
     entities = await _entity_keys(store, found)
     for kind, expr in _BACKFILL_IDS.items():
         rows = await store.read(f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL AND ({expr}) IS NULL "
@@ -445,7 +453,7 @@ async def _entity_keys(store: GraphStore, found: list[str]) -> list[dict]:
 async def _backfill_verdicts(store: GraphStore) -> None:
     """Convert each stored conversational judgement once, leaving its original fields intact."""
     batch = (
-        "MATCH (c:Conversation) WHERE c.judgedVerdict IS NOT NULL "
+        "MATCH (c:Conversation) WHERE c.id IS NOT NULL AND c.judgedVerdict IS NOT NULL "
         "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(v:Verdict) WHERE v.id = 'v1:' + c.id } "
         "WITH c LIMIT $limit "
     )

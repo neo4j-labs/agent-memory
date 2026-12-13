@@ -53,7 +53,8 @@ class LongTermMemory:
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
             level = "workspace" if self._m.config.agents.enabled else None
-            key = entity_key(scope, entity_type, name, level=await self._m._entity_level(scope))
+            key_level, domain = await self._m._entity_key_spec(scope, workspace=level is not None)
+            key = entity_key(scope, entity_type, name, level=key_level)
             agent = scope.agent_id
             writer = scope
             if level:
@@ -65,7 +66,7 @@ class LongTermMemory:
                     **mint("explicit", scope=writer, by=by),
                     "key": key,
                     **({"createdByAgent": agent or ""} if level else {}),
-                    "id": derived_id("entity", key),
+                    "id": derived_id(domain, key),
                     "name": name,
                     "normName": normalise_name(name),
                     "type": entity_type,

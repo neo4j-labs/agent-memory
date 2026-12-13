@@ -371,7 +371,7 @@ class ExtractStage:
             scope = Scope("", workspace_id=scope.workspace_id)
         params = scope.params()
         targets = [(m.id, tokens(m.content)) for m in window.targets]
-        key_level = await memory._entity_level(scope)
+        key_level, domain = await memory._entity_key_spec(scope, workspace=levels)
         keys = [entity_key(scope, c.type, c.name, level=key_level) for c in output.candidates]
         if self.by_conversation:  # ADR 0154: the user's own entity keeps its user-level key
             from neo4j_agent_memory._render import is_user
@@ -385,7 +385,7 @@ class ExtractStage:
         keyed: list[_Keyed] = []
         for candidate, key in zip(output.candidates, keys):
             row = existing.get(key)
-            node_id = row["id"] if row is not None else derived_id("entity", key)
+            node_id = row["id"] if row is not None else derived_id(domain, key)
             live = (row or {}).get("mergedInto") or node_id
             keyed.append(_Keyed(candidate, key, node_id, live, row, attribute(candidate.name, targets)))
 
