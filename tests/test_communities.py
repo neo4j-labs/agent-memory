@@ -233,8 +233,12 @@ async def test_same_graph_touches_only_run_size(neo4j_store):
     report = (await memory.flush()).stage("communities")
     assert report.written == {"users_unchanged_graph": 1}
     assert Q.GdsGraph.PROJECT_EDGES not in recording.gds
-    # Under the per-user analysis lock (10-salience-and-paths.md A3).
-    assert [call[1] for call in recording.writes] == [[Q.ANALYSIS_LOCK, Q.COMMUNITY_RUN_TOUCH]]
+    # The lease brackets the single size update under the per-user analysis lock.
+    assert recording.writes == [
+        ("write", Q.FLUSH_CLAIM),
+        ("write_batch", [Q.ANALYSIS_LOCK, Q.COMMUNITY_RUN_TOUCH]),
+        ("write", Q.FLUSH_RELEASE),
+    ]
     assert set(await communities_of(neo4j_store, "u1")) == before
 
 
