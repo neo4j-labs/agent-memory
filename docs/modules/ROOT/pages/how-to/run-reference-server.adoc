@@ -27,6 +27,7 @@ include::example$run-reference-server/tokens.sh[]
 
 Use one `[[tokens]]` table per token.
 A principal must have kind `agent`. Its ID sets the agent on every session.
+Use nonblank, exact IDs for the agent and optional team. Wildcards are allowed only in space grants.
 A session for the example token has `team_id="red"`.
 The optional `team` field binds the session to that team. It grants no access by itself.
 The team's records enter the slice because of the separate read grant on `team:red`.

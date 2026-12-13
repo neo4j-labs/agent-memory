@@ -28,6 +28,7 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[server] to run the reference server") from exc
 
+from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.memory import Memory
@@ -75,7 +76,9 @@ def _load_tokens(path: Path) -> list[_Token]:
             if any(t.digest == row["hash"] for t in tokens) or not isinstance(row["grants"], list):
                 raise ValueError
             principal = Principal(**row["principal"])
-            if principal.kind != "agent":
+            if principal.kind != "agent" or not valid_identity(principal.id):
+                raise ValueError
+            if "team" in row and not valid_identity(row["team"]):
                 raise ValueError
             token = _Token(row["hash"], principal, tuple(Grant(**g) for g in row["grants"]), row.get("team"))
             token.session("store:validation")

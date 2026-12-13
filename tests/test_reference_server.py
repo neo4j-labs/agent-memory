@@ -39,6 +39,13 @@ grants = [
 """
 
 
+INVALID_BINDINGS = [
+    (f'{field} = "{value}"', f'{field} = "{bad}"')
+    for field, value in (("id", "desk"), ("team", "red"))
+    for bad in ("", "   ", "*", "partial*")
+]
+
+
 def _file(tmp_path, text=FILE):
     path = tmp_path / "tokens.toml"
     path.write_text(text)
@@ -67,7 +74,8 @@ async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
         assert client.get("/v1/slices").status_code == 405
         assert client.get("/v1/journal").status_code == 405
         assert client.get("/v1/conversations").status_code == 404
-    path = _file(tmp_path, FILE.replace("user:sam", "user:*"))
+    wildcards = FILE.replace("user:sam", "user:*").replace("agent:desk", "agent:*").replace("team:red", "team:*")
+    path = _file(tmp_path, wildcards)
     with TestClient(create_app(memory, path), headers=AUTH) as client:
         assert client.get("/v1/meta").json()["users"] == ["*"]
 
@@ -116,7 +124,7 @@ async def test_unauthenticated_and_unbound_requests_do_not_touch_the_store(store
 async def test_bad_token_file_is_refused_at_start_without_secrets(store, config, tmp_path):
     memory = await server(store, config)
     for old, new in [
-        (DIGEST, TOKEN), ("team = \"red\"", "team = \"\""), ("team:red", "team:"),
+        *INVALID_BINDINGS, (DIGEST, TOKEN), ("team:red", "team:"),
         ('kind = "agent"', 'kind = "human"'), ('permission = "write"', 'permission = "magic"'),
         ('space = "user:lee"', 'space = "org:"'), ("team = ", "unexpected = "),
     ]:
@@ -314,7 +322,8 @@ async def test_invalid_token_reload_fails_closed_until_repaired(store, config, t
     app = create_app(memory, path)
     async with httpx.AsyncClient(base_url=URL, headers=AUTH, transport=httpx.ASGITransport(app)) as client:
         assert (await client.get("/v1/meta")).status_code == 200
-        for replacement in (None, TOKEN + "?!", FILE + FILE, FILE.replace('team = "red"', 'team = ""')):
+        bad_bindings = [FILE.replace(old, new) for old, new in INVALID_BINDINGS]
+        for replacement in (None, TOKEN + "?!", FILE + FILE, *bad_bindings):
             if replacement is None:
                 path.unlink()
             else:
