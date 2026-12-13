@@ -32,11 +32,11 @@ def statement_name(statement: str) -> str:
 # --- setup() -------------------------------------------------------------------
 
 
-CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 
 
 async def test_setup_on_an_empty_store_creates_schema_version_2(store, config):
-    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 16, with every
+    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 17, with every
     key's constraint in place of NAMS's range index on the same property (ADR 0242)."""
     status = await setup(store, config)
 

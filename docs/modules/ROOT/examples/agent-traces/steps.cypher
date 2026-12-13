@@ -3,7 +3,7 @@
 // names: edit the caption, not the statements, and record again.
 // step agent.py: agent.py: the request and the reply as messages; a trace with three steps, each with its tool call (one timed out) and the tool it used; the hotel as an entity; and the decision, linked to its trace, to the search call it rested on and to the hotel.
 CREATE (n0:PipelineMeta {id: "store", origin: "store:c4eab34d-875e-57fe-83d3-30f25b15a3b2", workspaceId: ""}),
-       (n1:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 16, schemaVersion: 2, workspaceId: ""}),
+       (n1:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 17, schemaVersion: 2, workspaceId: ""}),
        (n2:Conversation {createdAt: datetime('2026-12-13T00:14:59.652945Z'), id: "hotel-booking", space: "user:alice", updatedAt: datetime('2026-12-13T00:14:59.697381Z'), userId: "alice"}),
        (n3:Message {content: "Find us a hotel in Lisbon near the river, under $200 a night, for five nights.", conversationId: "hotel-booking", createdAt: datetime('2026-12-13T00:14:59.652945Z'), extractionStatus: "pending", id: "hotel-1", index: 0, ingestedAt: datetime('2026-12-13T00:14:59.652945Z'), metadata: "{}", role: "user", space: "user:alice", userId: "alice"}),
        (n4:ReasoningTrace {completedAt: datetime('2026-12-13T00:14:59.683244Z'), conversationId: "hotel-booking", id: "f8a43fc9-6e15-5da4-a7f6-32443ae6e100", outcome: "Booked Casa do Rio, confirmation CR-2817", space: "user:alice", startedAt: datetime('2026-12-13T00:14:59.657820Z'), success: true, task: "Find us a hotel in Lisbon near the river, under $200 a night, for five nights.", updatedAt: datetime('2026-12-13T00:14:59.683244Z'), userId: "alice"}),

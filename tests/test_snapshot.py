@@ -168,7 +168,7 @@ async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(
     await snapshot_graph(store, path)
     header, *rest = path.read_text().splitlines()
     meta = json.loads(header)["meta"]
-    assert meta == {"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+    assert meta == {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
     if draft == "absent":
         del meta["schemaDraft"]
     else:

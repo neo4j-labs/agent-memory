@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 16
+SCHEMA_DRAFT = 17
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -92,7 +92,12 @@ ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
-WORKBENCH_LABELS += ("Verdict", "RunSet")
+WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry")
+ADDED_PROPERTIES["JournalEntry"] = (
+    "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
+    "conversationId", "identifier", "createdHere",
+)
+ADDED_PROPERTIES["PipelineMeta"] += ("seq",)
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
 ADDED_PROPERTIES["Verdict"] = (
@@ -138,7 +143,7 @@ ADDED_PROPERTIES["PipelineMeta"] += ("erasedAt", "erasureReason", "erasedBy", "e
 ADDED_PROPERTIES["SkillVersion"] += ("emptied",)
 ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space", "boundUserId", "userId", "conversationId")
 ADDED_PROPERTIES["Tombstone"] = (
-    "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind",
+    "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind", "provisionalEntry",
 )
 ADDED_PROPERTIES["Withdrawal"] = (
     "id", "identifier", "rev", "origin", "space", "withdrawnAt", "withdrawnBy", "withdrawnByKind",

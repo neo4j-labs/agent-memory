@@ -167,6 +167,15 @@ class Memory:
         return RunsMemory(self)
 
     @property
+    def outbox(self):
+        """Manage journal entries in a local cache."""
+        if not self.config.outbox.enabled:
+            raise ConfigError("outbox requires outbox.enabled")
+        from neo4j_agent_memory.outbox import Outbox
+
+        return Outbox(self)
+
+    @property
     def agents(self):
         """Access the workspace's agent records and success criteria."""
         if not self.config.agents.enabled:
@@ -508,6 +517,9 @@ class Memory:
 
     async def _write_metadata(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         """Write internal metadata with no user ownership, such as stage model evidence."""
+        if self.config.outbox.enabled:
+            from neo4j_agent_memory.journal import augment
+            ops = await augment(self, ops)
         await self._prepare_write(ops)
         await self.store.write_batch(ops)
 
@@ -530,6 +542,9 @@ class Memory:
             await self._refuse_forgetting(scope, supplied)
 
             async def commit(ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+                if self.config.outbox.enabled:
+                    from neo4j_agent_memory.journal import augment
+                    ops = await augment(self, ops)
                 await self._prepare_write(ops)
                 if self.config.agents.enabled and self.config.agents.max_items_per_day is not None:
                     from neo4j_agent_memory.write.quota import charged

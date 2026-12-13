@@ -889,7 +889,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet")
+                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "JournalEntry")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -4023,3 +4023,9 @@ TOMBSTONE_RECORD = (
     "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind"
 )
 WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
+
+JOURNAL_APPEND = (
+    "MERGE (counter:PipelineMeta {id:'journal:seq', workspaceId:''}) "
+    "SET counter.seq=coalesce(counter.seq,0)+1 WITH counter "
+    "CREATE (j:JournalEntry) SET j += $entry, j.seq=counter.seq"
+)

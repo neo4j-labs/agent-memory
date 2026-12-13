@@ -1,4 +1,4 @@
-"""Schema version 2 (draft 16): its objects, the constraints and indexes it adds to version 1, the
+"""Schema version 2 (draft 17): its objects, the constraints and indexes it adds to version 1, the
 step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -25,7 +25,7 @@ REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "i
 KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
-KEY_CONSTRAINTS |= {"verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+KEY_CONSTRAINTS |= {"journalentry_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
 KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
 KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_identifier", "reflection_identifier",
                     "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
@@ -43,14 +43,14 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
-        "Verdict", "RunSet", "INCLUDES", "Ontology", "OntologyRevision")),
+        "Verdict", "RunSet", "JournalEntry", "INCLUDES", "Ontology", "OntologyRevision")),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(16, False), (True, True), (16.0, True), ("16", True), (None, True), (1, True)])
-def test_only_the_integer_draft_16_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(17, False), (16, True), (True, True), (17.0, True), ("17", True), (None, True), (1, True)])
+def test_only_the_integer_draft_17_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
@@ -369,7 +369,7 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_16_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_17_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -388,7 +388,7 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 16" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 17" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
@@ -469,9 +469,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 16; nothing was written",
+    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 17; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 16; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 17; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),

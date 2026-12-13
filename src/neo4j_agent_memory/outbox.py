@@ -1,0 +1,214 @@
+"""Offline writes and acknowledgement handling. The network boundary is MemoryRemote."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+from neo4j_agent_memory.errors import ConfigError, ScopeError
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.remote import Ack, MemoryRemote
+    from neo4j_agent_memory.scope import Grant, Principal
+    from neo4j_agent_memory.slices import SliceBudget, SliceInfo
+
+
+@dataclass(frozen=True, slots=True)
+class JournalEntry:
+    """One committed offline operation. State and acknowledgements stay on the local disk."""
+
+    id: str
+    seq: int
+    op: str
+    scope: dict[str, Any]
+    args: dict[str, Any]
+    created_at: datetime
+    state: str = "pending"
+    acked_at: datetime | None = None
+    ack_result: str | None = None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return only the six allowed wire fields."""
+        return dict(id=self.id, seq=self.seq, op=self.op, scope=self.scope, args=self.args,
+                    created_at=self.created_at.isoformat())
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> JournalEntry:
+        """Reject injected acknowledgement state, provenance and invalid sequence numbers."""
+        if set(data) != {"id", "seq", "op", "scope", "args", "created_at"}:
+            raise ValueError("invalid journal entry fields")
+        if any(not isinstance(data[k], str) or not data[k].strip() for k in ("id", "op", "created_at")):
+            raise ValueError("invalid journal entry id, operation or time")
+        if type(data["seq"]) is not int or data["seq"] < 1:
+            raise ValueError("invalid journal sequence")
+        if not all(isinstance(data[k], dict) for k in ("scope", "args")):
+            raise ValueError("invalid journal arguments")
+        created = datetime.fromisoformat(data["created_at"])
+        if created.utcoffset() is None:
+            raise ValueError("journal time must be timezone-aware")
+        return cls(data["id"], data["seq"], data["op"], data["scope"], data["args"], created)
+
+    @classmethod
+    def _stored(cls, row: dict) -> JournalEntry:
+        return cls(row["id"], row["seq"], row["op"], json.loads(row["scope"]), json.loads(row["args"]),
+                   row["createdAt"], row["state"], row.get("ackedAt"), row.get("ackResult"), row.get("error"))
+
+
+@dataclass(frozen=True, slots=True)
+class PushReport:
+    """Acknowledgement counts and the operations that still require attention."""
+
+    applied: int = 0
+    duplicate: int = 0
+    rejected: int = 0
+    blocked: int = 0
+    failures: tuple[JournalEntry, ...] = ()
+
+
+async def entries(memory: Memory, states: Sequence[str]) -> list[JournalEntry]:
+    rows = await memory._read("MATCH (j:JournalEntry) WHERE j.state IN $states "
+                              "RETURN properties(j) AS entry ORDER BY j.seq", {"states": list(states)})
+    return [JournalEntry._stored(r["entry"]) for r in rows]
+
+
+_ACK = (
+    "UNWIND $rows AS row MATCH (j:JournalEntry {id:row.id, state:'pending'}) "
+    "SET j.state=row.result, j.ackResult=row.result, j.ackedAt=$now, j.error=row.reason"
+)
+_HIDE = (
+    "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids AND n.priorSpace IS NULL "
+    "SET n.priorSpace=n.space, n.space='quarantine:'"
+)
+_SHOW = (
+    "MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids AND n.space='quarantine:' "
+    "SET n.space=n.priorSpace REMOVE n.priorSpace"
+)
+_CANCEL_PROVISIONAL = (
+    "MATCH (t:Tombstone) WHERE t.provisionalEntry IN $ids DETACH DELETE t"
+)
+_CONFIRM = (
+    "MATCH (t:Tombstone) WHERE t.provisionalEntry IN $ids REMOVE t.provisionalEntry"
+)
+
+
+async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequence[Ack]) -> list[JournalEntry]:
+    """Accept a complete, ordered reply for exactly this batch or change nothing."""
+    if len(batch) != len(acks) or any(
+        ack.entry_id != entry.id or ack.result not in ("applied", "duplicate", "blocked", "rejected")
+        or (ack.result in ("rejected", "blocked") and not ack.reason)
+        for entry, ack in zip(batch, acks)
+    ):
+        raise ScopeError("remote returned invalid acknowledgements")
+    now = memory._now()
+    rows = [dict(id=a.entry_id, result=a.result, reason=a.reason) for a in acks]
+    accepted = [a.entry_id for a in acks if a.result in ("applied", "duplicate")]
+    denied = [a.entry_id for a in acks if a.result == "rejected"]
+    failures = [replace(e, state=a.result, acked_at=now, ack_result=a.result, error=a.reason)
+                for e, a in zip(batch, acks) if a.result in ("rejected", "blocked")]
+    ops = [(_ACK, {"rows": rows, "now": now})]
+    if failures:
+        ops.append((_HIDE, {"ids": [entry.id for entry in failures]}))
+    if denied:
+        ops.append((_CANCEL_PROVISIONAL, {"ids": denied}))
+    if accepted:
+        ops.extend([(_CONFIRM, {"ids": accepted}), (_SHOW, {"ids": accepted})])
+    await memory._write_metadata(ops)
+    return failures
+
+
+class Outbox:
+    """Send committed local operations in their original sequence."""
+
+    def __init__(self, memory: Memory):
+        if not memory.config.outbox.enabled or not memory.config.local.enabled:
+            raise ConfigError("outbox requires local.enabled and outbox.enabled")
+        self._m = memory
+
+    async def rejected(self) -> list[JournalEntry]:
+        """Rejected and blocked operations, including the rejection reason."""
+        return await entries(self._m, ["rejected", "blocked"])
+
+    async def retry(self, ids: Sequence[str]) -> None:
+        """Queue selected failures for the next push at their original positions."""
+        await self._change(ids, discard=False)
+
+    async def discard(self, ids: Sequence[str]) -> None:
+        """Drop selected failures and their quarantined local nodes without a tombstone."""
+        await self._change(ids, discard=True)
+
+    async def _change(self, ids: Sequence[str], *, discard: bool) -> None:
+        if isinstance(ids, (str, bytes)) or any(not isinstance(i, str) for i in ids):
+            raise TypeError("ids must be a sequence of entry ids")
+        memory = self._m
+        memory._writable()
+        async with memory._serial("outbox"):
+            available = {e.id for e in await self.rejected()}
+            if not set(ids) <= available:
+                raise ValueError("only rejected and blocked entries may be retried or discarded")
+            params = {"ids": list(ids)}
+            if discard:
+                ops = [
+                    ("MATCH (n) WHERE n.syncState='local' AND n.journalId IN $ids DETACH DELETE n", params),
+                    ("MATCH ()-[r]->() WHERE r.journalId IN $ids DELETE r", params),
+                    ("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", params),
+                ]
+            else:
+                ops = [("MATCH (j:JournalEntry) WHERE j.id IN $ids SET j.state='pending' "
+                        "REMOVE j.error, j.ackedAt, j.ackResult", params)]
+            await memory._write_metadata(ops)
+
+    async def push(self, remote: MemoryRemote) -> PushReport:
+        """Push pending entries to the source of the local slice."""
+        from neo4j_agent_memory.slices import record
+
+        memory = self._m
+        memory._writable()
+        async with memory._serial("outbox"):
+            pending = await entries(memory, ["pending"])
+            if not pending:
+                return PushReport()
+            source = await record(memory)
+            peer = await remote.identify()
+            if not source or peer.origin != source["origin"] or peer.agent_id != source["agentId"]:
+                raise ScopeError("remote does not match the local slice")
+            size = memory.config.outbox.batch
+            totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
+            failures = []
+            for start in range(0, len(pending), size):
+                batch = pending[start:start + size]
+                acks = await remote.push(batch)
+                failures.extend(await _acknowledge(memory, batch, acks))
+                for ack in acks:
+                    totals[ack.result] += 1
+            return PushReport(**totals, failures=tuple(failures))
+
+
+async def pull(memory: Memory, remote: MemoryRemote, *, users: Sequence[str] = (), budget: SliceBudget | None = None,
+               personal_vectors: bool = False) -> SliceInfo:
+    """Push first. Never replace the current slice on a transport or validation error."""
+    from neo4j_agent_memory import slices
+    from neo4j_agent_memory.remote import PullRequest
+
+    report = await memory.outbox.push(remote) if memory.config.outbox.enabled else None
+    pins = tuple(await slices.pinned(memory))
+    request = PullRequest(tuple(users), personal_vectors=personal_vectors, pinned=pins, budget=budget)
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "memory.jsonl"
+        await remote.pull(request, path)
+        info = await slices.apply(memory, path)
+    return replace(info, push_report=report)
+
+
+async def apply(memory: Memory, principal: Principal, grants: Sequence[Grant],
+                entries: Sequence[JournalEntry], *, team_id: str | None = None) -> list[Ack]:
+    """Replay a batch on the server using only the key's authenticated principal and grants."""
+    from neo4j_agent_memory._replay import replay
+
+    return await replay(memory, principal, grants, entries, team_id=team_id)
+

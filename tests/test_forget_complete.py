@@ -41,7 +41,7 @@ class Recorder:
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": None, "embeddingDimensions": 8}]
         if "RETURN m.origin AS origin" in cypher:
             return [{"origin": "store:test"}]
         if " RETURN " in cypher and "DELETE " not in cypher:
