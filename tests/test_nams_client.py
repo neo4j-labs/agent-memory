@@ -82,6 +82,48 @@ async def test_api_revision(revision):
                 await remote.identify()
 
 
+@pytest.mark.parametrize("operation", ["pull", "push"])
+@pytest.mark.parametrize("revision", ["v1.90", "2.0"])
+async def test_first_transfer_checks_major_before_sending_data(tmp_path, operation, revision):
+    order = []
+
+    def respond(req):
+        order.append(req.url.path)
+        if req.url.path == "/v1/meta":
+            return httpx.Response(200, json=dict(META.to_dict(), api_revision=revision))
+        if req.url.path == "/v1/slices":
+            return httpx.Response(200, content=_slice())
+        return httpx.Response(200, json=[{"entry_id": ENTRY.id, "result": "applied"}])
+
+    target = tmp_path / "slice"
+    target.write_text("previous")
+    async with _client(respond) as remote:
+        transfer = remote.pull(PullRequest(), target) if operation == "pull" else remote.push([ENTRY])
+        if revision == "2.0":
+            with pytest.raises(RemoteError, match="Unsupported API"):
+                await transfer
+            assert order == ["/v1/meta"]
+            assert target.read_text() == "previous" and list(tmp_path.iterdir()) == [target]
+        else:
+            await transfer
+            assert order == ["/v1/meta", "/v1/slices" if operation == "pull" else "/v1/journal"]
+
+
+async def test_failed_identification_clears_previous_version_check():
+    versions = iter(["1.0", "2.0", "2.0"])
+
+    def respond(req):
+        assert req.url.path == "/v1/meta"
+        return httpx.Response(200, json=dict(META.to_dict(), api_revision=next(versions)))
+
+    async with _client(respond) as remote:
+        await remote.identify()
+        with pytest.raises(RemoteError, match="Unsupported API"):
+            await remote.identify()
+        with pytest.raises(RemoteError, match="Unsupported API"):
+            await remote.push([ENTRY])
+
+
 @pytest.mark.parametrize("status,text", [(401, "Unauthorized"), (403, "Forbidden"), (503, "closed")])
 async def test_http_error(status, text):
     async with _client(lambda req: httpx.Response(status, json={"message": "closed " + KEY})) as remote:
@@ -100,6 +142,8 @@ async def test_failed_pull_is_atomic(tmp_path, failure):
 
     def respond(req):
         assert req.url.host == "example.test"
+        if req.url.path == "/v1/meta":
+            return httpx.Response(200, json=META.to_dict())
         if failure == "redirect":
             return httpx.Response(307, headers={"location": "https://untrusted.test"})
         if failure == "offline":
@@ -121,7 +165,10 @@ async def test_failed_pull_is_atomic(tmp_path, failure):
 
 @pytest.mark.parametrize("reply", [[], {}, [{"entry_id": "other", "result": "applied"}], [{"entry_id": "one"}]])
 async def test_push_checks_order_and_response(reply):
-    async with _client(lambda req: httpx.Response(200, json=reply)) as remote:
+    def respond(req):
+        return httpx.Response(200, json=META.to_dict() if req.url.path == "/v1/meta" else reply)
+
+    async with _client(respond) as remote:
         with pytest.raises(ValueError, match="increasing seq"):
             await remote.push([ENTRY, ENTRY])
         with pytest.raises(RemoteError, match="acknowledgements"):

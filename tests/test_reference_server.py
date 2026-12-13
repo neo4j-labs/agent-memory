@@ -9,7 +9,6 @@ import sys
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
 
 from neo4j_agent_memory import ConfigError, Grant, Principal, RemoteError, outbox
 from neo4j_agent_memory.nams import NamsRemote
@@ -60,24 +59,51 @@ def _entry(i=1):
 async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
     memory = await server(store, config)
     app = create_app(memory, _file(tmp_path))
-    with TestClient(app, headers=AUTH) as client:
-        response = client.get("/v1/meta")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        response = await client.get("/v1/meta")
         assert response.status_code == 200 and response.headers[VERSION_HEADER] == LIBRARY_VERSION
         assert response.json() == {
             "agent_id": "desk", "users": ["sam"], "library_version": LIBRARY_VERSION,
             "api_revision": API_REVISION, "origin": memory.origin, "schema_version": CURRENT_VERSION,
             "embedding_model": config.embedding.model, "embedding_dimensions": config.embedding.dimensions,
         }
-        assert client.get("/v1/meta/").status_code == 404
-        assert client.post("/v1/meta").status_code == 405
-        assert client.head("/v1/meta").status_code == 405
-        assert client.get("/v1/slices").status_code == 405
-        assert client.get("/v1/journal").status_code == 405
-        assert client.get("/v1/conversations").status_code == 404
+        assert (await client.get("/v1/meta/")).status_code == 404
+        assert (await client.post("/v1/meta")).status_code == 405
+        assert (await client.head("/v1/meta")).status_code == 405
+        assert (await client.get("/v1/slices")).status_code == 405
+        assert (await client.get("/v1/journal")).status_code == 405
+        assert (await client.get("/v1/conversations")).status_code == 404
     wildcards = FILE.replace("user:sam", "user:*").replace("agent:desk", "agent:*").replace("team:red", "team:*")
     path = _file(tmp_path, wildcards)
-    with TestClient(create_app(memory, path), headers=AUTH) as client:
-        assert client.get("/v1/meta").json()["users"] == ["*"]
+    app = create_app(memory, path)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        assert (await client.get("/v1/meta")).json()["users"] == ["*"]
+
+
+async def test_metadata_uses_the_recorded_embedding_model_after_reopen(store, config, tmp_path):
+    from neo4j_agent_memory import Memory
+    from neo4j_agent_memory.stores import RelateStore
+    from test_slices_export import NOW
+
+    await server(store, config)
+    memory = await server(store, config.with_values({"embedding.model": None}))
+    app = create_app(memory, _file(tmp_path))
+    async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+        meta = await remote.identify()
+        assert meta.embedding_model == config.embedding.model
+        assert meta.embedding_dimensions == config.embedding.dimensions
+        # A cache initialized from /meta must accept the schema in the slice header.
+        local_config = memory.config.with_values({
+            "local.enabled": True, "embedding.model": meta.embedding_model,
+            "embedding.dimensions": meta.embedding_dimensions,
+        })
+        local = Memory(await RelateStore.open(tmp_path / "cache.rl"), config=local_config, clock=lambda: NOW)
+        try:
+            await local.setup()
+            info = await local.slices.pull(remote, users=["sam"])
+            assert info.origin == meta.origin
+        finally:
+            await local.close()
 
 
 async def test_slice_request_uses_only_token_identity(store, config, tmp_path):
@@ -99,25 +125,26 @@ async def test_unauthenticated_and_unbound_requests_do_not_touch_the_store(store
 
     memory = await server(store, config)
     app = create_app(memory, _file(tmp_path))
+    monkeypatch.setattr(store, "read", unexpected)
     monkeypatch.setattr(memory, "_read", unexpected)
     monkeypatch.setattr(memory, "_write_metadata", unexpected)
     monkeypatch.setattr(outbox, "apply", unexpected)
     caplog.set_level(logging.INFO)
-    with TestClient(app) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL) as client:
         for method, route in [("GET", "meta"), ("POST", "slices"), ("POST", "journal")]:
             for headers in ({}, {"Authorization": "Basic " + TOKEN}, {"Authorization": "Bearer unknown"},
                             [("Authorization", "Bearer " + TOKEN)] * 2):
-                response = client.request(method, "/v1/" + route, headers=headers)
+                response = await client.request(method, "/v1/" + route, headers=headers)
                 assert response.status_code == 401 and response.headers["www-authenticate"] == "Bearer"
                 assert TOKEN not in response.text
         for body in ({"users": ["lee"]}, {"users": ["sam", "lee"]}):
-            assert client.post("/v1/slices", headers=AUTH, json=body).status_code == 403
+            assert (await client.post("/v1/slices", headers=AUTH, json=body)).status_code == 403
         for body in ({"agent_id": "other", "space": "org:"}, {"users": "sam"}, {"pinned": ["*"]}, [], {"budget": False}):
-            assert client.post("/v1/slices", headers=AUTH, json=body).status_code == 400
-        assert client.post("/v1/slices", headers=AUTH, content=b"{").status_code == 400
+            assert (await client.post("/v1/slices", headers=AUTH, json=body)).status_code == 400
+        assert (await client.post("/v1/slices", headers=AUTH, content=b"{")).status_code == 400
         entry = _entry().to_dict()
         for body in ({}, [dict(entry, id="")], [_entry(2).to_dict(), entry], [entry, entry]):
-            assert client.post("/v1/journal", headers=AUTH, json=body).status_code == 400
+            assert (await client.post("/v1/journal", headers=AUTH, json=body)).status_code == 400
     assert TOKEN not in caplog.text and DIGEST not in caplog.text
 
 

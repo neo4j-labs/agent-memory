@@ -93,7 +93,9 @@ Use it with a service offering these endpoints or the xref:how-to/run-reference-
 * `await remote.push(entries)` sends journal entries in sequence order and returns matching acknowledgements.
 
 The HTTP client sends `X-Agent-Memory-Version` on each request.
-The tested `/v1` revision is `1.0`. Identification accepts later minor revisions and rejects a different major.
+Each `NamsRemote` checks the API revision before its first transfer, even when you skip `identify()`.
+The tested `/v1` revision is `1.0`. Identification accepts later minor revisions and rejects a different major before sending a slice request or journal entries.
+Call `identify()` again to refresh metadata. The server checks permissions on every request.
 Tests use simulated hosted responses and the in-process reference server. They do not establish that any particular hosted deployment offers sync.
 
 == Handle failures

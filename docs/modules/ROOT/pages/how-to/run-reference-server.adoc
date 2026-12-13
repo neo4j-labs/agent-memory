@@ -75,6 +75,8 @@ Use the service's HTTPS URL as `endpoint` and pass the original bearer token fro
 For a same-machine test the default URL is `http://127.0.0.1:8000`.
 Open `neo4j_agent_memory.nams.NamsRemote(endpoint, api_key)` as an asynchronous context manager.
 Use `await remote.identify()` to check the agent, users and workspace origin before syncing.
+Set the local cache's `embedding.model` and `embedding.dimensions` to the returned `embedding_model` and `embedding_dimensions`.
+These values come from the workspace's schema record, even if the server reopened it without specifying the model.
 
 [cols="1,3",options="header"]
 |===

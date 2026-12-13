@@ -243,7 +243,8 @@ async def _promotion(memory: Memory, scope: Scope, proposal: dict, item: dict, *
     changes = await _redacted(memory, item, proposal)
     ops = []
     if team_source:
-        ops.append((f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal)-[:PROPOSES]->(n) SET p=$props",
+        ops.append((f"MATCH (n:{item['label']} {{id:$itemId}}) CREATE (p:Proposal) SET p=$props "
+                    "MERGE (p)-[:PROPOSES]->(n)",
                     {"itemId": item["id"], "props": proposal}))
         if proposal.get("targetId"):
             ops.append((Q.PROPOSAL_TARGET, {"id": proposal["id"], "target": proposal["targetId"]}))

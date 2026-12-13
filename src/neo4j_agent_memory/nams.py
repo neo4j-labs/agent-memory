@@ -100,7 +100,11 @@ class _HTTP:
 class NamsRemote(_HTTP):
     """The sync protocol over HTTP, for the reference server or a compatible service."""
 
+    # Only remember protocol compatibility. Never reuse metadata or grants.
+    _identified = False
+
     async def identify(self) -> RemoteInfo:
+        self._identified = False
         data = await self._request("GET", "meta")
         try:
             info = RemoteInfo.from_dict(data)
@@ -108,11 +112,14 @@ class NamsRemote(_HTTP):
             raise RemoteError("Invalid metadata from the server") from None
         if info.api_revision.removeprefix("v").partition(".")[0] != API_REVISION.partition(".")[0]:
             raise RemoteError(f"Unsupported API revision {info.api_revision!r}")
+        self._identified = True
         return info
 
     async def pull(self, request: PullRequest, target: Path) -> SliceInfo:
         from neo4j_agent_memory.slices import read_info
 
+        if not self._identified:
+            await self.identify()
         target = Path(target)
         async with self._response("POST", "slices", json=request.to_dict()) as response:
             file = NamedTemporaryFile(dir=target.parent, delete=False)
@@ -133,6 +140,8 @@ class NamsRemote(_HTTP):
     async def push(self, entries: Sequence[JournalEntry]) -> list[Ack]:
         if any(b.seq <= a.seq for a, b in zip(entries, entries[1:])):
             raise ValueError("journal entries must be in increasing seq order")
+        if not self._identified:
+            await self.identify()
         data = await self._request("POST", "journal", json=[entry.to_dict() for entry in entries])
         try:
             if not isinstance(data, list):

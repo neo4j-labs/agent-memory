@@ -33,7 +33,7 @@ from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfi
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
 from neo4j_agent_memory.memory import Memory
 from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, PullRequest, RemoteInfo
-from neo4j_agent_memory.schema.manager import CURRENT_VERSION
+from neo4j_agent_memory.schema import manager
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 
 _LOG = logging.getLogger(__name__)
@@ -191,9 +191,14 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
         if request.method == "HEAD":
             return _error(405, "Use GET for metadata")
         if request.method == "GET":
-            embedding = memory.config.embedding
-            info = RemoteInfo(LIBRARY_VERSION, API_REVISION, CURRENT_VERSION, embedding.model,
-                              embedding.dimensions, origin, token.principal.id, token.users)
+            # A reopened workspace may have a recorded model even when the
+            # operator omitted it. Report the same schema as the slice header.
+            record = await manager._read_record(memory.store)
+            if (record is None or record.version != manager.CURRENT_VERSION
+                    or record.draft is not None or not record.embedding_dimensions):
+                return _error(503, "Workspace schema unavailable")
+            info = RemoteInfo(LIBRARY_VERSION, API_REVISION, record.version, record.embedding_model,
+                              record.embedding_dimensions, origin, token.principal.id, token.users)
             return JSONResponse(info.to_dict(), headers={VERSION_HEADER: LIBRARY_VERSION})
         operation = "pull" if request.url.path.endswith("/slices") else "push"
         audit = {"time": datetime.now(timezone.utc).isoformat(), "operation": operation, "agent": token.principal.id,
