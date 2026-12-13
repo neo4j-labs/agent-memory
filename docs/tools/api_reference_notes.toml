@@ -22,7 +22,9 @@
 [Memory]
 text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]
+outbox = "Manage pending local operations and inspect failed writes. Requires both `local.enabled` and `outbox.enabled`."
 review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
+slices = "Select a slice or refresh a local copy. See xref:how-to/pull-and-push.adoc[]."
 ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
 run_sets = "Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`]."
 verdicts = "Human and model assessments with `agents.enabled`. See xref:reference/namespaces.adoc#api-verdicts[`memory.verdicts`]."
@@ -52,9 +54,13 @@ llm = "A chat model with the neo4j-graphrag LLM shape (an `ainvoke` coroutine), 
 calls = "A `ModelCaller` from `neo4j_agent_memory.model_calls`, which sends every embedding and LLM call through a cache and records its usage in a ledger. `None`: no cache and no ledger."
 clock = "A function that returns the current time as a timezone-aware `datetime`, used for every time the library writes. `None`: the system clock, in UTC."
 ["Memory.__init__".raises]
+LocalStoreError = "A Neo4j server store was supplied for an embedded local cache."
 StoreError = "The store declares a `read_only` that is not a bool."
 TypeError = "`store` does not have the `GraphStore` methods."
 ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
+
+["Memory.__init__".ignore]
+ValueError = "The constructor passes the clock to the erase and lease coordinator. Only a later operation reads and checks its value."
 
 ["Memory.session"]
 text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions]."
@@ -69,6 +75,7 @@ TypeError = "`context` is not a `SessionContext`."
 text = "Creates the schema on an empty store or checks the schema and node keys on an existing store. On a writable store it also records a missing embedding model and creates constraints for additional types in `long_term.allowed_relations`. Call it once after creating the `Memory`, before any other call."
 returns = "What the store holds: its schema version, its embedding model and dimensions, and whether the schema was `created` or `verified`."
 ["Memory.setup".raises]
+LocalStoreError = "The local cache has conflicting slice records."
 StoreError = "The store declares a `read_only` that is not a bool."
 ReadOnlyError = "The `Memory` is read-only and the store is empty, so the schema would have to be written."
 UpgradeRequiredError = "The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated."
@@ -86,6 +93,7 @@ returns = "The stored messages, in the order given, each with its id and its pla
 scope = "Whose conversation the messages go to."
 messages = "A sequence of mappings, each with `role` (`user`, `assistant`, `system` or `tool`) and `content` (a string), and optionally `after_step_id`, `token_count`, `metadata` (a mapping, stored as JSON), `created_at` (a timezone-aware `datetime`; default: now) and `id` (default: a new UUID; a string id of at most 1,024 characters). Writing a message again with the same `id` updates it in place; within one batch, the last message with an id is the one stored."
 ["Memory.remember".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -100,10 +108,10 @@ QuotaError = "This call uses the common write admission but cannot write a charg
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
-text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
+text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
 scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements."
 needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
-returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach."
+returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
@@ -177,10 +185,11 @@ returns = "One `LookupResult` for each visible current head, or a single result 
 scope = "Whose memory to read. Omit this parameter on a session."
 identifier = "The public identifier of the memory, such as `fact.identifier`."
 rev = "A specific held revision, or `None` for the current heads."
-origin = "The expected store origin. Omit it to use the current store."
+origin = "The expected origin. A pulled item keeps its server's origin. Omit this argument to accept the visible item's origin."
 ["Memory.lookup".raises]
 SchemaError = "The store lacks a valid schema record."
 UpgradeRequiredError = "Identifier lookup requires a store at the current schema version."
+LocalStoreError = "The cache has conflicting slice records."
 ConfigError = "An agent, team or wide scope requires agents to be enabled."
 ValueError = "A scope names an invalid space."
 NotFoundError = "The identifier or revision is unavailable, forgotten, unreadable or from another origin."
@@ -277,7 +286,7 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.forget"]
-text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
+text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
 scope = "A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope(\"\")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories."
 returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation."
 ["Memory.forget".params]
@@ -285,6 +294,7 @@ reason = "One of `user_request` (the default), `legal`, `retention_expiry` or `e
 by = "The requester id, if known. A session uses its own principal."
 scope = "Whose memory to delete."
 ["Memory.forget".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The caller lacks permission to delete this content."
 ValueError = "The reason or requester id is invalid, or the scope combines incompatible deletion targets."
 TypeError = "A scope or permission input has the wrong type."
@@ -319,6 +329,7 @@ created_at = "When it was said, timezone-aware. `None`: now."
 message_id = "The message's id, at most 1,024 characters. `None`: a new UUID. Adding a message again with the same id updates it in place."
 session_id = "A lookup key recorded on the conversation, if it has none yet."
 ["ShortTermMemory.add_message".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -341,6 +352,7 @@ scope = "Whose conversation the messages go to."
 messages = "Mappings with `role` and `content`, and optionally `after_step_id`, `token_count`, `metadata`, `created_at` and `id`, as for `remember()`."
 session_id = "A lookup key recorded on the conversation, if it has none yet."
 ["ShortTermMemory.add_messages".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "A message names a step outside this conversation."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -404,6 +416,7 @@ by = "The requester id, if known. A session uses its own principal."
 scope = "Whose message it is."
 message_id = "The message's id."
 ["ShortTermMemory.delete_message".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ValueError = "The reason or requester id is invalid, or the scope combines incompatible deletion targets."
 TypeError = "A scope or permission input has the wrong type."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
@@ -420,6 +433,7 @@ scope = "As `forget()` with a conversation. A session needs a read covering run 
 ["ShortTermMemory.clear_session".params]
 scope = "The conversation to delete."
 ["ShortTermMemory.clear_session".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 TypeError = "A scope or permission input has the wrong type."
 VisibilityError = "The caller lacks permission to delete this content."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
@@ -446,6 +460,7 @@ name = "The entity's name."
 entity_type = "The type, such as `person` or `location`. The key uses the lower-case form. An existing entity keeps the spelling first stored."
 description = "A short description. `None`: the stored description, if any, is kept."
 ["LongTermMemory.add_entity".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 TypeError = "The writer id `by` must be a string when supplied."
 QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -508,6 +523,7 @@ target_id = "The id of the entity it points to."
 relationship_type = "The relationship's name, such as `KNOWS`; matched against the allowed types after it is put in upper case with underscores."
 properties = "Any further properties, stored on the relationship. `id`, `predicate`, `firstSeenAt` and `lastSeenAt` are set by the library and refused here."
 ["LongTermMemory.add_relationship".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -544,6 +560,7 @@ source_id = "The entity to merge away."
 target_id = "The entity that remains."
 canonical_name = "A new canonical name for the target. `None`: the target's is kept."
 ["LongTermMemory.merge_duplicate_entities".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 TypeError = "The writer id `by` must be a string when supplied."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -569,6 +586,7 @@ predicate = "The relation, such as `HAS_BUDGET`."
 obj = "The value."
 statement_id = "The fact's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same subject, predicate, object and conversation, the stored fact is returned unchanged."
 ["LongTermMemory.add_fact".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -595,6 +613,7 @@ preference = "The preference, in words."
 context = "When or where it applies."
 statement_id = "The preference's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same category, preference, context and conversation, the stored preference is returned unchanged."
 ["LongTermMemory.add_preference".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
 ValueError = "`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`."
@@ -654,6 +673,7 @@ session_id = "A lookup key recorded on the conversation, if it has none yet. It 
 trace_id = "The trace's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID."
 started_at = "When the trace started, timezone-aware. `None`: now. Compared, when given, with the stored start of a trace of the same id."
 ["ReasoningMemory.start_trace".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
 ValueError = "The scope has no `conversation_id`, `started_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
@@ -681,6 +701,7 @@ observation = "What it observed."
 step_id = "The step's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same trace, `thought`, `action` and `observation` (and time, when given), the stored step is returned unchanged."
 created_at = "When the step was taken, timezone-aware. `None`: now."
 ["ReasoningMemory.add_step".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "Links to entities require agents to be enabled."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -711,6 +732,7 @@ error = "The error it gave, in words."
 tool_call_id = "The call's id, used exactly as given: a string that is not empty or blank, of at most 1,024 characters. `None`: a new UUID. Given again with the same step, tool, arguments, result, status, duration and error (and time, when given), the stored call is returned unchanged."
 created_at = "When the call was made, timezone-aware. `None`: now."
 ["ReasoningMemory.record_tool_call".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
 ValueError = "`status` is not one of the six, `created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`."
@@ -735,6 +757,7 @@ outcome = "How it ended, in words."
 success = "Whether the task was accomplished. `None`: not recorded."
 completed_at = "When the trace ended, timezone-aware. `None`: now. Given, it makes the completion replayable: see the text above."
 ["ReasoningMemory.complete_trace".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
 UpgradeRequiredError = "The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written."
@@ -814,6 +837,7 @@ precedent = "The id of an earlier decision of the user it followed."
 trace_id = "The id of the trace it was made in."
 decision_id = "The decision's id, used exactly as given, spaces included, like every other id you give. `None`: a new UUID; an empty or blank string raises `ValueError`."
 ["ReasoningMemory.record_decision".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 VisibilityError = "The session cannot write to the destination or read a supplied source."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."
@@ -837,6 +861,7 @@ scope = "Whose decision it is."
 decision_id = "The decision's id, used exactly as given, not stripped as `record_decision()` strips it: a decision recorded under `\" d1 \"` is found as `\"d1\"`."
 outcome = "What came of it. `None` clears it."
 ["ReasoningMemory.set_decision_outcome".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 QuotaError = "The request would exceed the agent’s daily limit on statements and contributions."
 ConfigError = "The scope needs agents enabled."
 VisibilityError = "The scope or session cannot write at this level."
@@ -891,6 +916,7 @@ scope = "Only the scope user's items are changed."
 scope = "Whose items they are."
 ids = "The items' ids."
 ["RetentionMemory.reinstate".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
@@ -909,6 +935,7 @@ scope = "Only the scope user's items are changed."
 scope = "Whose items they are."
 ids = "The items' ids."
 ["RetentionMemory.release".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
@@ -926,6 +953,7 @@ scope = "Only the scope user's items are changed."
 ["RetentionMemory.clear".params]
 scope = "Whose items to clear."
 ["RetentionMemory.clear".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 ReadOnlyError = "The `Memory` is read-only."
 ValueError = "The scope is the shared scope."
@@ -1077,7 +1105,7 @@ identifier = "The public identifier, stable across revisions."
 rev = "The revision returned."
 parent_revs = "The revisions it directly replaces, empty for a first revision."
 rev_at = "When this revision was written, when known."
-origin = "The origin of the store holding this memory."
+origin = "The exporting server's origin for a pulled item, otherwise the store's own origin."
 space = "The routing key with agents enabled, otherwise `None`."
 conflict = "A shared id for concurrent heads, or `None`."
 provenance = "The writer of this revision and the item's ownership fields."
@@ -1342,13 +1370,14 @@ text = "What `flush()` or `learn()` did."
 stages = "One report per stage that ran, in run order."
 passes = "How many passes found work."
 unindexed = "Messages with no `index`, which no stage can process."
-deferred = "`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure."
+deferred = "`True` when another worker held work or a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the call between work units. The next `flush()` resumes from the cursors."
+held = "The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work."
 
 ["FlushResult.failed"]
 text = "`True` when a window of some stage failed."
 
 ["FlushResult.complete"]
-text = "`True` when nothing failed and every message could be processed. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
+text = "`True` when nothing failed and every message has an index. Check `deferred` separately to decide whether to resume. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
 
 ["FlushResult.stage"]
 text = "The report of the stage with this name."
@@ -1384,6 +1413,12 @@ applied = "The migrations applied, by description; empty when none was."
 
 [AgentMemoryError]
 text = "The base class of every error the library raises itself. Errors from the database driver, the embedder or the LLM are not wrapped: they reach the caller unchanged."
+
+[RemoteError]
+text = "A request to a remote service failed, or the response was invalid."
+[RemoteError.attributes]
+status = "The HTTP status code when available, otherwise `None`."
+message = "The service's error message or a description of the transport or response problem."
 
 [ConfigError]
 text = "A configuration value, or something given to `Memory`, is invalid or cannot work with the rest. Also a `ValueError`."
@@ -1911,6 +1946,7 @@ by = "Editor id in a trusted program. A session supplies its principal."
 slug = "Short name."
 workspace_id = "Workspace id supplied by the application."
 ["AgentsMemory.create".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 IdConflictError = "An existing or retired id cannot be reused with these values."
 ReadOnlyError = "The memory is read-only."
 SchemaError = "The store is missing its schema record."
@@ -1930,7 +1966,6 @@ returns = "The agent or `None`."
 scope = "The caller\u2019s scope."
 agent_id = "Id of the target agent."
 ["AgentsMemory.get".raises]
-ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
@@ -1957,6 +1992,7 @@ agent_id = "Id of the target agent."
 by = "Editor id in a trusted program. A session supplies its principal."
 changes = "New values for any editable field accepted by `create()`."
 ["AgentsMemory.update".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 ReadOnlyError = "The memory is read-only."
 SchemaError = "The store is missing its schema record."
@@ -1977,7 +2013,6 @@ scope = "The caller\u2019s scope."
 agent_id = "Id of the target agent."
 revision = "Revision number. Omit for the current criteria."
 ["AgentsMemory.criteria".raises]
-ConfigError = "The requested feature is disabled."
 TypeError = "An argument has the wrong type."
 ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
@@ -1990,6 +2025,7 @@ returns = "The retired agent."
 scope = "The caller\u2019s scope."
 agent_id = "Id of the target agent."
 ["AgentsMemory.delete".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 ReadOnlyError = "The memory is read-only."
 SchemaError = "The store is missing its schema record."
@@ -2014,6 +2050,7 @@ kind = "Category chosen by the application."
 subject = "Subject of this run."
 started_at = "Timezone-aware start, no later than the first message."
 ["RunsMemory.start".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 QuotaError = "A configured daily limit would be exceeded."
@@ -2040,6 +2077,7 @@ success = "Whether the task succeeded. Omit if unknown."
 started_at = "Timezone-aware start, no later than the first message."
 completed_at = "Timezone-aware finish at or after the start and the last message. Defaults to now."
 ["RunsMemory.complete".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 QuotaError = "A configured daily limit would be exceeded."
@@ -2207,6 +2245,7 @@ EmbeddingLengthError = "This call writes metadata without embedding any text."
 ConfigError = "The namespace is only constructed with agents enabled. This method does not call a model."
 
 ["SkillsMemory.distill".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The caller lacks the required permission for the target space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
 UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
@@ -2234,6 +2273,7 @@ NotFoundError = "The requested run, skill or job is missing or outside the reada
 EmbeddingLengthError = "This call writes metadata without embedding any text."
 
 ["SkillsMemory.check_drift".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The caller lacks the required permission for the target space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
 UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
@@ -2254,6 +2294,7 @@ ConfigError = "The feature or model configuration is unavailable."
 EmbeddingLengthError = "This call writes metadata without embedding any text."
 
 ["SkillsMemory.publish".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The caller lacks the required permission for the target space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
 UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
@@ -2266,6 +2307,7 @@ NotFoundError = "The requested run, skill or job is missing or outside the reada
 EmbeddingLengthError = "This call writes metadata without embedding any text."
 
 ["SkillsMemory.unpublish".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 VisibilityError = "The program lacks a workspace scope or the session lacks share permission on the current publication space."
 ValueError = "An id, count, audience or other argument is outside the documented range."
 UpgradeRequiredError = "The store needs a schema upgrade or rebuild."
@@ -2429,6 +2471,7 @@ verdict_id = "Optional id for retries. Reuse with the same values returns the st
 by = "Editor id in a trusted program. A session supplies its principal."
 conversation_id = "Run id for a workspace call or a session reading another run."
 ["VerdictsMemory.record".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 IdConflictError = "An existing or retired id cannot be reused with these values."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
@@ -2451,6 +2494,7 @@ returns = ""
 scope = "The caller\u2019s scope."
 conversation_id = "Run id for a workspace call or a session reading another run."
 ["VerdictsMemory.request_judge".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 QuotaError = "A configured daily limit would be exceeded."
@@ -2559,6 +2603,7 @@ label = "Display text. Keep run content out of this field."
 at = "Timezone-aware time of the event."
 agent_id = "Target agent. Use an empty string for Unassigned."
 ["RunsMemory.add_marker".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 ReadOnlyError = "The memory is read-only."
 SchemaError = "The store is missing its schema record."
@@ -2667,6 +2712,7 @@ filter = "Description of the selection. Never evaluated."
 held_out = "Whether skill distillation must skip these runs."
 agent_id = "Target agent. Use an empty string for Unassigned."
 ["RunSetsMemory.create".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ConfigError = "The requested feature is disabled."
 NotFoundError = "The referenced agent or run is missing or inaccessible."
 ReadOnlyError = "The memory is read-only."
@@ -2810,6 +2856,7 @@ decision = "Either `confirm` or `reject`."
 reason = "Optional explanation for the decision."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.decide".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
@@ -2829,6 +2876,7 @@ min_similarity = "Inclusive confidence threshold from zero to one."
 decision = "Either `confirm` or `reject`."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.decide_many".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 EmbeddingLengthError = "An embedding produced during the merge has the wrong length."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -2872,6 +2920,7 @@ scope = "The caller's scope. Omit it through a session."
 ids = "Statement ids to release, in request order."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["ReviewMemory.release".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
 TypeError = "An argument has the wrong type."
@@ -2903,6 +2952,7 @@ scope = "The caller's scope. Omit it through a session."
 agent_id = "The registered agent whose assignment changes."
 revision_id = "The immutable revision id to assign."
 ["OntologiesMemory.assign".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -2925,6 +2975,7 @@ schema = "JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved
 source = "A nonblank description of the schema's source, such as `template`."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["OntologiesMemory.create".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 IdConflictError = "The ontology id is already in use."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -2974,6 +3025,7 @@ ontology_id = "The permanent id of the ontology."
 schema = "JSON text accepted by neo4j-graphrag's `GraphSchema`, with no reserved memory labels."
 by = "Actor id for a trusted program. A session supplies its own principal and refuses this argument."
 ["OntologiesMemory.revise".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -3007,6 +3059,7 @@ scope = "Use a workspace scope or a session with share permission on `org:`."
 scope = "The caller's scope. Omit it through a session."
 ontology_id = "The permanent id of the ontology."
 ["OntologiesMemory.set_default".raises]
+LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
 NotFoundError = "The requested id is missing or inaccessible."
 ReadOnlyError = "The memory or its store is read-only."
 SchemaError = "The store has no schema record."
@@ -3071,3 +3124,133 @@ nodes = "All nodes excluding `PipelineMeta`."
 relationships = "All relationships."
 indexes = "Index count including constraint-backed indexes."
 by_label = "Node count for each label. A node with multiple labels contributes once to each."
+
+[Outbox]
+text = "The journal of a local store. An application authenticates to the server through a remote."
+
+["Outbox.push"]
+text = "Send pending entries in sequence and record the result of each batch."
+returns = "A `PushReport` with the counts and failures of this call."
+["Outbox.push".params]
+remote = "The source of the cache, authenticated for its agent."
+["Outbox.push".raises]
+TypeError = "A journalled run update has a non-text value in a text field."
+LocalStoreError = "The local store contains conflicting slice records."
+ScopeError = "The remote has a different origin or agent, or returned invalid acknowledgements."
+
+["Outbox.rejected"]
+text = "Read operations still in the rejected or blocked state."
+returns = "Entries in sequence order, including their arguments and failure reason."
+
+["Outbox.retry"]
+text = "Queue the selected failed operations at their original sequence positions for the next push."
+returns = "Nothing."
+["Outbox.retry".params]
+ids = "Rejected or blocked journal entry ids."
+["Outbox.retry".raises]
+TypeError = "The ids are not a sequence of strings."
+ValueError = "An id does not identify a failed entry."
+
+["Outbox.discard"]
+text = "Delete failed operations and their quarantined local nodes without a tombstone. The server is unchanged."
+returns = "Nothing."
+["Outbox.discard".params]
+ids = "Rejected or blocked journal entry ids."
+["Outbox.discard".raises]
+TypeError = "The ids are not a sequence of strings."
+ValueError = "An id does not identify a failed entry."
+
+[JournalEntry]
+text = "One local write. Its arguments may include personal data."
+[JournalEntry.fields]
+id = "Stable id of this operation."
+seq = "Sequence within the local store."
+op = "Name of the recorded method."
+scope = "Identifiers supplied by the local scope."
+args = "Arguments, generated ids and recorded times."
+created_at = "Time of the operation, with timezone."
+state = "Pending before push, then applied, duplicate, rejected or blocked."
+acked_at = "Time the local store received the acknowledgement, if any."
+ack_result = "Outcome recorded from the server, if any."
+error = "Reason for rejection or blocking, if any."
+
+["JournalEntry.to_dict"]
+text = "Serialize the operation for replay, omitting local acknowledgement fields."
+returns = "The six wire fields."
+["JournalEntry.from_dict"]
+text = "Read one operation and validate the wire fields before dispatch."
+returns = "An unacknowledged journal entry."
+["JournalEntry.from_dict".params]
+data = "An object with the id, sequence, operation, scope, arguments and time."
+["JournalEntry.from_dict".raises]
+ValueError = "An unexpected field, invalid sequence or invalid timestamp was supplied."
+
+[PushReport]
+text = "The results of a push, including rejected and blocked writes."
+[PushReport.fields]
+applied = "Number of newly applied entries."
+duplicate = "Number the server already had."
+rejected = "Number refused by the server."
+blocked = "Number waiting behind rejected work."
+failures = "Rejected and blocked entries, with reasons, in original order."
+
+[LocalStoreError]
+text = "The file failed validation, a local operation would change a pulled item, or the write is outside the slice's authority."
+
+[SliceBudget]
+text = "Limits the workspace items selected by an export."
+[SliceBudget.fields]
+max_items = "Maximum number of workspace nodes in the budgeted selection."
+max_bytes = "Maximum encoded bytes of these nodes and links among them."
+
+[SliceInfo]
+text = "The scope, lifetime and counts for one completed transfer."
+[SliceInfo.fields]
+slice_id = "Unique id of this export."
+agent_id = "The agent whose private items the slice can hold."
+users = "Named end users."
+spaces = "The exact workspace, agent, team and personal spaces selected."
+issued_at = "When the server issued this slice."
+expires_at = "Last instant of validity, exclusive."
+nodes = "Number of graph nodes transferred."
+relationships = "Number of graph relationships transferred."
+withdrawn = "Pinned ids that could no longer be obtained with these permissions."
+complete = "True for a complete file, including a budget-limited selection."
+origin = "The exporting store's origin."
+tombstones = "Number of memory and revision deletions."
+withdrawals = "Number of withdrawals from shared spaces."
+erasures = "Number of whole-user erasure records."
+push_report = "The preceding push's report when a pull supplies one."
+
+[Slices]
+text = "Refresh a local Relate store. The server exports through a session with the authenticated agent and its permissions."
+
+["Slices.apply"]
+text = "Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file."
+returns = "The slice's scope and counts."
+["Slices.apply".params]
+path = "Path of a completed slice."
+["Slices.apply".raises]
+SchemaError = "Set up the receiving store before applying a slice."
+UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
+ConfigError = "Local mode is off."
+LocalStoreError = "The slice is invalid, expired, for another server or agent, or no newer than the held one."
+ValueError = "The clock returned a timestamp without a time zone."
+
+["Slices.pull"]
+text = "Push pending writes, then refresh the agent's local cache."
+returns = "Slice details and the preceding push's report."
+["Slices.pull".params]
+remote = "An authenticated memory remote."
+users = "End users to include in the refresh."
+budget = "Limits on the workspace selection. Omit for the server defaults."
+personal_vectors = "Request embeddings for personal content as well."
+
+["Slices.pull".raises]
+SchemaError = "Set up the receiving store before applying a slice."
+UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
+TypeError = "A journalled run update has a non-text value in a text field."
+ValueError = "The request contains an invalid field."
+ScopeError = "The remote does not match the local cache or sent invalid acknowledgements."
+LocalStoreError = "The local record or the incoming slice failed validation."
+ConfigError = "The receiving store is not configured for local use."

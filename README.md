@@ -2,7 +2,7 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-**Python 1.0 is unreleased.** This branch includes W0 Foundations and [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 is still a draft.
+**Python 1.0 is unreleased.** This branch includes W0 Foundations and [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
 
@@ -19,9 +19,17 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 | `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
 | `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
 | `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| `httpx` (>=0.28, <1), the `nams` extra | The asynchronous HTTP client and sync transport. |
+| `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
 Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
+
+For hosted REST calls install the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
+For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
+`neo4j_agent_memory.remote.MemoryRemote` over HTTP. The [reference sync server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc)
+accepts only identification, full slice export and ordered journal replay over a single store.
+Keep bearer tokens behind TLS. Run `memory.flush()` yourself.
 
 ## Quickstart
 
@@ -150,7 +158,7 @@ Use the [session grant sets](docs/modules/ROOT/partials/grant-sets.adoc) as star
 
 ### The write path and the read path
 
-`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending or a configured flush ceiling defers more work. Calling it again resumes from the recorded progress. A user scope selects that user’s conversations and retention. A conversation scope processes only that existing conversation and reports deferred analyses. With agents off, graph analyses are per user and `Scope("")` selects shared memory. With agents on, graph analyses cover workspace entities and agent statements. An omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending, a ceiling stops the call, or a peer holds the remaining work. Calling it again resumes from the recorded progress. A user scope selects that user’s conversations and retention. A conversation scope processes only that existing conversation and reports deferred analyses. With agents off, graph analyses are per user and `Scope("")` selects shared memory. With agents on, graph analyses cover workspace entities and agent statements. An omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
@@ -212,7 +220,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The diagram shows the main node labels and relationships in schema version 2. The default configuration can write the solid lines and plain nodes. Dashed nodes and dotted links require optional features.
 
 ```mermaid
 flowchart LR
@@ -246,7 +254,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
-| `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
+| `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `lookup(scope, identifier, *, rev=None, origin=None)` | `list[LookupResult]` | Reads each visible head or one held revision. Missing, forgotten and unreadable memories all raise `NotFoundError`. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
@@ -265,7 +273,7 @@ Each `LookupResult` contains the memory in `item`, its revision and parents, and
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup and graph snapshots also require a current store. Other reads can still run. A search needs its indexes.
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
 
 ### Individual stages, analyses and forget jobs
 
@@ -328,6 +336,24 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
 | `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
+### Offline work
+
+An application can keep a scoped, expiring copy in a separate embedded Relate store.
+Enable `agents.enabled` on both stores. On the cache, also set `local.enabled` and, before writing anything you want to send, `outbox.enabled`.
+The server can use either backend. A local store has a separate origin. Keep the database and slice files on protected storage because they can contain personal text.
+
+| Call | What it does |
+|---|---|
+| `session.slices.export(users=..., path=...)` | Write the authenticated agent's selection. Grants bound the selection, including pinned records. |
+| `cache.slices.apply(path)` | Validate and replace a cache from a file. This does not send local operations. |
+| `cache.outbox.push(remote)` | Deliver pending operations in sequence. Check the response for rejections and blocked work. |
+| `cache.slices.pull(remote, users=...)` | Deliver pending operations when journalling is enabled, then request and apply a fresh selection. |
+| `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
+
+A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed.
+Use [the file example](docs/modules/ROOT/examples/local-stores/refresh.py) or [the in-process delivery example](docs/modules/ROOT/examples/local-stores/deliver.py) to try the workflow without an HTTP service.
+The optional HTTP client and reference server use the `nams` and `server` extras respectively.
+
 ### Results
 
 All results are frozen dataclasses.
@@ -349,7 +375,7 @@ All results are frozen dataclasses.
 | `Trace`, `Step`, `ToolCall`, `ToolStats`, `Decision` | `reasoning` | a trace's `steps`, a step's `tool_calls`, a tool call's `status` (a `ToolCallStatus` value: `pending`, `success`, `failure`, `error`, `timeout` or `cancelled`), a decision's `chosen` and `alternatives` |
 | `SearchResult`, `Hit`, `LegReport` | `search`, the `search_*` methods, `reasoning.get_precedents` | `hits` (each with `kind`, `id`, `item`, `scores` and `legs`), `legs`, `skipped()`, `crowded()`; each leg report's `status`, `reason`, and the flags `crowded` (a keyword leg that may have missed matches because other rows filled its page) and `cut` (its query was cut at the term limit), which are for the application and are kept out of the memory tools, the adapters and `context()` text |
 | `Context`, `ContextSection`, `ContextLine` | `context`, `recall_*` | `text`, `sections`, `tokens`, `sources`, `section(name)`; each line's `text`, `kind` and `sources`, the ids of the stored items behind it |
-| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
+| `FlushResult`, `StageReport` | `flush`, `learn` | `stages`, `complete`, `deferred`, `held`, `stage(name)`; each report's `windows`, `model_calls`, `written` and `failed` |
 | `Retained` | `retention.archived` | an item's retention `state`, `reason` and `policy` |
 | `SchemaStatus` | `setup`, `migrate` | `version`, `action` (`created`, `verified`, ...), the embedding model and dimension recorded in the store |
 
@@ -388,7 +414,9 @@ assert config.distill.enabled
 assert config.to_dict()["context.statements"] is True  # every value under its dotted name
 ```
 
-The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; the flush checks ceilings before starting further work. An admitted round or batch can pass a ceiling. If work is deferred, call `flush()` again with the same scope. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
+Multiple workers can flush the same store. A flush leases each pending conversation per stage and each analysis per user. `FlushResult.held` lists the skipped `(stage, conversation_id)` or `(step, user_or_space)` pairs. `flush.lease_seconds` defaults to 300. Keep clocks aligned and allow enough time for a pass, including model retries. A crashed worker’s claims expire. Whole-user erasure waits for that user’s live claims from other workers. Coordinate `learn()`, direct `engine` calls and other writers separately.
+
+The comments in `src/neo4j_agent_memory/config.py` describe each value. In the `forget` section, `forget.batch_nodes` defaults to 10,000 and caps the nodes of one label deleted by one execution of a whole-user forget statement; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains the bounded job. `flush.max_model_calls`, `flush.max_input_tokens` and `flush.deadline_seconds` default to `None`, leaving a flush's fresh chat calls, input tokens and elapsed time unbounded; the flush checks ceilings before starting further work. An admitted round or batch can pass a ceiling. While `result.deferred` is true, call `flush()` again with the same scope. Wait between calls when `result.held` lists work another worker holds. `flush.call_timeout_seconds` and `embedding.timeout_seconds` also default to `None`, leaving each stage chat call and embedding call to the model client's own timeout. The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) covers scoped processing and deferred results, and [timeouts and limits](docs/modules/ROOT/pages/how-to/timeouts-and-limits.adoc) covers all five ceilings and timeouts.
 
 ## Usage
 
@@ -656,7 +684,7 @@ When recovering an older graph snapshot, supply the current store or a newer gra
 ## Development
 
 ```bash
-make install   # uv sync --extra relate --extra tck
+make install   # uv sync --extra relate --extra tck --extra nams --extra server
 make test      # embedded Relate only; the Neo4j half skips
 ```
 

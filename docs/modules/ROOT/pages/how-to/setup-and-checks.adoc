@@ -168,7 +168,7 @@ Search can miss results until the indexes come online.
 
 To turn existing conversation judgements into verdicts, pass `convert_judgements=True` to `migrate`.
 The default preserves the original judgement fields without creating verdicts.
-After an interruption, repeat the call with the same options. While the store is still recorded at version 1, `setup()`, writes, `lookup()` and graph snapshot export raise `UpgradeRequiredError`.
+After an interruption, repeat the call with the same options. While the store is still recorded at version 1, `setup()`, writes, `lookup()`, graph snapshots, slice exports and slice imports raise `UpgradeRequiredError`.
 Run `setup()` to verify the result before restarting writers.
 
 include::partial$known-limits/migration-history.adoc[]

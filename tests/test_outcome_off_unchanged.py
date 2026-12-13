@@ -28,6 +28,7 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
+from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import assert_as_recorded, expected_recording
 
 pytestmark = pytest.mark.w0_exit
@@ -182,7 +183,9 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     model = llm()
     writer = Memory(store, Embedder(), STAGES, llm=model, clock=clock)
     store.calls.clear()
+    writer._forget.now = lambda: T0  # lease checks must not advance the recording's ticking data clock
     first = await writer.flush()
+    store.calls[:] = before_leases(store.calls, stage_claims("distill summarize summarize", "c1 c2 c9"))
     out["flush-stages"] = plain({
         "calls": store.calls, "requests": _requests(model),
         "reports": [[r.stage, r.windows, r.model_calls, r.written, r.dropped, list(r.failed), list(r.notes)]
@@ -193,6 +196,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 
     store.calls.clear()
     again = await writer.flush()
+    store.calls[:] = before_leases(store.calls, stage_claims("summarize", "c1 c2 c9"))
     out["flush-again"] = plain({"calls": store.calls, "requests": len(model.calls),
                                 "reports": [[r.stage, r.windows, r.model_calls, r.written] for r in again.stages]})
 

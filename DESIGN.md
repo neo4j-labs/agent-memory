@@ -11,6 +11,9 @@ The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Founda
 | `MemoryConfig` and model integrations | Select optional model calls and processing. The deterministic core works without a model or server when using Relate. |
 | `GraphStore` | Execute reads, writes and transactional batches. The supplied stores wrap Neo4j and embedded Relate. |
 | `MemoryAPI` and `SyncMemoryAPI` | Let separate framework adapters consume memory operations without depending on a concrete store. |
+| `MemoryRemote` | A dependency-free protocol for metadata, scoped slices and ordered journal batches. |
+| `nams` extra | An asynchronous HTTP implementation of `MemoryRemote` and the hosted REST client. |
+| `server` extra | An ASGI reference server over one operator-managed `Memory`. Bearer credentials identify the principal and its grants. |
 | `typescript/` | Independent TypeScript client for hosted Neo4j Agent Memory Service. |
 
 Portable Cypher and shared scope binding keep the backends aligned. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 records only its version and embedding settings on the schema record. Verify the store with `setup()` before use. Earlier version 2 drafts require a rebuild.
@@ -27,7 +30,7 @@ A public identifier survives edits. Each revision records its parents and proven
 
 Explicit ingests validate ownership and batch contents, optionally embed text, then write through the store. The primary entities, statements and reasoning records carry stable identities and graph provenance where available. `remember()` stores messages. Opt-in write stages use `flush()` to derive facts, entities, relationships, summaries and judgments.
 
-A scoped flush limits message processing and retention to the selection. With agents enabled, graph analyses still cover workspace entities and agent statements across spaces. A stage writes each completed unit together with its cursor. Configured call, input-token or time ceilings stop admission at work boundaries, and the caller can resume deferred work with the same scope. The public `engine` functions expose direct stage runs, cursor reset, scoped analyses and forget job recovery. A store currently has one coordinating flusher.
+A scoped flush limits message processing and retention to the selection. With agents enabled, graph analyses still cover workspace entities and agent statements across spaces. A stage writes each completed unit together with its cursor. Configured call, input-token or time ceilings stop admission at work boundaries, and the caller can resume deferred work with the same scope. The public `engine` functions expose direct stage runs, cursor reset, scoped analyses and forget job recovery. A flush takes an expiring lease on each pending conversation and stage and on each per-user analysis record. It defers work another caller holds, then releases its own claims on exit. A whole-user forget hides the user and waits for other workers’ live claims before erasing progress. The existing local write barrier discards results from a cancelled flush on the same `Memory`. See [ADR 0349](docs/adr/ADR/0349.md).
 
 The workbench tracks agent criteria and ontology revisions, verdicts, run sets and review decisions. A trusted worker runs requested skill jobs. Reviewers publish skills to an agent or the workspace. Only published skills enter recall. Reassignment withdraws the old agent's copy of affected memory.
 
@@ -37,6 +40,12 @@ Whole-user forget, and shared-partition forget with agents disabled, create a jo
 
 Recovery from an older graph snapshot can use a current store or a newer graph snapshot of the same origin to apply subsequent tombstones, withdrawals and whole-user erasures. A withdrawn publication can return only when the restored publication is provably newer. An earlier backup may still contain deleted messages or conversations. Coordinate other writers and manage external copies separately.
 
+## Local copies and delivery
+
+The server selects a slice using its own grants. Each refresh checks the originating store, agent, selection, schema, embedding settings, expiry and deletion records before replacing cached data in a single transaction. Offline authorization cannot grant access on the server. Local reads also exclude rejected children of otherwise accessible runs.
+
+With the outbox enabled, one local transaction writes the graph changes, ownership metadata and an ordered journal entry. The client verifies the remote identity before sending a batch. The server rechecks the agent and current grants at delivery and records a receipt in the write transaction. A client may retry an interrupted delivery without replacing later content. The cache retains failures for explicit handling. See [ADR 0352](docs/adr/ADR/0352.md) and [ADR 0354](docs/adr/ADR/0354.md).
+
 ## Milestones
 
 | Milestone | Branch status |
@@ -44,4 +53,4 @@ Recovery from an older graph snapshot can use a current store or a newer graph s
 | [W0 Foundations](https://github.com/neo4j-labs/agent-memory/milestone/1) | Implemented. Scoped processing, ceilings and timeouts, bounded erasure, replay and search behavior, and the regression gate are on this branch. |
 | [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2) | Implemented. Spaces, sessions, identity, erasure and workbench operations landed in [#468](https://github.com/neo4j-labs/agent-memory/pull/468), [#469](https://github.com/neo4j-labs/agent-memory/pull/469), [#470](https://github.com/neo4j-labs/agent-memory/pull/470) and [#471](https://github.com/neo4j-labs/agent-memory/pull/471). |
 | [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) | Planned. Proposals, review, promotion and privacy controls. |
-| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | Planned. Slices, journal replay, a reference server and final schema migration. |
+| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | In progress. Scoped refresh, offline delivery, the reference server and migration to schema version 2 are under test. |

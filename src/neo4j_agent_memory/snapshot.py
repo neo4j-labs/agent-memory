@@ -143,6 +143,26 @@ async def _count(store: GraphStore, cypher: str) -> int:
     return (await store.read(cypher, {}))[0]["n"]
 
 
+def _durable_metadata(props: dict) -> dict | None:
+    """Keep only the fields needed to resume a cache or recognize a duplicate delivery."""
+    key = props["id"]
+    if key.startswith("slice:"):
+        fields = ("sliceId", "issuedAt", "expiresAt", "expired", "origin", "agent", "users", "spaces")
+    elif key == "journal:seq":
+        fields = ("seq",)
+    elif key.startswith("replay:"):
+        fields = ("digest",)
+    else:
+        # A crashed worker's claim belongs to the original process. Keep its
+        # progress if any, and omit a placeholder created solely for a lease.
+        if "leaseHolder" in props or "leaseUntil" in props:
+            if props.get("updatedAt") is None and props.get("throughIndex") is None:
+                return None
+            props = {k: v for k, v in props.items() if k not in ("leaseHolder", "leaseUntil")}
+        return props
+    return {k: props[k] for k in ("id", "workspaceId", *fields) if k in props}
+
+
 async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> SnapshotInfo:
     """Write every node and relationship to `path`. The store should not be written meanwhile."""
     meta = await _meta(store)
@@ -189,10 +209,10 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
                         emit({"t": "rel", "source": row["source"], "sourceLabel": label, "target": row["target"],
                               "targetLabel": Q.primary_label(row["targetLabels"]), "type": row["type"], "props": _encode(row["props"])})
                         relationships += 1
-            # The write stages' cursors (PipelineMeta nodes, outside SNAPSHOT_LABELS), so a
-            # restored store is not processed again. A store with none writes no record.
+            # Durable PipelineMeta records live outside SNAPSHOT_LABELS.
             for row in await store.read(Q.SNAPSHOT_CURSORS_READ, {}):
-                emit({"cursor": _encode(row["props"])})
+                if props := _durable_metadata(row["props"]):
+                    emit({"cursor": _encode(props)})
             if (nodes, relationships) != (expected_nodes, expected_relationships):
                 raise SnapshotError(
                     f"exported {nodes} nodes and {relationships} relationships but the store holds "
@@ -323,9 +343,9 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     await _flush(store, pending, Q.snapshot_relationships_write)
 
     await ledger.reselect(store)
-    cursors = [{"id": record["cursor"]["id"], "props": _decode(record["cursor"])} for record in _records(source)
+    cursors = [{"id": props["id"], "props": _decode(props)} for record in _records(source)
                if "cursor" in record and not record["cursor"]["id"].startswith("forget:")
-               and record["cursor"].get("userId") not in ledger.erased]
+               and (props := _durable_metadata(record["cursor"])) and props.get("userId") not in ledger.erased]
     for start in range(0, len(cursors), BATCH):
         await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": cursors[start : start + BATCH]})
     return await _count(store, Q.SNAPSHOT_COUNT_NODES), await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)

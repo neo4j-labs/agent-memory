@@ -1,0 +1,475 @@
+"""Real HTTP round trips between a local Relate file and the two reference server backends."""
+
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from hashlib import sha256
+from itertools import count
+from pathlib import Path
+from shutil import which
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.responses import Response
+from starlette.routing import Route
+
+from neo4j_agent_memory import (
+    Grant, LocalStoreError, Memory, NotFoundError, Principal, RemoteError, Scope, SessionContext, keys,
+)
+from neo4j_agent_memory._slice_format import encoded, read
+from neo4j_agent_memory.nams import NamsRemote
+from neo4j_agent_memory.outbox import entries
+from neo4j_agent_memory.reference_server import create_app
+from neo4j_agent_memory.remote import Ack, PullRequest
+from neo4j_agent_memory.spaces import grants_team_writer
+from neo4j_agent_memory.stores import RelateStore
+from support.recording import dump
+from test_replay import event
+from test_slices_export import A, NOW, seed
+from test_slices_hostile import HOSTILE_CASES, _tamper
+from write_fakes import ScriptedLLM, item, items_reply
+
+TOKEN = "desk-example"
+OTHER = "other-example"
+GRANTS = (Grant("org:", "read"), Grant("agent:desk", "write"), Grant("team:red", "read"),
+          Grant("user:sam", "write"), Grant("user:lee", "write"))
+
+
+def _token(key, agent, grants, *, team=None):
+    lines = ["[[tokens]]", f'hash = "sha256:{sha256(key.encode()).hexdigest()}"',
+             f'principal = {{ id = "{agent}", kind = "agent" }}']
+    if team:
+        lines.append(f'team = "{team}"')
+    lines.append("grants = [")
+    lines.extend(f'  {{ space = "{g.space}", permission = "{g.permission}" }},' for g in grants)
+    return "\n".join([*lines, "]", ""])
+
+
+def _tokens(path, grants=GRANTS):
+    other = (Grant("org:", "read"), Grant("agent:other", "write"), Grant("user:sam", "write"))
+    path.write_text(_token(TOKEN, "desk", grants, team="red") + _token(OTHER, "other", other))
+
+
+def client(app, token=TOKEN):
+    return NamsRemote(endpoint="http://testserver", api_key=token, transport=httpx.ASGITransport(app))
+
+
+@dataclass
+class Clock:
+    now: datetime = NOW
+
+    def __call__(self):
+        return self.now
+
+
+@dataclass
+class Sync:
+    server: Memory
+    local: Memory
+    remote: NamsRemote
+    clock: Clock
+    path: Path
+
+
+def scripted():
+    return ScriptedLLM(items_reply(item("fact", 1, "Acme is open", subject="Acme", predicate="is",
+                                       object="open", about_speaker=False)))
+
+
+@pytest.fixture
+async def sync(store, config, tmp_path):
+    clock = Clock()
+    config = config.with_values({"agents.enabled": True})
+    server = Memory(store, config=config.with_values({"distill.enabled": True, "distill.prompt": "distill-v3"}), llm=scripted(), clock=clock)
+    await server.setup()
+    local = Memory(await RelateStore.open(tmp_path / "cache.rl"), clock=clock,
+                   config=config.with_values({"local.enabled": True, "outbox.enabled": True}))
+    try:
+        await local.setup()
+        path = tmp_path / "tokens.toml"
+        _tokens(path)
+        async with client(create_app(server, path)) as remote:
+            yield Sync(server, local, remote, clock, path)
+    finally:
+        await local.close()
+
+
+async def _flush(memory, monkeypatch):
+    # Give the two distillers the same fresh identities. Compare every derived field, including stamps.
+    with monkeypatch.context() as patch:
+        for name in ("new_identifier", "new_rev", "new_id"):
+            patch.setattr(keys, name, lambda n=name, seq=count(): keys.derived_id(n, str(next(seq))))
+        await memory.flush()
+    graph = await dump(memory.store)
+    # The source's origin and the replay receipts are store metadata, outside the scenario graph.
+    graph["nodes"] = [n for n in graph["nodes"] if "PipelineMeta" not in n["labels"] or
+                      not (n["props"]["id"] == "store" or n["props"]["id"].startswith("replay:"))]
+    assert any("Fact" in n["labels"] for n in graph["nodes"])
+    return graph
+
+
+async def test_same_server_graph_as_online_including_actual_run_times(sync, tmp_path, monkeypatch):
+    server, local, remote, clock = sync.server, sync.local, sync.remote, sync.clock
+    await local.slices.pull(remote, users=["sam", "lee"])
+    await local.runs.start(A, task="visit")
+    clock.now += timedelta(minutes=5)
+    message = {"id": "msg", "role": "user", "content": "Acme is open"}
+    await local.remember(A, [message])
+    clock.now += timedelta(minutes=30)
+    run = await local.runs.complete(A, success=True)
+    assert run.duration_ms == 35 * 60 * 1000
+    clock.now += timedelta(days=1)
+    assert (await local.outbox.push(remote)).applied == 3
+    replayed = await _flush(server, monkeypatch)
+    online = Memory(await RelateStore.open(tmp_path / "online.rl"), config=server.config, llm=scripted(), clock=clock)
+    try:
+        await online.setup()
+        session = online.session(SessionContext(A.conversation_id, "sam", "desk", online.origin,
+                                                Principal("desk", "agent"), GRANTS, "red"))
+        await session.runs.start(task="visit", started_at=NOW)
+        await session.remember([dict(message, created_at=NOW + timedelta(minutes=5))])
+        await session.runs.complete(success=True, completed_at=NOW + timedelta(minutes=35))
+        assert replayed == await _flush(online, monkeypatch)
+        days = await server.runs.daily(Scope.workspace(), 2, "UTC", agent_id="desk")
+        assert [day.runs for day in days] == [1, 0]
+        assert days == await online.runs.daily(Scope.workspace(), 2, "UTC", agent_id="desk")
+    finally:
+        await online.close()
+    await local.slices.pull(remote, users=["sam", "lee"])
+    pulled = await local.runs.get(A)
+    assert pulled.started_at == NOW and pulled.completed_at == NOW + timedelta(minutes=35)
+    assert pulled.duration_ms == run.duration_ms
+    assert await local.store.read("MATCH (f:Fact) RETURN f.syncState AS state", {}) == [{"state": "pulled"}]
+
+
+async def test_idempotent_push(sync):
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    await sync.local.remember(A, [{"role": "user", "content": "one"}])
+    batch = await entries(sync.local, ["pending"])
+    assert (await sync.local.outbox.push(sync.remote)).applied == len(batch) == 1
+    before = await dump(sync.server.store)
+    assert await sync.remote.push(batch) == [Ack(batch[0].id, "duplicate")]
+    assert await dump(sync.server.store) == before
+
+
+async def test_forged_verdict_and_system_message(sync):
+    before = await dump(sync.server.store)
+    for entry, reason in ((event(1, "verdicts.record", value="success"), "forbidden"),
+                          (event(1, role="system"), "invalid")):
+        assert await sync.remote.push([entry]) == [Ack(entry.id, "rejected", reason)]
+        assert await dump(sync.server.store) == before
+
+
+async def test_forged_scope_writer_and_level(sync):
+    before = await dump(sync.server.store)
+    entry = event(1)
+    for bad, reason in [
+        (replace(entry, scope=dict(entry.scope, space="org:")), "invalid"),
+        (event(1, by="forged"), "invalid"),
+        (event(1, "long_term.add_fact", level="workspace"), "forbidden"),
+        (event(1, "long_term.add_fact", level="team"), "forbidden"),
+    ]:
+        assert await sync.remote.push([bad]) == [Ack(bad.id, "rejected", reason)]
+        assert await dump(sync.server.store) == before
+
+
+async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
+    from neo4j_agent_memory.slices import SliceBudget
+
+    await seed(sync.server)
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    before = await dump(sync.local.store)
+    sync.clock.now += timedelta(minutes=2)
+    target = tmp_path / "valid.jsonl"
+    await sync.remote.pull(PullRequest(("sam",)), target)
+    original = read(target)
+
+    async def hostile(request):
+        return Response(body, media_type="application/x-ndjson")
+
+    app = Starlette(routes=[Route("/v1/slices", hostile, methods=["POST"])])
+    async with client(app) as remote:
+        for group in HOSTILE_CASES:
+            for case in group:
+                header, records = deepcopy(original)
+                _tamper(case, header, records)
+                body = b"".join(encoded(row) for row in [header, *records])
+                with pytest.raises((RemoteError, LocalStoreError)):
+                    await sync.local.slices.pull(remote, users=["sam"])
+                assert await dump(sync.local.store) == before, case
+        # A well-formed response for a *different request* must also be refused.
+        for changes in [
+            {"users": ["sam", "lee"], "spaces": [*original[0]["spaces"], "user:lee"]},
+            {"personalVectors": True},
+            {"budgetedNodes": 0, "budgetedBytes": 0},
+        ]:
+            body = b"".join(encoded(r) for r in [dict(original[0], **changes), *original[1]])
+            with pytest.raises(LocalStoreError):
+                await sync.local.slices.pull(remote, users=["sam"])
+            assert await dump(sync.local.store) == before
+        body = target.read_bytes()
+        with pytest.raises(LocalStoreError, match="requested budget"):
+            await sync.local.slices.pull(remote, users=["sam"], budget=SliceBudget(0, 0))
+        assert await dump(sync.local.store) == before
+        # A valid file through the very same endpoint must apply, ruling out transport-only failures.
+        assert (await sync.local.slices.pull(remote, users=["sam"])).slice_id == original[0]["sliceId"]
+
+
+async def test_tokens_never_share_agent_records(sync, tmp_path):
+    await seed(sync.server)
+    async with client(create_app(sync.server, sync.path), OTHER) as other:
+        for remote, agent, allowed, denied in [(sync.remote, "desk", "run-a", "run-c"),
+                                                (other, "other", "run-c", "run-a")]:
+            file = tmp_path / agent
+            info = await remote.pull(PullRequest(("sam",)), file)
+            assert info.agent_id == agent
+            assert {s for s in info.spaces if s.startswith("agent:")} == {"agent:" + agent}
+            _, rows = read(file)
+            assert {r["key"] for r in rows if "Message" in r.get("labels", [])} == {"m-" + allowed}
+            assert "fact for " + allowed in file.read_text()
+            assert "fact for " + denied not in file.read_text()
+
+
+async def test_team_read_grant_and_no_local_team_writes(sync, tmp_path):
+    writer = sync.server.session(SessionContext("team-write", "sam", "desk", sync.server.origin,
+                                                Principal("editor", "human"), grants_team_writer("red"), "red"))
+    team = await writer.long_term.add_fact("Team", "meets", "Monday", level="team")
+    info = await sync.local.slices.pull(sync.remote, users=["sam"])
+    assert "team:red" in info.spaces
+    assert (await sync.local.lookup(A, team.identifier))[0].item.id == team.id
+    async with client(create_app(sync.server, sync.path), OTHER) as other:
+        file = tmp_path / "other"
+        info = await other.pull(PullRequest(("sam",)), file)
+        assert "team:red" not in info.spaces
+        assert team.identifier not in file.read_text() and "Monday" not in file.read_text()
+    before = await dump(sync.local.store)
+    with pytest.raises(LocalStoreError):
+        await sync.local.long_term.add_fact(A, "Team", "meets", "Tuesday", level="team")
+    assert not await entries(sync.local, ["pending"])
+    assert await dump(sync.local.store) == before
+
+
+async def test_removed_grant_quarantines_only_that_users_writes(sync):
+    await sync.local.slices.pull(sync.remote, users=["sam", "lee"])
+    _tokens(sync.path, [grant for grant in GRANTS if grant.space != "user:sam"])
+    await sync.local.remember(A, [{"id": "private", "role": "user", "content": "restricted"}])
+    lee = Scope("lee", "another", agent_id="desk")
+    await sync.local.remember(lee, [{"id": "permitted", "role": "user", "content": "unaffected"}])
+    async with client(create_app(sync.server, sync.path)) as reloaded:
+        report = await sync.local.outbox.push(reloaded)
+    assert report.applied == report.rejected == 1
+    assert report.failures[0].error == "forbidden"
+    assert await sync.local.outbox.rejected() == list(report.failures)
+    assert await sync.server.store.read("MATCH (m:Message) RETURN m.id AS id", {}) == [{"id": "permitted"}]
+    assert await sync.local.store.read(
+        "MATCH (m:Message {space:'quarantine:'}) RETURN m.id AS id", {}) == [{"id": "private"}]
+    assert not (await sync.local.search("restricted", A, kinds=["message"])).hits
+
+
+async def test_agent_forget_without_grant_is_provisional(sync):
+    fact = await sync.server.long_term.add_fact(A, "Clinic", "opens", "Friday", level="agent")
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    assert await sync.local.lookup(A, fact.identifier)
+    await sync.local.forget_memory(A, fact.identifier, reason="error")
+    with pytest.raises(NotFoundError):
+        await sync.local.lookup(A, fact.identifier)
+    assert await sync.local.store.read(
+        "MATCH (t:Tombstone) WHERE t.provisionalEntry IS NOT NULL RETURN t.identifier AS id", {}) == [
+            {"id": fact.identifier}]
+    report = await sync.local.outbox.push(sync.remote)
+    assert report.rejected == 1 and report.failures[0].error == "forbidden"
+    assert not await sync.local.store.read("MATCH (t:Tombstone) RETURN t.id", {})
+    assert await sync.server.lookup(A, fact.identifier)
+    sync.clock.now += timedelta(minutes=1)
+    await sync.local.slices.pull(sync.remote, users=["sam"])
+    assert (await sync.local.lookup(A, fact.identifier))[0].item.rev == fact.rev
+
+
+async def test_only_visible_tombstones_without_space_or_actor(sync, tmp_path):
+    visible = set()
+    hidden = set()
+    for scope, level, expected in [
+        (A, "agent", visible), (A, "personal", visible),
+        (Scope("sam", "hidden", agent_id="other"), "agent", hidden),
+        (Scope("lee", "another", agent_id="desk"), "personal", hidden),
+    ]:
+        fact = await sync.server.long_term.add_fact(scope, "Clinic", "opens", "Friday", level=level)
+        expected.add(fact.identifier)
+        await sync.server.forget_memory(scope, fact.identifier, reason="error", by="private-actor")
+    file = tmp_path / "redacted"
+    info = await sync.remote.pull(PullRequest(("sam",)), file)
+    assert info.tombstones == 2
+    deleted = [r for r in read(file)[1] if r["t"] == "tombstone"]
+    assert {t["identifier"] for t in deleted} == visible
+    assert all(set(t) == {"t", "identifier", "origin", "reason", "at", "rev"} for t in deleted)
+    assert all(value not in file.read_text() for value in [*hidden, "private-actor"])
+
+
+async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
+    from neo4j_agent_memory import forgetting
+    from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
+
+    server, local = sync.server, sync.local
+    lee = Scope("lee", "related", agent_id="desk")
+    original = await server.long_term.add_entity(lee, "Acme", "organization")
+    survivor = await server.long_term.add_entity(lee, "Museum", "organization")
+    await server.remember(A, [{"id": "old", "role": "user", "content": "old text"}])
+    users = ("sam", "lee")
+    old_slice, old_snapshot = tmp_path / "old.jsonl", tmp_path / "before.jsonl"
+    await sync.remote.pull(PullRequest(users), old_slice)
+    await snapshot_graph(server.store, old_snapshot)
+    await local.slices.pull(sync.remote, users=users)
+    assert await local.lookup(lee, original.identifier)
+    await local.long_term.add_relationship(lee, original.id, survivor.id, "OWNS")
+    await local.remember(Scope("sam", "later", agent_id="desk"),
+                         [{"id": "stale", "role": "user", "content": "stale text"}])
+    sync.clock.now += timedelta(minutes=4)
+    await server.forget_memory(lee, original.identifier, reason="error")
+    await server.forget(Scope("sam"))
+    before = await dump(server.store)
+    report = await local.outbox.push(sync.remote)
+    assert report.rejected == 2
+    assert [(e.op, e.error) for e in report.failures] == [
+        ("long_term.add_relationship", "forgotten"), ("remember", "forgotten")]
+    assert await dump(server.store) == before
+
+    async def check(memory):
+        assert not await memory.store.read("MATCH (m:Message) RETURN m.id", {})
+        assert not await memory.store.read("MATCH (c:Conversation {userId:'sam'}) RETURN c.id", {})
+        assert await memory.store.read("MATCH (e:Entity) RETURN e.identifier AS id", {}) == [
+            {"id": survivor.identifier}]
+        with pytest.raises(NotFoundError):
+            await memory.lookup(lee, original.identifier)
+        assert await forgetting.erasures(memory, ["sam"]) == {"sam": sync.clock.now}
+        assert await forgetting.forgotten(memory, [(original.identifier, None)]) == {(original.identifier, None)}
+
+    await check(server)
+    await local.slices.pull(sync.remote, users=users)
+    await check(local)
+    assert "stale text" not in str(await dump(local.store))
+    before = await dump(local.store)
+    with pytest.raises(LocalStoreError):
+        await local.slices.apply(old_slice)
+    assert await dump(local.store) == before
+    restored = Memory(await RelateStore.open(tmp_path / "restored.rl"), config=server.config)
+    try:
+        await restored.setup()
+        await restore_graph(restored.store, old_snapshot, forgotten=server.store)
+        await restored.setup()
+        await check(restored)
+    finally:
+        await restored.close()
+
+
+async def test_zero_budget_keeps_a_pin_until_the_server_withdraws_it(sync, tmp_path):
+    from neo4j_agent_memory.slices import SliceBudget
+
+    entity = await sync.server.long_term.add_entity(A, "Acme", "organization")
+    unpinned = await sync.server.long_term.add_entity(A, "Bakery", "organization")
+    # Keep the decision local through refresh: an acknowledged write would already belong to the server.
+    local = Memory(await RelateStore.open(tmp_path / "pins.rl"), clock=sync.clock,
+                   config=sync.local.config.with_values({"outbox.enabled": False}))
+    try:
+        await local.setup()
+        await local.slices.pull(sync.remote, users=["sam"])
+        assert await local.lookup(A, unpinned.identifier)
+        decision = await local.reasoning.record_decision(A, chosen="visit", entities=[entity.id], level="agent")
+        sync.clock.now += timedelta(minutes=1)
+        budget = SliceBudget(0, 0)
+        info = await local.slices.pull(sync.remote, users=["sam"], budget=budget)
+        assert not info.withdrawn
+        with pytest.raises(NotFoundError):
+            await local.lookup(A, unpinned.identifier)
+        assert await local.lookup(A, decision.identifier)
+        assert await local.store.read(
+            "MATCH (d:Statement {id:$id})-[:ABOUT]->(e:Entity) RETURN d.space AS space, e.id AS id",
+            {"id": decision.id}) == [{"space": "agent:desk", "id": entity.id}]
+        sync.clock.now += timedelta(minutes=1)
+        await sync.server.forget_memory(A, entity.identifier, reason="error")
+        info = await local.slices.pull(sync.remote, users=["sam"], budget=budget)
+        assert info.withdrawn == (entity.id,)
+        assert await local.store.read("MATCH (d:Statement {id:$id}) RETURN d.space AS space",
+                                      {"id": decision.id}) == [{"space": "quarantine:"}]
+        with pytest.raises(NotFoundError):
+            await local.lookup(A, decision.identifier)
+    finally:
+        await local.close()
+
+
+async def test_expired_cache_purges_and_pushes_pending_work_before_refresh(sync, tmp_path):
+    from neo4j_agent_memory.slices import record
+
+    fact = await sync.server.long_term.add_fact(A, "Clinic", "opens", "Friday", level="agent")
+    path = tmp_path / "expiry.rl"
+    local = Memory(await RelateStore.open(path), clock=sync.clock, config=sync.local.config)
+    try:
+        await local.setup()
+        info = await local.slices.pull(sync.remote, users=["sam"])
+        assert await local.lookup(A, fact.identifier)
+        await local.remember(Scope("sam", "sent", agent_id="desk"),
+                             [{"id": "accepted", "role": "user", "content": "first"}])
+        assert (await local.outbox.push(sync.remote)).applied == 1
+        await local.remember(Scope("sam", "unsent", agent_id="desk"),
+                             [{"id": "pending", "role": "user", "content": "second"}])
+        pending = await entries(local, ["pending"])
+        assert len(pending) == 1 and len(await entries(local, ["applied"])) == 1
+    finally:
+        await local.close()
+    before = await dump(sync.server.store)
+    sync.clock.now = info.expires_at + timedelta(seconds=1)
+    local = Memory(await RelateStore.open(path), clock=sync.clock, config=sync.local.config)
+    try:
+        await local.setup()
+        assert (await record(local))["expired"]
+        assert not await local.store.read(
+            "MATCH (n) WHERE n.syncState IN ['pulled','derived'] OR n.id IN ['accepted','sent'] RETURN n.id", {})
+        assert await entries(local, ["applied", "pending"]) == pending
+        with pytest.raises(LocalStoreError, match="expired"):
+            await local.lookup(A, fact.identifier)
+        assert await dump(sync.server.store) == before
+        fresh = await local.slices.pull(sync.remote, users=["sam"])
+        assert fresh.push_report.applied == 1 and not (await record(local)).get("expired")
+        assert await local.lookup(A, fact.identifier)
+        assert await local.store.read(
+            "MATCH (m:Message {syncState:'pulled'}) RETURN m.id AS id ORDER BY id", {}) == [
+                {"id": "accepted"}, {"id": "pending"}]
+    finally:
+        await local.close()
+
+
+# Same optional standalone CLI and disposable Neo4j requirements as the direct state-merge tests.
+if which("relate"):
+    async def test_neo4j_cli_after_real_pull_and_local_writes(neo4j_store, config, tmp_path):
+        from support.cli_recipe import push_recipe
+
+        config = config.with_values({"agents.enabled": True})
+        server = Memory(neo4j_store, config=config, clock=Clock())
+        await server.setup()
+        source = await server.long_term.add_fact(A, "Server", "has", "source", level="agent")
+        path = tmp_path / "tokens.toml"
+        _tokens(path)
+        local = Memory(await RelateStore.open(tmp_path / "work.rl"), clock=Clock(),
+                       config=config.with_values({"local.enabled": True, "outbox.enabled": True}))
+        try:
+            await local.setup()
+            async with client(create_app(server, path)) as remote:
+                await local.slices.pull(remote, users=["sam"])
+            assert await local.lookup(A, source.identifier)
+            scope = Scope("sam", "offline", agent_id="desk")
+            fact = await local.long_term.add_fact(scope, "Local", "has", "copy", level="personal")
+            assert len(await entries(local, ["pending"])) == 1
+        finally:
+            await local.close()
+
+        before = await dump(neo4j_store)
+        await push_recipe(neo4j_store, tmp_path)
+        once = await dump(neo4j_store)
+        new = [n for n in once["nodes"] if n not in before["nodes"]]
+        assert len(new) == 1 and all(n in once["nodes"] for n in before["nodes"])
+        props = new[0]["props"]
+        assert (props["id"], props["identifier"], props["rev"], props["space"]) == (
+            fact.id, fact.identifier, fact.rev, "user:sam")
+        assert once["relationships"] == before["relationships"]
+        await push_recipe(neo4j_store, tmp_path)
+        assert await dump(neo4j_store) == once

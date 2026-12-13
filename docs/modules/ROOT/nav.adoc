@@ -19,6 +19,8 @@
 ** xref:how-to/read-only.adoc[Open a memory read-only]
 ** xref:how-to/snapshot-restore.adoc[Snapshot and restore a memory]
 ** xref:how-to/migrate-from-0-8.adoc[Migrate from version 0.8]
+** xref:how-to/connect-hosted-service.adoc[Connect to the hosted service]
+** xref:how-to/run-reference-server.adoc[Run the reference sync server]
 * Writing
 ** xref:how-to/store-messages.adoc[Store messages]
 ** xref:how-to/write-entities-facts-preferences.adoc[Write entities, facts and preferences]
@@ -43,6 +45,7 @@
 * Scope
 ** xref:how-to/scope-memory.adoc[Scope memory to users and conversations]
 ** xref:how-to/forget-and-delete.adoc[Forget a conversation, a user or a message]
+** xref:how-to/pull-and-push.adoc[Refresh a local store]
 ** xref:how-to/retention.adoc[Demote and archive old memory]
 * Models
 ** xref:how-to/add-embedder.adoc[Add an embedding model]
@@ -86,6 +89,7 @@
 * xref:explanation/write-and-read-paths.adoc[The write path and the read path]
 * xref:explanation/scope-and-isolation.adoc[Scope and isolation]
 * xref:explanation/security-model.adoc[Security model]
+* xref:explanation/local-stores-and-sync.adoc[Local stores and synchronization]
 * xref:explanation/search-ranking.adoc[How search ranks]
 * xref:explanation/context-assembly.adoc[How context is assembled]
 * xref:explanation/changing-facts.adoc[Facts that change]

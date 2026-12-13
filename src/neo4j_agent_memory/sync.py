@@ -92,8 +92,13 @@ class SyncMemory:
         self._thread_id = self._thread.ident
         # Real attributes, not __getattr__ results: isinstance() against a runtime-checkable
         # protocol does not see __getattr__ members on Python 3.12 and later.
-        agents = getattr(getattr(memory, "config", None), "agents", None)
-        namespaces = (*_NAMESPACES, *_WORKBENCH) if getattr(agents, "enabled", False) else _NAMESPACES
+        config = getattr(memory, "config", None)
+        namespaces = _NAMESPACES
+        if getattr(getattr(config, "agents", None), "enabled", False):
+            namespaces = (*namespaces, *_WORKBENCH, "slices")
+        if (getattr(getattr(config, "local", None), "enabled", False)
+                and getattr(getattr(config, "outbox", None), "enabled", False)):
+            namespaces = (*namespaces, "outbox")
         for name in namespaces:
             target = getattr(memory, name, None)
             if target is not None:
@@ -247,7 +252,9 @@ def _sync_method(fn: Callable[..., Any], facade: SyncMemory) -> Callable[..., An
 
 
 def _wrap(attr: Any, facade: SyncMemory) -> Any:
-    if type(attr).__module__.startswith("neo4j_agent_memory.namespaces.") or isinstance(attr, SimpleNamespace):
+    module = type(attr).__module__
+    if (module.startswith("neo4j_agent_memory.namespaces.") or module == "neo4j_agent_memory.slices"
+            or isinstance(attr, SimpleNamespace)):
         return _SyncNamespace(attr, facade)
     return _sync_method(attr, facade) if _is_async(attr) else attr
 
@@ -261,7 +268,9 @@ class _SyncNamespace:
         self.__dict__["_target"] = target
         self.__dict__["_facade"] = facade
         for name in dir(target):
-            if name.startswith("_"):
+            # Optional namespaces such as session.slices check their switch on access.
+            # Discover coroutine methods without evaluating unrelated properties.
+            if name.startswith("_") or isinstance(inspect.getattr_static(target, name, None), property):
                 continue
             attr = getattr(target, name, None)
             if _is_async(attr):

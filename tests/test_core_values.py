@@ -64,6 +64,14 @@ def test_config_values_have_dotted_names():
     flat = MemoryConfig().to_dict()
     assert flat == {
         "agents.enabled": False,
+        "local.enabled": False,
+        "outbox.enabled": False,
+        "outbox.batch": 500,
+        "outbox.max_age_days": 30,
+        "outbox.max_skew_seconds": 300,
+        "slices.max_items": 20_000,
+        "slices.max_bytes": 200_000_000,
+        "slices.ttl_days": 7,
         "skills.coverage_min": 0.6,
         "agents.max_items_per_day": None,
         "embedding.model": None,
@@ -181,6 +189,7 @@ def test_config_values_have_dotted_names():
         "flush.max_input_tokens": None,
         "flush.deadline_seconds": None,
         "flush.call_timeout_seconds": None,
+        "flush.lease_seconds": 300,
         "distill.enabled": False,
         "distill.model": None,
         "distill.prompt": "distill-v1",

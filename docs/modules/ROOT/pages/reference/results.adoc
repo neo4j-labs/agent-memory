@@ -4,7 +4,8 @@
 include::partial$unreleased.adoc[]
 
 Every call that returns stored memory returns one of these records.
-Each is a frozen dataclass, exported from `neo4j_agent_memory`: read its fields as attributes.
+Read a frozen dataclass's fields as attributes.
+Import slice records from `neo4j_agent_memory.slices` and the other records below from `neo4j_agent_memory`.
 Python names are in snake case, where the graph stores the same values under camel-case property names (`conversation_id` is stored as `conversationId`); xref:reference/graph-schema.adoc[] lists the stored names.
 
 Times are timezone-aware `datetime` values, on Neo4j and on Relate alike.
@@ -12,6 +13,12 @@ A field that the store did not hold is `None`.
 Frozen means a field cannot be reassigned, but a field that holds a dictionary, such as `Message.metadata` or `Hit.scores`, can still be changed in place, and a record that holds one cannot be hashed.
 
 The tables are generated from the code.
+
+== Local copies
+
+include::partial$generated/api-results.adoc[tag=SliceBudget]
+
+include::partial$generated/api-results.adoc[tag=SliceInfo]
 
 == Lookup and provenance
 
@@ -126,6 +133,14 @@ include::partial$generated/api-results.adoc[tag=Agent]
 
 include::partial$generated/api-results.adoc[tag=CriteriaRevision]
 
+include::partial$generated/api-results.adoc[tag=OntologyRevision]
+
+include::partial$generated/api-results.adoc[tag=Ontology]
+
+include::partial$generated/api-results.adoc[tag=ReviewItem]
+
+include::partial$generated/api-results.adoc[tag=ReleaseResult]
+
 include::partial$generated/api-results.adoc[tag=Page]
 
 include::partial$generated/api-results.adoc[tag=TranscriptItem]
@@ -141,6 +156,8 @@ include::partial$generated/api-results.adoc[tag=SkillInfo]
 include::partial$generated/api-results.adoc[tag=CriterionResult]
 
 include::partial$generated/api-results.adoc[tag=Verdict]
+
+include::partial$generated/api-results.adoc[tag=Counts]
 
 include::partial$generated/api-results.adoc[tag=AgentStats]
 
@@ -161,3 +178,7 @@ include::partial$generated/api-results.adoc[tag=RunSet]
 include::partial$generated/api-results.adoc[tag=RunSetMetrics]
 
 include::partial$generated/api-results.adoc[tag=RunSetComparison]
+
+include::partial$generated/api-results.adoc[tag=JournalEntry]
+
+include::partial$generated/api-results.adoc[tag=PushReport]

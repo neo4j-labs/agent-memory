@@ -64,16 +64,18 @@ def measure(runs: list[RunSummary], failed_calls: Counter) -> AgentStats:
     )
 
 
-_STEPS = ("UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(:ReasoningTrace)"
+_STEPS = ("UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(rt:ReasoningTrace)"
           "-[:HAS_STEP]->(step:AgentStep)")
-_CALLS = _STEPS + "-[:USED_TOOL]->(t:ToolCall) "
+_VISIBLE_STEPS = " WHERE rt.space = c.space AND step.space = c.space "
+# An imported tool payload can inherit its step's space. An explicit space always wins.
+_CALLS = _STEPS + "-[:USED_TOOL]->(t:ToolCall)" + _VISIBLE_STEPS + "AND coalesce(t.space, step.space) = c.space "
 
 
 async def failures(memory: Memory, runs: list[RunSummary]) -> Counter:
     if not runs:
         return Counter()
     rows = await memory._read(
-        _CALLS + "WHERE coalesce(t.status, '') <> 'success' RETURN c.id AS id, count(t) AS failures",
+        _CALLS + "AND coalesce(t.status, '') <> 'success' RETURN c.id AS id, count(t) AS failures",
         {"ids": [r.id for r in runs]},
     )
     return Counter({row["id"]: row["failures"] for row in rows})
@@ -239,7 +241,7 @@ class RunAggregates:
         check_count(limit, "limit")
         runs = await self._runs(scope, agent_id, text=True)
         rows = await self._m._read(
-            _STEPS + " WHERE step.actionTaken IS NOT NULL RETURN step.actionTaken AS action, count(*) AS n "
+            _STEPS + _VISIBLE_STEPS + "AND step.actionTaken IS NOT NULL RETURN step.actionTaken AS action, count(*) AS n "
             "ORDER BY n DESC, action LIMIT $limit", {"ids": [r.id for r in runs], "limit": limit})
         return [(r["action"], r["n"]) for r in rows]
 
@@ -254,8 +256,9 @@ class RunAggregates:
         entities = defaultdict(set)
         if any(s.space == "org:" for s in readable(scope)):
             for row in await self._m._read(
-                "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_MESSAGE]->(:Message)-[:MENTIONS]->"
-                "(e:Entity {space: 'org:'}) RETURN c.id AS id, e.name AS name", {"ids": [r.id for r in runs]}):
+                "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
+                "(e:Entity {space: 'org:'}) WHERE m.space = c.space RETURN c.id AS id, e.name AS name",
+                {"ids": [r.id for r in runs]}):
                 entities[row["id"]].update(tokens(row["name"]))
         terms = set(tokens(query))
 

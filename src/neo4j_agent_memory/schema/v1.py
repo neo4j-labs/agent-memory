@@ -215,6 +215,7 @@ META_PROPERTIES = ("schemaVersion", "embeddingModel", "embeddingDimensions")
 # (schema/CHANGELOG.md; ADR 0083).
 STAGE_CURSOR_ID_PREFIX = "stage:"
 STAGE_CURSOR_PROPERTIES = (
+    "leaseHolder", "leaseUntil",
     "id", "workspaceId", "stage", "conversationId", "userId", "conversationCreatedAt",
     "throughIndex", "throughId", "throughCount", "prompt", "failures", "lastError", "skipped", "updatedAt",
 )
@@ -260,6 +261,7 @@ COMMUNITY_PROPERTIES = (
 # change (schema/CHANGELOG.md).
 ANALYSIS_ID_PREFIX = "analysis:"
 ANALYSIS_RECORD_PROPERTIES = (
+    "leaseHolder", "leaseUntil",
     "id", "workspaceId", "step", "userId", "runConfig", "runSize", "runHash", "lockedAt", "updatedAt",
 )
 SALIENCE_PROPERTY = "salience"

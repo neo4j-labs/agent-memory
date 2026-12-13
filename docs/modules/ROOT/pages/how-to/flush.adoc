@@ -97,6 +97,31 @@ Cursor writes are visible to later stages in the same pass.
 With `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` on, the flush also stops before the next window, unit, batch or after-pass step once a ceiling is reached: what was in flight is written, `result.deferred` is true, and the report of the stage that stopped names the ceiling. Loop until `result.deferred` is false. See xref:how-to/timeouts-and-limits.adoc[] for the ceilings and the call timeouts.
 The values are in xref:reference/configuration.adoc#config-flush[the `flush` section].
 
+== Share work across flushers
+
+A worker claims a pending conversation separately for each stage. Two workers can make progress on different conversations or stages at the same time.
+After-pass steps use a lease per step and user, or per space for a workspace analysis.
+A flush skips work another worker holds for the rest of that call and continues with other work.
+`result.held` lists the skipped `(stage, conversation_id)` or `(step, user_or_space)` pairs.
+`result.complete` can be true even when `result.deferred` is true.
+
+Repeat with the same scope while `result.deferred` is true.
+If `result.held` is nonempty, give the other worker time to finish before retrying.
+The example uses one second. Choose a delay that suits your model calls.
+A ceiling alone leaves `result.held` empty.
+
+[source,python]
+----
+include::example$flush/flush.py[tags=resume]
+----
+
+Each claim lasts `flush.lease_seconds` (300 by default) and the worker renews it when it claims work again in another pass.
+A flush releases its claims on exit, including on error or cancellation.
+After a crash, a peer can resume at expiry.
+Keep clocks in sync and set the duration longer than a pass including model retries.
+If a claim expires during work, two workers can pay for the same calls.
+Leases provide no fairness or ordering guarantee.
+
 == Run or reset one stage directly
 
 The public `neo4j_agent_memory.engine` module provides three coroutine functions for callers that manage individual processing steps.
@@ -165,10 +190,10 @@ An embedding of the wrong length is different: it means `embedding.dimensions` d
 
 == Pitfalls
 
-* *One flusher per database.* The lock that keeps scoped and unscoped `flush()`, `learn()`, `forget()` and `delete_message()` from overlapping covers one `Memory`. Two processes, or two `Memory` objects, flushing the same database can both send model calls for the same windows, even with different scopes. Run `flush()` from one place.
+* *Other operations.* Only `flush()` takes these leases. Coordinate `learn()`, direct `engine` operations, conversation deletion and other writers separately. A stage reset deletes its cursors, including any active claim.
 * *Deletion waits.* In the same `Memory`, `forget()` and `delete_message()` wait until a running `flush()` ends.
 * *Read-only memory.* On a `Memory` opened with `read_only=True`, or over a store opened read-only, `flush()` raises `ReadOnlyError`, even with every stage off.
-* *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError`; call `migrate()` first.
+* *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`. Call `setup()` first. If you get `UpgradeRequiredError`, follow xref:how-to/setup-and-checks.adoc[] to migrate a supported version or rebuild a development draft.
 * *Flushing after every turn* costs about one model call per conversation per `flush()`, and gives different results from flushing many messages at once. See xref:how-to/enable-write-stage.adoc[].
 
 include::partial$known-limits/flush-whole-store.adoc[]

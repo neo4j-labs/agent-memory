@@ -167,6 +167,8 @@ max_input_tokens = "Input tokens one `flush()` may send: with a `ModelCaller` gi
 deadline_seconds = "Seconds from the start of one `flush()` call. Checked, and a flush deferred, as `max_model_calls` is; the work in flight when the deadline passes still finishes and is written. `None`: no deadline."
 call_timeout_seconds = "Seconds each stage chat call may take, each try of a window separately. A call that runs past it fails as a timeout: retried like any window failure, and never counted towards `max_failures`, while the ledger records a failed request. `None`: wait for the LLM, whose own client timeout applies."
 
+lease_seconds = "Seconds a claim on a stage cursor or per-user analysis record lasts without renewal. Allow enough time for a pass including retries. After a worker crashes, another can claim its work at expiry. Keep workers’ clocks aligned."
+
 [distill]
 _about = "The distill stage: a model turns windows of messages into statements (facts, preferences, instructions and decisions)."
 _needs = "An LLM with structured output, given to `Memory` as `llm`."
@@ -698,3 +700,30 @@ outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" 
 [skills]
 _about = "Quality checks for requested skill distillation with agents enabled."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
+
+[outbox]
+_about = "Options for capturing local writes and checking their timestamps during replay."
+enabled = "Journal each supported local write and enable push. Requires a local store for client operations. The server checks incoming entries with agents enabled."
+batch = "Maximum number of entries sent in one push request. An interruption can leave an accepted batch awaiting acknowledgement."
+max_skew_seconds = "Maximum number of seconds that a recorded time may be ahead of the server clock."
+max_age_days = "Maximum age of a journal entry or recorded event at receipt. Older entries are rejected and remain available for inspection."
+
+[accepts."outbox.max_skew_seconds"]
+text = "a non-negative integer"
+inside = [{ "outbox.max_skew_seconds" = 0 }, { "outbox.max_skew_seconds" = 300 }]
+outside = [{ "outbox.max_skew_seconds" = -1 }, { "outbox.max_skew_seconds" = true }]
+
+[slices]
+_about = "Limits for the workspace part of an exported slice and the lifetime of the cache."
+max_items = "Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
+max_bytes = "Maximum total bytes of the encoded workspace records in that selection."
+ttl_days = "Lifetime of a slice, in days from the server's issue time."
+
+[local]
+_about = "An embedded Relate store can hold a cache for one agent of one server."
+enabled = "Permit applying a validated slice and restrict writes to local operations. Requires agents."
+
+[accepts."local.enabled"]
+text = "a boolean, true only with agents enabled"
+inside = [{ "agents.enabled" = true, "local.enabled" = true }]
+outside = [{ "local.enabled" = true }]

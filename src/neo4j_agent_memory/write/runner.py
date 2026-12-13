@@ -250,15 +250,18 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     pending in `scope` (the whole store when it is None). Raises ProcessingError, after
     finishing what it can, when a window failed or the scope holds messages without an
     index. `Memory.flush()` holds the flush lock."""
-    async with memory._forget.flush():
-        return await _flush(memory, stages, scope)
+    budget = FlushBudget(memory)
+    async with memory._forget.flush(budget.leases.holder):
+        try:
+            return await _flush(memory, budget, stages, scope)
+        finally:
+            await budget.leases.release()
 
 
-async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
+async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowStage] | None = None,
                  scope: Scope | None = None) -> FlushResult:
     if scope is not None and not isinstance(scope, Scope):
         raise TypeError(f"scope must be a Scope or None, got {type(scope).__name__}")
-    budget = FlushBudget(memory)  # the deadline runs from the start of the call
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
     after = _after_pass_steps(memory) if stages is None else []
@@ -335,7 +338,8 @@ async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
                 reports += (run.report(),)
         else:
             reports += tuple(await analyse.run_after_pass(memory, after, semaphore, selection=selection, budget=budget))
-    result = FlushResult(reports, passes, unindexed, deferred=budget.deferred)
+    held = tuple(budget.leases.held)
+    result = FlushResult(reports, passes, unindexed, deferred=budget.deferred or bool(held), held=held)
     if not result.complete:
         raise ProcessingError(result)
     return result
@@ -485,10 +489,22 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
     return moved
 
 
+def _caught_up(row: Mapping[str, Any], cursor: Mapping[str, Any] | None,
+               end: tuple[int, str] | None = None) -> bool:
+    """No work to claim. A count change may hide a late arrival behind the cursor."""
+    return (cursor is not None and cursor["throughIndex"] is not None
+            and cursor["userId"] == row["userId"]
+            and _same_time(cursor["conversationCreatedAt"], row.get("createdAt"))
+            and row["messages"] == cursor["throughCount"]
+            and row["lastIndex"] <= cursor["throughIndex"]
+            and (end is None or (cursor["throughIndex"], cursor["throughId"]) >= end))
+
+
 async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) -> bool:
     """One pass of a window stage over the pass's conversations. True when it did any work."""
-    memory, stage = run.memory, run.stage
-    settings = memory.config.flush
+    stage = run.stage
+    assert run.budget is not None
+    leases = run.budget.leases
     conversations = await state.conversations()
     cursors = await state.cursors(stage.name)
     _note_unmatched(run, conversations, cursors)
@@ -497,9 +513,12 @@ async def _window_pass(run: StageRun, failed_call: set[str], state: _PassState) 
 
     async def every_window() -> AsyncIterator[Window]:
         for row in conversations:
-            if row["id"] in failed_call:
+            if row["id"] in failed_call or _caught_up(row, cursors.get(row["id"])):
                 continue
-            state = await _start(run, row, cursors.get(row["id"]))
+            cursor = await leases.conversation(stage.name, row)
+            if cursor is None:
+                continue
+            state = await _start(run, row, cursor)
             if state is None:
                 continue
             states[row["id"]] = state
@@ -629,6 +648,8 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
     `(index, id)` within the range (the cursor moves there), True (work was done and the
     cursor stays) or False (nothing to do: no cursor write, and not counted as work)."""
     memory, stage = run.memory, run.stage
+    assert run.budget is not None
+    leases = run.budget.leases
     conversations = await pass_state.conversations()
     own = await pass_state.cursors(stage.name)
     _note_unmatched(run, conversations, own)
@@ -639,9 +660,12 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
             continue
         conversation = ConversationRef.from_row(row)
         end = await _unit_end(memory, row, conversation, upstream)
-        if end is None:
-            continue  # not processed upstream yet: nothing to do
-        state = await _unit_start(run, row, own.get(row["id"]), end)
+        if end is None or _caught_up(row, own.get(row["id"]), end):
+            continue
+        cursor = await leases.conversation(stage.name, row)
+        if cursor is None:
+            continue
+        state = await _unit_start(run, row, cursor, end)
         if state is None:
             continue
         scope = StageRun.scope(conversation)

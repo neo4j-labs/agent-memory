@@ -86,7 +86,14 @@ ADDED_PROPERTIES["EntityContribution"] = (
     "id", "entityId", "agentId", "source", "description", "runIds", "createdAt", "updatedAt", "rev", "parentRevs", "revAt",
 )
 WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal")
-WORKBENCH_LABELS += ("Verdict", "RunSet")
+WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry")
+ADDED_PROPERTIES["JournalEntry"] = (
+    "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
+    "conversationId", "identifier", "createdHere",
+)
+ADDED_PROPERTIES["PipelineMeta"] += (
+    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired",
+)
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
 ADDED_PROPERTIES["Verdict"] = (
@@ -134,7 +141,7 @@ ADDED_PROPERTIES["PipelineMeta"] += ("erasedAt", "erasureReason", "erasedBy", "e
 ADDED_PROPERTIES["SkillVersion"] += ("emptied",)
 ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space", "boundUserId", "userId", "conversationId")
 ADDED_PROPERTIES["Tombstone"] = (
-    "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind",
+    "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind", "provisionalEntry",
 )
 ADDED_PROPERTIES["Withdrawal"] = (
     "id", "identifier", "rev", "origin", "space", "withdrawnAt", "withdrawnBy", "withdrawnByKind",
@@ -143,6 +150,23 @@ ADDED_PROPERTIES["Withdrawal"] = (
 
 def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
     return SchemaObject(name, SchemaKind.UNIQUE, label, (prop,), variable)
+
+
+# Optional local metadata is deliberately separate from the wire vocabulary.
+# Every transferred node has a refresh owner. Only local work has a journal owner.
+LOCAL_PROPERTIES = {
+    label: ("syncState", "sliceId", "pulledAt") for label in (
+        "Conversation", "Message", "Entity", "Alias", "ReasoningTrace", "AgentStep", "ToolCall", "Tool",
+        "Observation", "Reflection", "Skill", "SkillVersion", "SkillStep", "SkillComponent", "Statement",
+        "Community", "EntityPath", "Ontology", "OntologyRevision", "Agent", "CriteriaRevision",
+    )
+}
+LOCAL_PROPERTIES["EntityContribution"] = ("syncState",)
+for _label in ("Conversation", "Message", "Entity", "EntityContribution", "ReasoningTrace", "AgentStep",
+               "ToolCall", "Statement"):
+    LOCAL_PROPERTIES[_label] += ("journalId", "priorSpace", "pendingLinks")
+for _label, _properties in LOCAL_PROPERTIES.items():
+    ADDED_PROPERTIES[_label] = (*ADDED_PROPERTIES.get(_label, ()), *_properties)
 
 
 def _relationship_key(kind: str) -> SchemaObject:

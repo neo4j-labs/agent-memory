@@ -757,7 +757,7 @@ One readable revision of the requested memory.
 
 |[[api-lookupresult-origin]]`origin`
 |`+str+`
-|The origin of the store holding this memory.
+|The exporting server's origin for a pulled item, otherwise the store's own origin.
 
 |[[api-lookupresult-space]]`space`
 |`+str \| None+`
@@ -1425,7 +1425,11 @@ What `flush()` or `learn()` did.
 
 |[[api-flushresult-deferred]]`deferred`
 |`+bool+`
-|`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure.
+|`True` when another worker held work or a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the call between work units. The next `flush()` resumes from the cursors.
+
+|[[api-flushresult-held]]`held`
+|`+tuple[tuple[str, str], ...]+`
+|The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work.
 
 |===
 
@@ -1453,7 +1457,7 @@ What `flush()` or `learn()` did.
 @property complete -> bool
 ----
 
-`True` when nothing failed and every message could be processed. `flush()` raises `ProcessingError` instead of returning a result that is not complete.
+`True` when nothing failed and every message has an index. Check `deferred` separately to decide whether to resume. `flush()` raises `ProcessingError` instead of returning a result that is not complete.
 
 // end::FlushResult.complete[]
 
@@ -2925,3 +2929,260 @@ What `setup()` or `migrate()` found and did.
 
 // end::SchemaStatus.head[]
 // end::SchemaStatus[]
+
+// tag::SliceBudget[]
+// tag::SliceBudget.head[]
+[#api-slicebudget]
+== `SliceBudget`
+
+`SliceBudget`, from `neo4j_agent_memory.slices`: a frozen dataclass.
+
+Limits the workspace items selected by an export.
+
+.Fields of `SliceBudget`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-slicebudget-max-items]]`max_items`
+|`+int+`
+|Maximum number of workspace nodes in the budgeted selection.
+
+|[[api-slicebudget-max-bytes]]`max_bytes`
+|`+int+`
+|Maximum encoded bytes of these nodes and links among them.
+
+|===
+
+// end::SliceBudget.head[]
+// end::SliceBudget[]
+
+// tag::SliceInfo[]
+// tag::SliceInfo.head[]
+[#api-sliceinfo]
+== `SliceInfo`
+
+`SliceInfo`, from `neo4j_agent_memory.slices`: a frozen dataclass.
+
+The scope, lifetime and counts for one completed transfer.
+
+.Fields of `SliceInfo`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-sliceinfo-slice-id]]`slice_id`
+|`+str+`
+|Unique id of this export.
+
+|[[api-sliceinfo-agent-id]]`agent_id`
+|`+str+`
+|The agent whose private items the slice can hold.
+
+|[[api-sliceinfo-users]]`users`
+|`+tuple[str, ...]+`
+|Named end users.
+
+|[[api-sliceinfo-spaces]]`spaces`
+|`+tuple[str, ...]+`
+|The exact workspace, agent, team and personal spaces selected.
+
+|[[api-sliceinfo-issued-at]]`issued_at`
+|`+datetime+`
+|When the server issued this slice.
+
+|[[api-sliceinfo-expires-at]]`expires_at`
+|`+datetime+`
+|Last instant of validity, exclusive.
+
+|[[api-sliceinfo-nodes]]`nodes`
+|`+int+`
+|Number of graph nodes transferred.
+
+|[[api-sliceinfo-relationships]]`relationships`
+|`+int+`
+|Number of graph relationships transferred.
+
+|[[api-sliceinfo-withdrawn]]`withdrawn`
+|`+tuple[str, ...]+`
+|Pinned ids that could no longer be obtained with these permissions.
+
+|[[api-sliceinfo-complete]]`complete`
+|`+bool+`
+|True for a complete file, including a budget-limited selection.
+
+|[[api-sliceinfo-origin]]`origin`
+|`+str+`
+|The exporting store's origin.
+
+|[[api-sliceinfo-tombstones]]`tombstones`
+|`+int+`
+|Number of memory and revision deletions.
+
+|[[api-sliceinfo-withdrawals]]`withdrawals`
+|`+int+`
+|Number of withdrawals from shared spaces.
+
+|[[api-sliceinfo-erasures]]`erasures`
+|`+int+`
+|Number of whole-user erasure records.
+
+|[[api-sliceinfo-push-report]]`push_report`
+|`+Any+`
+|The preceding push's report when a pull supplies one.
+
+|===
+
+// end::SliceInfo.head[]
+// end::SliceInfo[]
+
+// tag::JournalEntry[]
+// tag::JournalEntry.head[]
+[#api-journalentry]
+== `JournalEntry`
+
+`JournalEntry`, from `neo4j_agent_memory.outbox`: a frozen dataclass.
+
+One local write. Its arguments may include personal data.
+
+.Fields of `JournalEntry`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-journalentry-id]]`id`
+|`+str+`
+|Stable id of this operation.
+
+|[[api-journalentry-seq]]`seq`
+|`+int+`
+|Sequence within the local store.
+
+|[[api-journalentry-op]]`op`
+|`+str+`
+|Name of the recorded method.
+
+|[[api-journalentry-scope]]`scope`
+|`+dict[str, Any]+`
+|Identifiers supplied by the local scope.
+
+|[[api-journalentry-args]]`args`
+|`+dict[str, Any]+`
+|Arguments, generated ids and recorded times.
+
+|[[api-journalentry-created-at]]`created_at`
+|`+datetime+`
+|Time of the operation, with timezone.
+
+|[[api-journalentry-state]]`state`
+|`+str+`
+|Pending before push, then applied, duplicate, rejected or blocked.
+
+|[[api-journalentry-acked-at]]`acked_at`
+|`+datetime \| None+`
+|Time the local store received the acknowledgement, if any.
+
+|[[api-journalentry-ack-result]]`ack_result`
+|`+str \| None+`
+|Outcome recorded from the server, if any.
+
+|[[api-journalentry-error]]`error`
+|`+str \| None+`
+|Reason for rejection or blocking, if any.
+
+|===
+
+// end::JournalEntry.head[]
+
+// tag::JournalEntry.to_dict[]
+[#api-journalentry-to-dict]
+=== `to_dict()`
+
+[source,python]
+----
+def JournalEntry.to_dict() -> dict[str, Any]
+----
+
+Serialize the operation for replay, omitting local acknowledgement fields.
+
+*Returns* `+dict[str, Any]+`. The six wire fields.
+
+// end::JournalEntry.to_dict[]
+
+// tag::JournalEntry.from_dict[]
+[#api-journalentry-from-dict]
+=== `from_dict()`
+
+[source,python]
+----
+@classmethod
+def JournalEntry.from_dict(data: Mapping[str, Any]) -> JournalEntry
+----
+
+Read one operation and validate the wire fields before dispatch.
+
+.Parameters of `from_dict()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+data+`
+|`+Mapping[str, Any]+`
+|required
+|An object with the id, sequence, operation, scope, arguments and time.
+
+|===
+
+*Returns* `+JournalEntry+`. An unacknowledged journal entry.
+
+.Errors `from_dict()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`ValueError`
+|An unexpected field, invalid sequence or invalid timestamp was supplied.
+
+|===
+
+// end::JournalEntry.from_dict[]
+// end::JournalEntry[]
+
+// tag::PushReport[]
+// tag::PushReport.head[]
+[#api-pushreport]
+== `PushReport`
+
+`PushReport`, from `neo4j_agent_memory.outbox`: a frozen dataclass.
+
+The results of a push, including rejected and blocked writes.
+
+.Fields of `PushReport`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-pushreport-applied]]`applied`
+|`+int+`
+|Number of newly applied entries.
+
+|[[api-pushreport-duplicate]]`duplicate`
+|`+int+`
+|Number the server already had.
+
+|[[api-pushreport-rejected]]`rejected`
+|`+int+`
+|Number refused by the server.
+
+|[[api-pushreport-blocked]]`blocked`
+|`+int+`
+|Number waiting behind rejected work.
+
+|[[api-pushreport-failures]]`failures`
+|`+tuple[JournalEntry, ...]+`
+|Rejected and blocked entries, with reasons, in original order.
+
+|===
+
+// end::PushReport.head[]
+// end::PushReport[]

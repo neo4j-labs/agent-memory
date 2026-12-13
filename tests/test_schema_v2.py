@@ -27,7 +27,7 @@ REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "i
 KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
-KEY_CONSTRAINTS |= {"verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+KEY_CONSTRAINTS |= {"journalentry_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
 REPEATING = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, "RELATED_TO", "THROUGH", "GROUNDED_IN")
 KEY_CONSTRAINTS |= {f"rel_{kind.lower()}_id" for kind in REPEATING}
 KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
@@ -48,13 +48,13 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
-        "Verdict", "RunSet", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
+        "Verdict", "RunSet", "JournalEntry", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(17, True), (True, True), (17.0, True), ("17", True), (None, False), (1, True)])
+@pytest.mark.parametrize("draft, refused", [(18, True), (17, True), (True, True), (18.0, True), ("18", True), (None, False), (1, True)])
 def test_only_a_store_without_a_draft_is_current(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
@@ -584,7 +584,9 @@ async def test_migration_leaves_legacy_judgements_alone_unless_requested(store, 
     assert await store.read("MATCH (c:Conversation {id:'c1'}) RETURN c.judgedVerdict AS value", {}) == [{"value": "failed"}]
 
 
-@pytest.mark.parametrize("draft, found", [(0, "draft 0"), (1, "draft 1"), (2, "draft 2"), (17, "draft 17")])
+@pytest.mark.parametrize("draft, found", [
+    (0, "draft 0"), (1, "draft 1"), (2, "draft 2"), (17, "draft 17"), (18, "draft 18"),
+])
 async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, config, draft, found):
     """A store recorded at version 2 with any draft number is refused by
     setup() (read-only or not) and migrate(), naming a rebuild, and nothing is changed."""

@@ -77,6 +77,10 @@ Noted 2026-12-01, without a version change (ADR 0154; ADR 0059): with `extract.k
 Version 2 adds space-based isolation, public memory identities and revisions,
 deletion records, provenance, workbench records, merge keys for parallel
 relationships and a composite range index on `Conversation(agentId, startedAt)`.
+The `JournalEntry.id` constraint identifies committed offline operations.
+Local caches track ownership, expiry and delivery order. Server receipts
+store a digest of each operation. Graph recovery retains this metadata and
+excludes temporary worker leases.
 The final schema record and graph snapshot header omit `schemaDraft`.
 Rebuild development stores. Restoring a development draft is refused.
 
@@ -108,7 +112,8 @@ change and record provenance. Write tombstones for forget operations and
 filter reads by `space`. Workspaces using version 1 stay on it until upgraded.
 
 **Evidence.** ADR 0355 and `tests/test_schema_v2.py`, `tests/test_schema_manager.py`,
-`tests/test_snapshot.py` and `tests/test_relationship_keys.py`.
+`tests/test_snapshot.py`, `tests/test_relationship_keys.py`, `tests/test_slice_schema.py`
+and `tests/test_sync_snapshot.py`.
 
 ### Development history
 
@@ -297,6 +302,13 @@ distinguish a later publication from a stale copy. Versions and steps record cov
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.
 
+
+### Flush coordination (2026-12-12, no version or draft change)
+
+Stage cursors and per-user analysis records on `PipelineMeta` can carry the temporary
+`leaseHolder` and `leaseUntil` properties. The existing `(id, workspaceId)` key covers
+claims. No DDL, data migration or NAMS change is required. See [ADR 0349](../../../docs/adr/ADR/0349.md).
+
 ### Draft 17 (2026-12-12)
 
 Relationship property uniqueness on `id` covers `RELATED_TO`, typed entity relations,
@@ -310,3 +322,14 @@ duplicates before making changes and fills missing path and grounding ids in bat
 See ADR 0351 and `tests/test_schema_v2.py`. NAMS needs a workspace migration.
 Its writers must supply the stable id on every `CREATE` of a keyed relationship
 and populate node keys, including the entity resolution key.
+
+### Draft 18 (2026-12-12)
+
+Add a uniqueness constraint on `JournalEntry.id`. A local Relate store
+uses that key to associate acknowledgements with a committed offline
+operation. The journal sequence, slice metadata and server replay receipts
+use the existing compound key on `PipelineMeta`. The server does not store
+journal arguments in its receipts. Existing draft stores need a rebuild.
+Version 1 stores gain the constraint during migration. See
+[the transaction tests](../../../tests/test_journal.py) and
+[the delivery tests](../../../tests/test_outbox_push.py).

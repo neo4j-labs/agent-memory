@@ -290,10 +290,15 @@ SUMMARY_VECTORS = {
 }
 
 
+# A quarantined run retains its user id for retry. Check its current space
+# before paging it or exposing its existence through a verdict read.
+RUN_SPACE = "c.space = 'user:' + c.userId"
+
+
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:
     """Select a run or one keyset page. Only pre-validated query shapes are interpolated."""
     pattern = "(c:Conversation {id: $conversationId})" if mode == "get" else "(c:Conversation)"
-    predicates = ["c.userId IS NOT NULL", "NOT c.userId IN $excluded"]
+    predicates = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
     if not wildcard:
         predicates.append("c.userId = $userId" if exact else "c.userId IN $users")
     if agent:

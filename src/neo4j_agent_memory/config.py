@@ -669,9 +669,12 @@ class FlushConfig:
     deadline_seconds: float | None = None
     # Seconds each stage chat call may take (each try separately). None: wait for the LLM.
     call_timeout_seconds: float | None = None
+    # Time another flusher waits for a claim whose holder stopped renewing it.
+    lease_seconds: int = 300
 
     def __post_init__(self) -> None:
-        _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes")
+        _check_positive("flush", self, "concurrency", "batch_windows", "attempts", "max_failures", "max_passes",
+                        "lease_seconds")
         _check_optional_positive("flush", self, "max_model_calls", "max_input_tokens")
         _check_optional_positive_number("flush", self, "deadline_seconds", "call_timeout_seconds")
 
@@ -1524,6 +1527,44 @@ class SkillsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class OutboxConfig:
+    """Local batching and maximum age of a journalled write at replay."""
+
+    enabled: bool = False
+    batch: int = 500
+    max_age_days: int = 30
+    max_skew_seconds: int = 300
+
+    def __post_init__(self) -> None:
+        _check_bool("outbox", "enabled", self.enabled)
+        _check_positive("outbox", self, "batch", "max_age_days")
+        if type(self.max_skew_seconds) is not int or self.max_skew_seconds < 0:
+            raise ConfigError("outbox.max_skew_seconds must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class SlicesConfig:
+    """The server's workspace budget and validity period for each pull."""
+
+    max_items: int = 20_000
+    max_bytes: int = 200_000_000
+    ttl_days: int = 7
+
+    def __post_init__(self) -> None:
+        _check_positive("slices", self, "max_items", "max_bytes", "ttl_days")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalConfig:
+    """Enable an embedded local cache refreshed from a server."""
+
+    enabled: bool = False
+
+    def __post_init__(self) -> None:
+        _check_bool("local", "enabled", self.enabled)
+
+
+@dataclass(frozen=True, slots=True)
 class MemoryConfig:
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
@@ -1551,10 +1592,15 @@ class MemoryConfig:
     agents: AgentsConfig = field(default_factory=AgentsConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     runs: RunsConfig = field(default_factory=RunsConfig)
+    outbox: OutboxConfig = field(default_factory=OutboxConfig)
+    slices: SlicesConfig = field(default_factory=SlicesConfig)
+    local: LocalConfig = field(default_factory=LocalConfig)
 
     def __post_init__(self) -> None:
         if self.outcome.runs and not self.agents.enabled:
             raise ConfigError("outcome.runs requires agents.enabled")
+        if self.local.enabled and not self.agents.enabled:
+            raise ConfigError("local.enabled requires agents.enabled")
 
     def to_dict(self) -> dict[str, Any]:
         """Every value under its dotted name."""

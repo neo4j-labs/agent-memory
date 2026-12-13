@@ -247,6 +247,48 @@
           "present": "while `outcome.conversations` is on",
           "always": false,
           "about": "The last of those messages; the judgement is current while it and the count are unchanged."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -432,6 +474,48 @@
           "present": "while `retention.record_retrievals` is on",
           "always": false,
           "about": "How many times `context()` returned it."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -687,6 +771,48 @@
           "present": "while `resolve.structure` is on",
           "always": false,
           "about": "An embedding of the entity's neighbourhood, used as evidence when resolving duplicates."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -732,6 +858,27 @@
           "present": "unless its entity is shared, or was gone, holding no userId, when the alias was given its id",
           "always": false,
           "about": "The user of the entity it names. Forgetting the user removes the alias by it, as well as through its entity."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -743,6 +890,83 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "after a refresh",
+          "always": false,
+          "about": "Identifier of the most recent slice."
+        },
+        {
+          "name": "issuedAt",
+          "type": "ZONED DATETIME",
+          "present": "after a refresh",
+          "always": false,
+          "about": "Server time of issue. A replacement must be newer."
+        },
+        {
+          "name": "expiresAt",
+          "type": "ZONED DATETIME",
+          "present": "after a refresh",
+          "always": false,
+          "about": "At this instant the cache stops serving reads and writes until refreshed."
+        },
+        {
+          "name": "agent",
+          "type": "STRING",
+          "present": "after a refresh",
+          "always": false,
+          "about": "Agent whose grants bounded the slice."
+        },
+        {
+          "name": "users",
+          "type": "LIST<STRING>",
+          "present": "after a refresh",
+          "always": false,
+          "about": "End users selected for this cache."
+        },
+        {
+          "name": "spaces",
+          "type": "LIST<STRING>",
+          "present": "after a refresh",
+          "always": false,
+          "about": "Exact spaces selected by the server."
+        },
+        {
+          "name": "expired",
+          "type": "BOOLEAN",
+          "present": "after expiry cleanup",
+          "always": false,
+          "about": "True until a fresh slice is applied."
+        },
+        {
+          "name": "seq",
+          "type": "INTEGER",
+          "present": "on the local journal counter",
+          "always": false,
+          "about": "Highest assigned journal sequence, including entries already removed."
+        },
+        {
+          "name": "digest",
+          "type": "STRING",
+          "present": "on a replay receipt",
+          "always": false,
+          "about": "Digest of the accepted operation. A retry must present the same data."
+        },
+        {
+          "name": "leaseHolder",
+          "type": "STRING",
+          "present": "on a leased cursor or analysis record",
+          "always": false,
+          "about": "Random id of the flush that claimed this work. Cleared on release."
+        },
+        {
+          "name": "leaseUntil",
+          "type": "ZONED DATETIME",
+          "present": "on a leased cursor or analysis record",
+          "always": false,
+          "about": "Expiry of the current claim. Another flush can claim the work at or after this time."
+        },
         {
           "name": "erasedAt",
           "type": "ZONED DATETIME",
@@ -788,9 +1012,9 @@
         {
           "name": "origin",
           "type": "STRING",
-          "present": "on the store record",
+          "present": "on the store and local slice records",
           "always": false,
-          "about": "The unique store origin, preserved on graph restore."
+          "about": "The store record holds its own origin. The slice record separately holds the issuing server’s origin."
         },
         {
           "name": "id",
@@ -865,7 +1089,7 @@
         {
           "name": "conversationCreatedAt",
           "type": "ZONED DATETIME",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "The conversation's `createdAt`."
         },
@@ -886,21 +1110,21 @@
         {
           "name": "throughCount",
           "type": "INTEGER",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "How many messages are at or before the cursor."
         },
         {
           "name": "prompt",
           "type": "STRING",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "The prompt the stage processed them with."
         },
         {
           "name": "failures",
           "type": "INTEGER",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "Consecutive failures on the next window."
         },
@@ -1165,6 +1389,48 @@
           "present": "while `outcome.enabled` is on",
           "always": false,
           "about": "The trace's `updatedAt` (else `completedAt`) as text, when it was judged; the judgement is current while it is unchanged."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -1245,6 +1511,48 @@
           "present": "always",
           "always": true,
           "about": "When it was written."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -1346,6 +1654,48 @@
           "present": "always",
           "always": true,
           "about": "When it was recorded."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -1384,6 +1734,27 @@
           "present": "always",
           "always": true,
           "about": "When it was last used, by any user."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -1604,6 +1975,27 @@
           "present": "while `retention.record_retrievals` is on",
           "always": false,
           "about": "How many times `context()` returned it."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -1796,6 +2188,27 @@
           "present": "on user-level reflections",
           "always": false,
           "about": "When it was last rewritten; a user-level reflection is rewritten in place."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -2058,6 +2471,27 @@
           "present": "always",
           "always": true,
           "about": "When it was last written."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -2257,6 +2691,27 @@
           "present": "while `learn.grounding` is on",
           "always": false,
           "about": "JSON: the node ids each step and component rests on, the runs, the prompt and the model."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -2365,6 +2820,27 @@
           "present": "when the model gave one",
           "always": false,
           "about": "How to tell the step is done."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -2431,6 +2907,27 @@
           "present": "always",
           "always": true,
           "about": "The text."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -2759,6 +3256,48 @@
           "present": "while `retention.record_retrievals` is on",
           "always": false,
           "about": "How many times `context()` returned it."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -3180,6 +3719,27 @@
           "present": "after a failed summary",
           "always": false,
           "about": "The last error."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -3288,6 +3848,27 @@
           "present": "always",
           "always": true,
           "about": "When it was last written."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -3644,6 +4225,27 @@
           "present": "always",
           "always": true,
           "about": "Whether unassigned runs use the latest revision."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -3703,6 +4305,27 @@
           "present": "for a session",
           "always": false,
           "about": "The principal's kind."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -3811,6 +4434,27 @@
           "present": "when recorded",
           "always": false,
           "about": "Last change."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -3870,6 +4514,27 @@
           "present": "when recorded",
           "always": false,
           "about": "Author kind."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "sliceId",
+          "type": "STRING",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Slice that supplied the copy."
+        },
+        {
+          "name": "pulledAt",
+          "type": "ZONED DATETIME",
+          "present": "on a pulled node",
+          "always": false,
+          "about": "Local time of application."
         }
       ]
     },
@@ -4044,6 +4709,34 @@
           "present": "after an edit",
           "always": false,
           "about": "The previous revision of this contribution."
+        },
+        {
+          "name": "syncState",
+          "type": "STRING",
+          "present": "on cached nodes",
+          "always": false,
+          "about": "Which data a refresh may replace. Values are `pulled`, `derived` and `local`."
+        },
+        {
+          "name": "journalId",
+          "type": "STRING",
+          "present": "for a journalled write",
+          "always": false,
+          "about": "The operation responsible for this local copy."
+        },
+        {
+          "name": "priorSpace",
+          "type": "STRING",
+          "present": "during quarantine",
+          "always": false,
+          "about": "Original space to restore after a successful retry."
+        },
+        {
+          "name": "pendingLinks",
+          "type": "STRING",
+          "present": "while waiting for related data",
+          "always": false,
+          "about": "JSON describing links to restore if their targets become available."
         }
       ]
     },
@@ -4055,6 +4748,13 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "provisionalEntry",
+          "type": "STRING",
+          "present": "on a pending local deletion",
+          "always": false,
+          "about": "Journal entry awaiting a decision from the server."
+        },
         {
           "name": "id",
           "type": "STRING",
@@ -4343,6 +5043,107 @@
           "present": "always",
           "always": true,
           "about": "Creation time."
+        }
+      ]
+    },
+    {
+      "name": "JournalEntry",
+      "about": "One local write and its acknowledgement state. Arguments can contain personal data.",
+      "written": "In the same transaction as a local operation with the outbox enabled.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique journal operation id."
+        },
+        {
+          "name": "seq",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Increasing sequence within this store."
+        },
+        {
+          "name": "op",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public method that performed the operation."
+        },
+        {
+          "name": "scope",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "JSON object with user, agent and conversation ids."
+        },
+        {
+          "name": "args",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "JSON arguments including locally fixed ids and timestamps."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the local write was requested."
+        },
+        {
+          "name": "state",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Pending, applied, duplicate, rejected or blocked."
+        },
+        {
+          "name": "ackedAt",
+          "type": "ZONED DATETIME",
+          "present": "after a reply",
+          "always": false,
+          "about": "When the client recorded the reply."
+        },
+        {
+          "name": "ackResult",
+          "type": "STRING",
+          "present": "after a reply",
+          "always": false,
+          "about": "Server outcome."
+        },
+        {
+          "name": "error",
+          "type": "STRING",
+          "present": "on failure",
+          "always": false,
+          "about": "Reason code supplied with the acknowledgement."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "for a conversation",
+          "always": false,
+          "about": "Allows a conversation forget to retire its pending writes."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "for a memory",
+          "always": false,
+          "about": "Public id used to match unpushed revisions during deletion."
+        },
+        {
+          "name": "createdHere",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "Whether the operation created a local memory."
         }
       ]
     }
@@ -7558,6 +8359,15 @@
       "type": "uniqueness",
       "entity": "node",
       "on": "RunSet",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "journalentry_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "JournalEntry",
       "properties": [
         "id"
       ]

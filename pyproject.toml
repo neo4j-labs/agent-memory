@@ -13,6 +13,8 @@ dependencies = [
 
 [project.optional-dependencies]
 relate = ["relate-db>=1.2"]
+nams = ["httpx>=0.28,<1"]
+server = ["starlette>=0.47,<2", "uvicorn>=0.30,<1"]
 # The compliance kit, for neo4j_agent_memory.tck_adapter and conformance/.
 tck = ["neo4j-agent-memory-tck"]
 

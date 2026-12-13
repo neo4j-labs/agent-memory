@@ -140,6 +140,11 @@ def _readable(grants: tuple[Grant, ...]) -> tuple[ReadableSpace, ...]:
     return tuple(result)
 
 
+def _agent_wide(context: SessionContext) -> bool:
+    """A finite list of user grants never confers access to the agent's own records."""
+    return any(s.space == "user:*" for s in _readable(context.grants))
+
+
 def readable(caller: MemorySession | Scope, *, enabled: bool = True) -> tuple[ReadableSpace, ...]:
     """Describe what a session or a trusted scope can read, without querying the store.
 

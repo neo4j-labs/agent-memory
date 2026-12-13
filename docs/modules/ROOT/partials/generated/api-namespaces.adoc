@@ -103,6 +103,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
 
@@ -182,6 +185,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
@@ -436,6 +442,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -489,6 +498,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -598,6 +610,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The entity it was merged into is not in the scope. Nothing is written.
@@ -837,6 +852,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |An entity is not in the scope.
 
@@ -982,6 +1000,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |An entity is not in the scope.
 
@@ -1089,6 +1110,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`statement_id` names a statement of the scope's user with other values: another fact, a statement of another kind, or this fact said in another conversation. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
 |The request would exceed the agent’s daily limit on statements and contributions.
 
@@ -1195,6 +1219,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`statement_id` names a statement of the scope's user with other values: another preference, a statement of another kind, or this preference said in another conversation. Nothing is written.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -1442,6 +1469,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`trace_id` names a trace of the scope's user with another task, start time, `session_id` or conversation. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -1548,6 +1578,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`step_id` names a step of the scope's user with other values. Nothing is written.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no trace with that id.
@@ -1668,6 +1701,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`tool_call_id` names a tool call of the scope's user with other values. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no step with that id.
 
@@ -1756,6 +1792,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no trace with that id.
@@ -2099,6 +2138,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
 |The request would exceed the agent’s daily limit on statements and contributions.
 
@@ -2184,6 +2226,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The scope needs agents enabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists.
@@ -2401,6 +2446,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -2462,6 +2510,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -2517,6 +2568,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -2780,6 +2834,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -2862,6 +2919,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -2996,6 +3056,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -3261,6 +3324,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |The ontology id is already in use.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
 
@@ -3338,6 +3404,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -3409,6 +3478,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -3470,6 +3542,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
@@ -3568,6 +3643,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
@@ -3789,6 +3867,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
 
@@ -3940,6 +4021,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
 
@@ -4013,6 +4097,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The skill is missing or the caller cannot read its current space.
@@ -4130,6 +4217,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |An existing or retired id cannot be reused with these values.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -4204,6 +4294,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -4509,6 +4602,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -4853,6 +4949,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -4953,6 +5052,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -5436,6 +5538,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory is read-only.
@@ -5955,6 +6060,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |An existing or retired id cannot be reused with these values.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory is read-only.
 
@@ -6032,6 +6140,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -6095,9 +6206,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -6216,9 +6324,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
 |`TypeError`
 |An argument has the wrong type.
 
@@ -6271,6 +6376,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -6296,3 +6404,302 @@ A coroutine: call it with `await`.
 
 // end::AgentsMemory.delete[]
 // end::AgentsMemory[]
+
+// tag::Slices[]
+// tag::Slices.head[]
+[#api-slices]
+== `memory.slices`
+
+Class `Slices`, reached as `memory.slices`.
+
+Refresh a local Relate store. The server exports through a session with the authenticated agent and its permissions.
+
+// end::Slices.head[]
+
+// tag::Slices.apply[]
+[#api-slices-apply]
+=== `apply()`
+
+[source,python]
+----
+async def memory.slices.apply(path: str | Path) -> SliceInfo
+----
+
+Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
+
+A coroutine: call it with `await`.
+
+.Parameters of `apply()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+path+`
+|`+str \| Path+`
+|required
+|Path of a completed slice.
+
+|===
+
+*Returns* `+SliceInfo+`. The slice's scope and counts.
+
+.Errors `apply()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Local mode is off.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The slice is invalid, expired, for another server or agent, or no newer than the held one.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
+
+|`ValueError`
+|The clock returned a timestamp without a time zone.
+
+|===
+
+// end::Slices.apply[]
+
+// tag::Slices.pull[]
+[#api-slices-pull]
+=== `pull()`
+
+[source,python]
+----
+async def memory.slices.pull(
+    remote,
+    *,
+    users: Sequence[str] = (),
+    budget: SliceBudget | None = None,
+    personal_vectors: bool = False,
+) -> SliceInfo
+----
+
+Push pending writes, then refresh the agent's local cache.
+
+A coroutine: call it with `await`.
+
+.Parameters of `pull()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+remote+`
+|`++`
+|required
+|An authenticated memory remote.
+
+|`+users+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|End users to include in the refresh.
+
+|`+budget+` (keyword only)
+|`+SliceBudget \| None+`
+|`+None+`
+|Limits on the workspace selection. Omit for the server defaults.
+
+|`+personal_vectors+` (keyword only)
+|`+bool+`
+|`+False+`
+|Request embeddings for personal content as well.
+
+|===
+
+*Returns* `+SliceInfo+`. Slice details and the preceding push's report.
+
+.Errors `pull()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The receiving store is not configured for local use.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local record or the incoming slice failed validation.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The remote does not match the local cache or sent invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
+
+|`ValueError`
+|The request contains an invalid field.
+
+|===
+
+// end::Slices.pull[]
+// end::Slices[]
+
+// tag::Outbox[]
+// tag::Outbox.head[]
+[#api-outbox]
+== `memory.outbox`
+
+Class `Outbox`, reached as `memory.outbox`.
+
+The journal of a local store. An application authenticates to the server through a remote.
+
+// end::Outbox.head[]
+
+// tag::Outbox.rejected[]
+[#api-outbox-rejected]
+=== `rejected()`
+
+[source,python]
+----
+async def memory.outbox.rejected() -> list[JournalEntry]
+----
+
+Read operations still in the rejected or blocked state.
+
+A coroutine: call it with `await`.
+
+*Returns* `+list[JournalEntry]+`. Entries in sequence order, including their arguments and failure reason.
+
+// end::Outbox.rejected[]
+
+// tag::Outbox.retry[]
+[#api-outbox-retry]
+=== `retry()`
+
+[source,python]
+----
+async def memory.outbox.retry(ids: Sequence[str]) -> None
+----
+
+Queue the selected failed operations at their original sequence positions for the next push.
+
+A coroutine: call it with `await`.
+
+.Parameters of `retry()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Rejected or blocked journal entry ids.
+
+|===
+
+*Returns* nothing. Nothing.
+
+.Errors `retry()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|The ids are not a sequence of strings.
+
+|`ValueError`
+|An id does not identify a failed entry.
+
+|===
+
+// end::Outbox.retry[]
+
+// tag::Outbox.discard[]
+[#api-outbox-discard]
+=== `discard()`
+
+[source,python]
+----
+async def memory.outbox.discard(ids: Sequence[str]) -> None
+----
+
+Delete failed operations and their quarantined local nodes without a tombstone. The server is unchanged.
+
+A coroutine: call it with `await`.
+
+.Parameters of `discard()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Rejected or blocked journal entry ids.
+
+|===
+
+*Returns* nothing. Nothing.
+
+.Errors `discard()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|`TypeError`
+|The ids are not a sequence of strings.
+
+|`ValueError`
+|An id does not identify a failed entry.
+
+|===
+
+// end::Outbox.discard[]
+
+// tag::Outbox.push[]
+[#api-outbox-push]
+=== `push()`
+
+[source,python]
+----
+async def memory.outbox.push(remote: MemoryRemote) -> PushReport
+----
+
+Send pending entries in sequence and record the result of each batch.
+
+A coroutine: call it with `await`.
+
+.Parameters of `push()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+remote+`
+|`+MemoryRemote+`
+|required
+|The source of the cache, authenticated for its agent.
+
+|===
+
+*Returns* `+PushReport+`. A `PushReport` with the counts and failures of this call.
+
+.Errors `push()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The remote has a different origin or agent, or returned invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
+
+|===
+
+// end::Outbox.push[]
+// end::Outbox[]
