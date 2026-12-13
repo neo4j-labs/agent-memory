@@ -234,3 +234,40 @@ async def test_unresolved_conflict_stays_in_review(store, config, index):
     assert retained.id == proposed.id and retained.status == "proposed" and "conflicting" in retained.reason
     assert not await store.read("MATCH (s:Statement {space:'org:'}) RETURN s.id", {})
     assert not await store.read("MATCH (s:Statement) WHERE s.mergedInto IS NOT NULL RETURN s.id", {})
+
+
+async def test_listing_requires_workspace_read_even_with_source_access(store, config):
+    memory, proposed = await pair(store, config)
+    view = reviewer(memory, (Grant("org:", "share"), *SOURCE))
+    before = await dump(store)
+    with pytest.raises(VisibilityError):
+        await view.pending(kind="promotion")
+    assert await dump(store) == before
+    # A decision on an already known id requires share on the target and
+    # read on its source, independently of listing permission.
+    assert (await view.decide(proposed.id, "reject")).status == "rejected"
+
+
+@pytest.mark.parametrize("change", ["erasing", "competing", "rescored"])
+async def test_rejection_checks_the_current_decision_and_support(store, config, monkeypatch, change):
+    from neo4j_agent_memory import queries as Q
+    from neo4j_agent_memory.namespaces import review
+
+    memory, proposed = await pair(store, config)
+    original = review._promotion_rows
+
+    async def race(*args):
+        rows = await original(*args)
+        monkeypatch.setattr(review, "_promotion_rows", original)
+        if change == "erasing":
+            await store.write(Q.FORGET_JOB_START, {"jobId": "forget:lee"})
+        else:
+            update = ("p.status='rejected', p.decidedBy='another reviewer'" if change == "competing"
+                      else "p.inputs='{}'")
+            await store.write("MATCH (p:Proposal {id:$id}) SET " + update, {"id": proposed.id})
+        return rows
+
+    monkeypatch.setattr(review, "_promotion_rows", race)
+    with pytest.raises(ValueError, match="no longer pending"):
+        await memory.review.decide(W, proposed.id, "reject", by="late reviewer")
+    assert not await store.read("MATCH (p:Proposal {decidedBy:'late reviewer'}) RETURN p.id", {})

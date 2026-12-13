@@ -207,11 +207,20 @@ class ReviewMemory:
             raise VisibilityError("read permission required on the proposed item")
         review = _decision(scope, by, reason)
         if decision == "reject":
+            from neo4j_agent_memory.write.curation import commit
+
             props = dict(status="rejected", decidedBy=review["reviewedBy"], decidedByKind=review["reviewedByKind"],
                          reason=review["reviewReason"], decidedAt=self._m._now())
-            await self._m._write_metadata([(
-                "MATCH (p:Proposal {id:$id, status:'proposed'}) SET p += $props",
-                {"id": proposal["id"], "props": props})])
+            # A second reviewer or worker may change a row after the visibility
+            # checks. Never report that other decision as this caller's success.
+            reject = (
+                "MATCH (p:Proposal {id:$id, status:'proposed'}) "
+                "WHERE p.inputs=$inputs AND p.supportRevs=$revs SET p += $props",
+                {"id": proposal["id"], "inputs": proposal["inputs"], "revs": proposal["supportRevs"],
+                 "props": props},
+            )
+            if not await commit(self._m, proposal, [reject]):
+                raise ValueError("review item is no longer pending")
         else:
             from neo4j_agent_memory.namespaces.curation import check_promotion
 
@@ -222,6 +231,8 @@ class ReviewMemory:
         updated = await self._proposal(proposal["id"])
         if updated is None:
             raise NotFoundError("unknown review item")
+        if decision == "reject" and any(updated.get(k) != v for k, v in props.items()):
+            raise ValueError("review item is no longer pending")
         return (await _promotion_rows(self._m, scope, [updated]))[0]
 
     async def decide(self, scope: Scope, item_id: str, decision: str, *, reason: str | None = None,
