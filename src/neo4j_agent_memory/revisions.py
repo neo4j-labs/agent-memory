@@ -1,0 +1,186 @@
+"""Internal receiving rule and statement history.
+
+A memory's own node holds the searchable head. Other heads and replaced
+statements hang off it, so none acquires a second copy of its keys or edges.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal, Mapping
+
+from neo4j_agent_memory import keys
+from neo4j_agent_memory.errors import NotFoundError, StoreError
+from neo4j_agent_memory.scope import Scope
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+# Only these properties belong to a revision. Never copy an embedding, the
+# owning space, a grant, a derived score or an arbitrary caller-supplied key.
+_STATEMENTS = {
+    "Fact": ("subject", "predicate", "object", "text", "denial", "eventDate"),
+    "Preference": ("preference", "text", "category", "context", "kind"),
+    "Decision": ("text", "chosen", "alternatives", "reason", "outcome", "status", "effectiveDate"),
+    "Rule": ("text", "category"),
+}
+_CONTENT = {
+    **_STATEMENTS,
+    "Entity": ("name", "type", "description", "canonicalName", "aliases"),
+    "Observation": ("content",),
+    "Reflection": ("content",),
+    "Community": ("name", "summary"),
+    "Skill": ("name", "description", "skillMd"),
+}
+
+
+def archive_statement(variable: str, kind: str, changed: str) -> str:
+    """Copy the before-image in the same statement that changes the head.
+
+    The kind on the revision is the label. Keep the preference/instruction
+    distinction separately. The snapshot key combines a fixed-width UUID
+    and an opaque revision, as a revision alone is unique only per memory.
+    """
+    fields = ("identifier", "rev", "parentRevs", "revAt", "saidAt", *_STATEMENTS[kind])
+    props = ", ".join(f"{'preferenceKind' if p == 'kind' else p}: {variable}.{p}" for p in fields)
+    return (
+        f" FOREACH (_ IN CASE WHEN {variable}.rev IS NOT NULL AND ({changed}) THEN [1] ELSE [] END | "
+        f"CREATE ({variable})-[:EARLIER_REVISION]->(prior:MemoryRevision "
+        f"{{id: {variable}.identifier + ':' + {variable}.rev, kind: '{kind}', head: false, {props}}})) "
+    )
+
+
+Outcome = Literal["applied", "held", "stale", "branched", "resolved", "forgotten"]
+
+
+def _match(kind: str) -> str:
+    # Always seek on the constrained label. Only the known, static labels
+    # above reach this builder.
+    label = "Statement" if kind in _STATEMENTS else kind
+    precise = f" WHERE m:{kind}" if kind in _STATEMENTS else ""
+    return f"MATCH (m:{label} {{identifier: $identifier}}){precise} "
+
+
+def _read_history(kind: str) -> str:
+    versions = (
+        "OPTIONAL MATCH (m)-[:HAS_VERSION]->(v:SkillVersion) "
+        "WITH m, collect(v.rev) AS versions, collect(v.parentRevs) AS ancestors "
+        if kind == "Skill" else "WITH m, [] AS versions, [] AS ancestors "
+    )
+    return (
+        _match(kind) + versions
+        + "OPTIONAL MATCH (m)-[:EARLIER_REVISION]->(r:MemoryRevision) "
+        "RETURN m.rev AS rev, m.parentRevs AS parents, m.userId AS owner, m.conflictId AS conflict, "
+        "versions, ancestors, collect(r.rev) AS history, collect(r.parentRevs) AS earlier, "
+        "collect(CASE WHEN r.head THEN r.rev END) AS heads"
+    )
+
+
+def _write_revision(kind: str, *, replace: bool, retiring: bool) -> str:
+    # First acquire a write lock and check that the set of heads still
+    # matches our read. An overlapping writer is retried by the receiver.
+    query = (
+        _match(kind)
+        + "SET m.rev = m.rev WITH m "
+        "OPTIONAL MATCH (m)-[:EARLIER_REVISION]->(h:MemoryRevision) WHERE h.head = true "
+        "WITH m, collect(h.rev) AS heads WHERE m.rev = $previous AND size(heads) = size($heads) "
+        "AND all(head IN heads WHERE head IN $heads) "
+    )
+    if replace:
+        if kind in _STATEMENTS:
+            query += archive_statement("m", kind, "true")
+        if kind == "Skill":
+            query += (
+                "OPTIONAL MATCH (m)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id = m.latestVersionId "
+                "CREATE (m)-[:HAS_VERSION]->(sv:SkillVersion {id: $versionId, skillId: m.id, rev: $props.rev, "
+                "parentRevs: $props.parentRevs, skillMd: $body, distilledAt: $props.revAt}) "
+                "FOREACH (_ IN CASE WHEN v IS NULL THEN [] ELSE [1] END | CREATE (sv)-[:SUPERSEDES]->(v)) "
+                "SET m.latestVersionId = sv.id, m.publishedVersionId = CASE WHEN m.status = 'published' "
+                "THEN sv.id ELSE m.publishedVersionId END "
+            )
+        query += "SET m += $props, m.embedding = null, m.conflictId = $conflict "
+    else:
+        query += (
+            "CREATE (m)-[:EARLIER_REVISION]->(r:MemoryRevision) "
+            "SET r += $props, r.head = true, r.kind = $kind, r.identifier = $identifier, "
+            "r.id = $identifier + ':' + $props.rev, r.conflictId = $conflict, m.conflictId = $conflict "
+        )
+    if retiring:
+        query += (
+            "WITH m MATCH (m)-[:EARLIER_REVISION]->(old:MemoryRevision) "
+            "WHERE old.head = true AND old.rev IN $retired "
+        )
+        if kind in _STATEMENTS or kind == "Skill":
+            query += "SET old.head = false REMOVE old.conflictId"
+        else:
+            query += "DETACH DELETE old"
+    return query
+
+
+def _known(row: Mapping[str, Any], rev: str) -> Outcome | None:
+    if rev == row["rev"] or rev in row["history"] or rev in row["versions"]:
+        return "held"
+    if rev in (row["parents"] or ()) or any(rev in parents for parents in (*row["earlier"], *row["ancestors"])):
+        return "stale"
+    return None
+
+
+async def revise(memory: Memory, kind: str, identifier: str, revision: Mapping[str, Any]) -> Outcome:
+    """Receive an externally minted revision of an existing memory.
+
+    The trusted caller authorizes the memory before calling. The revision
+    uses stored names (rev, parentRevs, optional revAt and content fields).
+    Parent links alone determine ordering. In particular an unknown chain
+    is concurrent, even when its timestamp predates the current revision.
+    """
+    memory._writable()
+    kind = kind.capitalize()
+    if kind not in _CONTENT:
+        raise ValueError(f"unknown memory kind {kind!r}")
+    rev = revision.get("rev")
+    if not isinstance(rev, str) or not rev:
+        raise ValueError("rev must be a non-empty string")
+    parents = revision.get("parentRevs", ())
+    if (not isinstance(parents, (list, tuple)) or any(not isinstance(x, str) or not x for x in parents)
+            or rev in parents or len(set(parents)) != len(parents)):
+        raise ValueError("parentRevs must be distinct non-empty revisions other than rev")
+    content = revision["content"] if isinstance(revision.get("content"), Mapping) else revision
+    values = {p: content[p] for p in _CONTENT[kind] if p in content}
+
+    async with memory._serial(f"revision:{identifier}"):
+        while True:
+            rows = await memory._read(_read_history(kind), {"identifier": identifier})
+            if not rows:
+                raise NotFoundError(f"no {kind} with identifier {identifier}")
+            row = rows[0]
+            if not row["rev"]:
+                raise StoreError("cannot revise a memory that lacks a current revision")
+            known = _known(row, rev)
+            if known:
+                return known
+
+            heads = set(row["heads"])
+            retired = heads.intersection(parents)
+            replace = row["rev"] in parents
+            resolved = bool(heads) and replace and retired == heads
+            branched = not replace and not retired
+            conflict = None if replace and retired == heads else row["conflict"] or keys.new_rev()
+            props = {**values, "rev": rev, "parentRevs": list(parents), "revAt": revision.get("revAt") or memory._now()}
+            params = {
+                "identifier": identifier, "previous": row["rev"], "heads": list(heads), "retired": list(retired),
+                "props": props, "conflict": conflict, "kind": kind,
+            }
+            if not replace and "kind" in props:
+                props["preferenceKind"] = props.pop("kind")
+            if replace and kind == "Skill":
+                params["body"] = props.pop("skillMd", None)
+                params["versionId"] = "sv-" + keys.derived_id("revision", identifier, rev)
+            query = _write_revision(kind, replace=replace, retiring=bool(retired))
+            async with memory._scoped_write(Scope(row["owner"] or "")) as commit:
+                await commit([(query, params)])
+            # GraphStore writes return no rows. An unchanged head check can
+            # have lost a race to another writer. Retry against the new set.
+            after = await memory._read(_read_history(kind), {"identifier": identifier})
+            if after and _known(after[0], rev):
+                return "resolved" if resolved else "branched" if branched else "applied"
+            if after and after[0]["rev"] == row["rev"] and set(after[0]["heads"]) == heads:
+                raise StoreError("revision write made no progress")

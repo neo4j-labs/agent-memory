@@ -28,6 +28,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.keys import alias_id
 from neo4j_agent_memory.schema import v1
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 3
+SCHEMA_DRAFT = 5
 
 # The schema record's properties: version 1's and, until version 2 is finalised, its draft.
 META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
@@ -47,7 +48,21 @@ META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
 # Properties version 2 adds to labels version 1 has, written by every statement that creates the
 # node and backfilled by the step from version 1 (ADR 0250). Like `v1.CORE_ADDED_PROPERTIES`, the
 # written record.
-ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {"Alias": ("id", "userId")}
+MEMORY_LABELS = ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill")
+MEMORY_REVISION_LABEL = "MemoryRevision"
+EARLIER_REVISION = "EARLIER_REVISION"
+ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
+    "Alias": ("id", "userId"),
+    "PipelineMeta": ("origin",),
+    "SkillVersion": ("rev", "parentRevs"),
+    **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
+    MEMORY_REVISION_LABEL: (
+        "id", "identifier", "rev", "parentRevs", "revAt", "kind", "head", "conflictId", "saidAt",
+        "subject", "predicate", "object", "text", "denial", "eventDate", "preference", "category", "context",
+        "preferenceKind", "chosen", "alternatives", "reason", "outcome", "status", "effectiveDate",
+        "name", "type", "description", "canonicalName", "aliases", "content", "summary", "skillMd",
+    ),
+}
 
 
 def _key(name: str, label: str, prop: str, variable: str) -> SchemaObject:
@@ -73,6 +88,8 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     _key("entitypath_id", "EntityPath", "id", "p"),
     _key("tool_toolname", "Tool", "toolName", "t"),
     _key("alias_id", "Alias", "id", "a"),
+    *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
+    SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
 )
 
 # What each key's constraint replaces: NAMS's range index on the same label and property, by the
@@ -159,15 +176,16 @@ def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
 STEP_DESCRIPTION = (
     f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
     "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
-    "constraint, retire Skill.namespace, rebuild the skill vector index, and add the per-user, mergedInto "
-    "and ReasoningTrace.task fulltext indexes."
+    "constraint, retire Skill.namespace, rebuild its vector index, assign public identifiers and revisions, record the store origin and add indexes."
 )
 
 
 def _duplicate_values(key: SchemaObject) -> str:
     """How many values of the key more than one node holds, and how many nodes hold them."""
-    v, (prop,) = key.variable, key.properties
-    return (f"MATCH ({v}:{key.label}) WHERE {v}.{prop} IS NOT NULL WITH {v}.{prop} AS value, count({v}) AS held "
+    v = key.variable
+    present = " AND ".join(f"{v}.{prop} IS NOT NULL" for prop in key.properties)
+    group = ", ".join(f"{v}.{prop} AS value{i}" for i, prop in enumerate(key.properties))
+    return (f"MATCH ({v}:{key.label}) WHERE {present} WITH {group}, count({v}) AS held "
             "WHERE held > 1 RETURN count(held) AS values, coalesce(sum(held), 0) AS nodes")
 
 
@@ -209,9 +227,11 @@ async def upgrade_from_v1(store: GraphStore, dimensions: int) -> None:
             "again; the store stays at schema version 1, unchanged by this step"
         )
     await _backfill_alias_ids(store)
+    await _backfill_memories(store)
     await _retire_skill_namespaces(store)
     for statement in upgrade_from_v1_statements(dimensions):
         await store.write(statement, {})
+    await create_origin(store)
 
 
 async def _retire_skill_namespaces(store: GraphStore) -> None:
@@ -242,7 +262,7 @@ async def _duplicate_keys(store: GraphStore) -> list[str]:
     for key in KEY_CONSTRAINT_OBJECTS:
         (row,) = await store.read(DUPLICATE_KEYS[key.name], {})
         if row["values"]:
-            found.append(_held(key.label, key.properties[0], row["values"], row["nodes"]))
+            found.append(_held(key.label, ", ".join(key.properties), row["values"], row["nodes"]))
     return found
 
 
@@ -283,3 +303,54 @@ async def _backfill_alias_ids(store: GraphStore) -> None:
             raise SchemaError(f"backfill made no progress ({len(rows)} aliases left without an id)")
         await store.write(ALIAS_IDS_WRITE, {"rows": _alias_rows(rows)})
         previous = rows
+
+
+_STORE = "(m:PipelineMeta {id: 'store', workspaceId: ''})"
+
+
+async def create_origin(store: GraphStore) -> None:
+    """MERGE under the PipelineMeta key makes interrupted setup and migration resumable."""
+    await store.write(f"MERGE {_STORE} ON CREATE SET m.origin = $origin", {"origin": keys.new_origin()})
+
+
+async def read_origin(store: GraphStore) -> str | None:
+    rows = await store.read(f"MATCH {_STORE} RETURN m.origin AS origin", {})
+    return rows[0]["origin"] if rows else None
+
+
+async def _backfill_memories(store: GraphStore) -> None:
+    """Assign fresh values in bounded batches, including memories with no internal id.
+
+    Migration is exclusive. Count a batch first so a small store needs only as many
+    UUIDs as it has memories. Keep all identities already written on an interrupted run.
+    """
+    for label in ("SkillVersion", *MEMORY_LABELS):
+        missing = "n.rev IS NULL"
+        assignments = "n.rev = coalesce(n.rev, row.rev)"
+        if label != "SkillVersion":
+            missing += " OR n.identifier IS NULL"
+            assignments += (
+                ", n.identifier = coalesce(n.identifier, row.identifier), "
+                "n.revAt = coalesce(n.revAt, n.updatedAt, n.createdAt, n.saidAt)"
+            )
+        batch = f"MATCH (n:{label}) WHERE {missing} WITH n LIMIT $limit "
+        while True:
+            (count,) = await store.read(batch + "RETURN count(n) AS n", {"limit": BACKFILL_BATCH})
+            if not count["n"]:
+                break
+            await store.write(
+                batch + "WITH collect(n) AS nodes UNWIND range(0, size(nodes) - 1) AS i "
+                "WITH nodes[i] AS n, $rows[i] AS row SET " + assignments,
+                {"rows": [keys.mint() for _ in range(count["n"])], "limit": count["n"]},
+            )
+
+    # Version nodes existed before public IDs. Restore their ancestry and use the
+    # current version's revision on the skill itself.
+    await store.write(
+        "MATCH (sv:SkillVersion)-[:SUPERSEDES]->(prev:SkillVersion) "
+        "WHERE sv.parentRevs IS NULL WITH sv, collect(prev.rev) AS parents SET sv.parentRevs = parents", {}
+    )
+    await store.write(
+        "MATCH (sk:Skill)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sk.latestVersionId = sv.id "
+        "SET sk.rev = sv.rev, sk.parentRevs = sv.parentRevs", {}
+    )

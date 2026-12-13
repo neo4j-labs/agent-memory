@@ -36,7 +36,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.api import _require_sync
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type
+from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, mint
 from neo4j_agent_memory.memory import Memory
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import shown_reason
@@ -306,7 +306,7 @@ class MemoryKGWriter(KGWriter):
         async with memory._scoped_write(scope) as commit:
             vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
             rows = [
-                {"key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
+                {**mint(), "key": key, "id": derived_id("entity", key), "name": c.name, "normName": normalise_name(c.name),
                  "type": c.type, "description": c.description, "embedding": vector}
                 for key, c, vector in zip(keys, candidates, vectors)
             ]

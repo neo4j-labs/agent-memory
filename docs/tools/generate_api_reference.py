@@ -282,13 +282,15 @@ def _init_attributes(cls: type) -> list[tuple[str, str]]:
     annotations = {name: str(param.annotation) for name, param in inspect.signature(init).parameters.items()}
     out: list[tuple[str, str]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
                 if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
                         and target.value.id == "self" and not target.attr.startswith("_")
                         and target.attr not in dict(out)):
                     value = node.value.orelse if isinstance(node.value, ast.IfExp) else node.value
-                    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id[:1].isupper():
+                    if isinstance(node, ast.AnnAssign):
+                        kind = ast.unparse(node.annotation)
+                    elif isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id[:1].isupper():
                         kind = value.func.id
                     else:
                         kind = annotations.get(target.attr, "")

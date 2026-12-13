@@ -9,7 +9,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
 from neo4j_agent_memory.errors import AgentMemoryError, NotFoundError, ScopeError
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, sanitise_relation
+from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, sanitise_relation, mint
 from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, SearchResult
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
@@ -54,6 +54,7 @@ class LongTermMemory:
             async with self._m._serial(f"entity:{key}"):  # the check and the write, as ADR 0255 has them
                 await self._check_merge_target(scope, key)  # before the embedding, too
                 row = {
+                    **mint(),
                     "key": key,
                     "id": derived_id("entity", key),
                     "name": name,
@@ -202,6 +203,7 @@ class LongTermMemory:
                 Q.ENTITY_MERGE,
                 {
                     **scope.params(),
+                    **mint(),
                     "sourceId": source_id,
                     "targetId": target_id,
                     "canonicalName": canonical_name,
@@ -291,7 +293,7 @@ class LongTermMemory:
                 now = self._m._now()
                 conversation = await ensure_conversation(self._m._read, scope, now)
                 stored = {**given, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
-                statements = [{"id": new_id, "props": stored}]
+                statements = [{**mint(), "id": new_id, "props": stored}]
                 await commit([*conversation, (statement, {**scope.params(), "statements": statements})])
 
             async def read_back(new_id: str) -> dict[str, Any] | None:

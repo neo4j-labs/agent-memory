@@ -1,4 +1,4 @@
-"""Schema version 2 (draft 3): its objects, the constraints and indexes it adds to version 1, the
+"""Schema version 2 (draft 5): its objects, the constraints and indexes it adds to version 1, the
 step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 3, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 5, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -25,6 +25,8 @@ REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "i
 KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
+KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_identifier", "reflection_identifier",
+                    "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
 ADDED = {"idx_community_user", "idx_entitypath_user", "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
          "idx_alias_user", "idx_reasoningtrace_task_fulltext"}
 
@@ -37,12 +39,13 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
     assert keys == {*((label, ("id",)) for label in (
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias")),
-        ("Tool", ("toolName",))}
+        ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
+        *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(3, False), (True, True), (3.0, True), ("3", True), (None, True), (1, True)])
-def test_only_the_integer_draft_3_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(5, False), (True, True), (5.0, True), ("5", True), (None, True), (1, True)])
+def test_only_the_integer_draft_5_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
@@ -219,7 +222,7 @@ async def aliases(store) -> list[tuple]:
     return [(row["norm"], row["id"], row["userId"]) for row in rows]
 
 
-async def test_migrate_brings_a_version_1_store_to_draft_3_and_keeps_every_row(store, config):
+async def test_migrate_brings_a_version_1_store_to_draft_5_and_keeps_every_row(store, config):
     await make_version_1_store(store)
     before = await contents(store)
     with pytest.raises(UpgradeRequiredError, match=r"schema version 1") as raised:
@@ -230,6 +233,7 @@ async def test_migrate_brings_a_version_1_store_to_draft_3_and_keeps_every_row(s
 
     assert (status.version, status.action, len(status.applied)) == (2, "migrated", 1)
     assert await record(store) == CURRENT_DRAFT
+    before.nodes["PipelineMeta"] += 1  # store origin
     assert await contents(store) == before
     # Each alias's id is keys.alias_id(entityId, norm); its userId is that of the entity its entityId
     # names, linked or not (robbie), and none when that entity is shared (acme corp) or gone (ghost).
@@ -360,7 +364,7 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_3_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_5_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -379,12 +383,12 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 3" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 5" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
 
-async def test_a_store_nams_provisioned_reaches_draft_3_and_nams_ddl_then_changes_nothing(store, config):
+async def test_a_store_nams_provisioned_reaches_draft_5_and_nams_ddl_then_changes_nothing(store, config):
     """ADR 0252's hosted-service store: migrate() runs both steps; NAMS's aliases get their keys; and
     NAMS's own DDL, run again afterwards (`IF NOT EXISTS`), creates nothing on either engine."""
     await provision_like_nams(store)
@@ -460,9 +464,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 4}, "The store is at schema version 2 with draft 4, and this library's is draft 3; nothing was written",
+    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 5; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 3; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 5; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),
@@ -480,6 +484,38 @@ async def test_a_write_into_a_store_at_another_draft_or_a_newer_version_is_refus
         assert (await memory.search("Ada", Scope("u1"))).hits == ()
     finally:
         await reopened.close()
+
+
+async def test_migration_assigns_each_memory_an_identity_in_batches(store, config, monkeypatch):
+    await make_version_1_store(store)
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 2)
+    await store.write(
+        "UNWIND range(1, 5) AS i CREATE (:Statement:Fact {id: toString(i), text: 'a', saidAt: i})", {}
+    )
+    await store.write(
+        "MATCH (sk:Skill {id:'sk1'}) SET sk.latestVersionId = 'current' "
+        "CREATE (sk)-[:HAS_VERSION]->(v:SkillVersion {id:'current'})-[:SUPERSEDES]->(p:SkillVersion {id:'early'}) "
+        "CREATE (sk)-[:HAS_VERSION]->(p) CREATE (:Observation {id:'o', createdAt: 1, updatedAt: 2})", {}
+    )
+    await migrate(store, config)
+    seen = set()
+    for label in v2.MEMORY_LABELS:
+        rows = await store.read(f"MATCH (n:{label}) RETURN n.identifier AS identifier, n.rev AS rev, n.revAt AS at, "
+                                "coalesce(n.updatedAt, n.createdAt, n.saidAt) AS expected", {})
+        assert rows
+        for row in rows:
+            assert row["identifier"] and row["identifier"] not in seen and row["rev"]
+            assert row["at"] == row["expected"]
+            seen.add(row["identifier"])
+    (versions,) = await store.read(
+        "MATCH (sk:Skill)-[:HAS_VERSION]->(v:SkillVersion)-[:SUPERSEDES]->(p:SkillVersion) "
+        "RETURN sk.rev AS skill, v.rev AS current, v.parentRevs AS parents, p.rev AS early", {}
+    )
+    assert versions["skill"] == versions["current"] and versions["parents"] == [versions["early"]]
+    origin = await v2.read_origin(store)
+    assert origin.startswith("store:")
+    assert (await migrate(store, config)).action == "current"
+    assert await v2.read_origin(store) == origin
 
 
 async def test_migration_retires_skill_namespaces_in_batches(store, config, caplog, monkeypatch):

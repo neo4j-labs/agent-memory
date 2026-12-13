@@ -1021,6 +1021,11 @@ async def _state(store: Any) -> list[Any]:
     from support.recording import plain
 
     rows = await store.read("MATCH (s:Statement) RETURN s.id AS id, properties(s) AS p ORDER BY id", {})
+    # This digest predates public identity. Verify the first revision separately.
+    for row in rows:
+        props = row["p"]
+        assert props.pop("identifier") and props.pop("rev")
+        assert props.pop("revAt") == props["saidAt"]
     statements = [{k: v for k, v in row["p"].items() if k != "embedding"} for row in rows]
     return plain([await links(store), statements])
 

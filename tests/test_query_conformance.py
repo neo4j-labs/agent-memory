@@ -351,7 +351,7 @@ async def test_every_query_runs_and_returns_what_it_should(store, config):
     # DELETE_SCOPE_CURSORS and CURSORS_RESET removed alice's cursor and left the shared one, the schema
     # record and the evidence records, which belong to no user.
     left = await store.read("MATCH (p:PipelineMeta) RETURN p.id AS id ORDER BY id", {})
-    assert ids(left) == ["evidence:probe", "schema", "stage:probe:c-shared"]
+    assert ids(left) == ["evidence:probe", "schema", "stage:probe:c-shared", "store"]
     # DECISIONS_WRITE wrote its own sample as alice's Statement:Decision; it has no conversation, so it stays.
     # MENTION_COUNTS_WRITE_USER counted e3's own mention (m2) and its tombstone's (m1).
     counts = await store.read("MATCH (e:Entity) WHERE e.id IN ['e1', 'e2', 'e3'] RETURN e.id AS id, e.mentionCount AS n ORDER BY id", {})

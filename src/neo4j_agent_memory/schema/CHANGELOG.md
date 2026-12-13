@@ -129,3 +129,26 @@ namespace. It rebuilds `idx_skill_embedding` without a filterable property.
 **Cost to NAMS.** Allow time to rebuild the vector index. Stop writing the property
 and review the warnings. Published skills are eligible for recall in every
 conversation of their owner. The user and publication filters still apply.
+
+### Draft 4 (2026-12-12)
+
+Each `Statement`, `Entity`, `Observation`, `Reflection`, `Community` and `Skill` now has a public UUID `identifier`, unique within its label. An edit keeps it, writes a fresh `rev` and `revAt`, and records the previous revision in `parentRevs`. Each `SkillVersion` carries its revision and parents. Embeddings, counters, validity, judgement and retention updates leave revisions alone. The separate `PipelineMeta` record with `id` `store` and empty `workspaceId` holds the persistent `origin`. Graph snapshots carry it in their header.
+
+The version 1 migration fills missing identifiers and revisions in batches. For older memories the revision time is the first available of `updatedAt`, `createdAt` and `saidAt`. Skill revision ancestry follows `SUPERSEDES`. Earlier development drafts require a rebuild. See `tests/test_identifiers.py`, `tests/test_schema_v2.py` and `tests/test_snapshot.py`.
+
+**Cost to NAMS.** Six more uniqueness indexes and one origin record per store. Writers must assign identifiers and revisions on creation, keep the identifier stable, and advance the revision when content changes. Internal ids and caller ids remain unchanged.
+
+### Draft 5 (2026-12-12)
+
+Revising a statement saves its replaced content in a `MemoryRevision` in the
+same transaction. It shares the statement's public identifier and is linked
+by `EARLIER_REVISION`. The pair `(identifier, rev)` is unique. A snapshot
+uses the UUID and revision joined by a colon as the revision node's `id`.
+An additional current revision of any kind of memory is stored with
+`head: true` and shares the memory's opaque `conflictId`.
+The migration creates the constraint. Existing data has no history to backfill.
+
+**Cost to NAMS.** One composite constraint index and one extra node and
+relationship per replaced statement. Writers must preserve the previous
+content when changing a statement. Erasure must reach its revisions too.
+See `tests/test_revisions.py` for conflict handling and bounded deletion.

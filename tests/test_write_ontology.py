@@ -19,6 +19,7 @@ from neo4j_agent_memory.schema.v1 import NAMS_DEFAULT_ALLOWED_RELATIONS
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
+from support.comparison import equivalent
 from support.recording import RecordingStore
 from write_fakes import store_without_evidence as dump  # the cache-served run writes no evidence record
 from write_fakes import ScriptedLLM, edge, graph_reply, node
@@ -195,7 +196,7 @@ async def test_calls_are_metered_under_extract(store, tmp_path):
         await memory.remember(Scope("u1", conversation_id="c1"), said("I live in Lisbon."))
         await memory.flush()
         assert llm.calls == [] and [(r.stage, r.requests, r.cache_hits) for r in again.ledger.rows()] == [("extract", 0, 1)]
-        assert await dump(target) == first
+        assert equivalent(await dump(target)) == equivalent(first)
     finally:
         if target is not store:
             await target.close()

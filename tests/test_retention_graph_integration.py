@@ -90,7 +90,7 @@ async def test_forget_of_a_conversation_that_holds_nothing_keeps_the_graph_and_r
 
 async def test_forget_of_a_user_leaves_none_of_the_graph_and_retention_results(store):
     """forget(user)'s census with the retention step's record and states and
-    the graph-analytics results written: only the schema record is left."""
+    the graph-analytics results written: only the schema and origin records are left."""
     values = {"retention.enabled": True, "retention.by_age": True}
     memory = Memory(store, None, CONFIG.with_values(values), clock=lambda: NOW)
     await memory.setup()
@@ -108,7 +108,7 @@ async def test_forget_of_a_user_leaves_none_of_the_graph_and_retention_results(s
                                               "analysis:link_prediction:u1", "analysis:retention:u1"]
     await memory.forget(Scope("u1"))
     left = await store.read("MATCH (n) RETURN labels(n) AS labels, n.id AS id ORDER BY id", {})
-    assert [(sorted(row["labels"]), row["id"]) for row in left] == [(["PipelineMeta"], "schema")]
+    assert [(sorted(row["labels"]), row["id"]) for row in left] == [(["PipelineMeta"], "schema"), (["PipelineMeta"], "store")]
 
 
 # --- retention over the graph track's readers -----------------------------------------------------

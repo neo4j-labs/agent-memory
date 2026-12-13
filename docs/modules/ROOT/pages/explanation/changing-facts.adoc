@@ -11,7 +11,8 @@ This page explains what {product} does, which parts of it need a language model,
 == A record, not a table of current values
 
 The library keeps statements, not current values.
-Every fact, preference and decision is a statement with the time it was said, and a new statement is added beside the old ones; what a fact or preference says is never written over.
+Every fact, preference and decision is a statement with the time it was said.
+Calling `add_fact` or `add_preference` records a new statement alongside the old ones.
 Whether a later statement replaces an earlier one is recorded, when something decides it, as a link between the two.
 
 So the question "what is Alice's budget?" has no single stored answer.
@@ -26,9 +27,54 @@ Entities are one exception.
 An entity's name, type and description are current values: storing the same entity again with a new description replaces the description, and keeps no earlier one.
 Facts about an entity that matter over time belong in statements.
 
-Decisions are the other.
-`record_decision` given the id of a decision already recorded replaces that decision in place, its fields and its links, keeping nothing of the earlier version; recorded without an id, a decision is a new statement like any other.
-`set_decision_outcome` changes a recorded decision's outcome and nothing else.
+Giving `record_decision` the id of a recorded decision replaces its fields and links.
+Without that id it adds a new statement.
+Use `set_decision_outcome` to change just the outcome.
+Both calls keep earlier content when the decision changes.
+
+== Identifiers and revisions
+
+Every memory gets a random, lowercase UUID as its `identifier`.
+Existing ids, including a caller's `decision_id`, still work as before.
+An edit retains the public identifier and replaces the opaque `rev`.
+The new revision names the revision it replaced in `parentRevs`.
+A replay that leaves the content unchanged keeps its revision.
+Changes to an embedding, score, mention count, retention state or validity date also keep it.
+
+The content that matters depends on the kind of memory.
+
+* For a statement it is the fact, preference, decision or rule itself, including the outcome of a decision.
+* For an entity it is the name, type, canonical name, aliases and description.
+* For an observation or a user-level reflection it is the content. Each new conversation reflection is a separate memory.
+* For a community it is the title and summary.
+* For a skill each new skill version carries its own revision.
+
+These identifiers follow sections 3.1 and 3.2 of the https://github.com/The-AI-Disclosures-Project/Open-Memory-Protocol/blob/2c4791f06c1e93a1016ca0e038c874875357fe43/RUNTIME.md[Open Memory Protocol runtime draft].
+The `revAt` time follows the source write. Use parent links to establish order.
+
+== What history survives
+
+A change to a statement stores its earlier content in a `MemoryRevision` connected by `EARLIER_REVISION`.
+For example, if you record a decision and later add its outcome, you can still inspect the original decision in the graph.
+The library also keeps this history when a processing step changes a statement it previously produced from the same message.
+Earlier revisions carry no embeddings or copies of the statement's relationships.
+
+A skill keeps its versions as `SkillVersion` nodes.
+Each conversation reflection is a separate memory.
+An entity, observation, user-level reflection or community summary keeps only the current content and the id of the revision it replaced.
+
+A revision with no known successor is a _head_.
+Normally a memory has one head, which is the one search considers.
+If two revisions share a parent and neither replaces the other, both are current.
+The memory and its additional head share an opaque `conflictId`.
+Only a revision that names every head in `parentRevs` resolves that conflict.
+Timestamps and arrival order cannot resolve it.
+The public write methods edit the searchable head and do not create parallel heads.
+
+The library tracks heads for the memory as a whole, across all spaces.
+This differs from sections 5.1 to 5.3 of the protocol draft, where each space can have its own heads.
+Reconciliation's `SUPERSEDED_BY` link joins two separate memories.
+Each retains its own identifier and revision history.
 
 == Facts your code writes
 
@@ -84,7 +130,7 @@ That separation lets you run reconciliation, inspect the links it writes, and on
 
 == What time means on a fact
 
-A statement carries up to three times, each with one meaning:
+Besides the revision time, a statement carries up to three times, each with one meaning:
 
 * `saidAt`: when the statement was made.
 For a statement distilled from a message, it is the message's time.

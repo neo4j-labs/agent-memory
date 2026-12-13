@@ -21,6 +21,7 @@ from neo4j_agent_memory import (
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.write import analyse, runner
 from sync_support import BACKENDS, sync_memory
+from support.comparison import equivalent
 from support.recording import RecordingStore, assert_scoped_discovery, dump
 from write_fakes import ScriptedLLM, distill_reply, ent, extract_reply
 
@@ -148,7 +149,7 @@ async def test_scoped_then_unscoped_equals_unscoped_alone(store, monkeypatch, sc
     await plain.flush(Scope("bob"))
     await plain.flush(Scope(""))
     await plain.flush()
-    assert combined == await dump(store)
+    assert equivalent(combined) == equivalent(await dump(store))
 
 
 async def test_invalid_scopes_and_no_work_calls_touch_no_store(store):

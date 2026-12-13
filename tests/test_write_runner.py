@@ -32,6 +32,7 @@ from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.probe import ProbeStage
 from neo4j_agent_memory.write.windows import WindowSpec
+from support.comparison import equivalent
 from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM, probe_notes, targets
 
@@ -261,7 +262,7 @@ async def test_write_order_is_independent_of_concurrency(store, tmp_path):
                 states.append(await ingest_and_flush(other, concurrency, batch))
             finally:
                 await other.close()
-    assert all(state == states[0] for state in states[1:])
+    assert all(equivalent(state) == equivalent(states[0]) for state in states[1:])
     assert len([n for n in states[0]["nodes"] if "Fact" in n["labels"]]) == 20
 
 

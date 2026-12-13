@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
-from neo4j_agent_memory.keys import derived_id
+from neo4j_agent_memory.keys import derived_id, mint
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.llm import UserForgotten, parse, with_retries
 from neo4j_agent_memory._quote import cut, cut_at_sentence, indent_block
@@ -257,7 +257,7 @@ class SummarizeStage:
                 if stretch.open:
                     memo.add((oid, w.last.id, self.prompt))
                 continue
-            written.append({"id": oid, "props": {
+            written.append({**mint(), "id": oid, "props": {
                 "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                 "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                 "embedding": vector}})
@@ -323,7 +323,7 @@ class SummarizeStage:
         props = {"content": text, "sourceObsIds": [o["id"] for o in observations], "embedding": vector, "inputKey": key,
                  "startTime": min((o["startTime"] for o in observations if o.get("startTime")), default=None),
                  "endTime": max((o["endTime"] for o in observations if o.get("endTime")), default=None)}
-        params = {"conversationId": conversation_id, "reflectionId": rid, "props": props, "now": run.memory._now()}
+        params = {**mint(), "conversationId": conversation_id, "reflectionId": rid, "props": props, "now": run.memory._now()}
         return [(Q.REFLECTION_WRITE, params), (Q.REFLECTIONS_SUPERSEDE, params)]
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
@@ -349,7 +349,7 @@ class SummarizeStage:
         for s, text, vector in zip(chosen, replies, vectors):
             if text:
                 w = s.window
-                written.append({"id": self._observation_id(conversation.id, s), "props": {
+                written.append({**mint(), "id": self._observation_id(conversation.id, s), "props": {
                     "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
                     "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
                     "embedding": vector}})
@@ -470,7 +470,7 @@ class SummarizeStage:
                      "endTime": reflection["endTime"], "updatedAt": now}
             base = {"reflectionId": reflection["id"]}
             grounded = {**base, "userId": plan["user"], "sourceIds": sources}
-            ops += [(Q.USER_REFLECTION_WRITE, {**base, "props": props, "now": now}),
+            ops += [(Q.USER_REFLECTION_WRITE, {**mint(), **base, "props": props, "now": now}),
                     (Q.USER_REFLECTION_GROUNDING_CLEAR, base),
                     (Q.USER_REFLECTION_GROUNDED_IN_REFLECTIONS, grounded),
                     (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, grounded)]

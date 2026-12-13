@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from neo4j_agent_memory import queries as Q
+from support.recording_identity import normalise_minted
 from support.recording_statements import (
     RECALL_SKILL_VECTOR_PAGE,
     RECORDING_ADDED,
@@ -80,6 +81,7 @@ def expected_recording(name: str, fixture: Path, recording: dict, env: str, back
 
 def assert_as_recorded(recording: dict, expected: dict) -> None:
     """The run holds the recording's parts, and each is equal to the recorded one."""
+    recording, expected = normalise_minted(recording), normalise_minted(expected)
     assert sorted(recording) == sorted(expected)
     for key in expected:
         assert recording[key] == expected[key], key

@@ -44,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory.context import excerpt, query_terms
-from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name
+from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
@@ -612,7 +612,10 @@ class ResolveStage:
         ]
         if sources:
             ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
-        merge = {**params, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+        # Both writes belong to one merge. The description only advances the
+        # revision if the alias update did not already do so.
+        identity = mint()
+        merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
         ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
         target_norm = _norm_name(target)
         norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
@@ -625,7 +628,7 @@ class ResolveStage:
             embedding = None
             if memory.embedder is not None:
                 embedding = (await run.embed([f"{target['name']}: {source['description']}"]))[0]
-            ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {**params, "targetId": target["id"],
+            ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {**identity, **params, "targetId": target["id"],
                                                        "description": source["description"], "embedding": embedding,
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
@@ -756,7 +759,7 @@ async def unmerge(memory: Memory, scope: Scope, source_id: str) -> None:
             ends = (target["id"], other) if outgoing else (other, target["id"])
             copies.append({"sourceId": ends[0], "targetId": ends[1], "type": kind, "predicate": predicate})
         now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**params, "targetId": target["id"],
+        ops: list[tuple[str, dict[str, Any]]] = [(Q.UNMERGE_TARGET_ALIASES, {**mint(), **params, "targetId": target["id"],
                                                                              "aliases": aliases, "now": now})]
         if norms:
             ops.append((Q.DELETE_UNMERGED_ALIASES, {**params, "targetId": target["id"], "norms": norms}))

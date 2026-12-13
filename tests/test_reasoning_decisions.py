@@ -123,7 +123,10 @@ async def test_recording_again_replaces_links_keeps_said_at_and_clears_what_is_l
     changed = await memory.reasoning.record_decision(U1, chosen="bus", based_on=[w["message"]], decision_id="dec-1")
     assert changed.said_at == d.said_at
     assert (changed.reason, changed.outcome, changed.rule_ids, changed.text) == (None, None, (), "Chose bus.")
-    assert await links(memory, "dec-1") == [("GROUNDED_IN", w["message"], "Message", "based_on")]
+    assert await links(memory, "dec-1") == [
+        ("EARLIER_REVISION", f"{d.identifier}:{d.rev}", None, None),
+        ("GROUNDED_IN", w["message"], "Message", "based_on"),
+    ]
 
 
 @pytest.mark.parametrize("field", ["based_on", "entities", "rules", "precedent", "trace_id"])

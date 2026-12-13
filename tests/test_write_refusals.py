@@ -52,7 +52,8 @@ async def test_set_decision_outcome_changes_the_outcome_and_nothing_else(store):
     assert changed.outcome == "cancelled"
     assert (changed.alternatives, changed.reason, changed.text) == (
         ("Hotel Avenida",), "by the river", "Chose Casa do Rio over Hotel Avenida because by the river.")
-    assert changed == replace(first, outcome="cancelled")
+    assert changed.rev != first.rev
+    assert changed == replace(first, outcome="cancelled", rev=changed.rev)
     assert (await r.set_decision_outcome(ALICE, "d-1", None)).outcome is None
 
 

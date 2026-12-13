@@ -285,7 +285,7 @@ async def test_with_every_value_off_resolution_decides_as_before(store):
 async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_path, monkeypatch):
     from graph_seed import T0
     from support.recording import dump
-    from support.comparison import comparison_store
+    from support.comparison import comparison_store, equivalent
 
     async def seed(memory: Memory) -> None:
         for kind in ("location", "person"):
@@ -313,7 +313,7 @@ async def test_judge_pairs_defer_and_resume_to_the_unbounded_state(store, tmp_pa
         await seed(unbounded)
         assert (await unbounded.flush()).complete
         assert len(unbounded.llm.calls) == 2
-        assert expected == await dump(other)
+        assert equivalent(expected) == equivalent(await dump(other))
 
 
 # --- The GDS steps, Neo4j --------------------------------------------------------------------

@@ -22,6 +22,7 @@
 [Memory]
 text = "The memory of an agent, over one graph store. Every read and write goes through it, and the calls that select memory take a `Scope` that says whose memory it is about; `flush()` may instead select the whole store with `None`."
 [Memory.attributes]
+origin = "The store origin after `setup()`, or `None` before it."
 store = "The store given to the constructor."
 embedder = "The embedder given to the constructor, or `None`."
 config = "The configuration in use: the one given, or `MemoryConfig()`."
@@ -935,6 +936,8 @@ judged_message_count = "How many messages the judgement read, or `None`; compare
 [Entity]
 text = "A person, place, organisation or other thing in the user's memory."
 [Entity.fields]
+identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
+rev = "The opaque revision id for this content, when present."
 id = "The entity's id."
 name = "Its name as first stored."
 type = "Its type, as first given; entities of the same user match on it whatever its case."
@@ -963,6 +966,8 @@ text = "The relationship's name as given: the predicate in upper case for `RELAT
 [Fact]
 text = "A fact: a subject, a predicate and an object."
 [Fact.fields]
+identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
+rev = "The opaque revision id for this content, when present."
 id = "The fact's id."
 subject = "What it is about."
 predicate = "The relation."
@@ -975,6 +980,8 @@ conversation_id = "The conversation it was stored in, or `None`."
 [Preference]
 text = "A preference of the user."
 [Preference.fields]
+identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
+rev = "The opaque revision id for this content, when present."
 id = "The preference's id."
 category = "Its category."
 preference = "The preference, in words."
@@ -987,6 +994,8 @@ conversation_id = "The conversation it was stored in, or `None`."
 [Decision]
 text = "A decision: what was chosen over what, why, and what it rested on. Read the same way whether `record_decision()` or a write stage wrote it; a value that was not stored is `None`."
 [Decision.fields]
+identifier = "The public memory identifier. It remains stable across edits. Older data can lack it."
+rev = "The opaque revision id for this content, when present."
 id = "The decision's id."
 text = "The decision in one sentence."
 chosen = "What was chosen."

@@ -40,6 +40,8 @@ include::example$forget-and-delete/delete_message.out[]
 
 Along with the message, `delete_message` deletes what a write stage drew from that message alone: the facts, preferences and other statements distilled from it, and the summaries listing only it.
 An item that also rests on another message stays, and loses its link to this one.
+Deleting a statement also erases its revisions.
+When a statement keeps another source, the library still drops its history because an earlier revision may contain the erased message.
 
 == Forget a conversation or a user
 
@@ -71,6 +73,7 @@ include::example$forget-and-delete/forget.py[tags=count]
 include::example$forget-and-delete/forget.out[]
 ----
 
+Forgetting a conversation or a user also removes the revision history of each statement that goes with it.
 Forgetting the conversation removed its message, the conversation, and the fact recorded in it; Alice's entity and her preference, both user-level, stayed.
 Forgetting the user removed everything of Alice's, and nothing of Bob's.
 `short_term.clear_session(scope)` does the same as `forget()` with a conversation in the scope.

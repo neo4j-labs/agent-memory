@@ -148,6 +148,7 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
     meta = await _meta(store)
     if meta is None:
         raise SnapshotError("the store has no schema record; run setup() first")
+    origin = await manager.current.read_origin(store)
     expected_nodes = await _count(store, Q.SNAPSHOT_COUNT_NODES)
     expected_relationships = await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)
     unknown = await store.read(Q.snapshot_unknown_labels(), {})
@@ -164,7 +165,7 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
             def emit(record: dict[str, Any]) -> None:
                 out.write(json.dumps(record, separators=(",", ":")) + "\n")
 
-            emit({"format": FORMAT, "version": 1, "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
+            emit({"format": FORMAT, "version": 1, "origin": origin, "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
                   "nodes": expected_nodes, "relationships": expected_relationships})
             for label in Q.SNAPSHOT_LABELS:
                 after = None
@@ -231,9 +232,14 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str]) -> Snap
         raise SnapshotError(f"the snapshot and the target store differ in schema and embedding settings (snapshot, store): {differing}")
     if await store.read(Q.ANY_DATA, {}):
         raise SnapshotError("the target store already holds data; restore into an empty store")
+    origin = header.get("origin")
+    if origin is not None and (not isinstance(origin, str) or not origin.strip()):
+        raise SnapshotError("invalid snapshot origin")
     _check_labels(source)
     try:
         found = await _load(store, source)
+        if origin is not None and found == (header["nodes"], header["relationships"]):
+            await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE, "meta": {"origin": origin}})
     except Exception as error:
         raise SnapshotError(f"the restore failed part way ({error}); the target holds a partial restore, so wipe it before retrying") from error
     if found != (header["nodes"], header["relationships"]):

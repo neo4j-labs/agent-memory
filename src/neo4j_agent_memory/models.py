@@ -128,6 +128,8 @@ class Entity:
     user_id: str | None = None
     updated_at: datetime | None = None
     merged_into: str | None = None
+    identifier: str | None = None
+    rev: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> Entity:
@@ -159,6 +161,8 @@ class Fact:
     said_at: datetime
     user_id: str | None = None
     conversation_id: str | None = None
+    identifier: str | None = None
+    rev: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> Fact:
@@ -175,6 +179,8 @@ class Preference:
     kind: str = "preference"
     user_id: str | None = None
     conversation_id: str | None = None
+    identifier: str | None = None
+    rev: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> Preference:
@@ -203,6 +209,8 @@ class Decision:
     origin: str | None = None
     precedent_ids: tuple[str, ...] = ()
     rule_ids: tuple[str, ...] = ()
+    identifier: str | None = None
+    rev: str | None = None
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any], links: Sequence[Mapping[str, Any]] = ()) -> Decision:
@@ -219,7 +227,7 @@ class Decision:
             reason=row.get("reason"), outcome=row.get("outcome"), status=row.get("status"),
             conversation_id=row.get("conversationId"), user_id=row.get("userId"), trace_id=row.get("traceId"),
             origin=row.get("origin"), precedent_ids=tuple(dict.fromkeys(link["targetId"] for link in precedents)),
-            rule_ids=tuple(rules),
+            rule_ids=tuple(rules), identifier=row.get("identifier"), rev=row.get("rev"),
         )
 
 

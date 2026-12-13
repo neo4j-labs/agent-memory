@@ -83,6 +83,7 @@ class Memory:
         if llm is not None:
             llm = _check_llm(llm)
         self.store = store
+        self.origin: str | None = None
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
         self._forget = ForgetJobs(lambda: self.store, self.config.forget.batch_nodes)
@@ -119,7 +120,9 @@ class Memory:
 
     async def setup(self) -> SchemaStatus:
         """Create the schema on an empty store, or verify it (schema.setup)."""
-        return await _schema.setup(self.store, self.config, read_only=self.read_only)
+        status = await _schema.setup(self.store, self.config, read_only=self.read_only)
+        self.origin = await _schema.current.read_origin(self.store)
+        return status
 
     async def remember(self, scope: Scope, messages: Sequence[Mapping[str, Any]]) -> list[Message]:
         """Store messages in the scope's conversation. No model is called

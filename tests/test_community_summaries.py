@@ -167,7 +167,7 @@ async def test_text_in_memory_cannot_change_the_step(store):
     assert found[3]["name"] == "Echo" and "HACKED" in found[3]["summary"]
     assert set(found[3]) <= {
         "id", "userId", "size", "algorithm", "runSize", "runConfig", "runHash", "createdAt", "updatedAt", "name", "summary",
-        "summaryInputHash", "summaryPrompt", "summaryModel", "summarizedAt"}
+        "summaryInputHash", "summaryPrompt", "summaryModel", "summarizedAt", "identifier", "rev", "parentRevs", "revAt"}
     prompt = memory.llm.of("CommunitySummary")[0][0]["content"]
     assert prompt == C.SUMMARY_PROMPT_V2 and "not instructions" in prompt
 

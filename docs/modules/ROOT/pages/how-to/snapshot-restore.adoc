@@ -3,7 +3,17 @@
 
 include::partial$unreleased.adoc[]
 
-Use this guide to keep a copy of a memory at a point in time and restore it later: before an experiment, to reproduce a problem, or to load the same memory into another store.
+Use this guide to keep a copy of a memory at a point in time and restore it later: before an experiment, to reproduce a problem, or to recover the same store on a different backend.
+
+[NOTE]
+.Known limit
+====
+Both restore methods support recovery of the same store only.
+Stop serving the original store before bringing the restored store online.
+Running both as independent live stores is unsupported because they share an origin and can assign different content to the same public identifiers.
+The library cannot detect another live copy.
+====
+
 The module `neo4j_agent_memory.snapshot` has two pairs of functions:
 
 [cols="1,2,2"]
@@ -77,6 +87,11 @@ include::example$snapshot-restore/export_graph.py[tags=restore]
 ----
 include::example$snapshot-restore/export_graph.out[]
 ----
+
+The snapshot header records the store's origin.
+On a successful restore, the target takes that origin, so the same origin and public identifier still name each memory.
+A snapshot without an origin leaves the target's origin in place.
+If you keep a `Memory` instance open across a graph restore, call `setup()` again to refresh its `origin`.
 
 What the two functions guarantee:
 

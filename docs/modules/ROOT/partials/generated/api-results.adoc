@@ -189,6 +189,14 @@ A person, place, organisation or other thing in the user's memory.
 |`+str \| None+`
 |The id of the entity it was merged into, or `None` for a live entity.
 
+|[[api-entity-identifier]]`identifier`
+|`+str \| None+`
+|The public memory identifier. It remains stable across edits. Older data can lack it.
+
+|[[api-entity-rev]]`rev`
+|`+str \| None+`
+|The opaque revision id for this content, when present.
+
 |===
 
 // end::Entity.head[]
@@ -296,6 +304,14 @@ A fact: a subject, a predicate and an object.
 |`+str \| None+`
 |The conversation it was stored in, or `None`.
 
+|[[api-fact-identifier]]`identifier`
+|`+str \| None+`
+|The public memory identifier. It remains stable across edits. Older data can lack it.
+
+|[[api-fact-rev]]`rev`
+|`+str \| None+`
+|The opaque revision id for this content, when present.
+
 |===
 
 // end::Fact.head[]
@@ -346,6 +362,14 @@ A preference of the user.
 |[[api-preference-conversation-id]]`conversation_id`
 |`+str \| None+`
 |The conversation it was stored in, or `None`.
+
+|[[api-preference-identifier]]`identifier`
+|`+str \| None+`
+|The public memory identifier. It remains stable across edits. Older data can lack it.
+
+|[[api-preference-rev]]`rev`
+|`+str \| None+`
+|The opaque revision id for this content, when present.
 
 |===
 
@@ -421,6 +445,14 @@ A decision: what was chosen over what, why, and what it rested on. Read the same
 |[[api-decision-rule-ids]]`rule_ids`
 |`+tuple[str, ...]+`
 |The policy rules that governed it.
+
+|[[api-decision-identifier]]`identifier`
+|`+str \| None+`
+|The public memory identifier. It remains stable across edits. Older data can lack it.
+
+|[[api-decision-rev]]`rev`
+|`+str \| None+`
+|The opaque revision id for this content, when present.
 
 |===
 

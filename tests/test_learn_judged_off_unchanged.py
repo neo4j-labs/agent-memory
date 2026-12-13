@@ -34,6 +34,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import LearnLLM
 from support.recording_compatibility import assert_as_recorded, translate
+from support.recording_identity import normalise_minted
 
 pytestmark = pytest.mark.w0_exit
 
@@ -173,6 +174,7 @@ async def record(backend: Any, monkeypatch: Any, variant: str, extra: dict[str, 
     import neo4j_agent_memory.keys as keys_module
 
     counter = iter(range(10000))
+    monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):04d}")
     ticks = iter(range(100000))
 
@@ -248,6 +250,7 @@ async def test_with_the_switch_on_and_no_current_judged_failure_only_the_trace_r
 
     recording = await record(store, monkeypatch, "no-failed", {"learn.judged_outcomes": True})
     expected = _expected(type(store).__name__, "no-failed")
+    recording, expected = normalise_minted(recording), normalise_minted(expected)
     assert sorted(recording) == sorted(expected)
     reads = 0
     for key, value in expected.items():

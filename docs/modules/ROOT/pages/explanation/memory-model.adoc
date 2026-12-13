@@ -26,6 +26,18 @@ Skills distilled from many traces of the same kind of task, and rules copied wor
 The role is the only mark of trusted text: any caller that can store a message with the role `system` can supply text that becomes a rule.
 This procedural memory comes only from a separate, optional step, described below.
 
+== Which records have a public identity
+
+A statement (including a learned rule), entity, observation, reflection, community or skill is a memory.
+It has a public `identifier` and a revision id, `rev`.
+Messages, conversations, traces, steps and tool calls provide evidence.
+Relationships, aliases and paths connect or index records.
+They retain their existing ids without acquiring public memory identifiers.
+
+The pair `memory.origin` and `identifier` identifies one memory.
+Calling `setup()` reads the origin, which stays with the store across restarts and graph snapshot restores.
+See xref:explanation/changing-facts.adoc[] for how edits affect the revision.
+
 == How the library groups them
 
 `Memory` has a namespace for each of the first three kinds, and a fourth for retention:

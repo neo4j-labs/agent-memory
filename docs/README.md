@@ -297,7 +297,7 @@ The trip-planning assistant's memory of two users, written with the library's ow
 | `bob` | `day-trip` (4 messages) | 4 entities and 2 relationships; 1 fact; 1 preference ("Prefers aisle seats", where Alice prefers window seats); a failed trace (1 step, its tool call with status `error`) and the decision taken after it |
 | shared, `Scope("")` | none | 1 fact, with no `userId`; only a read with `Scope("")` sees it |
 
-51 nodes and 37 relationships:
+52 nodes and 37 relationships:
 
 | Nodes | Count | | Relationships | Count |
 |---|---|---|---|---|
@@ -311,7 +311,7 @@ The trip-planning assistant's memory of two users, written with the library's ow
 | `Tool` (shared by all users) | 3 | | `KNOWS` | 2 |
 | `ReasoningTrace` | 2 | | `SUBSIDIARY_OF` | 1 |
 | `Statement:Decision` | 2 | | `RELATED_TO` | 1 |
-| `PipelineMeta` (the schema record) | 1 | | | |
+| `PipelineMeta` (the schema and store records) | 2 | | | |
 
 What the graph does not hold, because the library cannot write it without a model or by default: embeddings, summaries, communities, distilled or extracted items, `SUPERSEDED_BY` links. The library has no agent scope: a `Scope` has a user, a conversation and a workspace. Alice's 9 messages, 7 entities and 6 relationships are checked by `tests/test_docs_site.py` and `ui/test/browser-check.mjs`: keep them, or change those checks with the graph.
 

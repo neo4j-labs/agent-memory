@@ -37,7 +37,7 @@ from pathlib import Path
 EXAMPLES = Path(__file__).resolve().parents[1] / "modules" / "ROOT" / "examples"
 MARKER = re.compile(r"^// step(?: ([A-Za-z0-9_./-]+\.py))?: (.+)$")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_RANDOM_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\b[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\b")
 _STABLE = uuid.UUID("0a6e4c55-7d1b-4f0e-9a9c-5d6f3b2e1c01")
 _TEMPORAL = re.compile(r"\b(datetime|localdatetime|date|time)\('[^']*'\)")
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
@@ -113,7 +113,8 @@ def _stable(snapshots: list[dict]) -> None:
     def fix(value):
         if isinstance(value, str):
             for found in _RANDOM_ID.findall(value):
-                mapping.setdefault(found, str(uuid.uuid5(_STABLE, f"steps/{len(mapping)}")))
+                stable = uuid.uuid5(_STABLE, f"steps/{len(mapping)}")
+                mapping.setdefault(found, stable.hex if len(found) == 32 else str(stable))
             return _RANDOM_ID.sub(lambda m: mapping[m.group(0)], value)
         if isinstance(value, list):
             return [fix(item) for item in value]

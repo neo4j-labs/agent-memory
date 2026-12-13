@@ -17,6 +17,7 @@ from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.windows import ACKNOWLEDGEMENTS, ConversationRef, WindowBuilder, WindowMessage, WindowSpec, trivial
+from support.comparison import equivalent
 from support.recording import RecordingStore, dump
 from test_write_distill import fresh
 from test_write_resolve import BAND, Names, naming
@@ -234,7 +235,7 @@ async def test_a_failure_half_way_on_one_entry_is_completed_by_the_next_flush(st
         assert (await cursor(memory, "extract", "c1"))["throughId"] == "c1-002"
         b.fail = None
         assert (await memory.flush()).complete
-        assert await dump(target) == clean
+        assert equivalent(await dump(target)) == equivalent(clean)
         before, made = await dump(target), len(a.calls) + len(b.calls)
         again = await memory.flush()  # a second flush writes nothing and calls nothing
         assert again.passes == 0 and await dump(target) == before and len(a.calls) + len(b.calls) == made

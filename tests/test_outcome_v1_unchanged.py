@@ -28,6 +28,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM
 from support.recording_compatibility import translate
+from support.recording_identity import normalise_minted
 
 pytestmark = pytest.mark.w0_exit
 
@@ -113,6 +114,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     import neo4j_agent_memory.keys as keys_module
 
     counter = iter(range(10000))
+    monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):04d}")
     ticks = iter(range(100000))
 
@@ -199,5 +201,6 @@ async def test_outcome_v1_selected_is_byte_identical_to_before_outcome_v2(store,
                                  "NAM_RECORD_OUTCOME_V1_FIXTURE=1 (see the module docstring)")
     expected = translate("outcome_v1", recorded[backend])
     assert sorted(found) == sorted(expected)
+    found, expected = normalise_minted(found), normalise_minted(expected)
     for key in expected:
         assert json.loads(json.dumps(found[key], sort_keys=True)) == expected[key], key

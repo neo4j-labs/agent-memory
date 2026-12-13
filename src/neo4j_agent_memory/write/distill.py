@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import derived_id
+from neo4j_agent_memory.keys import derived_id, mint
 from neo4j_agent_memory.write.linking import about_links
 from neo4j_agent_memory.write.llm import parse
 from neo4j_agent_memory.write.windows import Window, WindowMessage, WindowSpec
@@ -296,7 +296,7 @@ class DistillStage:
             ops.append((self.prune, {"messageIds": targets, "keep": keep}))
             run.count("pruned", len(stale))
         for label, cypher in WRITES.items():
-            rows = [{"id": s.id, "props": s.props} for s in result.statements if s.label == label]
+            rows = [{**mint(), "id": s.id, "props": s.props} for s in result.statements if s.label == label]
             if rows:
                 ops.append((cypher, {**scope, "statements": rows}))
         for kind, name in COUNTED.items():

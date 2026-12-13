@@ -16,6 +16,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.model_calls import MemoryCache, ModelCaller
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.llm import SALVAGE_MARK
+from support.comparison import equivalent
 from write_fakes import store_without_evidence as dump  # the cache-served run writes no evidence record
 from write_fakes import ScriptedLLM, edge, node
 
@@ -116,7 +117,7 @@ async def test_the_requests_and_a_valid_replys_writes_are_the_same_on_or_off(sto
                 await target.close()
     (calls_off, formats_off, keys_off, report_off, dump_off), (calls_on, formats_on, keys_on, report_on, dump_on) = seen
     assert calls_off == calls_on and formats_off == formats_on and keys_off == keys_on
-    assert report_off == report_on and dump_off == dump_on
+    assert report_off == report_on and equivalent(dump_off) == equivalent(dump_on)
     assert salvage_counts(report_on) == ({}, {})
     assert keys_on and not any(key.endswith(SALVAGE_MARK) for key in keys_on)  # a valid reply: the ordinary key only
 
@@ -269,7 +270,7 @@ async def test_an_off_run_after_an_on_run_on_a_shared_cache_asks_the_model_again
                 await memory.flush()
             assert "a cached reply" not in str(raised.value)
             (cursor,) = await target.read(Q.STAGE_CURSORS, {"stage": "extract"})
-            seen.append((llm.calls, llm.formats, str(raised.value), hits(calls), cursor["failures"], await dump(target)))
+            seen.append((llm.calls, llm.formats, str(raised.value), hits(calls), cursor["failures"], equivalent(await dump(target))))
     # With the cache an on-run filled, the off-run is the off-run with a cache of its own (dc7a52a's).
     assert seen[0] == seen[1] and seen[0][3] == [(2, 0)]
     assert list(cache._entries) == [key]
@@ -286,7 +287,7 @@ async def test_an_on_run_after_an_on_run_is_served_the_reply_and_salvages_it_aga
         second = (await memory.flush()).stage("extract")
         assert llm.calls == [] and hits(again) == [(0, 1)]
         assert salvage_counts(second) == salvage_counts(first) == SALVAGED
-        assert await dump(target) == stored
+        assert equivalent(await dump(target)) == equivalent(stored)
     assert len(cache) == 1
 
 
@@ -303,7 +304,7 @@ async def test_an_on_run_after_an_off_run_is_served_its_valid_reply(store, tmp_p
         memory, llm = await ingest(target, ON, BY_OBJECT, calls=calls)  # BY_OBJECT if the model were asked
         report = (await memory.flush()).stage("extract")
         assert llm.calls == [] and hits(calls) == [(0, 1)]
-        assert salvage_counts(report) == ({}, {}) and await dump(target) == stored
+        assert salvage_counts(report) == ({}, {}) and equivalent(await dump(target)) == equivalent(stored)
     assert list(cache._entries) == [key]
 
 
@@ -322,7 +323,7 @@ async def test_an_on_run_reads_the_ordinary_key_before_the_salvage_key(store, tm
         memory, llm = await ingest(target, ON, BY_OBJECT, calls=calls)
         report = (await memory.flush()).stage("extract")
         assert llm.calls == [] and hits(calls) == [(0, 1)]
-        assert salvage_counts(report) == ({}, {}) and await dump(target) == stored
+        assert salvage_counts(report) == ({}, {}) and equivalent(await dump(target)) == equivalent(stored)
 
 
 # --- Matching an endpoint object to a node ------------------------------------------------

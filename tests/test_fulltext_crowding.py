@@ -254,6 +254,9 @@ async def test_the_other_paged_statements_keep_the_old_rows_and_their_order(stor
             params = bound(new, params)
             kept = await store.read(old_statement(new), {**params, "k": fetch})  # every row the old one kept
             (after,) = await store.read(new, params)
+            if new in (Q.STATEMENT_FULLTEXT_PAGED, Q.CURRENT_STATEMENT_FULLTEXT_PAGED, Q.ENTITY_FULLTEXT_PAGED):
+                # Legacy rows have no public identity, so the two added projections read null.
+                kept = [{**row, "identifier": None, "rev": None} for row in kept]
             # Among equal scores the older first, and a statement
             # then by its kind, text and id: none of these rows has a time, so by kind (all Fact),
             # text and id where the order has one (entities, skills and statements now).

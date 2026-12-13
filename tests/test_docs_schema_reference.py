@@ -193,6 +193,7 @@ async def _explicit_api(memory) -> None:
     await memory.reasoning.complete_trace(work, trace.id, outcome="Not booked", success=False)
     first = await memory.reasoning.record_decision(work, chosen="Porto", alternatives=["Lisbon"],
                                                    entities=[porto.id], trace_id=trace.id)
+    await memory.reasoning.set_decision_outcome(work, first.id, "Booked")
     await memory.reasoning.record_decision(work, chosen="Train", based_on=[step.id], precedent=first.id)
 
 
@@ -386,11 +387,12 @@ async def test_neo4j_creates_the_indexes_and_constraints_the_reference_lists(mod
     memory = Memory(neo4j_store)
     await memory.setup()
     await trip.build(memory)
+    await _explicit_api(memory)
     indexes = await neo4j_store.read(_SHOW_INDEXES, {})
     constraints = await neo4j_store.read(_SHOW_CONSTRAINTS, {})
     assert _schema_problems(model, "neo4j", indexes, constraints, model["embeddingDimensions"]) == []
     nodes, rels = await _contents(neo4j_store)
-    assert _check_graph(model, nodes, rels, extra_relationship_props=set()) == []
+    assert _check_graph(model, nodes, rels, extra_relationship_props={"since"}) == []
     assert {label for node in nodes for label in node["labels"]} == {
         label["name"] for label in model["labels"] if label["writtenByDefault"]}
 

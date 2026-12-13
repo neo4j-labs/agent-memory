@@ -165,11 +165,25 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
     return trace_fulltext_outputs(recording, translated)
 
 
+def _before_identity(op):
+    """Undo just the two statement writes in the reconciliation digest."""
+    cypher, params = op
+    if cypher not in (Q.FACTS_WRITE, Q.PREFERENCES_WRITE):
+        return op
+    rows = []
+    for row in params["statements"]:
+        assert row["identifier"] and row["rev"]
+        rows.append({k: v for k, v in row.items() if k not in ("identifier", "rev")})
+    return [old_statement(cypher), {**params, "statements": rows}]
+
+
 def before_overfetch(calls: list[Any]) -> list[Any]:
     """Recorded store calls (`RecordingStore.calls`) with each of the six over-fetching reads in its
     earlier form: the old text, without `fetch`."""
     out = []
     for call in calls:
+        if call[0] == "write_batch":
+            call = [call[0], [_before_identity(op) for op in call[1]]]
         if call[0] == "read" and call[1] in _OVERFETCH_STATEMENTS:
             call = ["read", _OVERFETCH_STATEMENTS[call[1]], {k: v for k, v in call[2].items() if k != "fetch"}]
         out.append(call)

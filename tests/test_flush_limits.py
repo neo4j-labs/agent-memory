@@ -27,7 +27,7 @@ from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.probe import ProbeStage
 from neo4j_agent_memory.write.windows import WindowSpec
-from support.comparison import comparison_store
+from support.comparison import comparison_store, equivalent
 from support.recording import RecordingStore, dump
 from write_fakes import ScriptedLLM
 
@@ -93,7 +93,7 @@ async def assert_same_as_unbounded(expected: dict[str, Any], other: Any) -> None
     await with_messages(unbounded)
     result = await runner.flush(unbounded, [probe()])
     assert result.complete
-    assert expected == await dump(other)
+    assert equivalent(expected) == equivalent(await dump(other))
 
 
 async def test_max_model_calls_defers_and_the_next_flush_finishes(store, tmp_path):
@@ -234,7 +234,7 @@ async def test_community_summary_batches_defer_and_resume_to_the_unbounded_state
         counter = iter(range(10_000))
         await partitioned(unbounded)
         assert (await unbounded.flush()).complete
-        assert expected == await dump(other)
+        assert equivalent(expected) == equivalent(await dump(other))
 
 
 # --- flush.call_timeout_seconds: a transient failure, retried, never counted -----------------

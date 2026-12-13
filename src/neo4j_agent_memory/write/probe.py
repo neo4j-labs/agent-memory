@@ -18,7 +18,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import derived_id
+from neo4j_agent_memory.keys import derived_id, mint
 from neo4j_agent_memory.write.llm import parse
 from neo4j_agent_memory.write.windows import Window, WindowSpec
 
@@ -90,7 +90,7 @@ class ProbeStage:
                 "saidAt": message.created_at,
                 "messageIndex": message.index,
             }
-            result.rows.append({"id": derived_id("statement", self.name, self.prompt, message.id, str(ordinal)), "props": props})
+            result.rows.append({**mint(), "id": derived_id("statement", self.name, self.prompt, message.id, str(ordinal)), "props": props})
         vectors = await run.embed([row["props"]["text"] for row in result.rows]) if self.embeds else [None] * len(result.rows)
         for row, vector in zip(result.rows, vectors):
             row["props"]["embedding"] = vector

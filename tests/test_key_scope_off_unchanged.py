@@ -224,6 +224,7 @@ async def record(store: Any, tmp_path: Path, monkeypatch: Any) -> dict[str, Any]
     import neo4j_agent_memory.keys as keys_module
 
     counter = iter(range(10000))
+    monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):04d}")
     scenarios = {
         "schema-free/judge-off": (RESOLVE, schema_free, CONVERSATIONS, LATER, True, True),

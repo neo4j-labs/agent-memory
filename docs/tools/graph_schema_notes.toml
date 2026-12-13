@@ -90,6 +90,11 @@ written = "By `long_term.add_entity()`, and by the extract stage while `extract.
 default = true
 
 [label.Entity.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The entity id, derived from its key." }
 key = { type = "STRING", present = "always", about = "`<user>|<type>|<normalised name>`, unique. The extract stage can add a part for a conversation (`extract.key_scope`) or for a conflicting identifying property." }
 name = { type = "STRING", present = "always", about = "The first surface form written." }
@@ -131,6 +136,11 @@ written = "With one of its other labels; see each."
 default = true
 
 [label.Statement.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The statement id, unique." }
 userId = { type = "STRING", present = "except on shared items", about = "The owning user." }
 conversationId = { type = "STRING", present = "when written in a conversation", about = "The conversation it was said in. A statement stored with a user-only scope, and every rule, has none." }
@@ -183,6 +193,7 @@ extends = "Statement"
 default = true
 
 [label.Decision.properties]
+updatedAt = { type = "ZONED DATETIME", present = "after setting an outcome", about = "When the outcome was last set." }
 chosen = { type = "STRING", present = "always", about = "What was chosen." }
 alternatives = { type = "LIST<STRING>", present = "always", about = "What was not chosen; may be empty." }
 reason = { type = "STRING", present = "when given", about = "Why." }
@@ -285,6 +296,11 @@ about = "A summary of a stretch of a conversation's messages."
 written = "By the summarize stage while `summarize.enabled` is on."
 
 [label.Observation.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The observation id." }
 conversationId = { type = "STRING", present = "always", about = "The conversation summarised." }
 content = { type = "STRING", present = "always", about = "The summary." }
@@ -309,6 +325,11 @@ about = "A summary of summaries: of a conversation's observations, or, at user l
 written = "By the summarize stage while `summarize.enabled` is on; user-level reflections only with `period` in `summarize.levels`."
 
 [label.Reflection.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The reflection id." }
 content = { type = "STRING", present = "always", about = "The summary." }
 embedding = { type = "LIST<FLOAT>", present = "with an embedder", about = "The embedding of the summary." }
@@ -331,6 +352,11 @@ about = "A procedure an agent can follow, learned from the agent's past runs."
 written = "By `learn()` while `learn.enabled` is on."
 
 [label.Skill.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "The skill id." }
 origin = { type = "STRING", present = "always", about = "`learn`." }
 userId = { type = "STRING", present = "except on shared items", about = "The user whose runs it was learned from." }
@@ -355,6 +381,8 @@ about = "One version of a skill."
 written = "By `learn()` while `learn.enabled` is on."
 
 [label.SkillVersion.properties]
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
 id = { type = "STRING", present = "always", about = "The version id." }
 skillId = { type = "STRING", present = "always", about = "The skill it is a version of." }
 version = { type = "STRING", present = "always", about = "A version number such as `1.0.0`." }
@@ -411,6 +439,11 @@ about = "A community: a group of one user's entities that are closely connected.
 written = "While `communities.enabled` or `communities.summaries` is on."
 
 [label.Community.properties]
+conflictId = { type = "STRING", present = "while several revisions are current", about = "An opaque id shared by the concurrent heads of this memory." }
+rev = { type = "STRING", present = "always", about = "The current opaque revision id." }
+parentRevs = { type = "LIST<STRING>", present = "when a revision was replaced", about = "The ids of the revisions this revision replaces." }
+identifier = { type = "STRING", present = "always", about = "Public memory id, a random UUID kept through edits." }
+revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "The time of the content write that created this revision." }
 id = { type = "STRING", present = "always", about = "Derived from the user and the members." }
 userId = { type = "STRING", present = "always", about = "The user." }
 size = { type = "INTEGER", present = "always", about = "The number of members." }
@@ -450,12 +483,13 @@ updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 # --- Bookkeeping ----------------------------------------------------------------------------
 
 [label.PipelineMeta]
-about = "Bookkeeping: the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
-written = "The schema record by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
+about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
+written = "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
 default = true
 
 [label.PipelineMeta.properties]
-id = { type = "STRING", present = "always", about = "Which record: `schema`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
+origin = { type = "STRING", present = "on the store record", about = "The unique store origin, preserved on graph restore." }
+id = { type = "STRING", present = "always", about = "Which record: `schema`, `store`, `stage:...`, `analysis:...`, `forget:...` or `evidence:...`. The shared scope's forget job is `forget:`." }
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
 nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and removed when forget finishes." }
 schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
@@ -741,3 +775,48 @@ name = "Neo4j 2026.10"
 [engines.neo4j.fulltext]
 "fulltext.analyzer" = "standard-no-stop-words"
 "fulltext.eventually_consistent" = false
+
+[label.MemoryRevision]
+about = "A statement's earlier content or an additional current revision of a memory."
+written = "When a statement changes, or when a concurrent revision is received."
+default = true
+
+[label.MemoryRevision.properties]
+id = { type = "STRING", present = "always", about = "The snapshot key, made from the identifier and revision id." }
+identifier = { type = "STRING", present = "always", about = "The public identifier of the memory." }
+rev = { type = "STRING", present = "always", about = "This revision's id, unique within the memory." }
+parentRevs = { type = "LIST<STRING>", present = "when the revision has parents", about = "The revisions this one replaces." }
+revAt = { type = "ZONED DATETIME", present = "when known", about = "When the revision was written." }
+kind = { type = "STRING", present = "always", about = "The kind of memory, such as `Fact` or `Decision`." }
+head = { type = "BOOLEAN", present = "always", about = "True if this is an additional current revision." }
+conflictId = { type = "STRING", present = "on a concurrent head", about = "The same opaque conflict id as on the memory." }
+saidAt = { type = "ZONED DATETIME", present = "when known for a statement", about = "When the statement was made." }
+subject = { type = "STRING", present = "on a fact", about = "The fact's subject." }
+predicate = { type = "STRING", present = "on a fact", about = "The fact's predicate." }
+object = { type = "STRING", present = "on a fact", about = "The fact's object." }
+text = { type = "STRING", present = "on a statement", about = "The text of the revision." }
+denial = { type = "BOOLEAN", present = "when recorded on a fact", about = "Whether the speaker denied the fact." }
+eventDate = { type = "STRING", present = "when known on a fact", about = "The date the fact concerns." }
+preference = { type = "STRING", present = "on a preference", about = "The user's stated preference or instruction." }
+category = { type = "STRING", present = "on a preference or rule", about = "Its category." }
+context = { type = "STRING", present = "when given on a preference", about = "Where the preference applies." }
+preferenceKind = { type = "STRING", present = "on a preference", about = "Whether this was a preference or an instruction." }
+chosen = { type = "STRING", present = "on a decision", about = "The chosen alternative." }
+alternatives = { type = "LIST<STRING>", present = "on a decision", about = "Other choices considered." }
+reason = { type = "STRING", present = "when given on a decision", about = "Why it was chosen." }
+outcome = { type = "STRING", present = "when given on a decision", about = "The outcome recorded in this revision." }
+status = { type = "STRING", present = "on a decision", about = "The decision's state." }
+effectiveDate = { type = "STRING", present = "when known on a decision", about = "When the decision takes effect." }
+name = { type = "STRING", present = "on a named item", about = "The entity, community or skill name." }
+type = { type = "STRING", present = "on an entity", about = "The type of entity." }
+description = { type = "STRING", present = "when given on an entity or skill", about = "The description." }
+canonicalName = { type = "STRING", present = "when given on an entity", about = "The canonical name." }
+aliases = { type = "LIST<STRING>", present = "when given on an entity", about = "Other names for the same entity." }
+content = { type = "STRING", present = "on an observation or reflection", about = "The summary text." }
+summary = { type = "STRING", present = "when given on a community", about = "The community summary." }
+skillMd = { type = "STRING", present = "on a skill", about = "The procedure as Markdown." }
+
+[relationship.EARLIER_REVISION]
+about = "A memory points to each stored earlier revision and each additional current revision."
+written = "When the memory gains a `MemoryRevision`."
+default = true
