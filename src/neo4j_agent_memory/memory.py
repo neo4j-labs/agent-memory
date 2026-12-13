@@ -492,6 +492,13 @@ class Memory:
             raise ValueError("the clock must return timezone-aware datetimes")
         return now
 
+    async def _entity_level(self, scope: Scope) -> str | None:
+        if self.config.agents.enabled:
+            return "workspace"
+        if await _schema.uses_level_keys(self.store):
+            return "personal" if scope.user_id else "workspace"
+        return None
+
     def _writable(self) -> None:
         if self.read_only:
             raise ReadOnlyError("this Memory is read-only")

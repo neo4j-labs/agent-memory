@@ -10,9 +10,8 @@ plain Cypher to a JSON-lines file, `restore_graph` reads it back into a store
 whose schema has been set up and which holds no data. Nodes keep their labels
 and properties, relationships their type and properties. The file's first line
 is a header: the format, its version (1), the counts, and `meta`, the source
-store's schema record (`schemaVersion`, `embeddingModel`, `embeddingDimensions`,
-and `schemaDraft`, absent from a file written before drafts, which is read as
-no draft). The restore verifies the counts and every field of `meta`, and raises
+store's schema record (`schemaVersion`, `embeddingModel` and `embeddingDimensions`).
+The restore verifies the counts and every field of `meta`, and raises
 instead of returning a store that differs, so a snapshot of another schema
 version or draft is refused. A store holding a node with any
 label the schema does not know cannot be snapshotted. A restore is not one
@@ -149,6 +148,8 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
     meta = await _meta(store)
     if meta is None:
         raise SnapshotError("the store has no schema record; run setup() first")
+    await manager.require_schema_record(store)
+    level_keys = await manager.uses_level_keys(store)
     origin = await manager.current.read_origin(store)
     expected_nodes = await _count(store, Q.SNAPSHOT_COUNT_NODES)
     expected_relationships = await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)
@@ -166,7 +167,8 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
             def emit(record: dict[str, Any]) -> None:
                 out.write(json.dumps(record, separators=(",", ":")) + "\n")
 
-            emit({"format": FORMAT, "version": 1, "origin": origin, "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
+            emit({"format": FORMAT, "version": 1, "origin": origin, **({"levelEntityKeys": True} if level_keys else {}),
+                  "meta": {k: meta[k] for k in manager.current.META_PROPERTIES},
                   "nodes": expected_nodes, "relationships": expected_relationships})
             for label in Q.SNAPSHOT_LABELS:
                 after = None
@@ -225,10 +227,15 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
     header = next(_records(source), None)
     if not header or header.get("format") != FORMAT or header.get("version") != 1:
         raise SnapshotError(f"{source} is not a version 1 snapshot")
-    recorded = {"schemaDraft": None, **header["meta"]}  # a header written before drafts: no draft
+    recorded = header["meta"]
+    if "schemaDraft" in recorded or "schemaDraft" in header:
+        raise SnapshotError("a development draft snapshot cannot be restored, rebuild the store")
+    if set(recorded) != set(manager.current.META_PROPERTIES):
+        raise SnapshotError("invalid snapshot schema or embedding metadata")
     meta = await _meta(store)
     if meta is None:
         raise SnapshotError("the target store has no schema record; run setup() on it before restoring")
+    await manager.require_schema_record(store)
     differing = {k: (recorded[k], meta[k]) for k in recorded if recorded[k] != meta[k]}
     if differing:
         raise SnapshotError(f"the snapshot and the target store differ in schema and embedding settings (snapshot, store): {differing}")
@@ -252,7 +259,10 @@ async def restore_graph(store: GraphStore, path: str | os.PathLike[str], *,
         await ledger.write(store)
         found = await _load(store, source, ledger)
         if origin is not None and ledger.complete(found, header):
-            await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE, "meta": {"origin": origin}})
+            level_keys = header.get("levelEntityKeys") is True
+            await store.write(Q.META_WRITE, {"id": "store", "workspaceId": META_WORKSPACE,
+                                             "meta": {"origin": origin, "levelEntityKeys": level_keys or None}})
+            manager.remember_key_format(store, level_keys)
     except Exception as error:
         raise SnapshotError(f"the restore failed part way ({error}); the target holds a partial restore, so wipe it before retrying") from error
     if not ledger.complete(found, header):

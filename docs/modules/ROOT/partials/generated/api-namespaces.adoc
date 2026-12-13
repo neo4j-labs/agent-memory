@@ -119,7 +119,7 @@ A coroutine: call it with `await`.
 |`content` is not a string, or `message_id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, `role` is not one of the four, `created_at` is not timezone-aware, `message_id` is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -199,7 +199,7 @@ A coroutine: call it with `await`.
 |A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`. Nothing is written.
@@ -449,7 +449,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The reason or requester id is invalid, or the scope combines incompatible deletion targets.
@@ -503,7 +503,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`.
@@ -618,7 +618,7 @@ A coroutine: call it with `await`.
 |The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`.
@@ -850,7 +850,7 @@ A coroutine: call it with `await`.
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`.
@@ -998,7 +998,7 @@ A coroutine: call it with `await`.
 |The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
@@ -1105,7 +1105,7 @@ A coroutine: call it with `await`.
 |`statement_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -1209,7 +1209,7 @@ A coroutine: call it with `await`.
 |`statement_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -1455,7 +1455,7 @@ A coroutine: call it with `await`.
 |`trace_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, `started_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1565,7 +1565,7 @@ A coroutine: call it with `await`.
 |`step_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1684,7 +1684,7 @@ A coroutine: call it with `await`.
 |`tool_call_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`status` is not one of the six, `created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1770,7 +1770,7 @@ A coroutine: call it with `await`.
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`completed_at` is not timezone-aware, or the clock returned a naive `datetime`.
@@ -2115,7 +2115,7 @@ A coroutine: call it with `await`.
 |A text argument is not a string, or a list argument is a string or holds something other than strings.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -2201,7 +2201,7 @@ A coroutine: call it with `await`.
 |`decision_id` or `outcome` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`.

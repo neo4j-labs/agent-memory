@@ -32,16 +32,18 @@ def statement_name(statement: str) -> str:
 # --- setup() -------------------------------------------------------------------
 
 
-CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": None, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 
 
 async def test_setup_on_an_empty_store_creates_schema_version_2(store, config):
-    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 17, with every
+    """An empty store gets version 2 without a development draft, with every
     key's constraint in place of NAMS's range index on the same property (ADR 0242)."""
     status = await setup(store, config)
 
     assert (status.version, status.action, status.applied) == (2, "created", ())
     assert await record(store) == CURRENT_RECORD
+    [schema] = await store.read("MATCH (m:PipelineMeta {id:'schema'}) RETURN properties(m) AS props", {})
+    assert "schemaDraft" not in schema["props"]
     snapshot = await schema_snapshot(store)
     present = {name for name, _ in snapshot["indexes"]} | set(snapshot["constraints"])
     expected = {statement_name(s) for s in v2.fresh_store_statements(DIM)}
@@ -208,10 +210,9 @@ async def test_setup_refuses_a_nams_store_and_migrate_upgrades_it(store, config)
 
     assert (status.version, status.action, len(status.applied)) == (2, "migrated", 2)
     assert await record(store) == CURRENT_RECORD
-    # The hosted writer never supplied this entity's resolution key.
-    with pytest.raises(SchemaError, match="Entity: 1"):
-        await setup(store, config)
-    await store.write("MATCH (e:Entity {id:'e-shared'}) SET e.key = '|organization|acme'", {})
+    [entity] = await store.read("MATCH (e:Entity {id:'e-shared'}) RETURN properties(e) AS item", {})
+    assert entity["item"]["key"] == "w:|organization|acme"
+    assert entity["item"]["space"] == "org:" and entity["item"]["identifier"] and entity["item"]["rev"]
     assert (await setup(store, config)).action == "verified"
 
     bob = await search(store, Scope("bob"), axis(0), 3)

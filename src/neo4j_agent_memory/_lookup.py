@@ -182,6 +182,9 @@ def _earlier(kind: str, owner: dict[str, Any], prior: dict[str, Any], *, version
 
 async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | None,
                  origin: str | None) -> list[LookupResult]:
+    from neo4j_agent_memory.schema.manager import require_schema_record
+
+    await require_schema_record(memory.store)
     if not isinstance(identifier, str):
         raise TypeError("identifier must be a string")
     own = memory.origin or await read_origin(memory.store)

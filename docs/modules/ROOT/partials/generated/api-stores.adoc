@@ -839,6 +839,7 @@ async def migrate(
     *,
     migrations: Sequence[Migration] = MIGRATIONS,
     index_timeout: float = 300.0,
+    convert_judgements: bool = False,
 ) -> SchemaStatus
 ----
 
@@ -873,6 +874,11 @@ A coroutine: call it with `await`.
 |`+300.0+`
 |Seconds to wait for each step's indexes to come online.
 
+|`+convert_judgements+` (keyword only)
+|`+bool+`
+|`+False+`
+|Set to `True` during the step from version 1 to append one verdict per judged conversation. The default keeps only the original judgement fields.
+
 |===
 
 *Returns* `+SchemaStatus+`. The store's version and embedding settings, and whether it was `migrated`, `current` or `created`.
@@ -893,6 +899,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
+
+|`TypeError`
+|`convert_judgements` must be a boolean.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
 |The store is at a newer schema version than this library supports, or at another draft of this library's version.
@@ -1070,7 +1079,7 @@ async def snapshot_graph(
 
 From `neo4j_agent_memory.snapshot`.
 
-Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and draft and its embedding settings. Do not write to the store meanwhile. A store holding a node with a label the snapshot format does not know, such as a policy rule, is refused.
+Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and embedding settings. Do not write to the store meanwhile. A store holding a node with a label the snapshot format does not know, such as a policy rule, is refused.
 
 A coroutine: call it with `await`.
 
@@ -1098,8 +1107,14 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store has an invalid schema record.
+
 |xref:reference/errors.adoc#api-snapshoterror[`SnapshotError`]
 |The store has no schema record; holds a node with a label a snapshot cannot hold; holds a node without the id a snapshot identifies it by, such as an alias written before schema version 2, or a relationship to such a node; holds a value a snapshot cannot hold; or changed during the export.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs migration or was created with a development draft.
 
 |`ValueError`
 |A node has none of the labels the snapshot format knows.
@@ -1124,7 +1139,7 @@ async def restore_graph(
 
 From `neo4j_agent_memory.snapshot`.
 
-Load a graph snapshot into a store with matching schema version, draft and embedding settings. The target can hold metadata, tombstones and withdrawals but no other data. Existing erasure records must match the snapshot origin. A successful restore adopts the recorded origin when present. If a restore fails part way through, clear the partial data before retrying. See xref:how-to/snapshot-restore.adoc[recovery limits].
+Load a graph snapshot into a store with matching schema version and embedding settings. The target can hold metadata, tombstones and withdrawals but no other data. Existing erasure records must match the snapshot origin. A successful restore adopts the recorded origin when present. If a restore fails part way through, clear the partial data before retrying. See xref:how-to/snapshot-restore.adoc[recovery limits].
 
 A coroutine: call it with `await`.
 
@@ -1160,11 +1175,17 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The target store was opened read-only. Nothing is read from the file and nothing is written.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The target has an invalid schema record.
+
 |xref:reference/errors.adoc#api-snapshoterror[`SnapshotError`]
 |The snapshot is invalid, the schema or embedding settings differ, the target holds other data, the origins of deletion records disagree, or the restore fails part way through or restores incorrect counts.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The target needs migration or was created with a development draft.
 
 |`ValueError`
 |A node in the file has none of the labels the snapshot format knows.

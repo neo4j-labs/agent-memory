@@ -494,6 +494,22 @@ _OLD_SKILL_STEPS_WRITE = (
 )
 
 RECORDING_STATEMENTS: tuple[Replacement, ...] = (
+    Replacement("0351",
+                "MATCH (a:Entity {id: $fromId}), (b:Entity {id: $toId}) WHERE "
+                "(a.userId = $userId OR ($userId IS NULL AND a.userId IS NULL)) AND "
+                "(b.userId = $userId OR ($userId IS NULL AND b.userId IS NULL)) AND NOT EXISTS { MATCH "
+                "(a)-[:SAME_AS]-(b) } CREATE (a)-[r:SAME_AS]->(b) SET r += $sameAs, r.createdAt = $now",
+                (Q.SAME_AS_CREATE,), frozenset({"key_scope", "write_stages"})),
+    *(Replacement("0351",
+                  f"UNWIND $links AS row MATCH (a:{source} {{id: row.sourceId}}), (x:{target} {{id: row.targetId}}) "
+                  "MERGE (a)-[r:GROUNDED_IN]->(x) SET r += row.props",
+                  (query,), frozenset({"learn_judged"}))
+      for source, target, query in (
+          ("Statement", "Message", Q.STATEMENT_GROUNDING_TO_MESSAGE),
+          ("Statement", "ToolCall", Q.STATEMENT_GROUNDING_TO_TOOLCALL),
+          ("SkillStep", "ToolCall", Q.SKILL_STEP_GROUNDING_TO_TOOLCALL),
+          ("SkillComponent", "ToolCall", Q.SKILL_COMPONENT_GROUNDING_TO_TOOLCALL),
+      )),
     Replacement("spaces", _OLD_TRACE_WRITE, (Q.TRACE_WRITE,),
                 frozenset({"reasoning"})),
     Replacement("spaces", _OLD_STEP_WRITE, (Q.STEP_WRITE,),
@@ -1160,14 +1176,14 @@ def _identity_changes():
                 yield Changed(adr, frozenset({entry.recording}), node, {**node, "props": {**props, **extra}}, variant)
 
 
-# ADR 0241: the schema record of a store setup() makes is at version 2, draft 17. ADR 0250: each alias
+# ADR 0355: the schema record of a store setup() makes is at version 2. ADR 0250: each alias
 # holds its id and its entity's userId, so its ALIAS_OF relationship is dumped with the alias's id.
 RECORDING_CHANGED: tuple[Changed, ...] = (
     *_identity_changes(),
     Changed("0241", _STORE_DUMPS - {"write_stages"}, _schema_record("fixed-embedder", schemaVersion=1),
-            _schema_record("fixed-embedder", schemaDraft=17, schemaVersion=2)),
+            _schema_record("fixed-embedder", schemaVersion=2)),
     Changed("0241", frozenset({"write_stages"}), _schema_record("test-embedder", schemaVersion=1),
-            _schema_record("test-embedder", schemaDraft=17, schemaVersion=2)),
+            _schema_record("test-embedder", schemaVersion=2)),
     *(Changed("0250", stored, _alias(entity, norm), _alias(entity, norm, id=alias, userId=_ALIAS_USER, space="user:" + _ALIAS_USER))
       for (entity, norm), alias, stored in _ALIASES),
     *(Changed("0250", stored, _alias_of(entity, None), _alias_of(entity, alias))

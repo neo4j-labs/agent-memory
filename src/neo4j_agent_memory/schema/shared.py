@@ -34,7 +34,7 @@ class SchemaObject:
     """One index or constraint of the schema.
 
     `label` is the node label, or the relationship type when `relationship`.
-    `properties` are the properties indexed (one, for RANGE and VECTOR),
+    `properties` are the properties indexed (one for VECTOR),
     covered (FULLTEXT) or unique together (UNIQUE). `filters` are a VECTOR
     index's filterable properties. `variable` is the pattern variable the
     statement uses, kept so that the statements are exactly NAMS's.
@@ -67,7 +67,7 @@ class SchemaObject:
         props = [f"{v}.{p}" for p in self.properties]
         match self.kind:
             case SchemaKind.RANGE:
-                return f"CREATE INDEX {self.name} IF NOT EXISTS FOR {on} ON ({props[0]})"
+                return f"CREATE INDEX {self.name} IF NOT EXISTS FOR {on} ON ({', '.join(props)})"
             case SchemaKind.FULLTEXT:
                 return f"CREATE FULLTEXT INDEX {self.name} IF NOT EXISTS FOR {on} ON EACH [{', '.join(props)}]"
             case SchemaKind.UNIQUE:

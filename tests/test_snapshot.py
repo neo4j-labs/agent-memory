@@ -1,4 +1,4 @@
-"""Graph snapshots: what `snapshot_graph` writes, what `restore_graph` accepts, and the schema draft
+"""Graph snapshots: what `snapshot_graph` writes, what `restore_graph` accepts, and the schema version
 it records, on both backends."""
 
 from __future__ import annotations
@@ -158,26 +158,21 @@ async def test_restore_checks_the_target_schema(store, config, tmp_path):
         await other.close()
 
 
-@pytest.mark.parametrize("draft", [1, "absent"])
-async def test_a_snapshot_records_the_draft_and_one_of_another_draft_is_refused(store, config, tmp_path, draft):
-    """The header carries the source's schema draft, and restore_graph refuses a snapshot of another
-    draft as it refuses another version; a header with no draft (written before drafts) has none."""
+@pytest.mark.parametrize("draft", [1, None, 17])
+async def test_a_snapshot_has_no_draft_and_a_header_naming_one_is_refused(store, config, tmp_path, draft):
     memory = Memory(store, embedder=VocabEmbedder(), config=config)
     await populate(memory)
     path = tmp_path / "snap.jsonl"
     await snapshot_graph(store, path)
     header, *rest = path.read_text().splitlines()
     meta = json.loads(header)["meta"]
-    assert meta == {"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
-    if draft == "absent":
-        del meta["schemaDraft"]
-    else:
-        meta["schemaDraft"] = draft
+    assert meta == {"schemaVersion": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+    meta["schemaDraft"] = draft
     path.write_text("\n".join([json.dumps({**json.loads(header), "meta": meta}), *rest]) + "\n")
     target = await RelateStore.open(tmp_path / "target.rl")
     try:
         await Memory(target, config=config).setup()
-        with pytest.raises(SnapshotError, match=r"schemaDraft': \(" + ("1" if draft == 1 else "None") + r", 17\)"):
+        with pytest.raises(SnapshotError, match="rebuild"):
             await restore_graph(target, path)
     finally:
         await target.close()

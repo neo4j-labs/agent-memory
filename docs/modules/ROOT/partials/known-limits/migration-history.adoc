@@ -1,0 +1,9 @@
+[NOTE]
+.Known limit: history before migration
+====
+The first revision contains the content still present at migration.
+Earlier edits and writer attribution cannot be reconstructed.
+Version 1 recorded no withdrawals, tombstones or user erasure cutoffs.
+Restoring an older version 1 copy and migrating it gives the memories new identifiers and can bring forgotten data back.
+Check backups against your deletion records before restoring them.
+====

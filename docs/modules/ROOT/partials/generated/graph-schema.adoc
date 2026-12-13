@@ -2,13 +2,12 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 17
 :schema-label-count: 34
 :schema-written-label-count: 34
 :schema-relationship-type-count: 51
-:schema-index-count: 71
+:schema-index-count: 72
 :schema-constraint-count: 48
-:schema-statement-count: 119
+:schema-statement-count: 120
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -771,10 +770,10 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |on the schema record
 |The store's schema version.
 
-|`schemaDraft`
-|INTEGER
-|on the schema record, at schema version 2
-|The draft of schema version 2 the store was made with; a store of another draft is rebuilt.
+|`levelEntityKeys`
+|BOOLEAN
+|on the store record after upgrading from version 1
+|Keeps entity keys prefixed by level across reopen and recovery.
 
 |`embeddingModel`
 |STRING
@@ -4400,6 +4399,10 @@ A run selected when the set was created.
 |`idx_tombstone_identifier`
 |`Tombstone`
 |`identifier`
+
+|`idx_conversation_agent_started`
+|`Conversation`
+|`agentId`, `startedAt`
 
 |`idx_community_user`
 |`Community`

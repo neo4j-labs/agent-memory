@@ -1,6 +1,5 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 17,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -822,11 +821,11 @@
           "about": "The store's schema version."
         },
         {
-          "name": "schemaDraft",
-          "type": "INTEGER",
-          "present": "on the schema record, at schema version 2",
+          "name": "levelEntityKeys",
+          "type": "BOOLEAN",
+          "present": "on the store record after upgrading from version 1",
           "always": false,
-          "about": "The draft of schema version 2 the store was made with; a store of another draft is rebuilt."
+          "about": "Keeps entity keys prefixed by level across reopen and recovery."
         },
         {
           "name": "embeddingModel",
@@ -7197,6 +7196,19 @@
       "on": "Tombstone",
       "properties": [
         "identifier"
+      ],
+      "filters": [],
+      "options": {},
+      "writtenByLibrary": true
+    },
+    {
+      "name": "idx_conversation_agent_started",
+      "type": "range",
+      "entity": "node",
+      "on": "Conversation",
+      "properties": [
+        "agentId",
+        "startedAt"
       ],
       "filters": [],
       "options": {},

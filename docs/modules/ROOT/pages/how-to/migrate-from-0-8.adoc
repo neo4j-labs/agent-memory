@@ -183,6 +183,7 @@ A 1.0 `Memory` pointed at the 0.8 database cannot change it: with no 1.0 schema 
 === Copy what you want to keep
 
 There is no migration tool.
+Schema version 2 upgrades stores written at schema version 1 and stores provisioned by the hosted service. The Python 0.8 database has a different format.
 To keep 0.8's data, read it from the 0.8 database with Cypher and write it into a new 1.0 store through 1.0's own calls, which store it in 1.0's schema.
 This query reads every message of every conversation as 0.8.0 stores them:
 

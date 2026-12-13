@@ -202,7 +202,7 @@ _Also called_: sample store, for the store file the example writes.
 [[glossary-schema-version]]schema version::
 The version of the graph's labels, properties, indexes and constraints.
 A store records its version, and `setup()` refuses a store at a version other than the library's.
-While version 2 is in development the store also records the draft of it that it was made with, and a store of another draft is refused too.
+Version 2 has no draft number. A store made with a development draft needs rebuilding.
 xref:reference/schema-changelog.adoc[] lists the versions.
 
 [[glossary-scope]]scope (`Scope`)::

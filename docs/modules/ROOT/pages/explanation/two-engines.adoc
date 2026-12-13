@@ -25,7 +25,7 @@ The live Cypher blocks on these pages make the same point in your browser: they 
 
 *The schema.*
 `setup` creates the same labels, constraints and indexes, under the same names, on either engine, and records the same schema version and embedding size.
-On both, every write through a `Memory` is refused, before anything is written, while the store is recorded at another schema version than the library's, or at another draft of the version still being built (xref:reference/schema-changelog.adoc[]); reads are allowed.
+On both, every write through a `Memory` is refused, before anything is written, while the store is recorded at another schema version than the library's, or at a development draft (xref:reference/schema-changelog.adoc[]). Identifier lookup and graph snapshots also require the current version.
 A memory graph has the same shape on both, so a store can be moved from one to the other through the snapshot functions.
 
 *The store boundary.*

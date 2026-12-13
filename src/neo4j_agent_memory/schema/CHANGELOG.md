@@ -72,7 +72,43 @@ Added 2026-11-30 without a version change (ADR 0144; ADR 0059), for the outcome 
 
 Noted 2026-12-01, without a version change (ADR 0154; ADR 0059): with `extract.key_scope = "conversation"` (off by default), an entity the extract stage writes has a conversation part after its name, `<user>|<type>|<normName>|@c=<conversation id>`, and a qualified key keeps its property part after that (`...|@c=<conversation id>|<property>=<value>`). The user's own entity and entities stored with `add_entity` keep the three-part key. A part after the third is a conversation part when it begins with `@c=` and a property qualifier otherwise. One name and type can then be several live entities of one user, joined only by resolution's judge (`SAME_AS`). The judge's evidence item on such a pair may carry `"sources"`. The constraint on `Entity.key` is unchanged. Evidence: none yet. Cost to NAMS: no Go change; a backfill must leave every key of more than three parts as it is.
 
-## Version 2 (draft)
+## Version 2
+
+Version 2 adds space-based isolation, public memory identities and revisions,
+deletion records, provenance, workbench records, merge keys for parallel
+relationships and a composite range index on `Conversation(agentId, startedAt)`.
+The final schema record and graph snapshot header omit `schemaDraft`.
+Rebuild development stores. Restoring a development draft is refused.
+
+**Reaching version 2.** Call `setup()` on an empty store. Stop writers and
+take a native backup before calling `migrate()` on an existing store.
+One call takes a hosted-service store through version 1 and then version 2.
+The second step checks for duplicate and unusable keys before writing,
+establishes one persistent origin, assigns spaces and first revisions and
+rewrites entity keys while preserving ids and qualifiers. It fills in alias
+and relationship ids, replaces indexes on keys with uniqueness constraints,
+rebuilds the nine vector indexes and adds indexes. Search can miss results
+until the vector indexes finish rebuilding. Embeddings are reused.
+Pass `convert_judgements=True` to convert existing conversation judgements
+to verdicts. Repeat with the same options after an interruption. Only a
+completed step advances the version record.
+
+**Limits.** Shared records enter `org:` without curation. The first revision
+holds the content at migration. Earlier edits and writer stamps cannot be
+recovered. Version 1 had no withdrawals, tombstones or erasure cutoffs.
+Restoring an older copy before migrating can bring forgotten data back with
+new identifiers. Verify deletion history separately.
+
+**Cost to NAMS.** A workspace migration and writer and reader changes.
+Supply all ids on keyed nodes and relationships, write `space`, assign a
+public `identifier` on creation, preserve it on edit, mint a `rev` at each
+change and record provenance. Write tombstones for forget operations and
+filter reads by `space`. Workspaces using version 1 stay on it until upgraded.
+
+**Evidence.** ADR 0355 and `tests/test_schema_v2.py`, `tests/test_schema_manager.py`,
+`tests/test_snapshot.py` and `tests/test_relationship_keys.py`.
+
+### Development history
 
 Schema version 2 is built in steps and recorded, until it is final, as version 2 with a draft number (ADR 0241): the schema record holds `schemaDraft` beside `schemaVersion` (`v2.META_PROPERTIES`), every change to version 2's statements bumps `v2.SCHEMA_DRAFT`, and `setup()` and `migrate()` refuse a store recorded at version 2 with another draft (older, newer or none; only an integer is a draft) with `UpgradeRequiredError` saying to rebuild it (`v2.draft_refusal`). So does every write through a `Memory`, before anything is written, as it does for a store at another version (`manager.require_schema_record`); reads go through. A graph snapshot's header records the draft, and `restore_graph` refuses a snapshot of another draft (a header without one, written before drafts, has none). The module is `v2.py`: version 2's declarations, as a difference from version 1's table (`v1.SCHEMA_OBJECTS`), its draft rule, and its step from version 1 with that step's statements, which `manager.MIGRATIONS` names; the vocabulary every version is declared with is `shared.py`. ADR 0125's procedure and its five constraints are in draft 1.
 

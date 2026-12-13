@@ -41,7 +41,7 @@ async def levels(store, config):
                           {"id": "r-" + user, "space": "user:" + user, "user": user, "c": f"c-{user}",
                            "at": T0 + timedelta(days=i), "vector": axis(1)})
     for label in ("Fact", "Preference", "Decision"):
-        rows = [{"id": label + "-" + name, "space": space, "boundUserId": bound,
+        rows = [{"id": label + "-" + name, "identifier": label + "-" + name, "space": space, "boundUserId": bound,
                  "userId": name if name in ("u", "v") else None, "saidAt": T0 + timedelta(days=i),
                  "embedding": axis(1), "subject": "city", "predicate": "IS", "object": "Lisbon",
                  "text": "Lisbon " + name, "category": "travel", "preference": "Lisbon", "chosen": "Lisbon",
@@ -50,7 +50,8 @@ async def levels(store, config):
         await store.write(f"UNWIND $rows AS row CREATE (s:Statement:{label}) SET s += row", {"rows": rows})
     await store.write("UNWIND $rows AS row CREATE (e:Entity) SET e += row", {
         "rows": [{"id": "e-" + name, "space": key, "userId": name if name != "org" else None, "name": "Lisbon",
-                  "createdAt": T0, "type": "City", "embedding": axis(1)}
+                  "createdAt": T0, "type": "City", "embedding": axis(1),
+                  "identifier": "e-" + name, "key": key + "|city|lisbon"}
                  for name, key in (("u", "user:u"), ("v", "user:v"), ("org", "org:"))]})
     return memory
 

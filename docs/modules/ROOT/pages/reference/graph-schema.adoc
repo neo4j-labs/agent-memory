@@ -5,7 +5,7 @@ include::partial$generated/graph-schema.adoc[tag=count]
 include::partial$unreleased.adoc[]
 
 {product} stores its memory as a property graph: nodes with labels, relationships with types, and properties on both.
-This page lists the graph the library writes at schema version {schema-version} (draft {schema-draft}), the current one: the labels, the relationship types and the labels they connect, the properties of each, and the indexes and constraints that `setup()` creates.
+This page lists the graph the library writes at schema version {schema-version}, the current one: the labels, the relationship types and the labels they connect, the properties of each, and the indexes and constraints that `setup()` creates.
 The same schema is used on Neo4j and on embedded Relate; <<engines>> says what differs.
 
 The tables are generated from the library's code: the labels, relationship types, indexes and constraints from the schema module that `setup()` runs, and what is written from the library's Cypher statements.
@@ -117,7 +117,7 @@ include::partial$generated/graph-schema.adoc[tag=constraints]
 
 == The schema record
 
-The store records its schema version, the draft of it while the version is in development, and the embedding configuration it was set up with, on one `PipelineMeta` node whose `id` is `schema` and whose `workspaceId` is the empty string.
+The store records its schema version and the embedding configuration it was set up with, on one `PipelineMeta` node whose `id` is `schema` and whose `workspaceId` is the empty string.
 `setup()` reads it to decide whether to create the schema, check it, or refuse the store; xref:reference/schema-changelog.adoc[] says what it does in each case.
 `embeddingModel` is recorded only once `embedding.model` is set.
 

@@ -371,7 +371,8 @@ class ExtractStage:
             scope = Scope("", workspace_id=scope.workspace_id)
         params = scope.params()
         targets = [(m.id, tokens(m.content)) for m in window.targets]
-        keys = [entity_key(scope, c.type, c.name, level="workspace" if levels else None) for c in output.candidates]
+        key_level = await memory._entity_level(scope)
+        keys = [entity_key(scope, c.type, c.name, level=key_level) for c in output.candidates]
         if self.by_conversation:  # ADR 0154: the user's own entity keeps its user-level key
             from neo4j_agent_memory._render import is_user
 

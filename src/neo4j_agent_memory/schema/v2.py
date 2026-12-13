@@ -1,10 +1,5 @@
-"""Schema version 2, as a draft (ADR 0241): its declarations, its draft rule, and the step that
-brings a version 1 store to it, with that step's statements.
-
-Version 2 is a draft until it is finalised. Until then the store records `schemaDraft` beside
-`schemaVersion`; every change to the declarations below bumps `SCHEMA_DRAFT`, so that a store or
-snapshot built at an earlier draft is never mistaken for the current one, and a store at another
-draft is rebuilt, not migrated.
+"""Schema version 2 and its resumable upgrade from version 1 (ADR 0355).
+Development drafts are rebuilt, never treated as stores at the final version.
 
 Version 2 is declared as a difference from version 1 (`v1.SCHEMA_OBJECTS`): its keys replace
 NAMS's range index on the same label and property, because neither engine creates a uniqueness
@@ -42,10 +37,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
 
 SCHEMA_VERSION = 2
-SCHEMA_DRAFT = 17
-
-# The schema record's properties: version 1's and, until version 2 is finalised, its draft.
-META_PROPERTIES = (*v1.META_PROPERTIES, "schemaDraft")
+META_PROPERTIES = v1.META_PROPERTIES
 
 # Properties version 2 adds to labels version 1 has, written by every statement that creates the
 # node and backfilled by the step from version 1 (ADR 0250). Like `v1.CORE_ADDED_PROPERTIES`, the
@@ -55,7 +47,7 @@ MEMORY_REVISION_LABEL = "MemoryRevision"
 EARLIER_REVISION = "EARLIER_REVISION"
 ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
     "Alias": ("id", "userId"),
-    "PipelineMeta": ("origin",),
+    "PipelineMeta": ("origin", "levelEntityKeys"),
     "SkillVersion": ("rev", "parentRevs", "revAt"),
     **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
     MEMORY_REVISION_LABEL: (
@@ -210,7 +202,7 @@ REPLACED_INDEXES: dict[str, tuple[SchemaObject, ...]] = {
 }
 
 # ADR 0249: the range indexes the gate shows a statement scans without and seeks with, on both
-# engines; the statements are in the schema changelog's "Version 2 (draft)" entry. Of ADR 0249's
+# engines; the statements are in the schema changelog's "Version 2" entry. Of ADR 0249's
 # candidates, `Message(conversationId, index)` and `Entity(userId, normName)` removed no scan on
 # either engine, so they are left out; ADR 0250's `Alias(userId)` serves DELETE_USER_ALIASES.
 # Draft 2 adds the trace task's fulltext index.
@@ -220,6 +212,7 @@ ADDED_INDEX_OBJECTS: tuple[SchemaObject, ...] = (
     *(SchemaObject(f"idx_{label.lower()}_space", SchemaKind.RANGE, label, ("space",), "n")
       for label in SPACE_INDEX_LABELS),
     SchemaObject("idx_tombstone_identifier", SchemaKind.RANGE, "Tombstone", ("identifier",), "t"),
+    SchemaObject("idx_conversation_agent_started", SchemaKind.RANGE, "Conversation", ("agentId", "startedAt"), "c"),
     SchemaObject("idx_community_user", SchemaKind.RANGE, "Community", ("userId",), "cm"),
     SchemaObject("idx_entitypath_user", SchemaKind.RANGE, "EntityPath", ("userId",), "p"),
     SchemaObject("idx_reflection_user", SchemaKind.RANGE, "Reflection", ("userId",), "r"),
@@ -279,12 +272,12 @@ async def check_node_keys(store: GraphStore) -> None:
         raise SchemaError(f"nodes missing required key properties ({counts})")
 
 
-def upgrade_from_v1_statements(dimensions: int) -> tuple[str, ...]:
+def upgrade_from_v1_statements(dimensions: int, *, relations: Iterable[str] = ()) -> tuple[str, ...]:
     """The DDL of the step from version 1, each statement idempotent: for each key, drop the range
     index it replaces and create its constraint; then the added indexes."""
     statements: list[str] = []
-    for constraint in KEY_CONSTRAINT_OBJECTS:
-        statements += [index.drop_statement() for index in REPLACED_INDEXES[constraint.name]]
+    for constraint in (*KEY_CONSTRAINT_OBJECTS, *additional_relationship_keys(relations)):
+        statements += [index.drop_statement() for index in REPLACED_INDEXES.get(constraint.name, ())]
         statements.append(constraint.statement())
     for vector in SPACE_VECTORS.values():
         statements.extend((vector.drop_statement(), vector.statement(dimensions)))
@@ -294,32 +287,23 @@ def upgrade_from_v1_statements(dimensions: int) -> tuple[str, ...]:
 # --- The draft (ADR 0241) ------------------------------------------------------------------------
 
 
-def record_fields(version: int) -> dict[str, int | None]:
-    """What the schema record holds besides the version and the embedding settings, for a store
-    recorded at `version`: version 2's draft, and no draft for any other version."""
-    return {"schemaDraft": SCHEMA_DRAFT if version == SCHEMA_VERSION else None}
-
-
 def draft_refusal(version: int, draft: object) -> UpgradeRequiredError | None:
-    """The refusal of a store recorded at version 2 with another draft than this library's, older,
-    newer or none (only an integer is a draft); None for any other store."""
-    if version != SCHEMA_VERSION or (type(draft) is int and draft == SCHEMA_DRAFT):
+    """Reject all development drafts, even one with a malformed draft number."""
+    if version != SCHEMA_VERSION or draft is None:
         return None
-    recorded = "no draft number" if draft is None else f"draft {draft!r}"
     return UpgradeRequiredError(
-        f"The store is at schema version {SCHEMA_VERSION} with {recorded}, and this library's is draft {SCHEMA_DRAFT}",
-        "rebuild the store: setup() on an empty store, then load the data again (a draft of version 2 is "
-        "not migrated to another draft)",
+        f"The store is at schema version {SCHEMA_VERSION} with draft {draft!r}",
+        "rebuild the store: setup() on an empty store, then load the data again",
     )
 
 
 # --- The step from version 1 -------------------------------------------------------------------------
 
 STEP_DESCRIPTION = (
-    f"Bring a version 1 store to schema version 2, draft {SCHEMA_DRAFT}: refuse while a key holds duplicate "
+    "Bring a version 1 store to schema version 2: refuse while a key holds duplicate "
     "values, give every alias its id and userId, replace NAMS's range index on each key with a uniqueness "
     "constraint, backfill relationship ids, retire Skill.namespace, assign spaces, rebuild vector indexes, "
-    "assign public identifiers and revisions, record the store origin and add indexes."
+    "assign public identifiers and revisions, prefix entity keys, record the store origin and add indexes."
 )
 
 
@@ -345,12 +329,10 @@ def _duplicate_values(key: SchemaObject) -> str:
 # Per key, by constraint name.
 DUPLICATE_KEYS: dict[str, str] = {key.name: _duplicate_values(key) for key in KEY_CONSTRAINT_OBJECTS}
 
-# Aliases written before version 2 have no `id` (nor `userId`). Those whose `entityId` or `norm` is
-# present but not a string have no id to derive, so the step refuses them; one missing either is
-# left without an id.
+# A missing or malformed part leaves an alias without a usable key.
 MALFORMED_ALIASES = (
-    "MATCH (a:Alias) WHERE a.id IS NULL AND ((a.entityId IS NOT NULL AND NOT a.entityId IS :: STRING) "
-    "OR (a.norm IS NOT NULL AND NOT a.norm IS :: STRING)) RETURN count(a) AS n"
+    "MATCH (a:Alias) WHERE a.id IS NULL AND (NOT a.entityId IS :: STRING NOT NULL "
+    "OR NOT a.norm IS :: STRING NOT NULL) RETURN count(a) AS n"
 )
 # The others, a page at a time: the check reads every page; the backfill reads the first until none is left.
 ALIASES_WITHOUT_ID = (
@@ -364,15 +346,17 @@ ALIAS_IDS_HELD = "UNWIND $ids AS id MATCH (a:Alias {id: id}) RETURN a.id AS id, 
 ALIAS_IDS_WRITE = (
     "UNWIND $rows AS row MATCH (a:Alias {entityId: row.entityId, norm: row.norm}) WHERE a.id IS NULL "
     "OPTIONAL MATCH (e:Entity {id: row.entityId}) WITH row, a, count(e) AS entities, collect(e.userId)[0] AS userId "
-    "SET a.id = row.id, a.userId = CASE WHEN entities > 0 THEN userId ELSE a.userId END"
+    "SET a.id = row.id, a.userId = CASE WHEN entities > 0 THEN userId ELSE a.userId END "
+    "WITH a SET a.space = coalesce('user:' + a.userId, 'org:')"
 )
 
 
-async def upgrade_from_v1(store: GraphStore, dimensions: int, *, relations: Iterable[str] = ()) -> None:
-    """Version 1 to version 2's draft: refuse, changing nothing, what would make a constraint fail;
-    give every alias its id and its entity's userId (ADR 0250); then each key's constraint in place
-    of NAMS's range index (ADR 0242), and the indexes the plan gate shows are used (ADR 0249)."""
+async def upgrade_from_v1(
+    store: GraphStore, dimensions: int, *, relations: Iterable[str] = (), convert_judgements: bool = False,
+) -> None:
+    """Read-only preflight followed by resumable changes, with application writers stopped."""
     found = [*await _duplicate_keys(store, relations), *await _alias_refusals(store)]
+    entities = await _entity_keys(store, found)
     for kind, expr in _BACKFILL_IDS.items():
         rows = await store.read(f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL AND ({expr}) IS NULL "
                                 "RETURN count(r) AS missing", {})
@@ -384,18 +368,96 @@ async def upgrade_from_v1(store: GraphStore, dimensions: int, *, relations: Iter
             f"duplicate or unusable values: {'; '.join(found)}. Remove or correct them, then call migrate() "
             "again; the store stays at schema version 1, unchanged by this step"
         )
+    await create_origin(store)
+    await store.write(f"MATCH {_STORE} SET m.levelEntityKeys = true", {})
+    await _backfill_spaces(store)
+    await _backfill_memories(store)
+    for start in range(0, len(entities), BACKFILL_BATCH):
+        await store.write("UNWIND $batch AS row MATCH (e:Entity {id:row.id}) "
+                          "WITH e, row ORDER BY size(row.key) DESC SET e.key = row.key",
+                          {"batch": entities[start:start + BACKFILL_BATCH]})
     await _backfill_alias_ids(store)
     for kind, expr in _BACKFILL_IDS.items():
         match = f"MATCH (a)-[r:{kind}]->(b) WHERE r.id IS NULL "
         while await store.read(match + "RETURN 1 AS found LIMIT 1", {}):
             await store.write(match + f"WITH a, r, b LIMIT $limit SET r.id = {expr}", {"limit": BACKFILL_BATCH})
-    await _backfill_memories(store)
-    await _backfill_spaces(store)
     await _retire_skill_namespaces(store)
-    for statement in upgrade_from_v1_statements(dimensions):
+    for statement in upgrade_from_v1_statements(dimensions, relations=relations):
         await store.write(statement, {})
-    await ensure_relationship_keys(store, relations)
-    await create_origin(store)
+    if convert_judgements:
+        await _backfill_verdicts(store)
+
+
+async def _entity_keys(store: GraphStore, found: list[str]) -> list[dict]:
+    """Replace only the escaped owner part. Preserve qualified and conversation suffixes.
+
+    A legacy user named `p:alice` owns a key that Alice may need. Move longer
+    old prefixes first so the existing uniqueness constraint holds throughout.
+    """
+    changes = []
+    prospective: Counter[str] = Counter()
+    ids: Counter[str] = Counter()
+    bad = offset = 0
+    while rows := await store.read(
+        "MATCH (e:Entity) RETURN e.id AS id, e.key AS old, e.name AS name, e.type AS kind, "
+        "e.userId AS userId, e.space AS space ORDER BY id SKIP $skip LIMIT $limit",
+        {"skip": offset, "limit": BACKFILL_BATCH},
+    ):
+        offset += len(rows)
+        for row in rows:
+            if not isinstance(row["id"], str) or not row["id"]:
+                bad += 1
+                continue
+            ids[row["id"]] += 1
+            user = row["userId"]
+            space = row["space"] or ("user:" + user if user else "org:")
+            owner = {"user": "p:", "agent": "a:", "org": "w:"}.get(space.partition(":")[0])
+            if owner is None:
+                bad += 1
+                continue
+            prefix = keys._key_part(owner + space.partition(":")[2])
+            old = row["old"]
+            if isinstance(old, str) and old.count("|") >= 2:
+                suffix = old.partition("|")[2]
+            elif old is None and isinstance(row["kind"], str) and isinstance(row["name"], str):
+                kind = row["kind"].strip().lower()
+                name = keys.normalise_name(row["name"])
+                if not kind or not name:
+                    bad += 1
+                    continue
+                suffix = keys._key_part(kind) + "|" + keys._key_part(name)
+            else:
+                bad += 1
+                continue
+            key = prefix + "|" + suffix
+            prospective[key] += 1
+            if old != key:
+                changes.append({"id": row["id"], "key": key})
+    for prop, counts in (("id", ids), ("key", prospective)):
+        duplicates = [n for n in counts.values() if n > 1]
+        if duplicates:
+            found.append(_held("Entity", prop, len(duplicates), sum(duplicates)))
+    if bad:
+        found.append(f"Entity.key: no usable key for {bad} nodes")
+    return sorted(changes, key=lambda r: len(r["key"]), reverse=True)
+
+
+async def _backfill_verdicts(store: GraphStore) -> None:
+    """Convert each stored conversational judgement once, leaving its original fields intact."""
+    batch = (
+        "MATCH (c:Conversation) WHERE c.judgedVerdict IS NOT NULL "
+        "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(v:Verdict) WHERE v.id = 'v1:' + c.id } "
+        "WITH c LIMIT $limit "
+    )
+    params = {"limit": BACKFILL_BATCH}
+    while await store.read(batch + "RETURN 1 AS found LIMIT 1", params):
+        await store.write(
+            batch + "CREATE (v:Verdict {id:'v1:' + c.id, source:'judge'}) "
+            "SET v.value = CASE c.judgedVerdict WHEN 'succeeded' THEN 'success' WHEN 'failed' THEN 'failure' "
+            "WHEN 'partial' THEN 'partial' ELSE 'cannot_tell' END, v.model = c.judgedModel, "
+            "v.prompt = c.judgedPrompt, v.score = c.judgedScore, v.rationale = c.judgedReason, "
+            "v.createdAt = coalesce(c.judgedAt,c.updatedAt,c.createdAt,datetime()) "
+            "MERGE (c)-[:HAS_VERDICT]->(v)", params)
 
 
 async def _retire_skill_namespaces(store: GraphStore) -> None:
@@ -494,6 +556,13 @@ async def _backfill_memories(store: GraphStore) -> None:
     for label in ("SkillVersion", *MEMORY_LABELS):
         missing = "n.rev IS NULL"
         assignments = "n.rev = coalesce(n.rev, row.rev)"
+        latest = ""
+        if label == "Skill":
+            # Use the current version's revision on the first assignment. A
+            # restart must never overwrite a skill revision already recorded.
+            latest = "OPTIONAL MATCH (n)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sv.id = n.latestVersionId "
+            assignments = ("n.rev = coalesce(n.rev, sv.rev, row.rev), "
+                           "n.parentRevs = coalesce(n.parentRevs, sv.parentRevs)")
         if label != "SkillVersion":
             missing += " OR n.identifier IS NULL"
             assignments += (
@@ -507,20 +576,16 @@ async def _backfill_memories(store: GraphStore) -> None:
                 break
             await store.write(
                 batch + "WITH collect(n) AS nodes UNWIND range(0, size(nodes) - 1) AS i "
-                "WITH nodes[i] AS n, $rows[i] AS row SET " + assignments,
+                "WITH nodes[i] AS n, $rows[i] AS row " + latest + "SET " + assignments,
                 {"rows": [keys.mint() for _ in range(count["n"])], "limit": count["n"]},
             )
 
-    # Version nodes existed before public IDs. Restore their ancestry and use the
-    # current version's revision on the skill itself.
-    await store.write(
-        "MATCH (sv:SkillVersion)-[:SUPERSEDES]->(prev:SkillVersion) "
-        "WHERE sv.parentRevs IS NULL WITH sv, collect(prev.rev) AS parents SET sv.parentRevs = parents", {}
-    )
-    await store.write(
-        "MATCH (sk:Skill)-[:HAS_VERSION]->(sv:SkillVersion) WHERE sk.latestVersionId = sv.id "
-        "SET sk.rev = sv.rev, sk.parentRevs = sv.parentRevs", {}
-    )
+        if label == "SkillVersion":
+            # Preserve the version ancestry that existed before public ids.
+            await store.write(
+                "MATCH (sv:SkillVersion)-[:SUPERSEDES]->(prev:SkillVersion) "
+                "WHERE sv.parentRevs IS NULL WITH sv, collect(prev.rev) AS parents SET sv.parentRevs = parents", {}
+            )
 
 
 async def _backfill_spaces(store: GraphStore) -> None:

@@ -247,7 +247,7 @@ A coroutine: call it with `await`.
 |The store declares a `read_only` that is not a bool.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at another draft of this version, which is rebuilt rather than migrated.
+|The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated.
 
 |===
 
@@ -317,7 +317,7 @@ A coroutine: call it with `await`.
 |A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock given to `Memory` returned a naive `datetime`. Nothing is written.
@@ -524,8 +524,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier or revision is unavailable, forgotten, unreadable or from another origin.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
 |`TypeError`
 |`identifier` must be a string.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Identifier lookup requires a store at the current schema version.
 
 |`ValueError`
 |A scope names an invalid space.
@@ -974,8 +980,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
 |`TypeError`
 |The identifier or scope has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Forgetting a memory by identifier requires the current schema version.
 
 |`ValueError`
 |The reason, requester or revision is invalid.
@@ -1049,7 +1061,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The reason or requester id is invalid, or the scope combines incompatible deletion targets.

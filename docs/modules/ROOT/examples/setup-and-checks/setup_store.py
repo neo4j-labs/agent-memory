@@ -25,7 +25,7 @@ async def main() -> None:
         print("constraints:", [row["name"] for row in constraints])
         record = await memory.store.read(
             "MATCH (p:PipelineMeta {id: 'schema'}) "
-            "RETURN p.schemaVersion AS version, p.schemaDraft AS draft, p.embeddingModel AS model, "
+            "RETURN p.schemaVersion AS version, p.embeddingModel AS model, "
             "p.embeddingDimensions AS dimensions",
             {},
         )

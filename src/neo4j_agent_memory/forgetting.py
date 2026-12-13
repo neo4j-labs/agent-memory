@@ -219,8 +219,10 @@ async def _retired_here(memory: Memory, scope: Scope, identifier: str) -> bool:
 async def forget_memory(memory: Memory, scope: Scope, identifier: str, *, reason: str,
                         rev: str | None, by: str | None) -> None:
     from neo4j_agent_memory._lookup import find_memory
+    from neo4j_agent_memory.schema.manager import require_schema_record
 
     memory._writable()
+    await require_schema_record(memory.store)
     scope._check_enabled(memory.config)
     if not isinstance(identifier, str):
         raise TypeError("identifier must be a string")

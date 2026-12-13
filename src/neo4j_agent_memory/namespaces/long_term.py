@@ -53,7 +53,7 @@ class LongTermMemory:
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
             level = "workspace" if self._m.config.agents.enabled else None
-            key = entity_key(scope, entity_type, name, level=level)
+            key = entity_key(scope, entity_type, name, level=await self._m._entity_level(scope))
             agent = scope.agent_id
             writer = scope
             if level:

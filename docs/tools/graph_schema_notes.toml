@@ -609,7 +609,7 @@ id = { type = "STRING", present = "always", about = "Which record: `schema`, `st
 workspaceId = { type = "STRING", present = "always", about = "Always the empty string." }
 nextStatement = { type = "INTEGER", present = "on a pending forget job", about = "The index of the next statement of the whole-user forget list to run; the job is found by the existing `(id, workspaceId)` uniqueness constraint and becomes an erasure record when the deletion finishes." }
 schemaVersion = { type = "INTEGER", present = "on the schema record", about = "The store's schema version." }
-schemaDraft = { type = "INTEGER", present = "on the schema record, at schema version 2", about = "The draft of schema version 2 the store was made with; a store of another draft is rebuilt." }
+levelEntityKeys = { type = "BOOLEAN", present = "on the store record after upgrading from version 1", about = "Keeps entity keys prefixed by level across reopen and recovery." }
 embeddingModel = { type = "STRING", present = "on the schema record, once a model is configured", about = "The embedding model the store was set up with (`embedding.model`)." }
 embeddingDimensions = { type = "INTEGER", present = "on the schema record", about = "The embedding size the vector indexes were created with." }
 stage = { type = "STRING", present = "on cursors", about = "The write stage." }

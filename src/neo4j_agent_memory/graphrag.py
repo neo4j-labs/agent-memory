@@ -302,7 +302,8 @@ class MemoryKGWriter(KGWriter):
             skipped[reason] += n
 
         candidates = checked.candidates
-        keys = [entity_key(scope, c.type, c.name) for c in candidates]
+        key_level = await memory._entity_level(scope)
+        keys = [entity_key(scope, c.type, c.name, level=key_level) for c in candidates]
         async with memory._scoped_write(scope) as commit:
             vectors = await memory._embed([f"{c.name}: {c.description}" if c.description else c.name for c in candidates])
             rows = [
