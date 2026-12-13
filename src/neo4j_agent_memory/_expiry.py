@@ -36,4 +36,3 @@ async def _purge(memory: Memory, key: str) -> None:
     ]
     await memory._prepare_write(ops)
     await memory.store.write_batch(ops)
-

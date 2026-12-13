@@ -163,4 +163,3 @@ def test_migration_from_bolt(args, kwargs):
         MemoryClient(*args, **kwargs)
     assert "docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc" in str(exc.value)
     assert KEY not in str(exc.value)
-

@@ -318,4 +318,3 @@ async def replay(memory, principal, grants, entries, *, team_id=None):
             else:
                 replies.append(Ack(data["id"], result))
     return replies
-

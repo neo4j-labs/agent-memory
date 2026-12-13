@@ -112,4 +112,3 @@ RELATIONSHIPS = {
     "USES_ONTOLOGY": "".split(),
     "HAS_CRITERIA": "".split(),
 }
-
