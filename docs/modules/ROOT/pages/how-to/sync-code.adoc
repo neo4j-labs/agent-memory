@@ -99,7 +99,7 @@ After the first search times out, the next search uses the same wrapper without 
 
 [source,python]
 ----
-include::example$sync-code/timeout.py[tags=timeout]
+include::example$sync-code/timeout.py[tags=**]
 ----
 
 [source,text]
