@@ -23,6 +23,7 @@ from neo4j_agent_memory.errors import (
     NotFoundError,
     ProcessingError,
     ReadOnlyError,
+    RemoteError,
     SchemaError,
     ScopeError,
     LocalStoreError,
@@ -132,6 +133,7 @@ __all__ = [
     "NotFoundError",
     "Preference",
     "ReadOnlyError",
+    "RemoteError",
     "Relationship",
     "SchemaError",
     "SchemaStatus",
@@ -167,3 +169,10 @@ __all__ = [
     "ToolCallStatus",
 ]
 
+
+def __getattr__(name: str):
+    if name == "MemoryClient":
+        from neo4j_agent_memory.nams import MemoryClient
+
+        return MemoryClient
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
