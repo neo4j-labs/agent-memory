@@ -171,16 +171,75 @@ async def test_entity_budget_never_separates_curated_claim(store, config, tmp_pa
 
 
 async def test_workbench_metadata_and_no_agent_run_disclosure(store, config, tmp_path):
+    from neo4j_agent_memory.spaces import grants_agent_wide
+    from neo4j_agent_memory.write.graphrag_extract import schema_text
+
     memory = await server(store, config)
     workspace = Scope.workspace()
     await memory.agents.create(workspace, "desk", name="Desk", criteria=["old"])
     await memory.agents.update(workspace, "desk", criteria=["new"])
     await memory.agents.create(workspace, "other", name="Hidden agent", criteria=["never"])
+    for key in ("assigned", "default", "hidden"):
+        ontology = await memory.ontologies.create(workspace, key, name=key, schema=schema_text("general"), source="test")
+        if key == "default":
+            await memory.ontologies.set_default(workspace, key)
+        else:
+            await memory.ontologies.assign(workspace, "desk" if key == "assigned" else "other",
+                                           ontology.latest_revision.id)
     await seed(memory)
     path = tmp_path / "slice"
-    await session(memory).slices.export(path=path)
+    await session(memory, grants_agent_wide("desk")).slices.export(path=path)
     _, rows = read(path)
     assert not any("Message" in r.get("labels", ()) or "Conversation" in r.get("labels", ()) for r in rows)
     assert [r["props"]["criteria"] for r in rows if "CriteriaRevision" in r.get("labels", ())] == [["new"]]
     assert [r["key"] for r in rows if "Agent" in r.get("labels", ())] == ["desk"]
+    assert {r["key"] for r in rows if "Ontology" in r.get("labels", ())} == {"assigned", "default"}
+    assert {r["props"]["ontologyId"] for r in rows if "OntologyRevision" in r.get("labels", ())} == {
+        "assigned", "default"}
     assert "Hidden agent" not in path.read_text()
+    restricted = {"Agent", "CriteriaRevision", "Ontology", "OntologyRevision"}
+    pins = [r["key"] for r in rows if restricted.intersection(r.get("labels", ()))]
+    for users in (["sam"], ["sam", "lee"]):
+        grants = grants_user_agent("sam", "desk") + tuple(Grant("user:" + u, "write") for u in users[1:])
+        info = await session(memory, grants).slices.export(path=path, users=users, pinned=pins)
+        assert set(info.withdrawn) == set(pins)
+        _, rows = read(path)
+        assert not any(restricted.intersection(r.get("labels", ())) for r in rows)
+        assert {r["props"]["userId"] for r in rows if "Message" in r.get("labels", ())} == set(users)
+
+
+async def test_interrupted_upgrade_cannot_export(store, config, tmp_path):
+    from neo4j_agent_memory import UpgradeRequiredError
+    from neo4j_agent_memory.slices import SessionSlices
+    from support.schema_stores import make_version_1_store
+
+    await make_version_1_store(store)
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    with pytest.raises(UpgradeRequiredError):
+        await memory.setup()
+    context = SessionContext("pull", "", "desk", "old-store", Principal("desk", "agent"),
+                             grants_user_agent("sam", "desk"))
+    path = tmp_path / "unmigrated.jsonl"
+    with pytest.raises(UpgradeRequiredError):
+        await SessionSlices(memory, context).export(path=path)
+    assert not path.exists()
+
+
+async def test_user_erasure_during_selection_never_publishes_stale_bytes(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory._slice_export import _Selection
+
+    memory = await server(store, config.with_values({"forget.batch_nodes": 10}))
+    await memory.remember(A, [{"role": "user", "content": "private text"}])
+    select = _Selection.select
+
+    async def erase_before_publish(selection, **kwargs):
+        await select(selection, **kwargs)
+        assert any(label == "Message" for label, _ in selection.nodes)
+        # A batched job can finish between two reads of the same export.
+        await memory.forget(Scope("sam"))
+
+    monkeypatch.setattr(_Selection, "select", erase_before_publish)
+    path = tmp_path / "interrupted"
+    with pytest.raises(VisibilityError, match="erasure"):
+        await session(memory).slices.export(path=path, users=["sam"])
+    assert not path.exists()

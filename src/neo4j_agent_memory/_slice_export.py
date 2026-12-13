@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
-    FORMAT, RESERVED, VERSION, SliceBudget, SliceInfo, encoded, require, string, write,
+    FORMAT, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, require, string, write,
 )
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.spaces import check
+from neo4j_agent_memory.spaces import _agent_wide, check
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -91,7 +91,7 @@ class _Selection:
         key = props[Q.snapshot_key(label)]
         self.nodes[label, key] = dict(t="node", labels=labels, key=key, props=props)
 
-    async def select(self) -> None:
+    async def select(self, *, agent_metadata: bool) -> None:
         users = self.header["users"]
         agent = self.header["agent"]
         spaces = tuple(self.header["spaces"])
@@ -115,13 +115,16 @@ class _Selection:
                     {**visible.params, "agent": agent}):
                 self._add(row)
 
-        for clause in (
+        metadata = (
             "MATCH (n:Agent {id:$agent})",
             "MATCH (a:Agent {id:$agent})-[:HAS_CRITERIA]->(n:CriteriaRevision) WHERE n.revision=a.criteriaRevision",
             "MATCH (:Agent {id:$agent})-[:USES_ONTOLOGY]->(n:OntologyRevision)",
             "MATCH (o:Ontology {workspaceDefault:true})-[:HAS_REVISION]->(n:OntologyRevision) "
             "WITH n ORDER BY n.revision DESC LIMIT 1",
             "UNWIND $revisions AS id MATCH (n:Ontology)-[:HAS_REVISION]->(:OntologyRevision {id:id})",
+        ) if agent_metadata else ()
+        for clause in (
+            *metadata,
             "UNWIND $skills AS id MATCH (s:Skill {id:id})-[:HAS_VERSION]->(n:SkillVersion) "
             "WHERE n.id=s.publishedVersionId",
             "UNWIND $versions AS id MATCH (:SkillVersion {id:id})-[:HAS_STEP|HAS_COMPONENT]->(n)",
@@ -164,20 +167,7 @@ class _Selection:
                 allowed = RELATIONSHIPS.get(kind, RELATIONSHIPS["RELATED_TO"])
                 row["props"] = {k: v for k, v in props.items() if k in allowed}
                 self.links.append((source, target, dict(t="rel", sourceLabel=source_label, targetLabel=target_label, **row)))
-                if kind in ("HAS_VERSION", "HAS_COMPONENT") or (kind == "HAS_STEP" and source_label == "SkillVersion"):
-                    self.parts[source].add(target)
-                if kind == "ALIAS_OF" or (kind in ("ABOUT", "GROUNDED_IN") and
-                                          self.nodes[source]["props"].get("space") == "org:"):
-                    self.parts[target].add(source)
-
-    def closure(self, key: tuple) -> set:
-        result = {key}
-        stack = [key]
-        while stack:
-            for child in self.parts[stack.pop()] - result:
-                result.add(child)
-                stack.append(child)
-        return result
+                group_link(self.parts, self.nodes, source, target, kind)
 
     def _rank(self, key: tuple) -> tuple:
         label, i = key
@@ -201,7 +191,7 @@ class _Selection:
         for key in sorted(roots, key=self._rank):
             if key in taken:
                 continue
-            group = self.closure(key) - taken
+            group = closure(self.parts, {key}) - taken
             if len(taken) + len(group) > budget.max_items:
                 break
             extra = sum(len(encoded(self.nodes[k])) for k in group)
@@ -224,7 +214,7 @@ class _Selection:
             matched = wanted.intersection((k[1], r["props"].get("identifier")))
             if matched:
                 found.update(matched)
-                included.update(self.closure(k))
+                included.update(closure(self.parts, {k}))
         records = [self.nodes[k] for k in sorted(taken)] + [self.nodes[k] for k in sorted(included - taken)]
         records += [r for a, b, r in self.links if a in included and b in included]
         records += [dict(t="withdrawn", id=i) for i in pinned if i not in found]
@@ -246,12 +236,21 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
     if not isinstance(budget, SliceBudget):
         raise TypeError("budget must be a SliceBudget")
     await require_schema_record(memory.store)
+    # Selection spans several reads. Serialize transactional deletion, and let
+    # the batch eraser signal even a job that starts and ends during selection.
+    async with memory._flush_lock(), memory._forget.flush():
+        return await _export(memory, context, named, teams, pins, budget, personal_vectors, path)
+
+
+async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...], teams: set[str],
+                  pins: tuple[str, ...], budget: SliceBudget, personal_vectors: bool, path: Path) -> SliceInfo:
     if "team:*" in teams:
         teams.remove("team:*")
         teams.update(r["space"] for r in await memory._read(
             "MATCH (n) WHERE n.space STARTS WITH 'team:' RETURN DISTINCT n.space AS space", {}))
     if set(named) & await memory._forget.excluded_users():
         raise VisibilityError("cannot export a user while erasure is pending")
+    prior = await forgetting.erasures(memory, named)
     meta = await memory._read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
     require(memory.origin and meta, "setup is required before export")
     now = memory._now()
@@ -259,9 +258,13 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
                   origin=memory.origin, sliceId="sl-" + keys.new_id(), agent=context.agent_id,
                   users=list(named), spaces=["org:", "agent:" + context.agent_id, *sorted(teams),
                                              *("user:" + u for u in named)],
-                  issuedAt=now, expiresAt=now + timedelta(days=cfg.ttl_days), complete=True,
+                  issuedAt=now, expiresAt=now + timedelta(days=memory.config.slices.ttl_days), complete=True,
                   personalVectors=personal_vectors, budget=dict(max_items=budget.max_items, max_bytes=budget.max_bytes))
     selection = _Selection(memory, header)
-    await selection.select()
-    records = selection.records(pins, budget) + await _deletions(memory, header)
+    await selection.select(agent_metadata=_agent_wide(context))
+    ledger = await _deletions(memory, header)
+    if (set(named) & await memory._forget.excluded_users()
+            or prior != {r["user"]: r["at"] for r in ledger if r["t"] == "erasure"}):
+        raise VisibilityError("user erasure overlapped export")
+    records = selection.records(pins, budget) + ledger
     return write(path, header, records)

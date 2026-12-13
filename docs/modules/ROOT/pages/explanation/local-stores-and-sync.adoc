@@ -20,7 +20,10 @@ Relations travel when both ends are selected.
 The selection then considers remaining curated items and workspace-published skills.
 When the next group exceeds either limit, selection stops before that group.
 
-The agent's own items, published skills, current criteria, assigned ontology revision and workspace default ontology are outside this budget.
+The agent's own items and published skills are outside this budget.
+The agent record, current criteria, assigned ontology revision and workspace default ontology also travel outside the budget when the key has agent-wide access.
+That requires a read on the agent's space and a `user:*` read, which may be limited to numbers.
+Access to a list of individual users leaves those records out of the slice, even when the list names every user the agent currently serves.
 So are teams the key can read, including every team for a wildcard read.
 The personal part includes the named users' conversations with this agent and their personal memory.
 An agent item still bound to a particular user travels only when the request names that user.

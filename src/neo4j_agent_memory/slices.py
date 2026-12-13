@@ -12,6 +12,7 @@ from neo4j_agent_memory.scope import SessionContext
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
+    from neo4j_agent_memory.remote import PullRequest
 
 __all__ = ["SliceBudget", "SliceInfo", "apply", "read_info"]
 
@@ -40,13 +41,18 @@ async def pinned(memory: Memory) -> tuple[str, ...]:
 
 async def apply(memory: Memory, path: str | Path) -> SliceInfo:
     """Validate a complete slice before replacing the cached graph in one transaction."""
+    return await _apply(memory, path, None)
+
+
+async def _apply(memory: Memory, path: str | Path, request: PullRequest | None) -> SliceInfo:
     if not memory.config.local.enabled:
         raise ConfigError("applying a slice requires local.enabled")
     from neo4j_agent_memory._slice_apply import refresh
 
     memory._writable()
-    async with memory._flush_lock(), memory._serial("local"):
-        return await refresh(memory, Path(path))
+    async with (memory._serial("local-write"), memory._serial("outbox"),
+                memory._flush_lock(), memory._serial("local")):
+        return await refresh(memory, Path(path), request)
 
 
 class SessionSlices:

@@ -67,6 +67,24 @@ def string(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip()) and "*" not in value
 
 
+def group_link(parts: dict, nodes: dict, source: tuple, target: tuple, kind: str) -> None:
+    """Children that travel with a selected or pinned item, shared by export and validation."""
+    if kind in ("HAS_VERSION", "HAS_COMPONENT") or (kind == "HAS_STEP" and source[0] == "SkillVersion"):
+        parts[source].add(target)
+    if kind == "ALIAS_OF" or (kind in ("ABOUT", "GROUNDED_IN") and nodes[source]["props"].get("space") == "org:"):
+        parts[target].add(source)
+
+
+def closure(parts: dict, roots: set) -> set:
+    result = set(roots)
+    stack = list(roots)
+    while stack:
+        for child in parts[stack.pop()] - result:
+            result.add(child)
+            stack.append(child)
+    return result
+
+
 def _default(value: Any) -> dict:
     if timestamp(value):
         return {"$datetime": value.isoformat()}

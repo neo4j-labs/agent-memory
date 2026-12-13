@@ -194,3 +194,40 @@ async def test_derived_output_removed_at_refresh(store, cache, config, tmp_path)
     assert not await cache.store.read("MATCH (s:Statement) RETURN s.id", {})
     assert await cache.store.read("MATCH (m:Message) RETURN m.syncState AS state", {}) == [{"state": "local"}]
     assert not await cache.store.read("MATCH (t:Tombstone) RETURN t.id", {})
+
+
+async def test_refresh_does_not_replace_a_slice_during_an_admitted_write(cache, config, tmp_path, monkeypatch):
+    import asyncio
+    from neo4j_agent_memory import local
+    from test_slices_export import A
+
+    now = NOW
+    memory = await server(await RelateStore.open(tmp_path / "source.rl"), config, clock=lambda: now)
+    try:
+        path = tmp_path / "slice"
+        await session(memory).slices.export(path=path, users=["sam"])
+        await cache.slices.apply(path)
+        now += timedelta(minutes=1)
+        await memory.remember(A, [{"role": "user", "content": "pulled", "id": "same"}])
+        await session(memory).slices.export(path=path, users=["sam"])
+        admitted, proceed = asyncio.Event(), asyncio.Event()
+        authorize = local.authorize
+
+        async def pause(memory, op, args):
+            await authorize(memory, op, args)
+            if op == "short_term.add_messages":
+                admitted.set()
+                await proceed.wait()
+
+        monkeypatch.setattr(local, "authorize", pause)
+        writing = asyncio.create_task(cache.remember(A, [{"role": "user", "content": "local", "id": "same"}]))
+        await asyncio.wait_for(admitted.wait(), timeout=5)
+        applying = asyncio.create_task(cache.slices.apply(path))
+        await asyncio.sleep(0)
+        proceed.set()
+        await asyncio.wait_for(writing, timeout=5)
+        with pytest.raises(LocalStoreError, match="collides"):
+            await asyncio.wait_for(applying, timeout=5)
+        assert await cache.store.read("MATCH (m:Message) RETURN m.content AS content", {}) == [{"content": "local"}]
+    finally:
+        await memory.close()

@@ -11,7 +11,7 @@ from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.queries import Workbench as W
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check, readable
+from neo4j_agent_memory.spaces import _agent_wide, check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -28,7 +28,7 @@ def _read_agent(scope: Scope, agent_id: str) -> None:
     required_id(agent_id, "agent_id")
     if isinstance(scope, _SessionScope):
         check(scope, "read", "agent:" + agent_id)
-        if any(s.space == "user:*" for s in readable(scope)):
+        if _agent_wide(scope._session):
             return
     elif scope._wide == "workspace" or (scope._wide == "agent" and scope.agent_id == agent_id):
         return

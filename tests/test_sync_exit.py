@@ -175,6 +175,8 @@ async def test_forged_scope_writer_and_level(sync):
 
 
 async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
+    from neo4j_agent_memory.slices import SliceBudget
+
     await seed(sync.server)
     await sync.local.slices.pull(sync.remote, users=["sam"])
     before = await dump(sync.local.store)
@@ -196,8 +198,21 @@ async def test_hostile_slices_rejected_before_any_mutation(sync, tmp_path):
                 with pytest.raises((RemoteError, LocalStoreError)):
                     await sync.local.slices.pull(remote, users=["sam"])
                 assert await dump(sync.local.store) == before, case
-        # A valid file through the very same endpoint must apply, ruling out transport-only failures.
+        # A well-formed response for a *different request* must also be refused.
+        for changes in [
+            {"users": ["sam", "lee"], "spaces": [*original[0]["spaces"], "user:lee"]},
+            {"personalVectors": True},
+            {"budgetedNodes": 0, "budgetedBytes": 0},
+        ]:
+            body = b"".join(encoded(r) for r in [dict(original[0], **changes), *original[1]])
+            with pytest.raises(LocalStoreError):
+                await sync.local.slices.pull(remote, users=["sam"])
+            assert await dump(sync.local.store) == before
         body = target.read_bytes()
+        with pytest.raises(LocalStoreError, match="requested budget"):
+            await sync.local.slices.pull(remote, users=["sam"], budget=SliceBudget(0, 0))
+        assert await dump(sync.local.store) == before
+        # A valid file through the very same endpoint must apply, ruling out transport-only failures.
         assert (await sync.local.slices.pull(remote, users=["sam"])).slice_id == original[0]["sliceId"]
 
 
@@ -378,6 +393,47 @@ async def test_zero_budget_keeps_a_pin_until_the_server_withdraws_it(sync, tmp_p
                                       {"id": decision.id}) == [{"space": "quarantine:"}]
         with pytest.raises(NotFoundError):
             await local.lookup(A, decision.identifier)
+    finally:
+        await local.close()
+
+
+async def test_expired_cache_purges_and_pushes_pending_work_before_refresh(sync, tmp_path):
+    from neo4j_agent_memory.slices import record
+
+    fact = await sync.server.long_term.add_fact(A, "Clinic", "opens", "Friday", level="agent")
+    path = tmp_path / "expiry.rl"
+    local = Memory(await RelateStore.open(path), clock=sync.clock, config=sync.local.config)
+    try:
+        await local.setup()
+        info = await local.slices.pull(sync.remote, users=["sam"])
+        assert await local.lookup(A, fact.identifier)
+        await local.remember(Scope("sam", "sent", agent_id="desk"),
+                             [{"id": "accepted", "role": "user", "content": "first"}])
+        assert (await local.outbox.push(sync.remote)).applied == 1
+        await local.remember(Scope("sam", "unsent", agent_id="desk"),
+                             [{"id": "pending", "role": "user", "content": "second"}])
+        pending = await entries(local, ["pending"])
+        assert len(pending) == 1 and len(await entries(local, ["applied"])) == 1
+    finally:
+        await local.close()
+    before = await dump(sync.server.store)
+    sync.clock.now = info.expires_at + timedelta(seconds=1)
+    local = Memory(await RelateStore.open(path), clock=sync.clock, config=sync.local.config)
+    try:
+        await local.setup()
+        assert (await record(local))["expired"]
+        assert not await local.store.read(
+            "MATCH (n) WHERE n.syncState IN ['pulled','derived'] OR n.id IN ['accepted','sent'] RETURN n.id", {})
+        assert await entries(local, ["applied", "pending"]) == pending
+        with pytest.raises(LocalStoreError, match="expired"):
+            await local.lookup(A, fact.identifier)
+        assert await dump(sync.server.store) == before
+        fresh = await local.slices.pull(sync.remote, users=["sam"])
+        assert fresh.push_report.applied == 1 and not (await record(local)).get("expired")
+        assert await local.lookup(A, fact.identifier)
+        assert await local.store.read(
+            "MATCH (m:Message {syncState:'pulled'}) RETURN m.id AS id ORDER BY id", {}) == [
+                {"id": "accepted"}, {"id": "pending"}]
     finally:
         await local.close()
 
