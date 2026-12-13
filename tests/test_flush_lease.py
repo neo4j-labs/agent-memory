@@ -192,6 +192,87 @@ async def test_graph_snapshot_preserves_progress_but_no_worker_claims(store, tmp
     await claims.release()
 
 
+@pytest.mark.parametrize("step", ["distill", "outcome", "community_summaries", "summarize"])
+async def test_peer_released_between_discovery_and_claim_does_not_repeat_model_calls(store, monkeypatch, step):
+    from test_community_summaries import ON as summaries, llm, partitioned
+    from test_write_summarize import ON, model, say
+
+    if step == "community_summaries":
+        config, fake = summaries, llm()
+    elif step == "summarize":
+        config, fake = ON.with_values({"summarize.period_conversations": 1, "summarize.min_conversations": 1}), model()
+    elif step == "outcome":
+        config = MemoryConfig().with_values({"outcome.enabled": True, "outcome.conversations": True,
+                                             "outcome.min_messages": 1})
+        fake = ScriptedLLM(lambda _: '{"verdict":"succeeded","score":1.0,"reason":"Done."}')
+    else:
+        config, fake = CONFIG, ScriptedLLM(distill_reply)
+    first, peer = Memory(store, config=config, llm=fake), Memory(store, config=config, llm=fake)
+    await first.setup()
+    if step == "community_summaries":
+        await partitioned(first)
+    elif step == "summarize":
+        await say(first, "alice", "a", 2)
+        await say(first, "alice", "b", 2)
+    else:
+        await seed(first)
+    original = FlushLeases._claim
+    completed = None
+
+    async def interleave(self, key, record, identity):
+        nonlocal completed
+        prefix = "analysis:" if step in ("community_summaries", "summarize") else "stage:"
+        if self.memory is first and completed is None and record.startswith(prefix + step + ":"):
+            before = len(fake.calls)
+            await peer.flush()
+            completed = len(fake.calls)
+            assert completed > before
+        return await original(self, key, record, identity)
+
+    monkeypatch.setattr(FlushLeases, "_claim", interleave)
+    await first.flush()
+    assert completed and completed == len(fake.calls)
+    assert await active(store) == []
+
+
+async def _finish_analysis_before_claim(first, peer, monkeypatch, step):
+    original = FlushLeases._claim
+    completed = []
+
+    async def interleave(self, key, record, identity):
+        if self.memory is first and not completed and record.startswith(f"analysis:{step}:"):
+            completed.append((await peer.flush()).stage(step))
+        return await original(self, key, record, identity)
+
+    monkeypatch.setattr(FlushLeases, "_claim", interleave)
+    result = (await first.flush()).stage(step)
+    assert len(completed) == 1 and completed[0].windows == 1
+    assert result.windows == 0
+    return result
+
+
+async def test_retention_rechecks_an_analysis_completed_after_discovery(store, monkeypatch):
+    from test_retention import AGE, days, memory_of, message
+
+    first, peer = memory_of(store, AGE), memory_of(store, AGE)
+    await first.setup()
+    await message(first, "alice", "old", days(600))
+    await message(first, "alice", "new", days(0))
+    result = await _finish_analysis_before_claim(first, peer, monkeypatch, "retention")
+    assert not result.written.get("demoted") and not result.written.get("archived")
+
+
+async def test_communities_recheck_a_partition_completed_after_discovery(neo4j_store, monkeypatch):
+    from graph_seed import groups
+    from test_communities import ON, TWO_GROUPS
+
+    first, peer = Memory(neo4j_store, config=ON), Memory(neo4j_store, config=ON)
+    await first.setup()
+    await groups(first, "alice", TWO_GROUPS)
+    result = await _finish_analysis_before_claim(first, peer, monkeypatch, "communities")
+    assert result.written == {"users_current": 1}
+
+
 async def test_processes_share_a_neo4j_store(neo4j_store):
     model = Paused()
     first = Memory(neo4j_store, config=CONFIG, llm=model)

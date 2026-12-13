@@ -402,10 +402,8 @@ class SummarizeStage:
                 plan = await self._plan(run, space, {r["id"]: r for r in prior})
                 await self._apply(run, plan)
             return
-        stored: dict[str, list[dict[str, Any]]] = {}
         reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
-        for row in await memory._read(reflections, selection.params()):
-            stored.setdefault(row["userId"], []).append(row)
+        stored = {row["userId"] for row in await memory._read(reflections, selection.params())}
         conversations = await memory._read(
             selection.query(Q.FLUSH_CONVERSATIONS, Q.FLUSH_SCOPED_CONVERSATIONS), selection.params())
         users = run.selection.users([*stored, *(row["userId"] for row in conversations)])
@@ -415,7 +413,9 @@ class SummarizeStage:
                 continue
             try:
                 with run.user_work(user):
-                    plans.append(await self._plan(run, user, {r["id"]: r for r in stored.get(user, [])}))
+                    # A peer can finish between discovery and this claim.
+                    prior = await memory._read(Q.USER_REFLECTIONS_IN_SCOPE, (selection.scope or Scope(user)).params())
+                    plans.append(await self._plan(run, user, {r["id"]: r for r in prior}))
             except UserForgotten:
                 run.drop("the user is being forgotten")
         for plan in plans:
