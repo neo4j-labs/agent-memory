@@ -177,7 +177,8 @@ class StageRun:
         """Write delayed work, recording in this report when a whole-user forget won instead."""
         written = await self.memory._write_for_user(user_id, ops)
         if not written:
-            self.drop("the user is being forgotten", n)
+            lost = self.budget is not None and user_id in self.budget.leases.superseded
+            self.drop("the flush claim was lost" if lost else "the user is being forgotten", n)
         return written
 
     def report(self) -> StageReport:

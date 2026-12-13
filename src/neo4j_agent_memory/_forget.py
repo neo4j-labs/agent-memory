@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-
-from neo4j_agent_memory.errors import ScopeError
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GraphStore
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.write.leases import FlushLeases
 
 _FORGET_PREFIX = "forget:"
 _JOB_PAGE = 100
@@ -30,6 +33,7 @@ class ForgetJobs:
     def __init__(self, store: Callable[[], GraphStore], batch_nodes: int | None, now: Callable[[], datetime]) -> None:
         self.now = now
         self._local_holders: set[str] = set()
+        self._leases: ContextVar[FlushLeases | None] = ContextVar("flush_leases", default=None)
         self._store = store
         self.batch_nodes = batch_nodes
         self._active_jobs: set[str] = set()
@@ -78,15 +82,17 @@ class ForgetJobs:
         return self._active_jobs | self._during_flush | {row["id"][len(_FORGET_PREFIX):] for row in rows}
 
     @asynccontextmanager
-    async def flush(self, holder: str | None = None) -> AsyncIterator[None]:
+    async def flush(self, leases: FlushLeases | None = None) -> AsyncIterator[None]:
         self._flushes += 1
-        if holder is not None:
-            self._local_holders.add(holder)
+        token = self._leases.set(leases)
+        if leases is not None:
+            self._local_holders.add(leases.holder)
         try:
             yield
         finally:
-            if holder is not None:
-                self._local_holders.remove(holder)
+            self._leases.reset(token)
+            if leases is not None:
+                self._local_holders.remove(leases.holder)
             self._flushes -= 1
             if not self._flushes:
                 self._during_flush.clear()
@@ -106,7 +112,8 @@ class ForgetJobs:
 
     async def write(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *, delayed: bool,
                     intent: _WriteIntent | None = None) -> bool:
-        if self.batch_nodes is None:
+        leases = self._leases.get() if delayed else None
+        if self.batch_nodes is None and leases is None:
             await self.store.write_batch(ops)
             return True
         finished = asyncio.get_running_loop().create_future()
@@ -116,6 +123,8 @@ class ForgetJobs:
             hidden = await (self.blocked(user) if delayed else self.hidden(user))
             if hidden or user in self._active_jobs or (intent is not None and intent.forgotten):
                 return False
+            if leases is not None:
+                return await leases.commit(user, ops)
             await self.store.write_batch(ops)
             return True
         finally:

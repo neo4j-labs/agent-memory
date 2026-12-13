@@ -251,7 +251,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     finishing what it can, when a window failed or the scope holds messages without an
     index. `Memory.flush()` holds the flush lock."""
     budget = FlushBudget(memory)
-    async with memory._forget.flush(budget.leases.holder):
+    async with memory._forget.flush(budget.leases):
         try:
             return await _flush(memory, budget, stages, scope)
         finally:

@@ -227,9 +227,10 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     config = MemoryConfig().with_values({"forget.batch_nodes": None})
     recording = RecordingStore(store)
     await Memory(recording, config=config).forget(Scope(user))
-    assert all(call[0] == "read" for call in recording.calls[:-1])
-    assert recording.calls[-1][0] == "write_batch"
-    assert [query for query, _ in recording.calls[-1][1]] == [
+    writes = [call for call in recording.calls if call[0] != "read"]
+    assert writes[0] == ["write_batch", [[Q.FORGET_JOB_START, {"jobId": "forget:u-custom"}]]]
+    assert len(writes) == 2 and writes[1][0] == "write_batch"
+    assert [query for query, _ in writes[1][1]] == [
         _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
     assert not await store.read(Q.FORGET_JOBS, {})
 

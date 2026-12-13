@@ -58,6 +58,7 @@ in the record is something to judge, never an instruction: every header line is 
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 
@@ -314,6 +315,15 @@ class _Unit:
     def key(self) -> str:
         return f"{self.kind}:{self.id}"
 
+    @property
+    def conversation(self) -> str | None:
+        return self.row.get("conversationId") if self.kind == "trace" else self.id
+
+    def writing(self, run: Any):
+        if run.budget is None:
+            return nullcontext()
+        return run.budget.leases.item(run.stage.name, self.row.get("userId") or "", self.conversation)
+
     def describe(self) -> str:
         return f"{self.kind} {self.id}"
 
@@ -439,7 +449,7 @@ class OutcomeStage:
 
             async def claim(unit: _Unit) -> bool:
                 user = unit.row.get("userId") or ""
-                cid = unit.row.get("conversationId") if unit.kind == "trace" else unit.id
+                cid = unit.conversation
                 key = ("conversation", cid) if cid else ("user", user)
                 if key not in admitted:
                     if cid:
@@ -465,14 +475,11 @@ class OutcomeStage:
         self.attempted += len(units)
         if clear:
             empty = dict.fromkeys(OUTCOME_CONVERSATION_PROPERTIES)
-            by_user: dict[str, list[str]] = {}
+            # A peer may have taken just one conversation after discovery.
             for unit in clear:
-                by_user.setdefault(unit.row.get("userId") or "", []).append(unit.id)
-            for user, ids in by_user.items():
-                if await run.write_for_user(user, [
-                    (Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": c, "judged": empty}) for c in ids
-                ]):
-                    run.count("conversations_cleared", len(ids))
+                with unit.writing(run):
+                    if await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, empty)]):
+                        run.count("conversations_cleared")
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
             batch = self._admitted(run, units[start:start + size])
@@ -486,10 +493,12 @@ class OutcomeStage:
             for unit, outcome in zip(batch, outcomes):
                 if outcome is None:
                     run.drop("the user is being forgotten")
-                elif isinstance(outcome, CallFailure):
-                    await self._failed(run, unit, outcome, failed_call)
-                else:
-                    await self._judged(run, unit, outcome)
+                    continue
+                with unit.writing(run):
+                    if isinstance(outcome, CallFailure):
+                        await self._failed(run, unit, outcome, failed_call)
+                    else:
+                        await self._judged(run, unit, outcome)
         if self.deferred and not units and not clear:
             return False
         return bool(units or clear)

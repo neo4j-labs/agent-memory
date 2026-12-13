@@ -417,6 +417,12 @@ class RetentionStep:
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
         if not await run.write_for_user(user, ops):
+            run.written = before
+            # A peer took over after discovery. Keep these reads alongside
+            # any newer ones, but never restore reads lost to an erasure.
+            if (recorded is not None and memory._retrievals is not None and run.budget is not None
+                    and user in run.budget.leases.superseded and await run.admits(user)):
+                _merge_back(memory._retrievals, user, recorded)
             return None
         return True
 

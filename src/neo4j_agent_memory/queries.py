@@ -1100,7 +1100,8 @@ _LEASE_ROW = (
     # An erase job can start after discovery and before this claim. Check again
     # in the claim statement so the worker does not start stale delayed work.
     "WITH p OPTIONAL MATCH (job:PipelineMeta {id: $jobId, workspaceId: ''}) "
-    "RETURN job.nextStatement AS erasing, p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
+    "RETURN job.nextStatement AS erasing, job.erasedAt AS erasedAt, "
+    "p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
     "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
@@ -1114,6 +1115,22 @@ FLUSH_CLAIM = (
 # A GraphStore wrapper with only the public protocol has no write-with-result.
 FLUSH_CLAIM_READ = (
     "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) WHERE p.leaseHolder = $leaseHolder " + _LEASE_ROW
+)
+# Lock the same job key as whole-user forget, then the claimed cursor. A
+# failed predicate must abort *all* subsequent statements in write_batch.
+# The existing PipelineMeta unique key provides the same transaction abort
+# as replay's head check. A lock with no erasure history is transient.
+FLUSH_GUARD = (
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.id = j.id WITH j "
+    "OPTIONAL MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
+    "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
+    "WITH j, p "
+    "FOREACH (_ IN CASE WHEN p.leaseHolder = $leaseHolder AND j.nextStatement IS NULL "
+    "AND (j.erasedAt = $priorErasure OR (j.erasedAt IS NULL AND $priorErasure IS NULL)) "
+    # Relate checks uniqueness at commit, so use the permanent schema key,
+    # never the job key that this statement can remove.
+    "THEN [] ELSE [1] END | CREATE (:PipelineMeta {id: 'schema', workspaceId: ''})) "
+    "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
 )
 FLUSH_RELEASE = (
     "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
@@ -3973,7 +3990,9 @@ AGENT_REFLECTIONS = (
 AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
     "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
 ).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
-AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(_in_user("c"), "coalesce(c.agentId,'') = $agentId")
+AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(
+    _in_user("c"), "coalesce(c.agentId,'') = $agentId"
+).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
 AGENT_REFLECTION_GROUNDING = (
     "MATCH (r:Reflection {id:$reflectionId}) WHERE r.space = $space "
     "UNWIND $sourceIds AS source MATCH (t:Reflection|Observation {id:source}) WHERE t.space = $space "

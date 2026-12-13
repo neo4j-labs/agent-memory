@@ -187,7 +187,10 @@ async def test_a_flush_that_writes_after_another_memorys_forget_leaves_nothing(s
     assert await count(store, "MATCH (s:Statement {conversationId: 'c1'}) RETURN count(s) AS n") == 0
     assert await count(store, "MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'stage:' RETURN count(p) AS n") == 0
     assert await count(store, "MATCH (n {userId: 'u1'}) RETURN count(n) AS n") == 0
-    assert any("forgotten again" in note for report in result.stages for note in report.notes)
+    # Conversation deletion removed the cursor while the model ran. Drop
+    # its result before writing anything, without a second deletion pass.
+    assert result.deferred and ("distill", "c1") in result.held
+    assert result.stage("distill").dropped == {"the flush claim was lost": 1}
 
 
 # --- The entity-resolution judge (the isolation and models reviews' major) -------------------

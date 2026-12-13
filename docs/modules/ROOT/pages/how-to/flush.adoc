@@ -120,6 +120,11 @@ A flush releases its claims on exit, including on error or cancellation.
 After a crash, a peer can resume at expiry.
 Keep clocks in sync and set the duration longer than a pass including model retries.
 If a claim expires during work, two workers can pay for the same calls.
+A worker checks ownership and the user's erasure record in the same transaction that writes its results.
+If a peer took the claim or erased the user while the model was running, the old worker drops that output and leaves the peer's progress intact.
+A batch of judgements checks each conversation separately.
+For an agent's period or recurring reflection, the worker also claims the users whose conversations supply the summary.
+If a worker loses a retention claim to a peer, it keeps the buffered retrieval counts for the next pass. Erasing the user clears these counts.
 Leases provide no fairness or ordering guarantee.
 
 == Run or reset one stage directly

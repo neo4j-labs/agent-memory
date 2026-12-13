@@ -97,6 +97,12 @@ def before_leases(calls: list[Any], expected: list[str]) -> list[Any]:
             assert next(iterator) == ["read", Q.FLUSH_CLAIM_READ,
                                       {"recordId": record, "leaseHolder": holder, "jobId": job}]
             claimed.append(record)
+        elif call[0] == "write_batch" and call[1] and call[1][0][0] == Q.FLUSH_GUARD:
+            params = call[1][0][1]
+            assert holder and params["leaseHolder"] == holder
+            assert params["recordId"] in claimed and params["priorErasure"] is None
+            assert params["jobId"].startswith("forget:")
+            before.append(["write_batch", call[1][1:]])
         elif call[0] == "write" and call[1] == Q.FLUSH_RELEASE:
             assert holder and call[2] == {"ids": sorted(set(claimed)), "leaseHolder": holder}
             holder = None

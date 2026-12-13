@@ -131,6 +131,7 @@ async def test_forget_sends_one_list_whatever_the_switches():
             expected = [list(Q.forget_statements(scope))]
             if scope.conversation_id is None:
                 expected[0].append(Q.FORGET_JOB_DELETE)
+                expected.insert(0, [Q.FORGET_JOB_START])
             assert await sent(BASE, scope) == expected == await sent(on, scope), scope
         # 19 and 15 of the decisions track, then the graph rows' five deletes (merged 2026-11-27) and
         # rows 21a, 21b and G6's three (suggestions, betweenness, neighbourhood embeddings; ADR 0100).
@@ -317,6 +318,70 @@ async def test_forget_waits_for_a_different_memorys_live_lease(store):
         stage.release.set()
         await asyncio.wait_for(asyncio.gather(processing, erasing), 30)
     assert await store.read("MATCH (n {userId: 'alice'}) RETURN count(n) AS n", {}) == [{"n": 0}]
+
+
+async def test_single_transaction_erase_protects_cross_level_deletion_plan(store, monkeypatch):
+    from test_forget_write_barrier import DelayedStage
+    from neo4j_agent_memory.write import runner
+
+    class CrossLevelStage(DelayedStage):
+        async def write(self, run, window, output):
+            return [("CREATE (:Statement:Fact {id:'late', boundUserId:'alice', space:'agent:a'})", {})]
+
+    now = T0
+    config = BASE.with_values({"agents.enabled": True, "flush.lease_seconds": 1, "forget.batch_nodes": None})
+    worker = Memory(store, config=config, clock=lambda: now)
+    eraser = Memory(store, config=config, clock=lambda: now)
+    await worker.setup()
+    await worker.remember(Scope("alice", conversation_id="c", agent_id="a"), [
+        {"role": "user", "content": "delayed work"}])
+    stage = CrossLevelStage("late")
+    processing = asyncio.create_task(runner.flush(worker, stages=[stage]))
+    prepare = eraser._forget_transaction_ops
+
+    async def interleave(scope, context):
+        ops = await prepare(scope, context)
+        # The erase has already enumerated dependencies and their tombstones.
+        stage.release.set()
+        await asyncio.wait_for(processing, 10)
+        return ops
+
+    monkeypatch.setattr(eraser, "_forget_transaction_ops", interleave)
+    try:
+        await asyncio.wait_for(stage.started.wait(), 10)
+        now += timedelta(seconds=2)
+        await asyncio.wait_for(eraser.forget(Scope("alice")), 30)
+    finally:
+        stage.release.set()
+        await asyncio.gather(processing, return_exceptions=True)
+    assert not await store.read("MATCH (s:Statement {boundUserId:'alice'}) RETURN s.id AS id", {})
+    assert not await store.read(Q.FORGET_JOBS, {})
+
+
+@pytest.mark.parametrize("batch_nodes", [None, 3])
+async def test_expired_worker_cannot_publish_after_peer_erases_user(store, batch_nodes):
+    from test_forget_write_barrier import DelayedStage
+    from neo4j_agent_memory.write import runner
+
+    now = T0
+    config = BASE.with_values({"flush.lease_seconds": 1, "forget.batch_nodes": batch_nodes})
+    worker = Memory(store, config=config, clock=lambda: now)
+    eraser = Memory(store, config=config, clock=lambda: now)
+    await worker.setup()
+    await worker.remember(Scope("alice", conversation_id="c"), [{"role": "user", "content": "delayed work"}])
+    stage = DelayedStage("late")
+    processing = asyncio.create_task(runner.flush(worker, stages=[stage]))
+    try:
+        await asyncio.wait_for(stage.started.wait(), 10)
+        now += timedelta(seconds=2)
+        await asyncio.wait_for(eraser.forget(Scope("alice")), 30)
+        assert not processing.done()
+        assert not await store.read(Q.FLUSH_USER_LEASES, {"userId": "alice"})
+    finally:
+        stage.release.set()
+        result = await asyncio.wait_for(processing, 10)
+    assert await store.read("MATCH (n {userId: 'alice'}) RETURN count(n) AS n", {}) == [{"n": 0}]
+    assert result.stage("distill").windows == 0
 
 
 @pytest.mark.parametrize("batched", [False, True])

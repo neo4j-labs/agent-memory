@@ -431,6 +431,10 @@ class Memory:
         else:
             async with self._flush_lock():
                 if scope.conversation_id is None:
+                    # Pause peers before discovering cross-level dependencies.
+                    # Data deletion, tombstones and completion still commit
+                    # together. Retry an interrupted forget to finish the job.
+                    await self._write_metadata([(Q.FORGET_JOB_START, self._forget._key(scope.user_id))])
                     await self._forget.wait_for_leases(scope.user_id)
                 async with self._scoped_write(scope) as commit:
                     await commit(await self._forget_transaction_ops(scope, context))
