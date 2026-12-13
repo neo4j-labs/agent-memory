@@ -83,7 +83,7 @@ Use `await remote.identify()` to check the agent, users and workspace origin bef
 |Library and API revisions, schema version, embedding model and dimensions, origin, authenticated agent and bound users.
 
 |`POST /v1/slices`
-|One streamed, newline-delimited JSON file for the authorized spaces, requested users and available pinned items. The file lists withdrawn IDs.
+|One streamed, newline-delimited JSON file for the authorized spaces, requested users and available pinned items. The file lists withdrawn IDs. The token determines the agent. The server ignores any `agent_id` in the request body.
 
 |`POST /v1/journal`
 |One acknowledgement per entry, in increasing sequence order. The server checks each operation against the token's grants.

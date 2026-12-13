@@ -9,6 +9,7 @@ The server decides what the agent may receive.
 The header names the server's store origin, the agent, the selected users and the exact spaces represented in the file.
 It carries no grants.
 The local database keeps its own store origin.
+End-to-end tests exercise pull, offline writes, push and refresh against the reference server backed by Neo4j and by Relate. They do not test the hosted service.
 
 == Selection and size
 
