@@ -605,7 +605,7 @@ class ResolveStage:
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
                         if reviewed_by == "judge" else mint("resolve"))
         now = memory._now()
-        ops = await merge_ops(memory, scope, source, target, identity, now)
+        ops, alias_count = await merge_ops(memory, scope, source, target, identity, now)
         if review is not None:
             # A human decision keeps the exact evidence and confidence of the pending pair.
             props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
@@ -626,7 +626,7 @@ class ResolveStage:
         if not await run.write_for_user(scope.user_id, ops):
             return False
         run.count("merges")
-        run.count("aliases", len(norms))
+        run.count("aliases", alias_count)
         return True
 
     async def _judge(self, run: Any, scope: Scope, e: Mapping[str, Any], best: Scored, kind: str, *,
@@ -698,7 +698,7 @@ class ResolveStage:
 
 
 async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], target: Mapping[str, Any],
-                    identity: Mapping[str, Any], now: Any) -> list[tuple[str, dict[str, Any]]]:
+                    identity: Mapping[str, Any], now: Any) -> tuple[list[tuple[str, dict[str, Any]]], int]:
     """Copy relations and aliases, then retain provenance on the merged-away entity.
 
     Used by resolution and by assignment when the destination key is already held.
@@ -733,7 +733,7 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
     if norms:
         rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
         ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
-    return ops
+    return ops, len(norms)
 
 
 def survivor(a: Mapping[str, Any], b: Mapping[str, Any], origins: Mapping[str, Any]) -> tuple[Any, Any]:

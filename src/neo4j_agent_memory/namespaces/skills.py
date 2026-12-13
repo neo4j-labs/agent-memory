@@ -88,7 +88,7 @@ class SkillsMemory:
 
     async def _row(self, scope: Scope, skill_id: str) -> dict:
         rows = await self._m._read(Q.WorkbenchSkills.SKILL, {"id": required_id(skill_id, "skill_id")})
-        if not rows or not _access(self._m, scope, rows[0]["skill"]["space"]):
+        if not rows or rows[0]["version"].get("emptied") or not _access(self._m, scope, rows[0]["skill"]["space"]):
             raise NotFoundError("no such skill")
         return rows[0]
 
@@ -116,7 +116,8 @@ class SkillsMemory:
 
         check_count(limit, "limit")
         f = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
-        query = ("MATCH (s:Skill) WHERE s.agentId IS NOT NULL AND " + f.visible("s", "Skill") +
+        query = ("MATCH (s:Skill) WHERE s.agentId IS NOT NULL AND coalesce(s.retiredReason, '') <> 'forgotten' AND "
+                 + f.visible("s", "Skill") +
                  " RETURN s.id AS id, s.createdAt AS at ORDER BY at DESC, id LIMIT $limit")
         rows = await self._m._read(query, {**f.params, "limit": limit})
         return [await self.get(scope, row["id"]) for row in rows]
@@ -212,8 +213,8 @@ class SkillsMemory:
                       "now": self._m._now(), "status": "published" if audience else "unpublished"}
             ops = [(Q.WorkbenchSkills.PUBLISH, params)]
             if skill["space"] == "org:" and space != "org:":
-                ops.append(withdrawal_op(self._m, identifier=skill["identifier"], rev=skill["rev"],
-                                         space="org:", by=principal, by_kind=kind))
+                ops.append(await withdrawal_op(self._m, identifier=skill["identifier"], rev=skill["rev"],
+                                               space="org:", by=principal, by_kind=kind))
             await self._m._write_metadata(ops)
             # A reviewer may withdraw a workspace publication without holding a
             # read grant on the agent to which it returns.

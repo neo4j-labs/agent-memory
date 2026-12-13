@@ -2656,6 +2656,21 @@ Written: When a statement changes, or when a concurrent revision is received.
 |===
 |Property |Type |Present |What it holds
 
+|`boundUserId`
+|STRING
+|on an emptied, bound statement head
+|The user binding that still restricts access to retained revisions.
+
+|`userId`
+|STRING
+|on an emptied, bound agent summary head
+|The user whose conversations support the summary.
+
+|`conversationId`
+|STRING
+|on an emptied head restricted to a conversation
+|The owning conversation for visibility and deletion.
+
 |`space`
 |STRING
 |on an emptied head

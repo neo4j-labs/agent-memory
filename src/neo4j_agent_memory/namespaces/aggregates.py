@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.checks import check_count
+from neo4j_agent_memory.context import excerpt
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservation, RunSummary, ToolGap, ToolUsage, UnmetCriterion
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
@@ -210,7 +211,8 @@ class RunAggregates:
                 diagnosis = "missing_or_unspecific" if empty >= failed + timeouts else "unreliable"
                 gaps.append(ToolGap(name, statuses["success"], failed, timeouts, empty, diagnosis,
                                     tuple(sorted({t["runId"] for t in problems})),
-                                    tuple(t["output"] for t in problems if t["text"] and t["output"] is not None)))
+                                    tuple(excerpt(t["output"], 240, ())[0] for t in problems
+                                          if t["text"] and t["output"] is not None)))
         return sorted(gaps, key=lambda g: (-(g.failures + g.timeouts + g.empty_answers), g.name))
 
     async def unmet_criteria(self, scope: Scope, *, agent_id: str | None = None) -> list[UnmetCriterion]:
@@ -266,22 +268,23 @@ class RunAggregates:
     async def observations(self, scope: Scope, *, classify: bool = True,
                            agent_id: str | None = None) -> list[RunObservation]:
         """Classify observations by run outcome and effective verdict when requested."""
-        from neo4j_agent_memory.namespaces.runs import _user_reads
+        from neo4j_agent_memory._levels import filters
 
         agent = target(scope, agent_id)
         runs = {r.id: r for r in await self._runs(scope, agent, text=True)}
-        users = _user_reads(scope, numbers=False)
-        excluded = await self._m._forget.excluded_users()
-        rows = await self._m._read(
-            "MATCH (o:Observation) WHERE o.space STARTS WITH 'agent:' AND ($agentId IS NULL OR o.agentId = $agentId) "
+        # A free-standing observation has no run through which to check access.
+        # Apply the same user bindings and retired-agent policy as search.
+        visibility = filters(self._m._reader(scope).store.spaces, await self._m._forget.excluded_users(), None)
+        query = (
+            "MATCH (o:Observation) WHERE " + visibility.visible("o", "Observation") +
+            " AND ($agentId IS NULL OR o.agentId = $agentId) "
             "AND (o.conversationId IS NULL OR o.conversationId IN $ids) AND o.supersededById IS NULL "
-            "RETURN properties(o) AS item ORDER BY o.createdAt, o.id", {"agentId": agent, "ids": list(runs)})
+            "RETURN properties(o) AS item ORDER BY o.createdAt, o.id"
+        )
+        rows = await self._m._read(query, {**visibility.params, "agentId": agent, "ids": list(runs)})
         result = []
         for row in rows:
             o = row["item"]
-            user = o.get("userId")
-            if user in excluded or (user and "*" not in users and user not in users):
-                continue
             run = runs.get(o.get("conversationId"))
             bad = run and (run.success is False or run.effective_verdict not in (None, "success"))
             rating = ("bad" if bad else "good") if classify else None

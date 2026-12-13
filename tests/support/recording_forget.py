@@ -136,7 +136,8 @@ def _dependencies(user: str, conversation: str | None):
     reads = [["read", Q.ERASE_LEVEL_RUNS, {**scope, "message": None}], ["read", E._ENTITIES, section],
              ["read", E._support("Statement", "[:GROUNDED_IN|EXTRACTED_FROM]"), {}],
              ["read", E._support("Reflection", "[:GROUNDED_IN*1..2]"), {}],
-             ["read", E._support("Skill", "[:HAS_VERSION|DISTILLED_FROM*2]"), {}]]
+             ["read", E._support("Skill", "[:HAS_VERSION|DISTILLED_FROM*2]"), {}],
+             ["read", E._EMPTY_HEADS, {"runs": [run], "whole": not conversation, "space": "user:" + user, "user": user}]]
     writes = [[E._TRIM_RELATION_SOURCES, section], [E._SETS, {"id": run}], [E._VERDICTS, {"id": run}]]
     return reads, writes
 

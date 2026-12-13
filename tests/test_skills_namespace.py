@@ -195,3 +195,23 @@ async def test_erased_source_cannot_reappear_while_distilling(store, config, mon
     assert result.failed and not result.written
     assert (await memory.skills.job(W, job.id)).error == "source_erased"
     assert not await memory.skills.list(W)
+
+
+async def test_forgotten_version_is_hidden_and_cannot_be_republished(store, config):
+    memory = await setup(store, config)
+    await run(memory, "first")
+    await run(memory, "second")
+    sid = await finish(memory, W, await memory.skills.distill(A))
+    await memory.skills.publish(W, sid, audience="workspace")
+    [version] = await store.read(
+        "MATCH (s:Skill {id:$sid})-[:HAS_VERSION]->(v:SkillVersion) "
+        "RETURN s.identifier AS identifier, v.rev AS rev", {"sid": sid})
+    await memory.forget_memory(W, version["identifier"], rev=version["rev"], reason="user_request")
+    assert not await memory.skills.list(W)
+    before = await dump(store)
+    for method in (memory.skills.get, memory.skills.check_drift, memory.skills.unpublish):
+        with pytest.raises(NotFoundError):
+            await method(W, sid)
+    with pytest.raises(NotFoundError):
+        await memory.skills.publish(W, sid, audience="agent")
+    assert before == await dump(store)

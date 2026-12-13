@@ -134,7 +134,7 @@ for _label in (*MEMORY_LABELS, "SkillVersion", MEMORY_REVISION_LABEL, "EntityCon
     ADDED_PROPERTIES[_label] += STAMP_PROPERTIES
 ADDED_PROPERTIES["PipelineMeta"] += ("erasedAt", "erasureReason", "erasedBy", "erasedByKind")
 ADDED_PROPERTIES["SkillVersion"] += ("emptied",)
-ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space")
+ADDED_PROPERTIES[MEMORY_REVISION_LABEL] += ("emptied", "space", "boundUserId", "userId", "conversationId")
 ADDED_PROPERTIES["Tombstone"] = (
     "id", "identifier", "rev", "origin", "space", "reason", "forgottenAt", "forgottenBy", "forgottenByKind",
 )

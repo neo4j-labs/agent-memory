@@ -36,20 +36,43 @@ CONTRIBUTION = (
 
 
 def heads(label: str) -> str:
-    return (f"MATCH (n:{label} {{identifier:$identifier}})-[:EARLIER_REVISION]->(r:MemoryRevision) "
+    key = "identifier:$identifier, rev:$rev" if label == "MemoryRevision" else "identifier:$identifier"
+    return (f"MATCH (n:{label} {{{key}}})-[:EARLIER_REVISION]->(r:MemoryRevision) "
             "WHERE r.head = true RETURN properties(r) AS props ORDER BY r.rev")
+
+
+def _visible(label: str, f: SpaceFilter) -> str:
+    condition = f.visible("n", label)
+    if f.conversation and label in ("Observation", "Reflection"):
+        condition += (" AND (n.conversationId IS NULL OR n.conversationId = $conversationId)" if label == "Reflection"
+                      else " AND n.conversationId = $conversationId")
+    return condition
+
+
+def empty_head(f: SpaceFilter) -> str:
+    """The content-free record left when a primary head was forgotten.
+
+    A surviving sibling or older revision has the same access rules as before.
+    The compound index also covers this prefix lookup when rev is non-null.
+    """
+    allowed = []
+    for label in MEMORY_LABELS:
+        if f.keys[label]:
+            kinds = list(_STATEMENTS) if label == "Statement" else [label]
+            allowed.append(f"(n.kind IN {kinds!r} AND {_visible(label, f)})")
+    return ("MATCH (n:MemoryRevision {identifier:$identifier}) WHERE n.rev IS NOT NULL "
+            "AND n.emptied=true AND n.head=true AND (" + (" OR ".join(allowed) or "false") +
+            ") RETURN properties(n) AS props")
 
 
 def match(label: str, f: SpaceFilter) -> str:
     """A constrained seek, then a permission check. No joins to sources."""
-    query = f"MATCH (n:{label} {{identifier:$identifier}}) WHERE {f.visible('n', label)}"
-    if f.conversation and label in ("Observation", "Reflection"):
-        query += (" AND (n.conversationId IS NULL OR n.conversationId = $conversationId)" if label == "Reflection"
-                  else " AND n.conversationId = $conversationId")
+    query = f"MATCH (n:{label} {{identifier:$identifier}}) WHERE {_visible(label, f)}"
     if label == "Skill":
         # Drafts are a workbench-only view, even for a workspace reviewer.
         # A job writes no status. Withdrawal then records 'unpublished'.
-        query += " AND (n.status = 'published' OR (n.agentId IS NULL AND coalesce(n.status, '') <> 'draft')) "
+        query += (" AND (n.status = 'published' OR (n.agentId IS NULL AND coalesce(n.status, '') <> 'draft') "
+                  "OR (n.retiredReason = 'forgotten' AND n.publishedAt IS NOT NULL)) ")
         query += ("OPTIONAL MATCH (n)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.id = n.latestVersionId "
                   "RETURN properties(n) AS props, labels(n) AS labels, v.skillMd AS skillMd, "
                   "v.version AS version, v.emptied AS versionEmptied")
@@ -91,6 +114,16 @@ async def find_memory(memory: Memory, scope: Scope, identifier: str) -> tuple[st
             if label == "Skill":
                 props.update(version=row["version"], skillMd=row["skillMd"], emptied=row["versionEmptied"])
             return label, props
+    query = empty_head(f)
+    records = await memory._read(query, _used(query, {**f.params, "identifier": identifier}))
+    if records:
+        props = records[0]["props"]
+        level, _, value = props["space"].partition(":")
+        if level == "user":
+            props["userId"] = value
+        elif level == "agent":
+            props["agentId"] = value
+        return "MemoryRevision", {**props, "labels": [props["kind"]]}
     raise _missing(identifier)
 
 
@@ -164,11 +197,15 @@ async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | No
 
     async def read() -> list[LookupResult]:
         label, owner = await find_memory(memory, scope, identifier)
-        kind = next((k for k in _STATEMENTS if k in owner["labels"]), label)
+        kind = (owner["kind"] if label == "MemoryRevision" else
+                next((k for k in _STATEMENTS if k in owner["labels"]), label))
         params = {"identifier": identifier, "rev": rev}
         rows = [owner] if rev is None or rev == owner.get("rev") else []
         if rev is None and owner.get("conflictId"):
-            others = await memory._read(heads(label), {"identifier": identifier})
+            params = {"identifier": identifier}
+            if label == "MemoryRevision":
+                params["rev"] = owner["rev"]
+            others = await memory._read(heads(label), params)
             rows.extend(_earlier(kind, owner, r["props"]) for r in others)
         if rev is not None and not rows:
             held = await memory._read(HELD, params)

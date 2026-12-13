@@ -24,6 +24,7 @@ A worker can make this call separately.
 Use `memory.skills.job()` to check progress through selection, grounding, derivation and linting.
 A completed job returns a skill id.
 A failed job returns an error code.
+If a source user is erased while the model is working, the job fails with `source_erased` and saves no draft.
 
 == Review and publish
 
@@ -37,5 +38,6 @@ A published skill can appear in `skills.recall()` and `recall_procedures()`.
 Use `skills.check_drift()` after later runs to see whether the expected tools still succeed.
 Call `skills.unpublish()` to stop recall.
 Withdrawing a workspace publication moves the same skill back to the agent's space.
+If you forget the current version, the skill disappears from reads and cannot be published again.
 
 See xref:reference/namespaces.adoc#api-skills[the method reference] for the arguments and xref:explanation/memory-model.adoc[] for the visibility rules.

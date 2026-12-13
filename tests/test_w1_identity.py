@@ -91,7 +91,7 @@ async def test_in_place_edits_keep_identifiers(store, config):
     assert summary.rev != props["rev"] and summary.parent_revs == (props["rev"],)
 
 
-async def test_parallel_heads_and_context(memory):
+async def test_parallel_heads_share_a_conflict_until_resolved(memory):
     first = await memory.reasoning.record_decision(U, chosen="bus")
     second = await memory.reasoning.set_decision_outcome(U, first.id, "cancelled")
     key = first.identifier
@@ -119,7 +119,9 @@ async def test_withdrawals_leave_content_and_prevent_stale_publication(store, co
     personal = await m.long_term.add_fact(Scope("bob"), "A", "is", "B")
     before = tmp_path / "public.jsonl"
     await snapshot_graph(store, before)
-    await forgetting.write_withdrawal(m, identifier=personal.identifier, rev=personal.rev, space="user:bob")
+    reopened = Memory(store, config=m.config)
+    await forgetting.write_withdrawal(reopened, identifier=personal.identifier, rev=personal.rev, space="user:bob")
+    assert await store.read("MATCH (w:Withdrawal) RETURN w.origin AS origin", {}) == [{"origin": m.origin}]
     assert (await m.lookup(Scope("bob"), personal.identifier))[0].item == personal
     await m.skills.unpublish(W, sid)
     assert (await m.skills.get(W, sid)).space == "agent:a"
@@ -158,3 +160,76 @@ async def test_administrator_wipe_preserves_all_records(memory, store):
             await memory.wipe(W, keep_workbench=False)
         assert await ledger() == records
         assert await revisions.revise(memory, "Fact", fact.identifier, {"rev": "new", "text": "replay"}) == "forgotten"
+
+
+@pytest.mark.parametrize("cleanup", ["identifier", "agent", "user", "conversation"])
+async def test_emptied_primary_does_not_orphan_history(memory, store, cleanup):
+    original = await memory.reasoning.record_decision(U, chosen="bus", level="agent")
+    edited = await memory.reasoning.set_decision_outcome(U, original.id, "late")
+    key = original.identifier
+    await memory.forget_memory(U, key, rev=edited.rev, reason="legal")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(U, key)
+    earlier, = await memory.lookup(U, key, rev=original.rev)
+    assert earlier.item.chosen == "bus" and earlier.item.outcome is None
+    with pytest.raises(NotFoundError):
+        await memory.lookup(Scope("eve", agent_id="a"), key, rev=original.rev)
+    if cleanup == "identifier":
+        await memory.forget_memory(U, key, reason="error")
+    elif cleanup == "agent":
+        await memory.forget(Scope.agent("a"))
+    elif cleanup == "user":
+        await memory.forget(Scope("alice"))
+    else:
+        await memory.forget(Scope("alice", "chat"))
+    assert not await store.read("MATCH (r:MemoryRevision {identifier:$id}) RETURN r.rev AS rev", {"id": key})
+    assert await forgetting.forgotten(memory, [(key, None)]) == {(key, None)}
+    assert await revisions.revise(memory, "Decision", key, {"rev": "return", "parentRevs": [edited.rev]}) == "forgotten"
+
+
+async def test_sibling_and_binding_survive_primary_erasure(memory, store):
+    original = await memory.reasoning.record_decision(U, chosen="bus", level="agent")
+    current = await memory.reasoning.set_decision_outcome(U, original.id, "late")
+    key = current.identifier
+    assert await revisions.revise(memory, "Decision", key, {
+        "rev": "other", "parentRevs": [original.rev], "chosen": "train", "text": "train",
+    }) == "branched"
+    await memory.forget_memory(U, key, reason="legal", rev=current.rev)
+    sibling, = await memory.lookup(U, key)
+    assert sibling.rev == "other" and sibling.item.chosen == "train" and sibling.conflict
+    assert await revisions.revise(memory, "Decision", key, {
+        "rev": "joint", "parentRevs": [current.rev, "other"], "chosen": "car", "text": "car",
+    }) == "resolved"
+    sole, = await memory.lookup(U, key)
+    assert sole.rev == "joint" and sole.item.chosen == "car" and sole.conflict is None
+    with pytest.raises(NotFoundError):
+        await memory.lookup(Scope("eve", agent_id="a"), key)
+    assert (await memory.lookup(U, key, rev=original.rev))[0].item.chosen == "bus"
+    await memory.forget_memory(U, key, reason="legal")
+    assert not await store.read("MATCH (r:MemoryRevision {identifier:$id}) RETURN r.rev AS rev", {"id": key})
+
+
+async def test_forgetting_a_publication_head_preserves_older_skill_versions(store, config):
+    memory = await setup(store, config)
+    for name in ("first", "second"):
+        await run(memory, name)
+    agent = Scope.agent("a")
+    sid = await finish(memory, agent, await memory.skills.distill(agent))
+    first, = await store.read("MATCH (s:Skill {id:$id}) RETURN s.identifier AS key, s.rev AS rev", {"id": sid})
+    key = first["key"]
+    assert await revisions.revise(memory, "Skill", key, {
+        "rev": "edit", "parentRevs": [first["rev"]], "name": "edited", "skillMd": "edited contents",
+    }) == "applied"
+    await memory.skills.publish(W, sid, audience="workspace")
+    current, = await memory.lookup(W, key)
+    assert current.rev != "edit"
+    await memory.forget_memory(W, key, rev=current.rev, reason="legal")
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, key)
+    with pytest.raises(NotFoundError):
+        await memory.lookup(W, key, rev="edit")
+    assert (await memory.lookup(W, key, rev=first["rev"]))[0].item.skill_md
+    assert await store.read("MATCH (s:Skill {id:$id}) RETURN s.status AS status, s.retiredReason AS why", {"id": sid}) == [
+        {"status": "archived", "why": "forgotten"}]
+    await memory.forget_memory(W, key, reason="legal")
+    assert not await store.read("MATCH (v:SkillVersion) RETURN v.id AS id", {})

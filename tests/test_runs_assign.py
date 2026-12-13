@@ -36,3 +36,53 @@ async def test_assignment(store, config):
         "MATCH (w:Withdrawal) RETURN w.identifier AS id, w.rev AS rev, w.space AS space, w.withdrawnBy AS actor", {}
     ) == [dict(id=moved["props"]["identifier"], rev=before["rev"], space="agent:a", actor="owner")]
     assert await store.read("MATCH (s:Statement {id: 'f2'}) RETURN s.agentId AS a", {}) == [{"a": "a"}]
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+async def test_assignment_resolves_colliding_keys(store, config, occupied):
+    m = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    w = Scope.workspace()
+    await m.agents.create(w, "dest", name="Destination")
+    for agent in ("a", "b"):
+        s = Scope("u", agent, agent_id=agent)
+        msg = await m.short_term.add_message(s, "user", "Portland")
+        # Agent entities are a possible import. Ordinary W1 extraction writes them in org:.
+        await store.write(
+            "MATCH (m:Message {id: $id}) CREATE (e:Entity {id: $agent, key: $key, "
+            "agentId: $agent, space: $space, name: 'Portland', aliases: [$alias]}) "
+            "CREATE (m)-[:MENTIONS]->(e)",
+            dict(id=msg.id, agent=agent, space="agent:" + agent, key=f"a:{agent}|city|portland", alias=agent + " town"),
+        )
+    await store.write(
+        "MATCH (e:Entity {id: 'b'}) CREATE (e)-[:RELATED_TO {predicate: 'in'}]->"
+        "(:Entity {id: 'state', space: 'org:', name: 'Oregon'})", {})
+    if occupied:
+        await store.write(
+            "CREATE (:Entity {id:'target', agentId:'dest', name:'Portland', key:'a:dest|city|portland', "
+            "space:'agent:dest'})", {})
+    assert await m.runs.assign(w, ["b", "a"], "dest") == 2
+    target = "target" if occupied else "a"
+    [row] = await store.read(
+        "MATCH (t:Entity {key:'a:dest|city|portland'})-[:RELATED_TO]->(:Entity {id:'state'}) "
+        "RETURN t.id AS id, t.space AS space, t.aliases AS aliases, t.stage AS stage", {})
+    assert row == {"id": target, "space": "agent:dest", "aliases": ["a town", "b town"], "stage": "assign"}
+    assert await store.read("MATCH (e:Entity {id:'b'}) RETURN e.mergedInto AS live", {}) == [{"live": target}]
+
+
+async def test_assignment_moves_a_skills_version_and_steps(store, config):
+    m = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await m.setup()
+    w = Scope.workspace()
+    await m.agents.create(w, "b", name="Destination")
+    trace = await m.reasoning.start_trace(Scope("u", "one", agent_id="a"), "find")
+    await store.write(
+        "MATCH (t:ReasoningTrace {id:$id}) "
+        "CREATE (s:Skill {id:'s', agentId:'a', space:'agent:a'})-[:HAS_VERSION]->"
+        "(v:SkillVersion {id:'v', agentId:'a', space:'agent:a'})-[:DISTILLED_FROM]->(t) "
+        "CREATE (v)-[:HAS_STEP]->(:SkillStep {id:'step', agentId:'a', space:'agent:a'}) "
+        "CREATE (v)-[:HAS_COMPONENT]->(:SkillComponent {id:'p', agentId:'a', space:'agent:a'})", {"id": trace.id})
+    await m.runs.assign(w, ["one"], "b")
+    assert await store.read(
+        "MATCH (n) WHERE n.id IN ['s', 'v', 'step', 'p'] RETURN n.agentId AS agent, n.space AS space, count(*) AS n",
+        {}) == [{"agent": "b", "space": "agent:b", "n": 4}]

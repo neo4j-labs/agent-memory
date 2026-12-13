@@ -3294,6 +3294,27 @@
       "extends": null,
       "properties": [
         {
+          "name": "boundUserId",
+          "type": "STRING",
+          "present": "on an emptied, bound statement head",
+          "always": false,
+          "about": "The user binding that still restricts access to retained revisions."
+        },
+        {
+          "name": "userId",
+          "type": "STRING",
+          "present": "on an emptied, bound agent summary head",
+          "always": false,
+          "about": "The user whose conversations support the summary."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "on an emptied head restricted to a conversation",
+          "always": false,
+          "about": "The owning conversation for visibility and deletion."
+        },
+        {
           "name": "space",
           "type": "STRING",
           "present": "on an emptied head",

@@ -410,7 +410,12 @@ class _Ledger:
             if (identifier, None) in retired:
                 self.skip.add(key)
             elif (identifier, rev) in retired:
-                (self.empty if label == "MemoryRevision" else self.skip).add(key)
+                if label == "MemoryRevision":
+                    self.empty.add(key)
+                elif label == "Skill" and p.get("latestVersionId"):
+                    self.archive.add(key)
+                else:
+                    self.skip.add(key)
             left = withdrawals.get((identifier, p.get("space")))
             if left and (rev in left or not left.issubset(p.get("parentRevs") or ())):
                 self.skip.add(key)
@@ -428,7 +433,7 @@ class _Ledger:
             if owner not in owners or owner in self.skip:
                 continue
             identifier, latest = owners[owner]
-            if (identifier, rev) not in retired:
+            if (identifier, rev) not in retired and not (owner in self.archive and child[1] == latest):
                 continue
             if child[0] == "EntityContribution":
                 self.skip.add(child)
@@ -446,10 +451,12 @@ class _Ledger:
                     queue.append(child)
 
     def clean_sources(self, props: dict) -> dict:
-        for field, label in (("sourceMessages", "Message"), ("runIds", "Conversation"),
-                             ("conversationIds", "Conversation"), ("traceIds", "ReasoningTrace")):
+        for field, labels in (("sourceMessages", ("Message",)), ("sourceMsgIds", ("Message",)),
+                              ("sourceObsIds", ("Observation",)), ("sourceIds", ("Observation", "Reflection")),
+                              ("runIds", ("Conversation",)), ("conversationIds", ("Conversation",)),
+                              ("traceIds", ("ReasoningTrace",))):
             if field in props:
-                props[field] = [key for key in props[field] if (label, key) not in self.skip]
+                props[field] = [key for key in props[field] if all((label, key) not in self.skip for label in labels)]
         return props
 
     def properties(self, key: tuple[str, str], props: dict) -> dict:

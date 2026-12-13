@@ -50,8 +50,8 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
             params = {**keys.mint("assign", scope=scope), "id": row["id"], "old": "agent:" + previous,
                       "agentId": agent, "space": "agent:" + agent, "now": memory._now()}
             if row["identifier"] and row["rev"]:
-                ops.append(withdrawal_op(memory, identifier=row["identifier"], rev=row["rev"], space=params["old"],
-                                         by=params["stamp"]["principalId"], by_kind=params["stamp"]["principalKind"]))
+                ops.append(await withdrawal_op(memory, identifier=row["identifier"], rev=row["rev"], space=params["old"],
+                                               by=params["stamp"]["principalId"], by_kind=params["stamp"]["principalKind"]))
             if label == "Entity" and row["key"]:
                 new_key = keys._key_part("a:" + agent) + "|" + row["key"].partition("|")[2]
                 # Look through earlier moves in this batch as well as stored keys.
@@ -68,7 +68,8 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
                     from neo4j_agent_memory.write.resolve import merge_ops
 
                     shared = Scope("")
-                    ops.extend(await merge_ops(memory, shared, row, target, params, params["now"]))
+                    merge, _ = await merge_ops(memory, shared, row, target, params, params["now"])
+                    ops.extend(merge)
                     if row["description"] and not target["description"]:
                         ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {
                             **params, **shared.params(), "targetId": target["id"],

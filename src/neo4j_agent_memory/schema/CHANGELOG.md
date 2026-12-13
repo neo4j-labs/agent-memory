@@ -234,7 +234,8 @@ omit unavailable attribution fields. Writers must clear obsolete stamps on edits
 Forgetting writes a content-free `Tombstone` and whole-user jobs retain the
 erasure cutoff and requester on `PipelineMeta`. A `Withdrawal` records a revision
 leaving a space. Both labels have a unique id and tombstones have a range index
-on the memory identifier. An emptied revision retains its place in history.
+on the memory identifier. An emptied revision retains its place in history. An emptied head retains its
+space and the user or conversation binding needed to authorize later revisions.
 NAMS must retain the records across wipes and consult them during restore.
 
 ### Draft 14 (2026-12-12)

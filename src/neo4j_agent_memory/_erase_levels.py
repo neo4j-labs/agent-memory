@@ -18,6 +18,13 @@ _SETS = (
 )
 _VERDICTS = "MATCH (c:Conversation {id:$id})-[:HAS_VERDICT]->(v:Verdict) DETACH DELETE v"
 
+_EMPTY_HEADS = (
+    "MATCH (r:MemoryRevision) WHERE r.emptied=true AND r.head=true AND r.space IS NOT NULL "
+    "AND (r.conversationId IN $runs OR ($whole AND "
+    "(r.space=$space OR r.boundUserId=$user OR r.userId=$user))) "
+    "RETURN r.identifier AS identifier, r.space AS space"
+)
+
 _TRIM_RELATION_SOURCES = (
     "MATCH (m:Message) WHERE m.conversationId IN $runs AND ($message IS NULL OR m.id=$message) "
     "WITH collect(m.id) AS gone MATCH (e:Entity {space:'org:'})-[r]->(:Entity) "
@@ -77,9 +84,14 @@ def _retained(label: str, row: dict, left: list, removed: list, runs: list[str],
     if label == "Reflection" and removed:
         changes.append("n.sourceIds=[i IN n.sourceIds WHERE NOT i IN $gone]")
         params["gone"] = sorted({s["id"] for s in removed})
-    if not changes:
-        return []
-    return [(f"MATCH (n:{label} {{identifier:$identifier}}) SET " + ", ".join(changes), params)]
+    ops = []
+    if changes:
+        ops.append((f"MATCH (n:{label} {{identifier:$identifier}}) SET " + ", ".join(changes), params))
+    if label == "Statement" and removed:
+        # Older text can retain a source even after its evidence link is cut.
+        ops.append(("MATCH (n:Statement {identifier:$identifier})-[:EARLIER_REVISION]->(r:MemoryRevision) "
+                    "WHERE r.head=false DETACH DELETE r", {"identifier": row["identifier"]}))
+    return ops
 
 
 def _drop(label: str, props: dict, context: dict) -> list[Op]:
@@ -126,7 +138,7 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
 async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     params = {"space": "agent:" + agent, "agent": agent}
     batches = await _entities(memory, {"runs": [], "message": None}, context, whole=True, agent=agent)
-    for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community"):
+    for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community", "MemoryRevision"):
         for row in await memory._read(f"MATCH (n:{label} {{space:$space}}) "
                                       "RETURN n.identifier AS identifier, n.space AS space", params):
             if row["identifier"]:
@@ -173,6 +185,11 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
             elif ops := _retained(label, row, left, removed, runs, message=message):
                 batches.append(ops)
     if message is None:
+        space = "user:" + scope.user_id if scope.user_id else "org:"
+        # An emptied primary no longer has a node under its old memory label.
+        # A later erasure must still retire the identifier and its history.
+        for row in await memory._read(_EMPTY_HEADS, {"runs": runs, "whole": whole, "space": space, "user": scope.user_id}):
+            batches.append(_drop("MemoryRevision", row, context))
         for run in runs:
             batches.append([(_SETS, {"id": run}), (_VERDICTS, {"id": run})])
     return batches

@@ -71,20 +71,23 @@ async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime |
         yield Tombstone(row["identifier"], row["rev"], row["origin"], row["reason"], row["at"])
 
 
-def withdrawal_op(memory: Memory, *, identifier: str, rev: str, space: str,
-                  by: str | None = None, by_kind: str | None = None) -> Op:
+async def withdrawal_op(memory: Memory, *, identifier: str, rev: str, space: str,
+                        by: str | None = None, by_kind: str | None = None) -> Op:
+    from neo4j_agent_memory.schema.v2 import read_origin
+
     _validate_space(space)
     if "*" in space or not identifier or not rev:
         raise ValueError("withdrawal requires an identifier, revision and exact space")
-    props = {"identifier": identifier, "rev": rev, "space": space, "origin": memory.origin,
+    origin = memory.origin or await read_origin(memory.store)
+    props = {"identifier": identifier, "rev": rev, "space": space, "origin": origin,
              "withdrawnAt": memory._now(), "withdrawnBy": by, "withdrawnByKind": by_kind}
     return (Q.WITHDRAWAL_RECORD,
-            {"id": keys.derived_id("withdrawal", memory.origin, identifier, space, rev), "props": props})
+            {"id": keys.derived_id("withdrawal", origin, identifier, space, rev), "props": props})
 
 
 async def write_withdrawal(memory: Memory, *, identifier: str, rev: str, space: str, by: str | None = None) -> None:
     """Record the space a revision left without deleting any content."""
-    await memory._write_metadata([withdrawal_op(memory, identifier=identifier, rev=rev, space=space, by=by)])
+    await memory._write_metadata([await withdrawal_op(memory, identifier=identifier, rev=rev, space=space, by=by)])
 
 
 def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,
@@ -106,6 +109,8 @@ def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]
     """Remove owned children before removing the node they are reached through."""
     from neo4j_agent_memory.schema.v2 import MEMORY_LABELS
 
+    if label == "MemoryRevision":
+        return [("MATCH (r:MemoryRevision {identifier:$identifier}) DETACH DELETE r", {"identifier": identifier})]
     if label not in MEMORY_LABELS:
         raise ValueError("unknown memory label")
     base = f"MATCH (n:{label} {{identifier:$identifier}})"
@@ -132,6 +137,9 @@ def archived_skill(props: Mapping[str, Any]) -> dict[str, Any]:
     """Keep the skill's identity and version pointer without retaining erased text."""
     fields = ("id", "identifier", "rev", "revAt", "parentRevs", "space", "agentId", "userId",
               "latestVersionId", "origin", "createdAt", "updatedAt")
+    # Only a published owner grants exact access to its older versions.
+    if props.get("status") == "published" or props.get("retiredReason") == "forgotten":
+        fields += ("publishedAt",)
     return {**{key: props[key] for key in fields if key in props}, "status": "archived", "retiredReason": "forgotten"}
 
 
@@ -145,7 +153,11 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
         "RETURN properties(r) AS props, labels(r) AS labels", {"identifier": identifier})
     for row in rows:
         item = row["props"]
-        if item.get("rev") != rev:
+        # Moving a skill mints a revision on the Skill itself. It still
+        # serves the latest version, whose original revision stays intact.
+        current_version = (label == "Skill" and "SkillVersion" in row["labels"]
+                           and item["id"] == props.get("latestVersionId"))
+        if item.get("rev") != rev and not (current_version and rev == props["rev"]):
             continue
         if "EntityContribution" in row["labels"]:
             entity = (await memory._read(Q.ENTITY_CONTRIBUTIONS, {"key": props["key"]}))[0]
@@ -156,7 +168,7 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                 ("MATCH (v:SkillVersion {id:$id})-[:HAS_STEP|HAS_COMPONENT]->(x) DETACH DELETE x", {"id": item["id"]}),
                 ("MATCH (v:SkillVersion {id:$id}) SET v = $props", {"id": item["id"], "props": emptied(item)}),
             ]
-            if item["id"] == props.get("latestVersionId"):
+            if current_version:
                 ops.append(("MATCH (s:Skill {identifier:$identifier}) SET s = $props",
                             {**params, "props": archived_skill(props)}))
             return ops
@@ -164,8 +176,16 @@ async def _revision_ops(memory: Memory, label: str, props: dict, rev: str) -> li
                  {**params, "props": emptied(item)})]
     if props["rev"] == rev:
         kind = next((k for k in props["labels"] if k in ("Decision", "Fact", "Preference", "Rule")), label)
-        shell = {**emptied(props), "kind": kind, "id": identifier + ":" + rev, "head": True}
-        return [("CREATE (r:MemoryRevision) SET r += $props", {"props": shell}),
+        # Keep only the routing state needed to protect earlier revisions,
+        # erase them with their source and preserve the binding on a later edit.
+        routing = {k: props[k] for k in ("boundUserId", "conversationId", "conflictId") if k in props}
+        if label in ("Observation", "Reflection") and props.get("userId") and props["space"].startswith("agent:"):
+            routing["userId"] = props["userId"]
+        shell = {**emptied(props), **routing, "kind": kind, "id": identifier + ":" + rev, "head": True}
+        transfer = (f"MATCH (m:{label} {{identifier:$identifier}}) CREATE (r:MemoryRevision) SET r += $props "
+                    "WITH m,r MATCH (m)-[:EARLIER_REVISION]->(prior:MemoryRevision) "
+                    "CREATE (r)-[:EARLIER_REVISION]->(prior)")
+        return [(transfer, {"identifier": identifier, "props": shell}),
                 *remove_ops(label, identifier, history=False)]
     if any(rev in (p.get("parentRevs") or ()) for p in [props, *(r["props"] for r in rows)]):
         return []

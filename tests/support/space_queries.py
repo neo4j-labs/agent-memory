@@ -41,7 +41,7 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
     for name in ("HELD", "SKILL_VERSION", "CONTRIBUTION"):
         text = getattr(_lookup, name)
         yield f"LOOKUP_{name}", "as written", text, sample_params(name, text)
-    for label in _lookup.MEMORY_LABELS:
+    for label in (*_lookup.MEMORY_LABELS, "MemoryRevision"):
         text = _lookup.heads(label)
         yield f"LOOKUP_HEADS[{label}]", "as written", text, sample_params("heads", text)
     seen = set()
@@ -62,6 +62,8 @@ def space_targets() -> Iterator[tuple[str, str, str, dict[str, Any]]]:
                 seen.add(text)
                 yield name, f"levels-{shape}", text, sample_params(name, text, args)
 
+        f = visibility()
+        yield from emit("LOOKUP_EMPTY_HEAD", _lookup.empty_head(f), f.params)
         for label in _lookup.MEMORY_LABELS:
             f = visibility()
             if not f.keys[label]:

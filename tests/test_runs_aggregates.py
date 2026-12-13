@@ -119,6 +119,12 @@ async def test_observations(memory):
     assert not any(o.classification for o in await m.runs.observations(W, classify=False))
     await m.verdicts.record(S, value="partial")
     assert (await m.runs.observations(S))[0].classification == "bad"
+    existing_session = session(m, grants_user_agent("u", "a"))
+    assert [o.id for o in await existing_session.runs.observations()] == ["o1", "o3"]
+    await m.agents.delete(W, "a")
+    assert not await existing_session.runs.observations()
+    assert not await m.runs.observations(S)
+    assert [o.id for o in await m.runs.observations(W)] == ["o1", "o2", "o3"]
 
 
 async def test_unmet_criteria_follow_revision(store, config):
@@ -135,3 +141,29 @@ async def test_unmet_criteria_follow_revision(store, config):
     await m.runs.assign(W, ["one"], "b")
     assert not await m.runs.unmet_criteria(Scope.agent("b"))
     assert (await m.runs.stats(Scope.agent("b"))).judged == 1
+
+
+async def test_tool_gap_raw_payloads_custom_empty_keys_and_excerpt_limit(store, config):
+    cfg = config.with_values({"agents.enabled": True, "runs.empty_answer_keys": ("missing",)})
+    m = Memory(store, config=cfg)
+    await m.setup()
+    trace = await m.reasoning.start_trace(S, "find")
+    step = await m.reasoning.add_step(S, trace.id, action="search")
+    for value in ({"found": False}, {"error": True}, {"missing": None}, []):
+        await m.reasoning.record_tool_call(S, step.id, "search", {}, result=value)
+    # Native calls encode their output, but imported tool records can hold raw strings.
+    await store.write(
+        "MATCH (s:AgentStep {id:$step}) UNWIND $rows AS row "
+        "CREATE (s)-[:USED_TOOL]->(t:ToolCall {toolName:'search'}) SET t += row",
+        {"step": step.id, "rows": [
+            {"id": "1", "output": "", "status": "success"},
+            {"id": "2", "output": "raw response", "status": "success"},
+            {"id": "3", "output": "begin " + "x" * 500 + " end", "status": "failure"},
+        ]})
+    [gap] = await m.runs.tool_gaps(W)
+    assert (gap.empty_answers, gap.failures, len(gap.snippets)) == (2, 1, 3)
+    assert "" in gap.snippets
+    [excerpt] = [s for s in gap.snippets if s.startswith("begin")]
+    assert len(excerpt) < 250 and "end" not in excerpt
+    [redacted] = await m.runs.tool_gaps(A)
+    assert (redacted.empty_answers, redacted.failures, redacted.snippets) == (2, 1, ())

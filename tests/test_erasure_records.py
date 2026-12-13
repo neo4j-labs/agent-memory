@@ -128,3 +128,28 @@ async def test_restore_cannot_reinstate_a_forgotten_contribution(store, config, 
         assert "forgotten text" not in str(await dest.read("MATCH (n) RETURN properties(n)", {}))
     finally:
         await dest.close()
+
+
+@pytest.mark.parametrize("revision", ["version", "publication"])
+async def test_old_snapshot_cannot_republish_erased_skill_content(store, config, tmp_path, revision):
+    from test_skills_namespace import finish, run, setup
+
+    memory = await setup(store, config)
+    workspace = Scope.workspace()
+    for name in ("first", "second"):
+        await run(memory, name)
+    sid = await finish(memory, workspace, await memory.skills.distill(Scope.agent("a")))
+    await memory.skills.publish(workspace, sid, audience="workspace")
+    version, = await store.read(
+        "MATCH (s:Skill {id:$id})-[:HAS_VERSION]->(v:SkillVersion) "
+        "RETURN s.identifier AS identifier, v.rev AS version, s.rev AS publication", {"id": sid})
+    before = tmp_path / "skill.jsonl"
+    await snapshot_graph(store, before)
+    await memory.forget_memory(workspace, version["identifier"], rev=version[revision], reason="legal")
+    await memory.wipe(workspace, keep_workbench=False)
+    await restore_graph(store, before)
+    assert await memory.skills.list(workspace) == []
+    assert not await store.read("MATCH (p) WHERE p:SkillStep OR p:SkillComponent RETURN p.id AS id", {})
+    assert not await store.read(
+        "MATCH (s:Skill)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.emptied IS NULL OR "
+        "v.skillMd IS NOT NULL OR s.name IS NOT NULL OR s.description IS NOT NULL RETURN s.id AS id", {})

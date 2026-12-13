@@ -903,6 +903,9 @@ written = "When a statement changes, or when a concurrent revision is received."
 default = true
 
 [label.MemoryRevision.properties]
+boundUserId = { type = "STRING", present = "on an emptied, bound statement head", about = "The user binding that still restricts access to retained revisions." }
+userId = { type = "STRING", present = "on an emptied, bound agent summary head", about = "The user whose conversations support the summary." }
+conversationId = { type = "STRING", present = "on an emptied head restricted to a conversation", about = "The owning conversation for visibility and deletion." }
 space = { type = "STRING", present = "on an emptied head", about = "The original space of the erased revision." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
