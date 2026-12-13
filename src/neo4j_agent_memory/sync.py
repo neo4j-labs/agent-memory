@@ -95,6 +95,8 @@ class SyncMemory:
         agents = getattr(getattr(memory, "config", None), "agents", None)
         namespaces = (*_NAMESPACES, *_WORKBENCH) if getattr(agents, "enabled", False) else _NAMESPACES
         for name in namespaces:
+            if name == "curation" and not memory.config.curation.enabled:
+                continue
             target = getattr(memory, name, None)
             if target is not None:
                 setattr(self, name, _SyncNamespace(target, self))

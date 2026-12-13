@@ -114,6 +114,15 @@ class Memory:
         self.retention = RetentionMemory(self)  # ADR 0114; imports nothing until it is used
 
     @property
+    def curation(self):
+        """Manage the lifecycle of curated memories."""
+        if not self.config.curation.enabled:
+            raise ConfigError("curation requires curation.enabled")
+        from neo4j_agent_memory.namespaces.curation import CurationMemory
+
+        return CurationMemory(self)
+
+    @property
     def review(self):
         """Review entity matches and release bound statements."""
         if not self.config.agents.enabled:
@@ -448,7 +457,8 @@ class Memory:
         from neo4j_agent_memory._levels import SpaceReader
 
         reader = copy(self)
-        reader.store = SpaceReader(self.store, self._forget, scope, kinds, retired=self._retired_agents)
+        reader.store = SpaceReader(self.store, self._forget, scope, kinds, retired=self._retired_agents,
+                                   curated=self.config.curation.enabled)
         return reader
 
     async def _read_scope(self, scope: Scope, read: Callable[[], Awaitable[_T]], *, hidden: _T) -> _T:

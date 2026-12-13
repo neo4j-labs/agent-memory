@@ -2,13 +2,13 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 16
-:schema-label-count: 34
-:schema-written-label-count: 34
-:schema-relationship-type-count: 51
+:schema-draft: 17
+:schema-label-count: 35
+:schema-written-label-count: 35
+:schema-relationship-type-count: 54
 :schema-index-count: 71
-:schema-constraint-count: 37
-:schema-statement-count: 108
+:schema-constraint-count: 38
+:schema-statement-count: 109
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -153,6 +153,10 @@
 |<<schema-label-runset,`RunSet`>>
 |A frozen set of runs from one agent.
 |When a member or agent creates a set.
+
+|<<schema-label-proposal,`Proposal`>>
+|A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids.
+|When curation finds eligible memories. Review and erasure update the record.
 
 |===
 // end::labels[]
@@ -1211,6 +1215,21 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`curated`
+|BOOLEAN
+|on curated items
+|Marks a published item or a direct workspace write.
+
+|`promotedAt`
+|ZONED DATETIME
+|on promotion
+|Time the current publication took effect.
+
+|`promotedFrom`
+|STRING
+|on promotion
+|The source of this promoted item.
+
 |`stage`
 |STRING
 |when the writer is known
@@ -1373,6 +1392,21 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`curated`
+|BOOLEAN
+|on curated items
+|Marks a published item or a direct workspace write.
+
+|`promotedAt`
+|ZONED DATETIME
+|on promotion
+|Time the current publication took effect.
+
+|`promotedFrom`
+|STRING
+|on promotion
+|The source of this promoted item.
 
 |`stage`
 |STRING
@@ -1709,6 +1743,11 @@ Written: By `learn()` while `learn.enabled` is on.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`redacted`
+|BOOLEAN
+|on a requested draft
+|Whether a redaction hook processed the draft before storage.
 
 |`emptied`
 |BOOLEAN
@@ -2056,6 +2095,26 @@ Written: With one of its other labels; see each.
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`curated`
+|BOOLEAN
+|on curated items
+|Marks a published item or a direct workspace write.
+
+|`promotedAt`
+|ZONED DATETIME
+|on promotion
+|Time the current publication took effect.
+
+|`promotedFrom`
+|STRING
+|on promotion
+|The source of this promoted item.
+
+|`mergedInto`
+|STRING
+|on hidden supporting statements
+|Internal id of the curated fact absorbing this member.
 
 |`stage`
 |STRING
@@ -3192,12 +3251,12 @@ Written: When extraction or an explicit write supplies a description with agents
 |`agentId`
 |STRING
 |always
-|The source agent, empty for Unassigned.
+|The source agent, empty for Unassigned or an administrator.
 
 |`source`
 |STRING
 |always
-|Extracted (`extract`) or supplied by `add_entity()` (`explicit`).
+|Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`).
 
 |`description`
 |STRING
@@ -3468,6 +3527,154 @@ Written: When a member or agent creates a set.
 
 |===
 
+[#schema-label-proposal]
+=== `Proposal`
+
+A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids.
+
+Written: When curation finds eligible memories. Review and erasure update the record.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique review item id.
+
+|`kind`
+|STRING
+|always
+|Kind of the candidate memory.
+
+|`itemId`
+|STRING
+|always
+|Internal id of the candidate.
+
+|`agentId`
+|STRING
+|when applicable
+|Agent that supplied the candidate.
+
+|`score`
+|FLOAT
+|when applicable
+|Weighted evidence score.
+
+|`inputs`
+|STRING
+|when applicable
+|JSON containing aggregate evidence, contributing agents and blocked conditions.
+
+|`band`
+|STRING
+|when applicable
+|Automatic or manual review band.
+
+|`status`
+|STRING
+|always
+|Current decision or disposition after erasure.
+
+|`rule`
+|STRING
+|when applicable
+|Rule that promoted the item automatically.
+
+|`stage`
+|STRING
+|always
+|Stage that created the proposal.
+
+|`targetSpace`
+|STRING
+|always
+|Destination space.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|When the candidate entered the queue.
+
+|`decidedAt`
+|ZONED DATETIME
+|when applicable
+|When the latest decision was recorded.
+
+|`decidedBy`
+|STRING
+|when applicable
+|Id of the reviewer.
+
+|`reason`
+|STRING
+|when applicable
+|Explanation for review, refusal or removal.
+
+|`supportIds`
+|LIST<STRING>
+|when applicable
+|Memory ids used to assess the candidate.
+
+|`targetId`
+|STRING
+|when applicable
+|Existing equivalent curated fact.
+
+|`supportRevs`
+|LIST<STRING>
+|when applicable
+|Revisions corresponding to the support ids at scoring.
+
+|`decidedByKind`
+|STRING
+|when applicable
+|Kind of the session principal.
+
+|`autoAgents`
+|LIST<STRING>
+|when applicable
+|Agents counted against the daily limit.
+
+|`autoAt`
+|ZONED DATETIME
+|when applicable
+|Time of automatic promotion for the daily limit.
+
+|`supersedesId`
+|STRING
+|when applicable
+|Curated fact that the decision would close.
+
+|`reviewText`
+|STRING
+|when applicable
+|Redacted text of a summary offered for review.
+
+|`sourceSpace`
+|STRING
+|when applicable
+|Space the item left during promotion.
+
+|`promotedRev`
+|STRING
+|when applicable
+|Revision produced by the move.
+
+|`previousBinding`
+|STRING
+|when applicable
+|Prior binding for restoration on demotion.
+
+|`priorPromotion`
+|STRING
+|when applicable
+|Previous promotion needed to restore a team item.
+
+|===
+
 // end::properties[]
 
 // tag::relationships[]
@@ -3697,6 +3904,21 @@ Written: When a member or agent creates a set.
 |`RunSet` → `Conversation`
 |A run selected when the set was created.
 |Once per run at set creation.
+
+|`PROPOSES`
+|`Proposal` → any node
+|The memory considered for publication.
+|From the proposal to its candidate.
+
+|`TARGETS`
+|`Proposal` → `Statement`
+|An existing curated fact that could absorb the candidate.
+|From a proposal to a matching curated fact.
+
+|`PROMOTED_FROM`
+|`Statement` → `Statement`
+|A hidden member supporting a curated fact.
+|From the member to the curated fact on promotion. Demotion removes the link.
 
 |===
 // end::relationships[]
@@ -4636,6 +4858,10 @@ A run selected when the set was created.
 
 |`runset_id`
 |`RunSet`
+|`id`
+
+|`proposal_id`
+|`Proposal`
 |`id`
 
 |`includes_id`

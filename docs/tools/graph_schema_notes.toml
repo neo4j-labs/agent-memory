@@ -165,6 +165,10 @@ written = "With one of its other labels; see each."
 default = true
 
 [label.Statement.properties]
+curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a published item or a direct workspace write." }
+promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
+promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
+mergedInto = { type = "STRING", present = "on hidden supporting statements", about = "Internal id of the curated fact absorbing this member." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
@@ -343,6 +347,9 @@ about = "A summary of a stretch of a conversation's messages."
 written = "By the summarize stage while `summarize.enabled` is on."
 
 [label.Observation.properties]
+curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a published item or a direct workspace write." }
+promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
+promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
@@ -379,6 +386,9 @@ about = "A summary of summaries: of a conversation's observations, or, at user l
 written = "By the summarize stage while `summarize.enabled` is on; user-level reflections only with `period` in `summarize.levels`."
 
 [label.Reflection.properties]
+curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a published item or a direct workspace write." }
+promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
+promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
@@ -455,6 +465,7 @@ about = "One version of a skill."
 written = "By `learn()` while `learn.enabled` is on."
 
 [label.SkillVersion.properties]
+redacted = { type = "BOOLEAN", present = "on a requested draft", about = "Whether a redaction hook processed the draft before storage." }
 emptied = { type = "BOOLEAN", present = "after erasure", about = "Content was erased from this revision." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 principalId = { type = "STRING", present = "when the caller is recorded", about = "The session principal id or the optional writer id supplied by the program." }
@@ -1023,8 +1034,8 @@ principalKind = { type = "STRING", present = "on a write attributed to a session
 revAt = { type = "ZONED DATETIME", present = "when a write time is known", about = "When this revision was written." }
 id = { type = "STRING", present = "always", about = "Derived from the entity id and agent." }
 entityId = { type = "STRING", present = "always", about = "Id of the workspace entity." }
-agentId = { type = "STRING", present = "always", about = "The source agent, empty for Unassigned." }
-source = { type = "STRING", present = "always", about = "Extracted (`extract`) or supplied by `add_entity()` (`explicit`)." }
+agentId = { type = "STRING", present = "always", about = "The source agent, empty for Unassigned or an administrator." }
+source = { type = "STRING", present = "always", about = "Extracted (`extract`), contributed by an agent (`explicit`) or written directly to the workspace (`admin`)." }
 description = { type = "STRING", present = "always", about = "The text this agent supplied." }
 runIds = { type = "LIST<STRING>", present = "always", about = "Distinct supporting conversation ids, empty on explicit writes." }
 createdAt = { type = "ZONED DATETIME", present = "always", about = "When this agent first contributed." }
@@ -1141,3 +1152,48 @@ rev = { type = "STRING", present = "when specific to a revision", about = "The a
 withdrawnAt = { type = "ZONED DATETIME", present = "always", about = "Time of the operation." }
 withdrawnBy = { type = "STRING", present = "if known", about = "Requester id." }
 withdrawnByKind = { type = "STRING", present = "if known", about = "Requester kind." }
+
+[label.Proposal]
+about = "A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids."
+written = "When curation finds eligible memories. Review and erasure update the record."
+
+[label.Proposal.properties]
+id = { type = "STRING", present = "always", about = "Unique review item id." }
+kind = { type = "STRING", present = "always", about = "Kind of the candidate memory." }
+itemId = { type = "STRING", present = "always", about = "Internal id of the candidate." }
+agentId = { type = "STRING", present = "when applicable", about = "Agent that supplied the candidate." }
+score = { type = "FLOAT", present = "when applicable", about = "Weighted evidence score." }
+inputs = { type = "STRING", present = "when applicable", about = "JSON containing aggregate evidence, contributing agents and blocked conditions." }
+band = { type = "STRING", present = "when applicable", about = "Automatic or manual review band." }
+status = { type = "STRING", present = "always", about = "Current decision or disposition after erasure." }
+rule = { type = "STRING", present = "when applicable", about = "Rule that promoted the item automatically." }
+stage = { type = "STRING", present = "always", about = "Stage that created the proposal." }
+targetSpace = { type = "STRING", present = "always", about = "Destination space." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When the candidate entered the queue." }
+decidedAt = { type = "ZONED DATETIME", present = "when applicable", about = "When the latest decision was recorded." }
+decidedBy = { type = "STRING", present = "when applicable", about = "Id of the reviewer." }
+reason = { type = "STRING", present = "when applicable", about = "Explanation for review, refusal or removal." }
+supportIds = { type = "LIST<STRING>", present = "when applicable", about = "Memory ids used to assess the candidate." }
+targetId = { type = "STRING", present = "when applicable", about = "Existing equivalent curated fact." }
+supportRevs = { type = "LIST<STRING>", present = "when applicable", about = "Revisions corresponding to the support ids at scoring." }
+decidedByKind = { type = "STRING", present = "when applicable", about = "Kind of the session principal." }
+autoAgents = { type = "LIST<STRING>", present = "when applicable", about = "Agents counted against the daily limit." }
+autoAt = { type = "ZONED DATETIME", present = "when applicable", about = "Time of automatic promotion for the daily limit." }
+supersedesId = { type = "STRING", present = "when applicable", about = "Curated fact that the decision would close." }
+reviewText = { type = "STRING", present = "when applicable", about = "Redacted text of a summary offered for review." }
+sourceSpace = { type = "STRING", present = "when applicable", about = "Space the item left during promotion." }
+promotedRev = { type = "STRING", present = "when applicable", about = "Revision produced by the move." }
+previousBinding = { type = "STRING", present = "when applicable", about = "Prior binding for restoration on demotion." }
+priorPromotion = { type = "STRING", present = "when applicable", about = "Previous promotion needed to restore a team item." }
+
+[relationship.PROPOSES]
+about = "The memory considered for publication."
+written = "From the proposal to its candidate."
+
+[relationship.TARGETS]
+about = "An existing curated fact that could absorb the candidate."
+written = "From a proposal to a matching curated fact."
+
+[relationship.PROMOTED_FROM]
+about = "A hidden member supporting a curated fact."
+written = "From the member to the curated fact on promotion. Demotion removes the link."

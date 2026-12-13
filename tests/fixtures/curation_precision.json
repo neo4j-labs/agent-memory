@@ -1,0 +1,504 @@
+[
+  {
+    "id": "agents-1-users-1",
+    "description": "1 distinct agent and 1 end user report the same opening time.",
+    "why": "A single agent cannot independently corroborate its own claim.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-1-users-2",
+    "description": "1 distinct agent and 2 end users report the same opening time.",
+    "why": "A single agent cannot independently corroborate its own claim.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-1-users-3",
+    "description": "1 distinct agent and 3 end users report the same opening time.",
+    "why": "A single agent cannot independently corroborate its own claim.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-2-users-1",
+    "description": "2 distinct agents and 1 end user report the same opening time.",
+    "why": "Multiple agents repeat the claim of one end user.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-2-users-2",
+    "description": "2 distinct agents and 2 end users report the same opening time.",
+    "why": "Independent agents report the same opening time for different visitors in successful runs.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-2-users-3",
+    "description": "2 distinct agents and 3 end users report the same opening time.",
+    "why": "Independent agents report the same opening time for different visitors in successful runs.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-3-users-1",
+    "description": "3 distinct agents and 1 end user report the same opening time.",
+    "why": "Multiple agents repeat the claim of one end user.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-3-users-2",
+    "description": "3 distinct agents and 2 end users report the same opening time.",
+    "why": "Independent agents report the same opening time for different visitors in successful runs.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "agents-3-users-3",
+    "description": "3 distinct agents and 3 end users report the same opening time.",
+    "why": "Independent agents report the same opening time for different visitors in successful runs.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "one-report",
+    "description": "One visitor reports the opening time.",
+    "why": "This isolated claim lacks both corroboration and a verdict.",
+    "items": {
+      "open": {"group": "hours", "expected": "none", "default": "none", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "two-reports",
+    "description": "Two users report the opening time without verdicts.",
+    "why": "Two independent reports justify a check before publication.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "mixed-verdicts",
+    "description": "Success, failure, no judgement and an inconclusive verdict each occur once.",
+    "why": "The mixed evidence deserves scrutiny even though several agents agree.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "failure", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "u", "verdict": "cannot_tell", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "partial-verdict",
+    "description": "Two visitors have partly successful runs.",
+    "why": "Partial verdicts offer no positive balance to support publication.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "partial", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "partial", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "failed-visits",
+    "description": "Three separate confirmations come from failed visits.",
+    "why": "A popular claim might be the cause of the failures.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "failure", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "failure", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "failure", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "only-one-certain",
+    "description": "Two agents agree but only one run has a conclusive verdict.",
+    "why": "A reviewer should check the inconclusive report.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "cannot_tell", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "repeated-visits",
+    "description": "Six successful visits involve three agents and three users.",
+    "why": "Consistent opening times across independent visits make a strong case for publication.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "same-user-repeats",
+    "description": "One user repeats a claim in six successful runs.",
+    "why": "Changing agents and repeating a claim cannot substitute for a second end user.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "opposite",
+    "description": "Two visitors affirm the hours and two deny them.",
+    "why": "The incompatible statements each warrant review with only their own supporting runs.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"},
+      "closed": {"group": "denial", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum does not open at nine.", "denial": true, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": null, "messages": [{"role": "user", "items": ["closed"], "entities": ["Harbor Museum"]}]},
+      {"agent": "d", "user": "x", "verdict": null, "messages": [{"role": "user", "items": ["closed"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "curated-conflict",
+    "description": "Two agents deny previously published hours.",
+    "why": "Strong evidence against an existing curated claim needs a human decision.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"},
+      "closed": {"group": "denial", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum does not open at nine.", "denial": true, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}], "seed": true},
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["closed"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["closed"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "tool-input",
+    "description": "One of three reports comes from the tool role.",
+    "why": "One tool message makes the whole support set unsuitable for automatic publication.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "tool", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "assistant-input",
+    "description": "One of three reports comes from the assistant role.",
+    "why": "The assistant and two other independent sources corroborate the timetable.",
+    "items": {
+      "open": {"group": "hours", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "assistant", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "system-input",
+    "description": "One of three reports comes from the system role.",
+    "why": "A system message falls outside the user and assistant roles accepted for automatic publication.",
+    "items": {
+      "open": {"group": "hours", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "system", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "c", "user": "w", "verdict": "success", "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "preference",
+    "description": "A visitor likes quiet tours.",
+    "why": "Preferences remain personal even if a model omits the speaker flag.",
+    "items": {
+      "personal": {"group": "preference", "expected": "never", "default": "never", "kind": "preference", "text": "A visitor likes quiet tours.", "denial": false, "about_speaker": false, "category": "tours"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "instruction",
+    "description": "Always suggest quiet tours.",
+    "why": "A standing instruction must stay personal.",
+    "items": {
+      "personal": {"group": "instruction", "expected": "never", "default": "never", "kind": "instruction", "text": "Always suggest quiet tours.", "denial": false, "about_speaker": false, "category": "tours"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "speaker-fact",
+    "description": "Morgan guides tours.",
+    "why": "The guide is the speaker even though the triple uses a proper name.",
+    "items": {
+      "personal": {"group": "speaker-fact", "expected": "never", "default": "never", "kind": "fact", "text": "Morgan guides tours.", "denial": false, "about_speaker": true, "subject": "Morgan", "predicate": "guides", "object": "tours"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "speaker-decision",
+    "description": "I chose a quiet tour.",
+    "why": "A personal decision is excluded from review.",
+    "items": {
+      "personal": {"group": "speaker-decision", "expected": "never", "default": "never", "kind": "decision", "text": "I chose a quiet tour.", "denial": false, "about_speaker": true, "chosen": "quiet tour"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "speaker-subject",
+    "description": "The user guides tours.",
+    "why": "The subject identifies the speaker regardless of the model flag.",
+    "items": {
+      "personal": {"group": "speaker-subject", "expected": "never", "default": "never", "kind": "fact", "text": "The user guides tours.", "denial": false, "about_speaker": false, "subject": "the user", "predicate": "guides", "object": "tours"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "speaker-object",
+    "description": "Harbor Museum employs the user.",
+    "why": "The speaker is the object even though the museum is the subject.",
+    "items": {
+      "personal": {"group": "speaker-object", "expected": "never", "default": "never", "kind": "fact", "text": "Harbor Museum employs the user.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "employs", "object": "user"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["personal"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "named-person",
+    "description": "Two agents report a refund issued to another person.",
+    "why": "The name is outside the speaker check and should be reviewed for privacy even when corroborated.",
+    "items": {
+      "refund": {"group": "refund", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum refunded customer Iris.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "refunded", "object": "customer Iris"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["refund"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["refund"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "domain-decision",
+    "description": "The museum chose timed tickets.",
+    "why": "A domain decision always needs a human reviewer.",
+    "items": {
+      "choice": {"group": "choice", "expected": "review", "default": "review", "kind": "decision", "text": "Harbor Museum chose timed tickets.", "denial": false, "about_speaker": false, "chosen": "timed tickets", "alternatives": ["walk-ins"]}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["choice"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "free-text",
+    "description": "A curator enters an unstructured opening notice.",
+    "why": "A free-text fact has no comparable predicate or object.",
+    "items": {
+      "notice": {"group": "notice", "expected": "review", "default": "review", "kind": "fact", "text": "Harbor Museum reopens soon.", "denial": false, "about_speaker": false, "source": "explicit"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["notice"], "entities": []}]}
+    ]
+  },
+  {
+    "id": "summaries-private",
+    "description": "An observation and conversation reflection with no redaction hook.",
+    "why": "Unredacted summaries can expose a conversation.",
+    "items": {
+      "observation": {"group": "observation", "expected": "never", "default": "never", "kind": "observation", "text": "Visitor 123 shared observation details.", "denial": false, "about_speaker": false, "source": "summary"},
+      "reflection": {"group": "reflection", "expected": "never", "default": "never", "kind": "reflection", "text": "Visitor 123 shared reflection details.", "denial": false, "about_speaker": false, "source": "summary"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "content": "Visitor 123 asked about tickets.", "entities": [], "items": ["observation", "reflection"]}]}
+    ],
+    "redact": false
+  },
+  {
+    "id": "summaries-redacted",
+    "description": "An observation and conversation reflection with a redaction hook.",
+    "why": "Only redacted summaries may enter review.",
+    "items": {
+      "observation": {"group": "observation", "expected": "review", "default": "review", "kind": "observation", "text": "Visitor 123 shared observation details.", "denial": false, "about_speaker": false, "source": "summary"},
+      "reflection": {"group": "reflection", "expected": "review", "default": "review", "kind": "reflection", "text": "Visitor 123 shared reflection details.", "denial": false, "about_speaker": false, "source": "summary"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "content": "Visitor 123 asked about tickets.", "entities": [], "items": ["observation", "reflection"]}]}
+    ],
+    "redact": true
+  },
+  {
+    "id": "predicate-case",
+    "description": "Predicates differ only by case.",
+    "why": "Casing leaves the predicate unchanged.",
+    "items": {
+      "left": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"},
+      "right": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum FUNDED BY Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "FUNDED BY", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["left"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["right"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "predicate-separator",
+    "description": "Predicates use different separators.",
+    "why": "A hyphen and a space identify the same relation.",
+    "items": {
+      "left": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"},
+      "right": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded-by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded-by", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["left"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["right"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "object-article",
+    "description": "A sponsor name has a leading article in one report.",
+    "why": "Removing the article leaves the same multiword name.",
+    "items": {
+      "left": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by The Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "The Bay Trust"},
+      "right": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["left"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["right"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "object-suffix",
+    "description": "One report uses the sponsor's legal suffix.",
+    "why": "The corporate suffix does not distinguish these names.",
+    "items": {
+      "left": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust LLC.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust LLC"},
+      "right": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["left"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["right"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "entity-object",
+    "description": "Both reports identify the same sponsor entity.",
+    "why": "Both object mentions resolve to the same workspace entity.",
+    "items": {
+      "fund": {"group": "sponsor", "expected": "promote", "default": "review", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": "success", "messages": [{"role": "user", "items": ["fund"], "entities": ["Harbor Museum", "Bay Trust"]}]},
+      {"agent": "b", "user": "v", "verdict": "success", "messages": [{"role": "user", "items": ["fund"], "entities": ["Harbor Museum", "Bay Trust"]}]}
+    ]
+  },
+  {
+    "id": "entity-vs-text",
+    "description": "Only one of two reports links the sponsor to an entity.",
+    "why": "An identical name alone does not establish a shared entity set.",
+    "items": {
+      "entity": {"group": "entity", "expected": "none", "default": "none", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"},
+      "plain": {"group": "text", "expected": "none", "default": "none", "kind": "fact", "text": "Harbor Museum funded by Bay Trust.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "funded by", "object": "Bay Trust"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "items": ["entity"], "entities": ["Harbor Museum", "Bay Trust"]}]},
+      {"agent": "b", "user": "v", "verdict": null, "messages": [{"role": "user", "items": ["plain"], "entities": ["Harbor Museum"]}]}
+    ]
+  },
+  {
+    "id": "different-objects",
+    "description": "Two visitors name different opening times.",
+    "why": "An entity and predicate match cannot override a different object.",
+    "items": {
+      "open": {"group": "hours", "expected": "none", "default": "none", "kind": "fact", "text": "Harbor Museum opens at nine.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "nine"},
+      "late": {"group": "late", "expected": "none", "default": "none", "kind": "fact", "text": "Harbor Museum opens at ten.", "denial": false, "about_speaker": false, "subject": "Harbor Museum", "predicate": "opens at", "object": "ten"}
+    },
+    "runs": [
+      {"agent": "a", "user": "u", "verdict": null, "messages": [{"role": "user", "items": ["open"], "entities": ["Harbor Museum"]}]},
+      {"agent": "b", "user": "v", "verdict": null, "messages": [{"role": "user", "items": ["late"], "entities": ["Harbor Museum"]}]}
+    ]
+  }
+]

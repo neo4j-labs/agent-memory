@@ -21,7 +21,7 @@ async def charged(memory: Memory, ops: Sequence[Op]) -> AsyncIterator[Sequence[O
     amounts: Counter[str] = Counter()
     for query, params in ops:
         if query == Q.CONTRIBUTIONS_WRITE:
-            amounts.update(row["agentId"] for row in params["contributions"])
+            amounts.update(row["agentId"] for row in params["contributions"] if row.get("source") != "admin")
         elif query in (Q.FACTS_WRITE, Q.FACT_CREATE, Q.DECISIONS_WRITE):
             amounts.update(row["props"]["agentId"] for row in params["statements"] if "agentId" in row["props"])
         elif query in (Q.DECISION_RECORD, Q.PlacedDecision.RECORD) and "agentId" in params["props"]:

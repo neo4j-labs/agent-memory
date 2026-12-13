@@ -79,7 +79,11 @@ class Scope:
             return "user:" + self.user_id if self.user_id else "org:"
         if level not in (None, "personal", "agent", "team", "workspace"):
             raise ValueError("level must be personal, agent, team, workspace or None")
-        if not self.user_id or level == "workspace":
+        if level == "workspace" or (level is None and self.shared):
+            if not config.curation.direct_writes:
+                raise VisibilityError("workspace statements require curation.direct_writes")
+            return "org:"
+        if not self.user_id:
             raise VisibilityError("cannot write a statement without a user or at the workspace level")
         if level == "agent":
             if preference:
@@ -93,8 +97,12 @@ class Scope:
             return "team:" + self.team_id
         return "user:" + self.user_id
 
-    def _statement_properties(self, space: str) -> dict[str, str]:
+    def _statement_properties(self, space: str) -> dict[str, Any]:
         """An explicit agent statement belongs to the agent and remains bound to this user."""
+        if space == "org:":
+            # Callers use this branch only in the workbench. Preserve shared
+            # statements from the default configuration without an extra mark.
+            return {"space": space, "curated": True}
         if space.startswith("agent:"):
             return {"space": space, "agentId": self.agent_id or "", "boundUserId": self.user_id}
         if space.startswith("team:"):

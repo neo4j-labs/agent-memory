@@ -41,7 +41,7 @@ class Recorder:
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": None, "embeddingDimensions": 8}]
         if "RETURN m.origin AS origin" in cypher:
             return [{"origin": "store:test"}]
         if " RETURN " in cypher and "DELETE " not in cypher:
@@ -293,3 +293,45 @@ async def test_a_read_only_memory_refuses_forget(store, scope):
 
     with pytest.raises(ReadOnlyError):
         await Memory(store, None, BASE, read_only=True).forget(scope)
+
+
+@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("first", ["owner", "member"])
+async def test_erasure_recounts_a_curated_group_even_with_every_switch_off(store, config, batched, first):
+    """The member's support protects the published claim when its original source goes."""
+    import json
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.direct_writes": True}))
+    await memory.setup()
+    owner = await memory.long_term.add_fact(Scope(""), "Harbor", "opens", "daily")
+    member = await memory.long_term.add_fact(Scope("v", agent_id="b"), "Harbor", "opens", "daily", level="agent")
+    for user, agent, fact in (("u", "a", owner), ("v", "b", member)):
+        scope = Scope(user, "run-" + user, agent_id=agent)
+        m = await memory.short_term.add_message(scope, "user", "Harbor opens daily")
+        await store.write_batch([(
+            "MATCH (s:Statement {id:$id}), (m:Message {id:$message}) SET s.conversationId=$run "
+            "MERGE (s)-[:EXTRACTED_FROM]->(m)", {"id": fact.id, "message": m.id, "run": scope.conversation_id})])
+    await store.write_batch([
+        (Q.CURATION_MERGE_MEMBERS, {"id": owner.id, "ids": [member.id]}),
+        ("MATCH (s:Statement {id:$id}) SET s.promotedFrom='a' "
+         "CREATE (p:Proposal {id:'published',status:'promoted',kind:'fact',itemId:$id,"
+         "supportIds:$ids,supportRevs:$revs,inputs:$inputs,reviewText:'private text'})-[:PROPOSES]->(s)",
+         {"id": owner.id, "ids": [owner.id, member.id], "revs": [owner.rev, member.rev],
+          "inputs": json.dumps({"runs": 2, "users": 2})}),
+    ])
+    eraser = Memory(store, config=config.with_values({"forget.batch_nodes": 2 if batched else None}))
+    await eraser.setup()
+    await eraser.forget(Scope("u" if first == "owner" else "v"))
+    [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
+    inputs = json.loads(row["data"]["inputs"])
+    assert inputs["runs"] == inputs["users"] == inputs["agents"] == 1
+    assert inputs["agent_ids"] == (["b"] if first == "owner" else ["a"])
+    assert row["data"]["status"] == "promoted"
+    assert len(await memory.lookup(Scope(""), owner.identifier)) == 1
+    await eraser.forget(Scope("v" if first == "owner" else "u"))
+    assert not await store.read("MATCH (s:Statement) RETURN s.id", {})
+    [row] = await store.read("MATCH (p:Proposal) RETURN properties(p) AS data", {})
+    assert row["data"]["status"] == "erased"
+    assert row["data"]["inputs"] == "{}" and not row["data"].get("reviewText")
+    erased = await store.read("MATCH (t:Tombstone) WHERE t.rev IS NULL RETURN t.identifier AS id", {})
+    assert {r["id"] for r in erased} == {owner.identifier, member.identifier}

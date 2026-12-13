@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
-from typing import Any, Mapping
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from typing import Any, Callable, Mapping
 
 from neo4j_agent_memory._counts import is_count
 from neo4j_agent_memory._quote import CUT_MARK
@@ -1485,7 +1485,7 @@ def resolve_graph_enabled(config: MemoryConfig) -> bool:
 
 def any_flush_work(config: MemoryConfig) -> bool:
     """True when `flush()` has anything to run: a window stage, or a step after them."""
-    return any_stage_enabled(config) or any_analysis_enabled(config)
+    return any_stage_enabled(config) or any_analysis_enabled(config) or config.curation.enabled
 
 
 @dataclass(frozen=True, slots=True)
@@ -1524,6 +1524,34 @@ class SkillsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class CurationConfig:
+    """Review thresholds and publication safeguards for the curated layer."""
+
+    enabled: bool = False
+    promote_at: float = 1.01
+    review_at: float = 0.4
+    reopen_delta: float = 0.1
+    direct_writes: bool = False
+    max_auto_per_agent_per_day: int = 50
+    redact: Callable[[str], str] | None = None
+
+    def __post_init__(self) -> None:
+        _check_bool("curation", "enabled", self.enabled)
+        _check_bool("curation", "direct_writes", self.direct_writes)
+        _unit_float("curation", self, "review_at", "reopen_delta")
+        if not self.reopen_delta:
+            raise ConfigError("curation.reopen_delta must be positive")
+        if (isinstance(self.promote_at, bool) or not isinstance(self.promote_at, (int, float))
+                or not math.isfinite(self.promote_at) or self.promote_at < self.review_at):
+            raise ConfigError("curation.promote_at must be finite and at least curation.review_at")
+        cap = self.max_auto_per_agent_per_day
+        if type(cap) is not int or cap < 0:
+            raise ConfigError("curation.max_auto_per_agent_per_day must be a non-negative integer")
+        if self.redact is not None and not callable(self.redact):
+            raise ConfigError("curation.redact must be callable or None")
+
+
+@dataclass(frozen=True, slots=True)
 class MemoryConfig:
     embedding: EmbeddingConfig = field(default_factory=EmbeddingConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
@@ -1548,20 +1576,25 @@ class MemoryConfig:
     retention: RetentionConfig = field(default_factory=RetentionConfig)
     outcome: OutcomeConfig = field(default_factory=OutcomeConfig)  # ADR 0144
 
+    curation: CurationConfig = field(default_factory=CurationConfig)
     agents: AgentsConfig = field(default_factory=AgentsConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     runs: RunsConfig = field(default_factory=RunsConfig)
 
     def __post_init__(self) -> None:
+        if (self.curation.enabled or self.curation.direct_writes) and not self.agents.enabled:
+            raise ConfigError("curation.enabled and curation.direct_writes require agents.enabled")
         if self.outcome.runs and not self.agents.enabled:
             raise ConfigError("outcome.runs requires agents.enabled")
 
     def to_dict(self) -> dict[str, Any]:
         """Every value under its dotted name."""
         flat: dict[str, Any] = {}
-        for section, values in asdict(self).items():
-            for name, value in values.items():
-                flat[f"{section}.{name}"] = value
+        # A caller's hook can own uncopyable resources. Preserve its identity.
+        for section in fields(self):
+            values = getattr(self, section.name)
+            for option in fields(values):
+                flat[f"{section.name}.{option.name}"] = getattr(values, option.name)
         return flat
 
     def with_values(self, changes: Mapping[str, Any]) -> MemoryConfig:

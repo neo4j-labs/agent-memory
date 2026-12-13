@@ -46,7 +46,7 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 |`write` on the destination space. A direct team write uses the team on the session, even if the session can read several teams. Linking a decision to personal sources requires a full read on the user's space. Linking workspace entities requires a read of `org:`.
 
 |Contribute an entity, relationship or merge
-|`write` on the user's or the agent's space. A session without an end user can also use `write` on `org:`. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
+|`write` on the user's or the agent's space. A direct administrator write needs `curation.direct_writes` and `write` on `org:`. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
 
 |Register, update, list or retire agents, assign runs or add timeline markers
 |`share` on the workspace. An explicit agent id names a target.
@@ -86,6 +86,18 @@ For an exact lookup, an unreadable identifier and a missing identifier both rais
 
 |Review entity pairs, undo a merge or release a statement
 |`read` and `share` on `org:`. A reviewer can release only a statement they can already read.
+
+|Write a statement directly to the workspace
+|`write` on `org:` with `curation.direct_writes` enabled. This bypasses review and redaction.
+
+|Review promotion proposals
+|`read` and `share` on `org:`. Each source text needs a separate read, including any user binding. A promotion also needs access to the source and `share` on the destination.
+
+|Demote a curated memory
+|`read` and `share` on the space it leaves.
+
+|Remove a curated memory or remove entity contributions by agent
+|`read` and `forget` on the curated memory's space or on `org:` for contributions. Removal includes the merged members.
 
 |Request skill distillation or check the job
 |`read` on the owning agent's space. The program that holds the store runs the job.

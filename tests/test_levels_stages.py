@@ -49,6 +49,31 @@ async def test_domain_and_personal(store, config):
                 assert row["space"] == "user:" + row["user"] and row["agent"] is None
 
 
+async def test_speaker_in_either_slot_stays_personal_despite_false_flag_and_repetition(store, config):
+    cfg = config.with_values({"agents.enabled": True, "distill.enabled": True, "distill.prompt": "distill-v3"})
+    reply = items_reply(
+        item("fact", 1, "The user likes tea.", subject="the user", predicate="likes", object="tea",
+             about_speaker=False),
+        item("fact", 1, "Delta employs the user.", subject="Delta", predicate="employs", object="The  USER.",
+             about_speaker=False),
+        item("fact", 1, "The user guide covers tea.", subject="The user guide", predicate="covers", object="tea",
+             about_speaker=False),
+    )
+    memory = Memory(store, config=cfg, llm=ScriptedLLM(reply))
+    await memory.setup()
+    for user in ("u", "v"):
+        await memory.remember(Scope(user, f"r-{user}", agent_id="a"),
+                              said("I like tea and work at Delta. The user guide covers tea.", prefix=user))
+    await memory.flush()
+    rows = await store.read("MATCH (s:Fact) RETURN s.space AS space, s.conversationId AS run, s.text AS text", {})
+    assert len(rows) == 6
+    for row in rows:
+        expected = "agent:a" if row["text"].startswith("The user guide") else "user:" + row["run"][-1]
+        assert row["space"] == expected
+    hits = (await memory.search("tea Delta", Scope("w", agent_id="a"), kinds=["fact"])).hits
+    assert {hit.item.text for hit in hits} == {"The user guide covers tea."}
+
+
 async def test_shared_workspace_and_migrated_id(store, config):
     cfg = config.with_values({"agents.enabled": True, "extract.enabled": True})
     llm = ScriptedLLM(extract_reply([ent("Ada", description="An engineer"), ent("Jane")], [rel("Ada", "Jane", "KNOWS")]))

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory.forgetting import Op, archived_skill, emptied, record_op, remove_ops
 from neo4j_agent_memory.scope import Scope
 
@@ -50,16 +52,18 @@ def _support(label: str, path: str) -> str:
     peers = ""
     if label == "Statement":
         peers = "OPTIONAL MATCH (n)-[:RESTATES]-(peer:Statement) WHERE peer.space=n.space "
-        extra = ", collect(DISTINCT peer.id) AS peers"
+        extra = ", collect(DISTINCT peer.id) AS peers, n.mergedInto AS owner"
     if label == "Skill":
         path = "[:HAS_VERSION]->(v:SkillVersion)-[:DISTILLED_FROM]"
     version = ", version:v.id" if label == "Skill" else ""
     return (
         f"MATCH (n:{label}) WHERE n.identifier IS NOT NULL AND NOT n.space STARTS WITH 'user:' "
-        f"{peers}OPTIONAL MATCH (n)-{path}->(s) "
+        f"{peers}OPTIONAL MATCH (n)<-[:PROPOSES]-(p:Proposal) "
+        f"OPTIONAL MATCH (n)-{path}->(s) "
         "OPTIONAL MATCH (c:Conversation {id:s.conversationId}) "
         "RETURN n.identifier AS identifier, n.id AS id, n.space AS space, n.boundUserId AS bound, "
-        "n.conversationId AS direct, collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
+        "n.conversationId AS direct, count(p)>0 AS proposed, collect(DISTINCT p.previousBinding) AS bindings, "
+        "collect(DISTINCT CASE WHEN c.id IS NOT NULL THEN "
         f"{{id:s.id, run:c.id, user:c.userId{version}}} END) AS sources{extra}"
     )
 
@@ -135,7 +139,9 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
         for item in row["contributions"]:
             runs = item.get("runIds") or []
             remaining = [r for r in runs if r not in params["runs"] or (params["message"] and r in row["otherRuns"])]
-            if item["agentId"] == agent or (item["source"] == "extract" and runs and not remaining):
+            # An administrator and Unassigned both have the empty agent id.
+            owned = item["source"] != "admin" and item["agentId"] == agent
+            if owned or (item["source"] == "extract" and runs and not remaining):
                 removed.append(item)
                 ops.append((Q.CONTRIBUTIONS_DELETE, {"ids": [item["id"]]}))
             else:
@@ -165,11 +171,18 @@ async def _entities(memory: Memory, params: dict, context: dict, *, whole: bool,
 async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     params = {"space": "agent:" + agent, "agent": agent}
     batches = await _entities(memory, {"runs": [], "message": None}, context, whole=True, agent=agent)
+    gone = set()
     for label in ("Statement", "Observation", "Reflection", "Skill", "Entity", "Community", "MemoryRevision"):
         for row in await memory._read(f"MATCH (n:{label} {{space:$space}}) "
-                                      "RETURN n.identifier AS identifier, n.space AS space", params):
+                                      "RETURN n.id AS id, n.identifier AS identifier, n.space AS space", params):
             if row["identifier"]:
+                if label in ("Statement", "Observation", "Reflection") and row["id"]:
+                    gone.add(row["id"])
                 batches.append(_drop(label, row, context))
+    if gone:
+        # The source runs remain personal. Only the erased agent's derived
+        # items and their contributions to the review queue disappear.
+        batches.insert(0, await _proposals(memory, gone, gone, gone, [], None, "", context))
     for label in ("RunSet", "Marker", "DistillationRun"):
         batches.append([(f"MATCH (n:{label} {{agentId:$agent}}) DETACH DELETE n", params)])
     for label in ("Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall"):
@@ -177,10 +190,49 @@ async def erase_agent(memory: Memory, agent: str, context: dict) -> None:
     await memory._write_metadata([op for batch in batches for op in batch])
 
 
+async def _proposals(memory: Memory, touched: set[str], gone: set[str], unsupported: set[str],
+                     runs: list[str], message: str | None, user: str, context: dict) -> list[Op]:
+    from neo4j_agent_memory.write.curation import recount, score
+
+    rows = await memory._read(
+        "MATCH (p:Proposal) WHERE p.itemId IN $ids OR any(i IN p.supportIds WHERE i IN $ids) "
+        "RETURN properties(p) AS props", {"ids": sorted(touched)})
+    ops = []
+    for row in rows:
+        p = row["props"]
+        if p["status"] in ("removed", "erased"):
+            continue
+        if p["itemId"] in gone:
+            if p["status"] in ("proposed", "rejected"):
+                ops.append(("MATCH (p:Proposal {id:$id}) DETACH DELETE p", {"id": p["id"]}))
+                continue
+            changes = dict(status="erased", inputs="{}", supportIds=[], supportRevs=[], score=None,
+                           reviewText=None, previousBinding=None, priorPromotion=None, reason=None,
+                           decidedAt=context["at"], decidedBy=context["by"], decidedByKind=context["by_kind"])
+        else:
+            revisions = dict(zip(p["supportIds"], p.get("supportRevs", ())))
+            ids, inputs = await recount(memory, [i for i in p["supportIds"] if i not in unsupported],
+                                        excluding_runs=() if message else runs, excluding_message=message,
+                                        proposal=p)
+            changes = dict(inputs=json.dumps(inputs, sort_keys=True), score=score(inputs),
+                           supportIds=ids, supportRevs=[revisions[i] for i in ids if i in revisions])
+            if p["status"] == "proposed" and (ids != p["supportIds"] or changes["inputs"] != p["inputs"]):
+                # An approval of the old evidence cannot publish the smaller group.
+                changes.update(id=keys.new_id(), band="review")
+            if p.get("previousBinding") == user and p["itemId"] in unsupported:
+                changes["previousBinding"] = None
+        ops.append(("MATCH (p:Proposal {id:$id}) SET p += $changes", {"id": p["id"], "changes": changes}))
+    return ops
+
+
 async def across_levels(memory: Memory, scope: Scope, context: dict, message: str | None = None, *,
                         summaries: tuple[str, ...] = ()) -> list[list[Op]]:
     """Each inner group is committed together. Source runs are removed by the caller afterwards."""
-    runs = [r["id"] for r in await memory._read(Q.ERASE_LEVEL_RUNS, {**scope.params(), "message": message})]
+    found = await memory._read(Q.ERASE_LEVEL_RUNS, {**scope.params(), "message": message})
+    runs = [r["id"] for r in found]
+    gone = {i for r in found for i in r.get("proposedSummaries", ()) if not message or i in summaries}
+    touched = set(gone)
+    unsupported = set(gone)
     whole = scope.conversation_id is None and message is None
     if not runs and not whole:
         return []
@@ -195,18 +247,30 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
     ):
         rows = await memory._read(_support(label, path), {})
         by_id = {row["id"]: row["sources"] for row in rows}
+        members = defaultdict(list)
         for row in rows:
-            sources = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
+            if row.get("owner"):
+                members[row["owner"]].extend(row["sources"])
+        for row in rows:
+            own = [*row["sources"], *(s for peer in row.get("peers", ()) for s in by_id.get(peer, ()))]
+            sources = [*own, *members[row["id"]]]
             removed, left = [], []
             for source in sources:
                 lost = source["run"] in runs and (
                     not message or (label == "Statement" and source["id"] == message)
                     or (label == "Reflection" and source["id"] in summaries))
                 (removed if lost else left).append(source)
-            if not removed and not (whole and row["bound"] == scope.user_id) and not (
-                not message and row["direct"] in runs
-            ):
+            binding = row["bound"] == scope.user_id or scope.user_id in row["bindings"]
+            if not removed and not (whole and binding) and not (not message and row["direct"] in runs):
                 continue
+            # Only the representative has a PROPOSES link. Until a decision,
+            # the other statements are named solely in Proposal.supportIds.
+            if label == "Statement" or row["proposed"] or row.get("owner"):
+                touched.add(row["id"])
+                if not any(s in left for s in own):
+                    unsupported.add(row["id"])
+                if not left:
+                    gone.add(row["id"])
             if not left:
                 batches.append(_drop(label, row, context))
             else:
@@ -214,6 +278,12 @@ async def across_levels(memory: Memory, scope: Scope, context: dict, message: st
                        _retained(label, row, left, removed, runs, message=message))
                 if ops:
                     batches.append(ops)
+    if touched:
+        # Scrub the private review copy before deleting its source. A resumed
+        # batch must never depend on a grounding link that has already gone.
+        updates = await _proposals(memory, touched, gone, unsupported, runs, message, scope.user_id, context)
+        if updates:
+            batches.insert(0, updates)
     if message is None:
         space = "user:" + scope.user_id if scope.user_id else "org:"
         # An emptied primary no longer has a node under its old memory label.

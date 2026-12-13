@@ -51,10 +51,22 @@ async def reset_stage(memory: Memory, stage: str, scope: Scope) -> int:
     return await runner.reset_stage(memory, stage, scope)
 
 
-async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Sequence[str]) -> StageReport:
-    """Run a message stage or requested skill jobs without reading or writing a cursor."""
+async def run_stage(memory: Memory, stage: str, scope: Scope, message_ids: Sequence[str] = ()) -> StageReport:
+    """Run a message stage, requested skill jobs or curation without moving a cursor."""
     if not isinstance(stage, str):
         raise TypeError("run_stage needs a stage name; stage objects are internal to write.runner")
+    if stage == "curation":
+        if not memory.config.curation.enabled:
+            raise ConfigError("the curation stage requires curation.enabled")
+        if message_ids:
+            raise ValueError("curation selects its own candidates and takes no message ids")
+        if not isinstance(scope, Scope):
+            raise TypeError("curation needs a Scope")
+        from neo4j_agent_memory.write.curation import execute
+
+        memory._writable()
+        async with memory._flush_lock(), memory._forget.flush():
+            return await execute(memory, scope)
     if stage == "skills" and memory.config.agents.enabled:
         from neo4j_agent_memory.write.skills import execute
 

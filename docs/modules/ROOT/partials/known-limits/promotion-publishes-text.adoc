@@ -1,0 +1,9 @@
+[NOTE]
+.Known limit
+====
+Promotion can publish personal text.
+A domain fact such as “Harbor Museum refunded customer Iris” can pass the speaker check.
+The library has no general detector for personal data.
+Corroboration helps catch errors, but a hostile member can control two agents and two user identities.
+Review the text and its sources, apply a redaction hook appropriate to your data, and keep automatic promotion off when contributors are untrusted.
+====

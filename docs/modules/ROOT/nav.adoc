@@ -29,6 +29,7 @@
 ** xref:how-to/compare-run-sets.adoc[Compare run sets]
 ** xref:how-to/ontologies-per-agent.adoc[Assign an ontology to an agent]
 ** xref:how-to/review-entity-pairs.adoc[Review entity pairs]
+** xref:how-to/curate-organizational-memory.adoc[Curate organizational memory]
 ** xref:how-to/tracing.adoc[Record an agent's calls as a trace]
 ** xref:how-to/enable-write-stage.adoc[Turn on a write stage]
 ** xref:how-to/distill-skills.adoc[Distil and publish a skill]
@@ -82,6 +83,7 @@
 .Explanation
 * xref:explanation/graph-native-memory.adoc[Why agent memory is a graph]
 * xref:explanation/memory-model.adoc[The memory model]
+* xref:explanation/curated-memory.adoc[Curated memory]
 * xref:explanation/write-and-read-paths.adoc[The write path and the read path]
 * xref:explanation/scope-and-isolation.adoc[Scope and isolation]
 * xref:explanation/security-model.adoc[Security model]

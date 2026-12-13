@@ -258,3 +258,16 @@ adds its old revision to `withdrawnRevs`. Preserve these ids so recovery can
 distinguish a later publication from a stale copy. Versions and steps record coverage,
 with warnings on the version and dependencies on the steps. NAMS readers must filter
 by space and publication status. They can ignore the new quality fields.
+
+### Version 2, draft 17 (2026-12-12)
+
+Curation adds uniqueness on `Proposal.id`. Each proposal records its evidence,
+destination and review decision. `PROPOSES` identifies the candidate and
+`TARGETS` an equivalent curated fact. Hidden statements have `mergedInto` and a
+`PROMOTED_FROM` link to the curated item. The item keeps its public identifier
+across moves. Promotions and demotions use the existing revision history,
+withdrawals and tombstones. A skill version records whether the draft passed
+through a redaction hook. See the promotion, redaction and erasure tests.
+
+Rebuild earlier draft stores. Migration from version 1 checks proposal ids
+and creates the constraint and its backing index.

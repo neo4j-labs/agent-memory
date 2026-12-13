@@ -19,6 +19,7 @@ from conftest import DIM, axis
 from neo4j_agent_memory import queries as Q
 
 SAMPLES = {
+    "target": "st-f",
     "message": None,
     "id": "schema",
     "stamp": {"stage": "explicit"},

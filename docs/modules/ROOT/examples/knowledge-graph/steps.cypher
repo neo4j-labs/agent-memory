@@ -3,7 +3,7 @@
 // from the script the step names: edit the captions, not the statements, and record again.
 // step remember.py: remember.py: setup() records the schema, and remember() stores the conversation and its six messages. Nothing links them to anything else yet.
 CREATE (n0:PipelineMeta {id: "store", origin: "store:c4eab34d-875e-57fe-83d3-30f25b15a3b2", workspaceId: ""}),
-       (n1:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 16, schemaVersion: 2, workspaceId: ""}),
+       (n1:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 17, schemaVersion: 2, workspaceId: ""}),
        (n2:Conversation {createdAt: datetime('2026-12-13T00:15:00.875220Z'), id: "trip-planning", space: "user:alice", updatedAt: datetime('2026-12-13T00:15:00.875220Z'), userId: "alice"}),
        (n3:Message {content: "I'm planning a trip to Lisbon in May with my partner Bob. Our budget is $6,200.", conversationId: "trip-planning", createdAt: datetime('2026-12-13T00:15:00.875220Z'), extractionStatus: "pending", id: "kg-1", index: 0, ingestedAt: datetime('2026-12-13T00:15:00.875220Z'), metadata: "{}", role: "user", space: "user:alice", userId: "alice"}),
        (n4:Message {content: "Lovely. Lisbon in May for two, with a budget of $6,200. Shall I look for flights first?", conversationId: "trip-planning", createdAt: datetime('2026-12-13T00:15:00.875220Z'), extractionStatus: "pending", id: "kg-2", index: 1, ingestedAt: datetime('2026-12-13T00:15:00.875220Z'), metadata: "{}", role: "assistant", space: "user:alice", userId: "alice"}),

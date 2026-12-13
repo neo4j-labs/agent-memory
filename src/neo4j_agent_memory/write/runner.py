@@ -262,8 +262,9 @@ async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
     after = _after_pass_steps(memory) if stages is None else []
+    curate = stages is None and memory.config.curation.enabled
     stages = configured_stages(memory) if stages is None else list(stages)
-    if not stages and not after:
+    if not stages and not after and not curate:
         return FlushResult((), 0, 0)
     memory._writable()
     check_stages(memory, [*stages, *after])
@@ -335,6 +336,10 @@ async def _flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
                 reports += (run.report(),)
         else:
             reports += tuple(await analyse.run_after_pass(memory, after, semaphore, selection=selection, budget=budget))
+    if curate and not budget.deferred:
+        from neo4j_agent_memory.write.curation import execute
+
+        reports += (await execute(memory, scope, budget),)
     result = FlushResult(reports, passes, unindexed, deferred=budget.deferred)
     if not result.complete:
         raise ProcessingError(result)

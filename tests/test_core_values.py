@@ -64,6 +64,13 @@ def test_config_values_have_dotted_names():
     flat = MemoryConfig().to_dict()
     assert flat == {
         "agents.enabled": False,
+        "curation.enabled": False,
+        "curation.direct_writes": False,
+        "curation.review_at": 0.4,
+        "curation.promote_at": 1.01,
+        "curation.reopen_delta": 0.1,
+        "curation.max_auto_per_agent_per_day": 50,
+        "curation.redact": None,
         "skills.coverage_min": 0.6,
         "agents.max_items_per_day": None,
         "embedding.model": None,

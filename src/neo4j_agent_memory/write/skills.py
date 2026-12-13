@@ -88,11 +88,41 @@ def _lint(done: learn.Distilled, selected: list[str], threshold: float):
     return metrics, warnings, len(supported) / len(selected)
 
 
+def _redact_draft(result: learn.Validated, hook) -> None:
+    """Transform the validated draft before deriving Markdown and the vector.
+
+    Grounding references, claim identifiers and structured metrics stay intact.
+    """
+    def apply(value: str) -> str:
+        try:
+            text = hook(value)
+        except Exception:
+            raise ValueError("curation.redact failed on a skill draft") from None
+        if not isinstance(text, str):
+            raise ValueError("curation.redact must return text")
+        return text
+
+    for obj, fields in [
+        (result, ("name", "description", "intent")),
+        *((step, ("name", "description", "why", "tool", "done_when")) for step in result.steps),
+        *((component, ("content",)) for component in result.components),
+    ]:
+        for field in fields:
+            value = getattr(obj, field)
+            if value is not None:
+                setattr(obj, field, apply(value))
+    result.topics = list(map(apply, result.topics))
+
+
 async def _draft(run: StageRun, job: dict, selected: list[str], done: learn.Distilled):
     memory = run.memory
     agent, job_id = job["agentId"], job["id"]
     if job.get("name"):
         done.result.name = job["name"]
+    hook = memory.config.curation.redact
+    if hook is not None:
+        _redact_draft(done.result, hook)
+    if hook is not None or job.get("name"):
         done.skill_embedding, = await run.embed([learn.signature_text(done.result)])
     metrics, warnings, coverage = _lint(done, selected, memory.config.skills.coverage_min)
     # Use exactly the same step, component and grounding ids and links as learn.
@@ -109,7 +139,7 @@ async def _draft(run: StageRun, job: dict, selected: list[str], done: learn.Dist
             sid = skill["id"]
         elif query == Q.SKILL_VERSION_WRITE:
             query = Q.WorkbenchSkills.VERSION
-            params["version"].update(coverage=coverage, qualityWarnings=warnings, agentId=agent, publishedAt=None)
+            params["version"].update(redacted=hook is not None, coverage=coverage, qualityWarnings=warnings, agentId=agent, publishedAt=None)
         elif query == Q.SKILL_STEPS_WRITE:
             for step, values in zip(params["steps"], metrics):
                 step["props"].update(agentId=agent, **values)

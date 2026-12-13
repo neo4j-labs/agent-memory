@@ -43,7 +43,8 @@ _BOUND = frozenset(("scope", "user_id", "agent_id", "space", "by", "team_id", "s
 
 _WORKBENCH = {
     "verdicts": ("record", "request_judge", "list", "effective", "state"),
-    "review": ("pending", "decide", "decide_many", "history", "counts", "unmerge", "release"),
+    "curation": ("remove",),
+    "review": ("pending", "decide", "decide_many", "history", "counts", "unmerge", "release", "remove_by_agent"),
     "skills": ("distill", "job", "list", "get", "check_drift", "recall", "publish", "unpublish"),
     "ontologies": ("create", "revise", "get", "list", "revisions", "assign", "set_default"),
     "runs": ("start", "complete", "get", "list", "assign", "stats", "daily", "markers", "add_marker",
@@ -162,6 +163,11 @@ def _authorize(scope: _SessionScope, config: MemoryConfig, name: str, supplied: 
             if supplied.get("entities"):
                 check(scope, "read", "org:")
     elif name in ("add_entity", "add_relationship", "merge_duplicate_entities"):
+        if scope._agents_enabled and not scope.user_id and not scope.agent_id:
+            check(scope, "write", "org:")
+            if not config.curation.direct_writes:
+                raise VisibilityError("workspace writes require curation.direct_writes")
+            return
         if scope.agent_id and _allows(scope._session, "write", "agent:" + scope.agent_id):
             return
         check(scope, "write", user)
@@ -237,6 +243,8 @@ class MemorySession:
 
         if enabled:
             for namespace, names in _WORKBENCH.items():
+                if namespace == "curation" and not config.curation.enabled:
+                    continue
                 target = getattr(memory, namespace)
                 setattr(self, namespace, SimpleNamespace(**{
                     n: _bind(getattr(target, n), scope, config, workbench=True) for n in names
@@ -248,6 +256,8 @@ class MemorySession:
         self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, config) for n in _USER_READS})
 
     def __getattr__(self, name: str) -> Any:
+        if name == "curation":
+            raise ConfigError("curation requires curation.enabled")
         if name in _WORKBENCH:
             raise ConfigError(f"{name} requires agents.enabled")
         raise AttributeError(name)

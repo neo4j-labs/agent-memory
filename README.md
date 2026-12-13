@@ -93,6 +93,8 @@ With agents on, `Scope("")` reads only the workspace's shared memory. `Scope.age
 
 With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
 
+With `agents.enabled` and `curation.enabled`, `flush()` compares agent memories across runs. Inspect `memory.review.pending(Scope.workspace(), kind="promotion")` and pass the proposal id to `review.decide` with `"promote"` or `"reject"`. The default threshold of 1.01 keeps every promotion under human review. Promotion widens access to the item's content. A domain fact can still contain personal details. Configure `curation.redact` to process text before publication and skill drafts before storage. Direct workspace writes require a separate switch, `curation.direct_writes`, and a session needs `write` on `org:`. They bypass review and redaction.
+
 Request draft skills with `memory.skills.distill(Scope.agent("a"))` and run the job with `engine.run_stage(memory, "skills", Scope.agent("a"), [job.id])`. Check `memory.skills.job` for progress. A workspace reviewer can inspect the draft with `memory.skills.get` and `memory.skills.list`, then call `publish` with an `agent` or `workspace` audience. Only published skills appear in `memory.skills.recall`. `check_drift` checks later tool results. `unpublish` stops recall. The [skill guide](docs/modules/ROOT/pages/how-to/distill-skills.adoc) describes the grants and selection rules. `learn()` requires agents to be disabled.
 
 ### Sessions
@@ -212,7 +214,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 16). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The main node labels and relationships of the schema (version 2, draft 17). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
 
 ```mermaid
 flowchart LR
@@ -243,7 +245,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 16) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 17) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
@@ -273,7 +275,7 @@ Import `neo4j_agent_memory.engine` explicitly for these coroutine functions. Eac
 
 | Call | Returns | What it does |
 |---|---|---|
-| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs a message stage over explicit messages in one conversation without moving a cursor. The outcome stage cannot run this way. For `"skills"`, pass the agent scope and the distillation job ids. |
+| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs a message stage over explicit messages in one conversation without moving a cursor. The outcome stage cannot run this way. For `"skills"`, pass the agent scope and the distillation job ids. For `"curation"`, pass the scope to reconsider with no message ids. |
 | `reset_stage(memory, stage, scope)` | `int` | Deletes the named stage's cursors in a conversation, user or shared scope, and returns how many were deleted. |
 | `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled analysis with the same scope and currentness rules as `flush()`. Pass a scope without a conversation. With agents on, graph analyses cover workspace entities and agent statements. |
 | `reclaim(memory)` | `int` | Finishes every pending whole-user forget job and returns how many it finished. |
@@ -324,7 +326,8 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.runs` | `stats`, `daily`, `markers`, `add_marker`, `tool_usage`, `tool_gaps`, `unmet_criteria`, `step_vocabulary`, `similar`, `observations` | A wide agent reader gets numbers, tool names and criteria. Reading actions, run text or observations requires access to the runs' text. |
 | `memory.verdicts` | `record`, `request_judge`, `list`, `effective`, `state` | A human verdict requires share permission on the run's user space. Enable `outcome.runs` for `flush()` to process requested judgements. |
 | `memory.run_sets` | `create`, `list`, `get`, `compare`, `export` | Freeze ids from one agent. A comparison uses the current surviving runs. JSON Lines export requires text access to every member. |
-| `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
+| `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release`, `remove_by_agent` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
+| `memory.curation` | `promote`, `demote`, `remove`, `demote_by_agent` | [Manage shared memory](docs/modules/ROOT/pages/how-to/curate-organizational-memory.adoc) with `curation.enabled`. Pass internal item ids. |
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
 | `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
@@ -336,7 +339,7 @@ All results are frozen dataclasses.
 |---|---|---|
 | `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
 | `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
-| `ReviewItem`, `ReleaseResult` | `review` | Candidate pair and decision, or released and skipped ids |
+| `ReviewItem`, `ReleaseResult` | `review` | Entity match or promotion proposal and decision, or released and skipped ids |
 | `Ontology`, `OntologyRevision` | `ontologies` | Schema, revision number and author |
 | `DistillJob`, `SkillInfo` | `skills` | Job status or skill version, space, coverage, drift and visible steps |
 | `Run`, `RunSummary`, `TranscriptItem`, `Page` | `runs` | Conversation id and agent, start and completion, transcript, counts, stage states, verdict and continuation cursor |
@@ -375,7 +378,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `curation`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python
