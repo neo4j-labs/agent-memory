@@ -231,7 +231,6 @@ async def test_documented_token_file_and_start_command(tmp_path, monkeypatch):
     assert len(served) == 1 and served[0].startswith("store:")
 
 
-
 async def test_journal_replay_uses_token_identity_and_permissions(store, config, tmp_path):
     from dataclasses import replace
     from test_replay import SCOPE, event
@@ -287,7 +286,7 @@ async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store
         await cache.remember(RUN, [{"role": "user", "content": "a local note"}])
         [pending] = await outbox.entries(cache, ["pending"])
         _file(tmp_path, "")
-        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(create_app(memory, path))) as remote:
+        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
             with pytest.raises(RemoteError) as exc:
                 await cache.outbox.push(remote)
             assert exc.value.status == 401
@@ -296,7 +295,8 @@ async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store
             assert exc.value.status == 401
         assert await outbox.entries(cache, ["pending"]) == [pending]
         _file(tmp_path, FILE.replace("user:sam", "user:alex").replace("team:red", "team:blue"))
-        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(create_app(memory, path))) as remote:
+        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+            assert (await remote.identify()).users == ("alex",)
             report = await cache.outbox.push(remote)
             assert report.rejected == 1
             [rejected] = await cache.outbox.rejected()
@@ -306,3 +306,25 @@ async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store
         assert not await store.read("MATCH (m:Message) RETURN m.id AS id", {})
     finally:
         await cache.close()
+
+
+async def test_invalid_token_reload_fails_closed_until_repaired(store, config, tmp_path, caplog):
+    memory = await server(store, config)
+    path = _file(tmp_path)
+    app = create_app(memory, path)
+    async with httpx.AsyncClient(base_url=URL, headers=AUTH, transport=httpx.ASGITransport(app)) as client:
+        assert (await client.get("/v1/meta")).status_code == 200
+        for replacement in (None, TOKEN + "?!", FILE + FILE, FILE.replace('team = "red"', 'team = ""')):
+            if replacement is None:
+                path.unlink()
+            else:
+                path.write_text(replacement)
+            for method, route in [("GET", "meta"), ("POST", "slices"), ("POST", "journal")]:
+                reply = await client.request(method, "/v1/" + route)
+                assert reply.status_code == 503
+                assert TOKEN not in reply.text and DIGEST not in reply.text
+        path.write_text("")
+        assert (await client.get("/v1/meta")).status_code == 401
+        path.write_text(FILE)
+        assert (await client.get("/v1/meta")).status_code == 200
+    assert TOKEN not in caplog.text and DIGEST not in caplog.text

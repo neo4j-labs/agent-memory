@@ -112,7 +112,7 @@ The `server` extra runs a xref:how-to/run-reference-server.adoc[reference sync s
 |Recognised: `setup()` raises `UpgradeRequiredError`, every write through a `Memory` raises `SchemaError` and writes nothing until the store is migrated, and `migrate()` converts the store to the current schema version, changing the service's shared items, its messages, its aliases and its indexes on the way, and refusing, with a report, a store in which two nodes of one label share an id (xref:how-to/setup-and-checks.adoc[]). Reaching such a database means connecting to it directly, as to any Neo4j database. Whether the service goes on serving a store after `migrate()` has changed it is not something the service's documentation or these pages state; take a native database backup before upgrading.
 
 |The framework adapters of 1.0 (Pydantic AI, LangChain) over the service
-|Not possible. They are written against a protocol of ten calls, `MemoryAPI` in `neo4j_agent_memory.api`, which 1.0's `Memory` and its synchronous wrapper implement; nothing in 1.0 implements it over the service (xref:how-to/pydantic-ai.adoc[], xref:how-to/langchain.adoc[]).
+|The xref:how-to/connect-hosted-service.adoc[hosted client] supplies a `MemoryAPI` view for supported conversation operations. Features that need cross-conversation retrieval, trace creation or caller-assigned message IDs require capabilities the hosted routes lack. The view is asynchronous. See xref:how-to/pydantic-ai.adoc[] and xref:how-to/langchain.adoc[] for each adapter's requirements.
 |===
 
 == Related

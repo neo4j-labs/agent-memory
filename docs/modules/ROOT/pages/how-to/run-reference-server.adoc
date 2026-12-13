@@ -93,7 +93,10 @@ Use `await remote.identify()` to check the agent, users and workspace origin bef
 
 Remove a token's entire table to deny that token, or delete one grant to narrow its access.
 Replace the file atomically to avoid exposing an incomplete edit.
-To load the revised file, restart the service or rebuild the application with `create_app`.
+The server rereads and validates the entire file on every request, including requests on an existing connection.
+New grants and revocations take effect on the next request.
+A missing, unreadable or invalid file causes HTTP 503 until you correct it.
+The server never falls back to the previous grants.
 The server provides no expiry or automatic rotation.
 
 A missing or unknown token returns HTTP 401. A refused push leaves unacknowledged entries pending locally.

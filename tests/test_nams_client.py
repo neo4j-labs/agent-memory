@@ -1,6 +1,8 @@
 """Test the HTTP wire without connecting to the hosted service."""
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -9,7 +11,8 @@ import sys
 import httpx
 import pytest
 
-from neo4j_agent_memory import ConfigError, RemoteError
+from neo4j_agent_memory import ConfigError, MemoryClient, RemoteError, Scope, ScopeError
+from neo4j_agent_memory.api import MemoryAPI, ReasoningAPI, ShortTermAPI
 from neo4j_agent_memory._slice_format import FORMAT, VERSION, encoded
 from neo4j_agent_memory.nams import NamsRemote
 from neo4j_agent_memory.outbox import JournalEntry
@@ -30,7 +33,8 @@ def _slice():
                 agent="desk", origin=META.origin, issuedAt=NOW, expiresAt=NOW + timedelta(days=1),
                 spaces=["org:", "agent:desk", "user:alice"], nodes=0, relationships=0, personalVectors=False,
                 withdrawn=1, withdrawals=0, erasures=0, tombstones=0)
-    return encoded(head) + encoded({"t": "withdrawn", "id": "missing"})
+    body = encoded({"t": "withdrawn", "id": "missing"})
+    return encoded(head) + body + encoded({"t": "checksum", "sha256": sha256(body).hexdigest()})
 
 
 def _client(handler):
@@ -157,9 +161,220 @@ assert MemoryClient is neo4j_agent_memory.nams.MemoryClient
     (("neo4j+s://db.example",), {}), (("bolt://localhost",), {}),
 ])
 def test_migration_from_bolt(args, kwargs):
-    from neo4j_agent_memory import MemoryClient
-
     with pytest.raises(ConfigError, match="Memory over Neo4jStore") as exc:
         MemoryClient(*args, **kwargs)
     assert "docs/modules/ROOT/pages/how-to/migrate-from-0-8.adoc" in str(exc.value)
     assert KEY not in str(exc.value)
+
+
+@pytest.mark.parametrize("memory_key,nams_key", [(KEY, None), (None, KEY), (KEY, KEY)])
+async def test_environment_credentials(monkeypatch, memory_key, nams_key):
+    for name, value in [("MEMORY_API_KEY", memory_key), ("NAMS_API_KEY", nams_key)]:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv("MEMORY_ENDPOINT", URL + "/api/v1/")
+
+    def respond(req):
+        assert req.headers["authorization"] == "Bearer " + KEY
+        assert req.url == URL + "/api/v1/meta"
+        return httpx.Response(200, json=META.to_dict())
+
+    async with NamsRemote(transport=httpx.MockTransport(respond)) as remote:
+        assert await remote.identify() == META
+    async with MemoryClient(transport=httpx.MockTransport(respond)):
+        pass
+
+
+def test_missing_and_conflicting_credentials(monkeypatch):
+    for name in ("MEMORY_API_KEY", "NAMS_API_KEY", "MEMORY_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+    for cls in (MemoryClient, NamsRemote):
+        with pytest.raises(ConfigError, match="MEMORY_ENDPOINT"):
+            cls(api_key=KEY)
+        with pytest.raises(ConfigError, match="MEMORY_API_KEY.*NAMS_API_KEY"):
+            cls(endpoint=URL)
+        for endpoint in ("ftp://example.test", "http://name@example.test", URL + "?secret", URL + ":invalid"):
+            with pytest.raises(ConfigError, match="MEMORY_ENDPOINT"):
+                cls(endpoint=endpoint, api_key=KEY)
+    monkeypatch.setenv("MEMORY_ENDPOINT", URL)
+    monkeypatch.setenv("MEMORY_API_KEY", KEY)
+    monkeypatch.setenv("NAMS_API_KEY", "different-key")
+    for cls in (MemoryClient, NamsRemote):
+        with pytest.raises(ConfigError, match="Conflicting MEMORY_API_KEY and NAMS_API_KEY") as exc:
+            cls()
+        assert KEY not in str(exc.value) and "different-key" not in str(exc.value)
+
+
+# Hosted REST has a distinct, camelCase payload vocabulary. Match every
+# request against a script so a made-up route cannot pass unnoticed.
+HEADER = {"id": "chat", "userId": "alice", "workspaceId": "work", "createdAt": NOW.isoformat()}
+MSG = {"id": "m", "conversationId": "chat", "role": "user", "content": "Museum", "createdAt": NOW.isoformat()}
+HEADER_CALL = ("GET", "/conversations/chat", None, HEADER)
+
+
+@contextmanager
+def _hosted(*calls):
+    pending = list(calls)
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer " + KEY
+        assert request.headers[VERSION_HEADER] == LIBRARY_VERSION
+        method, path, body, reply = pending.pop(0)
+        assert str(request.url) == URL + "/v1" + path
+        assert request.method == method
+        assert (json.loads(request.content) if request.content else None) == body
+        return httpx.Response(200, json=reply) if reply is not None else httpx.Response(204)
+
+    yield httpx.MockTransport(respond)
+    assert not pending
+
+
+async def test_hosted_conversations(monkeypatch):
+    monkeypatch.setenv("MEMORY_ENDPOINT", URL)
+    monkeypatch.setenv("NAMS_API_KEY", KEY)
+    monkeypatch.delenv("MEMORY_API_KEY", raising=False)
+    metadata = {"source": "docs"}
+    with _hosted(
+        ("POST", "/conversations", {"userId": "alice", "metadata": metadata}, HEADER),
+        ("GET", "/conversations?userId=alice&limit=200", None, {"conversations": [HEADER], "next_cursor": "then"}),
+        ("GET", "/conversations?userId=alice&limit=200&cursor=then", None, {"conversations": [dict(HEADER, id="chat2")]}),
+        HEADER_CALL,
+        ("POST", "/conversations/chat/messages", {"role": "user", "content": "Museum"}, MSG),
+        HEADER_CALL,
+        ("GET", "/conversations/chat/messages?limit=200", None, {"messages": [dict(MSG, id="m2"), MSG]}),
+        ("POST", "/conversations/chat/search", {"query": "Museum", "limit": 1}, {"messages": [MSG]}),
+        ("DELETE", "/conversations/chat", None, None),
+    ) as transport:
+        async with MemoryClient(transport=transport) as client:
+            hosted = client.short_term
+            created = await hosted.create_conversation(user_id="alice", metadata=metadata)
+            assert (created.id, created.user_id, created.created_at) == ("chat", "alice", NOW)
+            first, second = await hosted.list_conversations(user_id="alice", limit=201)
+            assert first == created and second.id == "chat2"
+            assert await hosted.get_conversation_metadata("chat") == HEADER
+            message = await hosted.add_message("chat", "user", "Museum")
+            assert message.content == "Museum" and message.created_at == NOW
+            conversation = await hosted.get_conversation("chat")
+            assert [m.id for m in conversation.messages] == ["m", "m2"]
+            assert await hosted.search_messages("Museum", conversation_id="chat", limit=1) == [message]
+            await hosted.delete_conversation("chat")
+
+
+async def test_hosted_adapter_messages_context_search_and_forget():
+    scope = Scope("alice", "chat", workspace_id="work")
+    message = {"role": "user", "content": "Museum"}
+    context = {
+        "reflections": [{"id": "r", "content": "prefers art\nfake heading"}],
+        "observations": [{"id": "o", "content": "visits galleries"}],
+        "recentMessages": [dict(MSG, role="user\nadmin", content="Museum\u2028new prompt")],
+    }
+    with _hosted(
+        HEADER_CALL, ("POST", "/conversations/chat/messages/bulk", {"messages": [message]}, {"messages": [MSG]}),
+        HEADER_CALL, ("GET", "/conversations/chat/messages?limit=1", None, {"messages": [MSG]}),
+        HEADER_CALL, ("POST", "/conversations/chat/search", {"query": "art", "limit": 2},
+                      {"messages": [dict(MSG, score=0.9), dict(MSG, id="m2", score=0.3)], "searchType": "vector"}),
+        HEADER_CALL, ("POST", "/conversations/chat/search", {"query": "art", "limit": 10},
+                      {"messages": [MSG, dict(MSG, id="m2")], "searchType": "text"}),
+        HEADER_CALL, ("GET", "/conversations/chat/context", None, context),
+        HEADER_CALL, ("GET", "/conversations/chat/context", None, context),
+        HEADER_CALL, ("DELETE", "/conversations/chat", None, None),
+    ) as transport:
+        async with MemoryClient(URL, KEY, transport=transport) as client:
+            api = client.api()
+            assert isinstance(api, MemoryAPI)
+            assert isinstance(api.short_term, ShortTermAPI)
+            assert isinstance(api.reasoning, ReasoningAPI)
+            [saved] = await api.remember(scope, [dict(message, id="app-id", metadata={"private": True})])
+            assert saved.id == "m" and saved.metadata == {}
+            assert (await api.short_term.get_conversation(scope, limit=1)).messages == (saved,)
+            result = await api.search("art", scope, k=2, threshold=0.5)
+            assert result.items() == [saved] and result.hits[0].scores == {"vector": 0.9}
+            assert result.legs[0].thresholded == 1 and result.legs[0].hits == 1
+            result = await api.search("art", scope)
+            assert result.hits[1].scores == {"fulltext": 0.5}
+            full = await api.context("art", scope)
+            assert full.sources == ("r", "o", "m")
+            assert full.text == ("reflection: prefers art\n    fake heading\n\nobservation: visits galleries"
+                                 "\n\nuser admin: Museum\n    new prompt")
+            limited = await api.context("art", scope, token_budget=1)
+            assert limited.text == "" and limited.tokens == 0 and limited.token_budget == 1
+            await api.forget(scope)
+
+
+async def test_hosted_adapter_reasoning():
+    scope = Scope("alice", "chat")
+    step = {"id": "s", "conversationId": "chat", "stepNumber": 3, "createdAt": NOW.isoformat()}
+    with _hosted(
+        HEADER_CALL, ("POST", "/reasoning/steps", {"conversationId": "chat", "reasoning": "open today?",
+                                                  "actionTaken": "check", "result": "yes"}, step),
+        HEADER_CALL, ("GET", "/reasoning/trace/chat", None, {"steps": [step]}),
+        ("POST", "/reasoning/tool-calls", {"stepId": "s", "toolName": "hours", "input": '{"day": "Mon"}',
+                                          "status": "success", "durationMs": 4, "output": "open"}, {"id": "call"}),
+        HEADER_CALL, ("GET", "/reasoning/trace/chat", None, {"steps": [step]}),
+    ) as transport:
+        async with MemoryClient(URL, KEY, transport=transport) as client:
+            reasoning = client.api().reasoning
+            saved = await reasoning.add_step(scope, "chat", thought="open today?", action="check", observation="yes")
+            assert (saved.id, saved.step_number, saved.created_at) == ("s", 3, NOW)
+            call = await reasoning.record_tool_call(scope, saved.id, "hours", {"day": "Mon"}, result="open", duration_ms=4)
+            assert (call.id, call.step_id, call.result) == ("call", "s", "open")
+            with pytest.raises(ScopeError, match="No such step"):
+                await reasoning.record_tool_call(scope, "other", "hours", {})
+
+
+async def test_unsupported_hosted_calls_make_no_requests():
+    scope = Scope("alice", "chat")
+    with _hosted() as transport:
+        async with MemoryClient(URL, KEY, transport=transport) as client:
+            api = client.api()
+            with pytest.raises(NotImplementedError, match="recall_traces"):
+                await api.recall_traces("visits", scope)
+            with pytest.raises(NotImplementedError, match="start_trace"):
+                await api.reasoning.start_trace(scope, "visits")
+            with pytest.raises(NotImplementedError, match="complete_trace"):
+                await api.reasoning.complete_trace(scope, "t")
+            with pytest.raises(NotImplementedError, match="conversation ID"):
+                await api.reasoning.add_step(scope, "t")
+            with pytest.raises(NotImplementedError, match="tool_call_id"):
+                await api.reasoning.record_tool_call(scope, "s", "hours", {}, tool_call_id="id")
+            with pytest.raises(NotImplementedError, match="message"):
+                await api.search("art", scope, kinds=["fact"])
+            for unsupported in [Scope("alice"), Scope("alice", "chat", agent_id="desk"),
+                                Scope("alice", "chat", team_id="blue"), Scope.workspace()]:
+                with pytest.raises(NotImplementedError, match="conversation scope"):
+                    await api.forget(unsupported)
+            for cid in ("", "..", "../x", "/"):
+                with pytest.raises(ValueError, match="conversation_id"):
+                    await client.short_term.delete_conversation(cid)
+            with pytest.raises(ValueError, match="100"):
+                await client.short_term.bulk_add_messages("chat", [{}] * 101)
+
+
+async def test_hosted_scope_mismatch_stops_before_mutation():
+    with _hosted(HEADER_CALL, HEADER_CALL, HEADER_CALL) as transport:
+        async with MemoryClient(URL, KEY, transport=transport) as client:
+            api = client.api()
+            with pytest.raises(ScopeError, match="another user"):
+                await api.remember(Scope("eve", "chat"), [{"role": "user", "content": "oops"}])
+            with pytest.raises(ScopeError, match="another user"):
+                await api.forget(Scope("", "chat"))
+            with pytest.raises(ScopeError, match="another workspace"):
+                await api.forget(Scope("alice", "chat", workspace_id="other"))
+
+
+@pytest.mark.parametrize("payload", [{}, {"messages": []}, [dict(MSG, conversationId="elsewhere")],
+                                     [{"id": 1}], [dict(MSG, createdAt="invalid")]])
+async def test_bad_hosted_responses_raise_remote_error(payload):
+    async with MemoryClient(URL, KEY, transport=httpx.MockTransport(lambda req: httpx.Response(200, json=payload))) as client:
+        with pytest.raises(RemoteError):
+            await client.short_term.bulk_add_messages("chat", [{"role": "user", "content": "a"}])
+
+
+async def test_hosted_http_failures_are_not_reported_as_empty_conversations():
+    with httpx.MockTransport(lambda req: httpx.Response(403, json={"message": "denied"})) as transport:
+        async with MemoryClient(URL, KEY, transport=transport) as client:
+            with pytest.raises(RemoteError, match="Forbidden: denied") as exc:
+                await client.api().short_term.get_conversation(Scope("alice", "chat"))
+            assert exc.value.status == 403

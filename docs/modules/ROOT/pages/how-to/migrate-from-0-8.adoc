@@ -24,7 +24,10 @@ While you migrate, keep 1.0 in a virtual environment of its own, and keep 0.8 wh
 
 For a direct database connection, use `Memory` with `Neo4jStore` or `RelateStore`.
 The name `MemoryClient` now refers to an optional HTTP client.
-Install the `nams` extra before importing it. Supplying 0.8's Bolt settings raises `ConfigError` with migration instructions.
+Install the `nams` extra before importing it.
+For HTTP calls, configure `MEMORY_ENDPOINT` and one of `MEMORY_API_KEY` or `NAMS_API_KEY`.
+The service chooses the conversation ID. Bind that ID in a `Scope` when passing the new client's `api()` view to an adapter.
+Supplying 0.8's Bolt settings raises `ConfigError` with migration instructions.
 See xref:how-to/connect-hosted-service.adoc[].
 
 This script tries three of 0.8's removed top-level names and two of its removed modules, then constructs `EmbeddingConfig`, a name both versions export, with 0.8's fields:
@@ -60,7 +63,7 @@ In 0.8, short-term and reasoning calls took a `session_id` string, and entities 
 |===
 |0.8 |1.0 |What changes
 
-|`MemoryClient`, `connect`, `async with MemoryClient`
+|`MemoryClient`, `connect`, `async with MemoryClient` for direct database access
 |`Memory`, with `await memory.setup()` after it and `await memory.close()` at the end
 |`Memory` takes a store, and the models as objects. It is not an async context manager: close it in a `finally`.
 

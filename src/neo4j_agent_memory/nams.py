@@ -14,10 +14,12 @@ try:
 except ImportError as exc:
     raise ImportError("Install neo4j-agent-memory[nams] to use the HTTP client") from exc
 
+from neo4j_agent_memory._hosted import HostedAPI, HostedReasoning, HostedShortTerm
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, RemoteError
 from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, PullRequest, RemoteInfo
 
 if TYPE_CHECKING:
+    from neo4j_agent_memory.api import MemoryAPI
     from neo4j_agent_memory.outbox import JournalEntry
     from neo4j_agent_memory.slices import SliceInfo
 
@@ -45,6 +47,12 @@ class _HTTP:
             raise ConfigError("MEMORY_ENDPOINT must be a valid HTTP(S) URL") from None
         if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.query or url.fragment:
             raise ConfigError("MEMORY_ENDPOINT must be an HTTP(S) base URL without credentials, query or fragment")
+        if api_key is None:
+            memory_key = os.getenv("MEMORY_API_KEY")
+            nams_key = os.getenv("NAMS_API_KEY")
+            if memory_key and nams_key and memory_key != nams_key:
+                raise ConfigError("Conflicting MEMORY_API_KEY and NAMS_API_KEY")
+            api_key = memory_key or nams_key
         if not isinstance(api_key, str) or not api_key or not api_key.isascii() or not api_key.isprintable() or " " in api_key:
             raise ConfigError("Set MEMORY_API_KEY or NAMS_API_KEY or pass api_key")
         base = endpoint.rstrip("/")
@@ -152,3 +160,9 @@ class MemoryClient(_HTTP):
         if legacy:
             raise TypeError(f"Unexpected MemoryClient argument {next(iter(legacy))!r}")
         super().__init__(endpoint, api_key, transport=transport)
+        self.short_term = HostedShortTerm(self)
+        self.reasoning = HostedReasoning(self)
+
+    def api(self) -> MemoryAPI:
+        """Return a conversation-scoped view for adapters. Unavailable routes raise NotImplementedError."""
+        return HostedAPI(self)

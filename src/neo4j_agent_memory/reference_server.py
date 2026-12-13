@@ -169,9 +169,15 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
         raise ConfigError("The reference server needs a workspace store")
     origin = memory.origin
     path = Path(token_file)
-    tokens = _load_tokens(path)
+    _load_tokens(path)  # Refuse to start with a malformed configuration.
 
     async def dispatch(request: Request) -> Response:
+        # Authenticate against a fresh, complete snapshot, including requests on
+        # existing connections. Never fall back to stale grants on a failed read.
+        try:
+            tokens = await asyncio.to_thread(_load_tokens, path)
+        except ConfigError:
+            return _error(503, "Token configuration unavailable")
         token = _authenticate(tokens, request)
         if token is None:
             return _error(401, "Missing or invalid bearer token")
