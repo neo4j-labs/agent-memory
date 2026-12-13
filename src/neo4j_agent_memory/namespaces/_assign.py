@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 Op = tuple[str, dict[str, Any]]
 
 
-async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: list[str]) -> list[Op]:
+async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: list[str],
+                 destinations: dict[str, dict]) -> list[Op]:
     """Plan all changes before committing. Shared support always wins over a direct link."""
     ops: list[Op] = []
     selected = set(ids)
@@ -29,16 +30,18 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
         # well. Reflections can reach runs through observations, skills through
         # their version and traces. Keep links to runs left with another agent.
         rows = await memory._read(
-            f"MATCH (n:{label} {{space: $space}}) "
-            "OPTIONAL MATCH (n)-[:EXTRACTED_FROM|GROUNDED_IN|DISTILLED_FROM|HAS_VERSION*1..3]->(x) "
+            f"MATCH (n:{label} {{space: $space}}) WHERE n.mergedInto IS NULL "
+            "OPTIONAL MATCH (n)-[:EXTRACTED_FROM|GROUNDED_IN|DISTILLED_FROM|HAS_VERSION|HAS_STEP|HAS_COMPONENT*1..3]->(x) "
+            "OPTIONAL MATCH (m:Message)-[:MENTIONS]->(n) "
             "OPTIONAL MATCH (c:Conversation)-[:HAS_OBSERVATION|HAS_REFLECTION]->(n) "
             "RETURN n.id AS id, n.identifier AS identifier, n.rev AS rev, n.key AS key, "
-            "labels(n) AS kinds, n.conversationId AS direct, "
+            "labels(n) AS kinds, n.conversationId AS direct, collect(DISTINCT m.conversationId) AS mentions, "
+            "n.name AS name, n.aliases AS aliases, n.description AS description, "
             "collect(DISTINCT c.id) AS conversations, collect(DISTINCT x.conversationId) AS sources",
             {"space": "agent:" + previous},
         )
         for row in rows:
-            support = set(row["conversations"]) | set(row["sources"])
+            support = set(row["conversations"]) | set(row["sources"]) | set(row["mentions"])
             if row["direct"]:
                 support.add(row["direct"])
             if not support or not support <= selected:
@@ -51,18 +54,44 @@ async def _moves(memory: Memory, scope: Scope, previous: str, agent: str, ids: l
                                          by=params["stamp"]["principalId"], by_kind=params["stamp"]["principalKind"]))
             if label == "Entity" and row["key"]:
                 new_key = keys._key_part("a:" + agent) + "|" + row["key"].partition("|")[2]
-                found = await memory._read("MATCH (e:Entity {key: $key}) RETURN e.id AS id", {"key": new_key})
-                if found:
-                    args = {**params, **Scope("").params(), "sourceId": row["id"], "targetId": found[0]["id"],
-                            "canonicalName": None}
-                    ops.extend([(Q.ENTITY_MERGE, args), (Q.ENTITY_MERGE_REPOINT, args)])
+                # Look through earlier moves in this batch as well as stored keys.
+                # There may be several source agents and only one destination.
+                target = destinations.get(new_key)
+                if target is None:
+                    found = await memory._read(
+                        "MATCH (e:Entity {key: $key}) WITH coalesce(e.mergedInto, e.id) AS live "
+                        "MATCH (t:Entity {id: live}) RETURN t.id AS id, t.name AS name, t.description AS description",
+                        {"key": new_key},
+                    )
+                    target = found[0] if found else None
+                if target:
+                    from neo4j_agent_memory.write.resolve import merge_ops
+
+                    shared = Scope("")
+                    ops.extend(await merge_ops(memory, shared, row, target, params, params["now"]))
+                    if row["description"] and not target["description"]:
+                        ops.append((Q.RESOLVE_TARGET_DESCRIPTION, {
+                            **params, **shared.params(), "targetId": target["id"],
+                            "description": row["description"], "embedding": None,
+                        }))
+                    ops.append((Q.MENTION_COUNTS_WRITE_SHARED, {**shared.params(), "entityIds": [target["id"]]}))
                     continue
+                destinations[new_key] = row
                 params["newKey"] = new_key
             text = (f"MATCH (n:{label} {{id: $id}}) WHERE n.space = $old "
                     + _identity.update("n", kind, changed="true")
                     + "SET n.space = $space, n.agentId = $agentId")
             if "newKey" in params:
                 text += ", n.key = $newKey"
+            if label == "Entity":
+                text += " WITH n MATCH (a:Alias)-[:ALIAS_OF]->(n) SET a.space = $space"
+            elif label == "Skill":
+                text += (
+                    " WITH n MATCH (n)-[:HAS_VERSION]->(v:SkillVersion) WHERE v.space = $old "
+                    "SET v.space = $space, v.agentId = $agentId "
+                    "WITH v MATCH (v)-[:HAS_STEP|HAS_COMPONENT]->(part) "
+                    "SET part.space = $space, part.agentId = $agentId"
+                )
             ops.append((text, params))
     return ops
 
@@ -91,8 +120,9 @@ async def assign(memory: Memory, scope: Scope, conversation_ids: Sequence[str], 
             if row["agent"] != agent_id:
                 by_agent[row["agent"] or ""].append(row["id"])
         ops = await reassign(memory, by_agent, agent_id, scope=scope)
-        for previous, run_ids in by_agent.items():
-            ops.extend(await _moves(memory, scope, previous, agent_id, run_ids))
+        destinations: dict[str, dict] = {}
+        for previous, run_ids in sorted(by_agent.items()):
+            ops.extend(await _moves(memory, scope, previous, agent_id, run_ids, destinations))
         if by_agent:
             ops.append((Q.Workbench.ASSIGN, {"ids": ids, "agentId": agent_id}))
             await memory._write_metadata(ops)

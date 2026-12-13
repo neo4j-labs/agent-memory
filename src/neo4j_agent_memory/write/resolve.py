@@ -291,7 +291,6 @@ class ResolveStage:
         self.config: ResolveConfig = config
         self.calls_model = config.judge  # only the judge calls a model
         self.model = config.model
-        self.allowed = memory.config.long_term.allowed_relations
         # With `resolve.properties`, candidate pairs are scored on the facts about each entity as well.
         self.properties = config.properties
         property_classes: Classes | None = None
@@ -602,38 +601,11 @@ class ResolveStage:
         origins = {row["id"]: row["origin"] for row in await memory._read(
             Q.RESOLVE_ORIGINS, {**params, "entityIds": sorted({first["id"], second["id"]})})}
         target, source = survivor(first, second, origins)
-        relation_types = [*self.allowed, NAMS_FALLBACK_RELATION]
-        rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": source["id"], "relationTypes": relation_types})
-        typed, fallback, sources = [], [], []
-        for row in rows:
-            if row["otherId"] == target["id"]:
-                continue
-            ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
-            props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
-            copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
-                    "id": derived_id("relationship", ends[0], row["type"], row["predicate"] or "", ends[1]),
-                    "method": "merge", "props": props}
-            (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
-            messages = row["properties"].get("sourceMessages")
-            if messages:
-                sources.append({**copy, "sourceMessages": list(messages)})
-        now = memory._now()
-        ops: list[tuple[str, dict[str, Any]]] = [
-            (statement, {**params, "now": now, "relationships": copies})
-            for statement, copies in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback)) if copies
-        ]
-        if sources:
-            ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
         if identity is None:
             identity = (mint("resolve", self.same_name if best.held else self.prompt, run.model)
                         if reviewed_by == "judge" else mint("resolve"))
-        merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
-        ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
-        target_norm = _norm_name(target)
-        norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
-        if norms:
-            rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
-            ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
+        now = memory._now()
+        ops = await merge_ops(memory, scope, source, target, identity, now)
         if review is not None:
             # A human decision keeps the exact evidence and confidence of the pending pair.
             props = {**review, "status": "confirmed", "mergedAt": now, "reviewedAt": now}
@@ -723,6 +695,45 @@ class ResolveStage:
             return parse(Judgement, await run.call(messages, Judgement), self.name)
 
         return await with_retries(ask, run.memory.config.flush.attempts, runner.RETRY_BACKOFF_SECONDS)
+
+
+async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], target: Mapping[str, Any],
+                    identity: Mapping[str, Any], now: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Copy relations and aliases, then retain provenance on the merged-away entity.
+
+    Used by resolution and by assignment when the destination key is already held.
+    The caller commits these operations atomically with the enclosing decision.
+    """
+    params = scope.params()
+    relation_types = [*memory.config.long_term.allowed_relations, NAMS_FALLBACK_RELATION]
+    rows = await memory._read(Q.ENTITY_RELATIONSHIPS, {**params, "entityId": source["id"], "relationTypes": relation_types})
+    typed, fallback, sources = [], [], []
+    for row in rows:
+        if row["otherId"] == target["id"]:
+            continue
+        ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
+        props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
+        copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
+                "id": derived_id("relationship", ends[0], row["type"], row["predicate"] or "", ends[1]),
+                "method": "merge", "props": props}
+        (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
+        messages = row["properties"].get("sourceMessages")
+        if messages:
+            sources.append({**copy, "sourceMessages": list(messages)})
+    ops: list[tuple[str, dict[str, Any]]] = [
+        (statement, {**params, "now": now, "relationships": copies})
+        for statement, copies in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback)) if copies
+    ]
+    if sources:
+        ops.append((Q.MERGED_RELATION_SOURCES_WRITE, {**params, "relationships": sources}))
+    merge = {**params, **identity, "sourceId": source["id"], "targetId": target["id"], "canonicalName": None, "now": now}
+    ops += [(Q.ENTITY_MERGE, merge), (Q.ENTITY_MERGE_REPOINT, merge)]
+    target_norm = _norm_name(target)
+    norms = _norms([source["name"], *(source["aliases"] or ())], exclude=target_norm)
+    if norms:
+        rows = [{"id": alias_id(target["id"], norm), "norm": norm} for norm in norms]
+        ops.append((Q.RESOLVE_ALIASES_WRITE, {**params, "targetId": target["id"], "rows": rows}))
+    return ops
 
 
 def survivor(a: Mapping[str, Any], b: Mapping[str, Any], origins: Mapping[str, Any]) -> tuple[Any, Any]:
