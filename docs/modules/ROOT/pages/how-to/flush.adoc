@@ -120,6 +120,11 @@ A flush releases its claims on exit, including on error or cancellation.
 After a crash, a peer can resume at expiry.
 Keep clocks in sync and set the duration longer than a pass including model retries.
 If a claim expires during work, two workers can pay for the same calls.
+A worker checks ownership and the user's erasure record in the same transaction that writes its results.
+If a peer took the claim or erased the user while the model was running, the old worker drops that output and leaves the peer's progress intact.
+A batch of judgements checks each conversation separately.
+For an agent's period or recurring reflection, the worker also claims the users whose conversations supply the summary.
+If a worker loses a retention claim to a peer, it keeps the buffered retrieval counts for the next pass. Erasing the user clears these counts.
 Leases provide no fairness or ordering guarantee.
 
 == Run or reset one stage directly
@@ -193,7 +198,7 @@ An embedding of the wrong length is different: it means `embedding.dimensions` d
 * *Other operations.* Only `flush()` takes these leases. Coordinate `learn()`, direct `engine` operations, conversation deletion and other writers separately. A stage reset deletes its cursors, including any active claim.
 * *Deletion waits.* In the same `Memory`, `forget()` and `delete_message()` wait until a running `flush()` ends.
 * *Read-only memory.* On a `Memory` opened with `read_only=True`, or over a store opened read-only, `flush()` raises `ReadOnlyError`, even with every stage off.
-* *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError`; call `migrate()` first.
+* *A store not set up.* On a store with no schema record, the first write `flush()` would make raises `SchemaError`. Call `setup()` first. If you get `UpgradeRequiredError`, follow xref:how-to/setup-and-checks.adoc[] to migrate a supported version or rebuild a development draft.
 * *Flushing after every turn* costs about one model call per conversation per `flush()`, and gives different results from flushing many messages at once. See xref:how-to/enable-write-stage.adoc[].
 
 include::partial$known-limits/flush-whole-store.adoc[]

@@ -10,7 +10,7 @@ Anyone with write access can put memory in any space, including the workspace.
 The CLI does not check identifiers or revisions against the target's history.
 It ignores tombstones, withdrawals and erasure records.
 A push can recreate forgotten memory, return a demoted item to `org:` or restore data about an erased user.
-Use the sync server when you need these protections.
+Use the xref:how-to/pull-and-push.adoc[sync protocol] when you need these protections.
 ====
 
 Use this procedure only for a trusted state transfer between stores you control.
@@ -43,11 +43,17 @@ For example, on a store with personal entities this copies Alice's entities and 
 include::example$relate-cli/pull.sh[]
 ----
 
+For a local agent cache, you can instead xref:how-to/pull-and-push.adoc[apply a slice and record offline work].
+A direct pull alone does not mark the imported nodes as local changes.
+The CLI leaves the agent's journal untouched. Do not use it to acknowledge entries or to retry a rejected push.
+
 == Preview the push
 
 Point the environment at the intended target and double-check the database name.
 Save this command as `push.sh` beside `work.rl`.
-This example selects entities and statements marked `syncState = 'local'` and links between two such nodes.
+This example selects current entities and statements marked `syncState = 'local'` with a space outside quarantine, and links between two such nodes.
+It omits `MemoryRevision` nodes, including historical content and alternative heads of a conflict.
+Resolve any conflicts before a transfer. The revision properties on the current node alone cannot reconstruct its history.
 Verify the markers before you continue. A store with no marked data will push nothing.
 A link to an unchanged endpoint stays behind.
 

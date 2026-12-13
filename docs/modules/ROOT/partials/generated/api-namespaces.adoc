@@ -103,6 +103,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
 
@@ -119,7 +122,7 @@ A coroutine: call it with `await`.
 |`content` is not a string, or `message_id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, `role` is not one of the four, `created_at` is not timezone-aware, `message_id` is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -183,6 +186,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
 
@@ -199,7 +205,7 @@ A coroutine: call it with `await`.
 |A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock returned a naive `datetime`. Nothing is written.
@@ -436,6 +442,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -449,7 +458,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The reason or requester id is invalid, or the scope combines incompatible deletion targets.
@@ -490,6 +499,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -503,7 +515,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`.
@@ -547,7 +559,7 @@ Stores an entity, or updates the one of the same type whose name normalises to t
 
 A coroutine: call it with `await`.
 
-*Scope.* With agents off, writes to the selected partition. With agents on, contributes to a workspace entity. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`. The chosen description can come from another agent.
+*Scope.* With agents off, writes to the selected partition. With agents on, contributes to a workspace entity. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`. The chosen description can come from another agent.
 
 *Needs.* Nothing. With an embedder, the entity's name and description are embedded.
 
@@ -599,6 +611,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The entity it was merged into is not in the scope. Nothing is written.
 
@@ -618,7 +633,7 @@ A coroutine: call it with `await`.
 |The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`.
@@ -799,7 +814,7 @@ Stores a relationship from one entity to another. A type listed in `long_term.al
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`.
+*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`.
 
 .Parameters of `add_relationship()`
 [cols="2,3,2,6",options="header"]
@@ -840,6 +855,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |An entity is not in the scope.
 
@@ -853,7 +871,7 @@ A coroutine: call it with `await`.
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`.
@@ -947,7 +965,7 @@ Merges one entity into another: the target gains the source's relationships, and
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`.
+*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`.
 
 .Parameters of `merge_duplicate_entities()`
 [cols="2,3,2,6",options="header"]
@@ -988,6 +1006,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |An entity is not in the scope.
 
@@ -1004,7 +1025,7 @@ A coroutine: call it with `await`.
 |The writer id `by` must be a string when supplied.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
@@ -1038,7 +1059,7 @@ Stores a fact as a subject, a predicate and an object, with a sentence made of t
 
 A coroutine: call it with `await`.
 
-*Scope.* The default destination is personal. With agents enabled, the agent and team levels are also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
+*Scope.* A user scope defaults to personal memory. With agents enabled, direct workspace writes require `curation.direct_writes` and a session needs write permission on `org:`. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
 
 .Parameters of `add_fact()`
 [cols="2,3,2,6",options="header"]
@@ -1073,7 +1094,7 @@ A coroutine: call it with `await`.
 |`+level+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset.
+|With agents enabled, choose `personal`, `agent`, `team` or `workspace`. Team writes require an end user and a team. Local caches accept only personal and agent levels. With agents disabled, omit this argument.
 
 |`+by+` (keyword only)
 |`+str \| None+`
@@ -1098,6 +1119,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`statement_id` names a statement of the scope's user with other values: another fact, a statement of another kind, or this fact said in another conversation. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
 |The request would exceed the agent’s daily limit on statements and contributions.
 
@@ -1114,7 +1138,7 @@ A coroutine: call it with `await`.
 |`statement_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -1141,11 +1165,11 @@ async def memory.long_term.add_preference(
 ) -> Preference
 ----
 
-Stores a personal or team preference, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written.
+Stores a preference in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written.
 
 A coroutine: call it with `await`.
 
-*Scope.* The default destination is personal. With agents enabled, the team level is also available. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
+*Scope.* A user scope defaults to personal memory. With agents enabled, direct workspace writes require `curation.direct_writes` and a session needs write permission on `org:`. A conversation in the scope is recorded and created on first use. A session without user write access leaves the conversation unset.
 
 .Parameters of `add_preference()`
 [cols="2,3,2,6",options="header"]
@@ -1180,7 +1204,7 @@ A coroutine: call it with `await`.
 |`+level+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|With agents enabled choose personal or team. The default is personal. With agents disabled leave it unset.
+|With agents enabled, choose `personal`, `team` or `workspace`. Team writes require an end user and a team. Local caches accept only personal preferences. With agents disabled, omit this argument.
 
 |`+by+` (keyword only)
 |`+str \| None+`
@@ -1205,6 +1229,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`statement_id` names a statement of the scope's user with other values: another preference, a statement of another kind, or this preference said in another conversation. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -1218,7 +1245,7 @@ A coroutine: call it with `await`.
 |`statement_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`statement_id` is empty or blank, longer than 1,024 characters, or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -1451,6 +1478,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`trace_id` names a trace of the scope's user with another task, start time, `session_id` or conversation. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -1464,7 +1494,7 @@ A coroutine: call it with `await`.
 |`trace_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, `started_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1558,6 +1588,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`step_id` names a step of the scope's user with other values. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no trace with that id.
 
@@ -1574,7 +1607,7 @@ A coroutine: call it with `await`.
 |`step_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1677,6 +1710,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |`tool_call_id` names a tool call of the scope's user with other values. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no step with that id.
 
@@ -1693,7 +1729,7 @@ A coroutine: call it with `await`.
 |`tool_call_id` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`status` is not one of the six, `created_at` is not timezone-aware, an id given is empty or blank, longer than 1,024 characters, or holds a lone surrogate, or the clock returned a naive `datetime`.
@@ -1766,6 +1802,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The scope's user has no trace with that id.
 
@@ -1779,7 +1818,7 @@ A coroutine: call it with `await`.
 |The user's whole-user forget job is pending; write again after `forget()` returns.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`completed_at` is not timezone-aware, or the clock returned a naive `datetime`.
@@ -2014,7 +2053,7 @@ Records a decision of the user: what was chosen, over what, why, and what it res
 
 A coroutine: call it with `await`.
 
-*Scope.* The default destination is personal. With agents enabled, a caller may also select agent or team. The trace determines the conversation when supplied. Otherwise the decision uses the scope’s conversation. A session without user write access cannot create a conversation.
+*Scope.* A user scope defaults to personal memory. With agents enabled, direct workspace writes require `curation.direct_writes` and a session needs write permission on `org:`. The trace determines the conversation when supplied. Otherwise the decision uses the scope’s conversation. A session without user write access cannot create a conversation.
 
 *Needs.* Nothing. With an embedder, the decision's text is embedded.
 
@@ -2086,7 +2125,7 @@ A coroutine: call it with `await`.
 |`+level+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|With agents enabled choose personal, agent or team. The default is personal. With agents disabled leave it unset.
+|With agents enabled, choose `personal`, `agent`, `team` or `workspace`. Team writes require an end user and a team. Local caches accept only personal and agent levels. With agents disabled, omit this argument.
 
 |`+by+` (keyword only)
 |`+str \| None+`
@@ -2108,6 +2147,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-quotaerror[`QuotaError`]
 |The request would exceed the agent’s daily limit on statements and contributions.
 
@@ -2124,7 +2166,7 @@ A coroutine: call it with `await`.
 |A text argument is not a string, or a list argument is a string or holds something other than strings.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`chosen` is empty; an id names something of the wrong kind, a merged entity, or the decision itself; `decision_id` is empty or blank, names a decision a write stage wrote, is longer than 1,024 characters or holds a lone surrogate; or the clock returned a naive `datetime`.
@@ -2194,6 +2236,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The scope needs agents enabled.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |No decision with that id — an id another user's decision holds is not told from an unknown one, so a caller cannot learn that another user's decision exists.
 
@@ -2210,7 +2255,7 @@ A coroutine: call it with `await`.
 |`decision_id` or `outcome` is not a string.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |`decision_id` is empty or blank, longer than 1,024 characters or holds a lone surrogate, names a statement of another kind, or names a decision a write stage wrote; or the clock returned a naive `datetime`.
@@ -2410,6 +2455,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -2471,6 +2519,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -2526,6 +2577,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
@@ -2843,6 +2897,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding has the wrong size.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot remove curated memories.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested item is missing.
@@ -3201,6 +3258,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -3286,6 +3346,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -3420,6 +3483,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -3685,6 +3751,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |The ontology id is already in use.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
 
@@ -3762,6 +3831,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -3833,6 +3905,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
 
@@ -3894,6 +3969,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested id is missing or inaccessible.
@@ -3992,6 +4070,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
@@ -4213,6 +4294,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
 
@@ -4364,6 +4448,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The requested run, skill or job is missing or outside the readable spaces.
 
@@ -4437,6 +4524,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The skill is missing or the caller cannot read its current space.
@@ -4554,6 +4644,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |An existing or retired id cannot be reused with these values.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -4628,6 +4721,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -4933,6 +5029,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -5277,6 +5376,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -5377,6 +5479,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
@@ -5860,6 +5965,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The requested feature is disabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory is read-only.
@@ -6379,6 +6487,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-idconflicterror[`IdConflictError`]
 |An existing or retired id cannot be reused with these values.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory is read-only.
 
@@ -6456,6 +6567,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -6519,9 +6633,6 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
-
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -6640,9 +6751,6 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
-|xref:reference/errors.adoc#api-configerror[`ConfigError`]
-|The requested feature is disabled.
-
 |`TypeError`
 |An argument has the wrong type.
 
@@ -6695,6 +6803,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The referenced agent or run is missing or inaccessible.
 
@@ -6720,3 +6831,432 @@ A coroutine: call it with `await`.
 
 // end::AgentsMemory.delete[]
 // end::AgentsMemory[]
+
+// tag::Slices[]
+// tag::Slices.head[]
+[#api-slices]
+== `memory.slices`
+
+Class `Slices`, reached as `memory.slices`.
+
+Export a server selection with the authenticated agent and its permissions, or refresh a local Relate store.
+
+// end::Slices.head[]
+
+// tag::Slices.export[]
+[#api-slices-export]
+=== `export()`
+
+[source,python]
+----
+async def memory.slices.export(
+    agent_id: str,
+    *,
+    principal: Principal,
+    grants: Sequence[Grant],
+    users: Sequence[str] = (),
+    budget: SliceBudget | None = None,
+    pinned: Sequence[str] = (),
+    personal_vectors: bool = False,
+    path: str | Path,
+) -> SliceInfo
+----
+
+Write a checksummed file for an authenticated agent. The session form takes the principal, agent id and grants from its session. Both forms require the same permissions. A missing grant for another requested space raises `VisibilityError`.
+
+A coroutine: call it with `await`.
+
+.Parameters of `export()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+agent_id+`
+|`+str+`
+|required
+|Agent whose accessible records to select.
+
+|`+principal+` (keyword only)
+|`+Principal+`
+|required
+|Authenticated agent principal matching the requested agent.
+
+|`+grants+` (keyword only)
+|`+Sequence[Grant]+`
+|required
+|Current permissions supplied by the application.
+
+|`+users+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|End users to include. Each requires a write grant.
+
+|`+budget+` (keyword only)
+|`+SliceBudget \| None+`
+|`+None+`
+|Optional limits on workspace nodes and encoded bytes.
+
+|`+pinned+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|Authorized records to retain outside the workspace budget.
+
+|`+personal_vectors+` (keyword only)
+|`+bool+`
+|`+False+`
+|Include embeddings of personal records.
+
+|`+path+` (keyword only)
+|`+str \| Path+`
+|required
+|Destination file to replace after successful export.
+
+|===
+
+*Returns* `+SliceInfo+`. The scope, lifetime, limits and counts of the exported slice.
+
+.Errors `export()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The store has no origin. Run setup on the server first.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The server has no schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The principal does not match the agent or a named user lacks authorization.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The server has an incompatible version or draft. Migrate a supported older version or rebuild a draft.
+
+|`ValueError`
+|An identifier or grant is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The authenticated agent cannot read a requested space.
+
+|===
+
+// end::Slices.export[]
+
+// tag::Slices.apply[]
+[#api-slices-apply]
+=== `apply()`
+
+[source,python]
+----
+async def memory.slices.apply(
+    path: str | Path,
+    *,
+    pinned: Sequence[str] | None = None,
+) -> SliceInfo
+----
+
+Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
+
+A coroutine: call it with `await`.
+
+.Parameters of `apply()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+path+`
+|`+str \| Path+`
+|required
+|Path of a completed slice.
+
+|`+pinned+` (keyword only)
+|`+Sequence[str] \| None+`
+|`+None+`
+|Exact ids requested outside the workspace budget. Omit to allow only pins already referenced by local work.
+
+|===
+
+*Returns* `+SliceInfo+`. The slice's scope and counts.
+
+.Errors `apply()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Local mode is off.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The slice is invalid, expired, for another server or agent, or no newer than the held one.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
+
+|`ValueError`
+|The clock returned a timestamp without a time zone.
+
+|===
+
+// end::Slices.apply[]
+
+// tag::Slices.pull[]
+[#api-slices-pull]
+=== `pull()`
+
+[source,python]
+----
+async def memory.slices.pull(
+    remote,
+    *,
+    users: Sequence[str] = (),
+    budget: SliceBudget | None = None,
+    personal_vectors: bool = False,
+) -> SliceInfo
+----
+
+Refresh the agent's local cache. With `outbox.enabled`, send pending writes before requesting a fresh slice.
+
+A coroutine: call it with `await`.
+
+.Parameters of `pull()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+remote+`
+|`++`
+|required
+|An authenticated memory remote.
+
+|`+users+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|End users to include in the refresh.
+
+|`+budget+` (keyword only)
+|`+SliceBudget \| None+`
+|`+None+`
+|Limits on the workspace selection. Omit for the server defaults.
+
+|`+personal_vectors+` (keyword only)
+|`+bool+`
+|`+False+`
+|Request embeddings for personal content as well.
+
+|===
+
+*Returns* `+SliceInfo+`. Slice details and the preceding push's report.
+
+.Errors `pull()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|The receiving store is not configured for local use.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local record or the incoming slice failed validation.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|Set up the receiving store before applying a slice.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The remote does not match the local cache or sent invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The receiving store uses an incompatible schema version or draft.
+
+|`ValueError`
+|The request contains an invalid field.
+
+|===
+
+// end::Slices.pull[]
+// end::Slices[]
+
+// tag::Outbox[]
+// tag::Outbox.head[]
+[#api-outbox]
+== `memory.outbox`
+
+Class `Outbox`, reached as `memory.outbox`.
+
+Manage the journal on a local store with `outbox.enabled`. See xref:how-to/pull-and-push.adoc[] for delivery, retries and discarding failed writes.
+
+// end::Outbox.head[]
+
+// tag::Outbox.rejected[]
+[#api-outbox-rejected]
+=== `rejected()`
+
+[source,python]
+----
+async def memory.outbox.rejected() -> list[JournalEntry]
+----
+
+Read operations still in the rejected or blocked state.
+
+A coroutine: call it with `await`.
+
+*Returns* `+list[JournalEntry]+`. Entries in sequence order, including their arguments and failure reason.
+
+.Errors `rejected()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The cache has expired or contains conflicting slice records.
+
+|===
+
+// end::Outbox.rejected[]
+
+// tag::Outbox.retry[]
+[#api-outbox-retry]
+=== `retry()`
+
+[source,python]
+----
+async def memory.outbox.retry(ids: Sequence[str]) -> None
+----
+
+Queue the selected failed operations at their original sequence positions for the next push.
+
+A coroutine: call it with `await`.
+
+.Parameters of `retry()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Rejected or blocked journal entry ids.
+
+|===
+
+*Returns* nothing. Nothing.
+
+.Errors `retry()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
+
+|`TypeError`
+|The ids are not a sequence of strings.
+
+|`ValueError`
+|An id does not identify a failed entry.
+
+|===
+
+// end::Outbox.retry[]
+
+// tag::Outbox.discard[]
+[#api-outbox-discard]
+=== `discard()`
+
+[source,python]
+----
+async def memory.outbox.discard(ids: Sequence[str]) -> None
+----
+
+Delete failed operations and their quarantined local nodes without a tombstone. The server is unchanged.
+
+A coroutine: call it with `await`.
+
+.Parameters of `discard()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Rejected or blocked journal entry ids.
+
+|===
+
+*Returns* nothing. Nothing.
+
+.Errors `discard()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
+
+|`TypeError`
+|The ids are not a sequence of strings.
+
+|`ValueError`
+|An id does not identify a failed entry.
+
+|===
+
+// end::Outbox.discard[]
+
+// tag::Outbox.push[]
+[#api-outbox-push]
+=== `push()`
+
+[source,python]
+----
+async def memory.outbox.push(remote: MemoryRemote) -> PushReport
+----
+
+Send pending entries in sequence and record the result of each batch.
+
+A coroutine: call it with `await`.
+
+.Parameters of `push()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+remote+`
+|`+MemoryRemote+`
+|required
+|The source of the cache, authenticated for its agent.
+
+|===
+
+*Returns* `+PushReport+`. A `PushReport` with the counts and failures of this call.
+
+.Errors `push()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local store contains conflicting slice records.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The remote has a different origin or agent, or returned invalid acknowledgements.
+
+|`TypeError`
+|A journalled run update has a non-text value in a text field.
+
+|`ValueError`
+|A journal entry has invalid fields or a time without a time zone.
+
+|===
+
+// end::Outbox.push[]
+// end::Outbox[]

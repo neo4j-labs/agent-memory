@@ -6,10 +6,7 @@ current version on an empty store and otherwise only verifies; it never alters
 a store at another version or one that NAMS provisioned. `migrate()` is the
 explicit call that moves a store forward through ordered, idempotent steps.
 
-While version 2 is a draft (ADR 0241) the record also holds its draft number, and
-a store recorded at version 2 with another draft is refused by both: it is
-rebuilt, not migrated. Each version's own rules are in its module; `current` is
-the module of the version this library creates.
+Version 2 is final. A development draft must be rebuilt (ADR 0355).
 
 The changelog of schema versions is `CHANGELOG.md` next to this module.
 """
@@ -27,7 +24,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, SchemaError, UpgradeRequiredError
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
-from neo4j_agent_memory.schema.shared import BACKFILL_BATCH, SchemaKind
+from neo4j_agent_memory.schema.shared import SchemaKind
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 if TYPE_CHECKING:  # config imports schema.v1, so a runtime import here would be circular
@@ -79,6 +76,23 @@ class _Registry:
 
 
 _SET_UP = _Registry()
+_LEVEL_KEYS: weakref.WeakKeyDictionary[GraphStore, bool] = weakref.WeakKeyDictionary()
+
+
+def remember_key_format(store: GraphStore, level_keys: bool) -> None:
+    if _Registry._holdable(store):
+        _LEVEL_KEYS[store] = level_keys
+
+
+async def uses_level_keys(store: GraphStore) -> bool:
+    """Upgraded stores keep their prefixed entity keys even with agents disabled."""
+    if _Registry._holdable(store) and store in _LEVEL_KEYS:
+        return _LEVEL_KEYS[store]
+    rows = await store.read(
+        "MATCH (m:PipelineMeta {id:'store',workspaceId:''}) RETURN m.levelEntityKeys AS prefixed", {})
+    enabled = bool(rows and rows[0].get("prefixed"))
+    remember_key_format(store, enabled)
+    return enabled
 
 
 async def require_schema_record(store: GraphStore) -> None:
@@ -107,10 +121,10 @@ async def require_schema_record(store: GraphStore) -> None:
 @dataclass(frozen=True)
 class _SchemaRecord:
     """The store's schema record. `version` is None in a record an interrupted upgrade from NAMS
-    left, which holds only the embedding dimensions; `draft` is set at version 2 only (ADR 0241)."""
+    left, which holds only the embedding dimensions. A draft marks an obsolete store."""
 
     version: int | None
-    draft: object  # an int at version 2 (`current.draft_refusal` refuses anything else)
+    draft: object
     embedding_model: str | None
     embedding_dimensions: int | None
 
@@ -175,9 +189,7 @@ async def _upgrade_from_nams(store: GraphStore, dimensions: int) -> None:
     # of re-creating the indexes at a size the stored embeddings do not have.
     meta = {"embeddingDimensions": dimensions}
     await store.write(Q.META_WRITE, {"id": v1.META_ID, "workspaceId": META_WORKSPACE, "meta": meta})
-    for clear, count in Q.EMPTY_USER_CLEANUPS:  # NAMS's shared items: userId '' becomes no userId
-        await _backfill(store, clear, count)
-    await _backfill(store, Q.BACKFILL_MESSAGE_USER, Q.COUNT_MESSAGES_MISSING_USER)
+    await current.normalize_hosted_users(store)
     for statement in v1.upgrade_from_nams_statements(dimensions):
         await store.write(statement, {})
 
@@ -289,6 +301,7 @@ async def setup(
         await current.ensure_relationship_keys(store, config.long_term.allowed_relations)
         await _await_indexes(store, index_timeout)
         await current.create_origin(store)
+        remember_key_format(store, False)
         await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
         _SET_UP.add(store)
@@ -331,12 +344,15 @@ async def migrate(
     *,
     migrations: Sequence[Migration] = MIGRATIONS,
     index_timeout: float = 300.0,
+    convert_judgements: bool = False,
 ) -> SchemaStatus:
     """Move the store forward to the current schema version, one step at a time.
 
     The version record is written after each step, so an interrupted run
     resumes where it stopped. On a store already current this changes nothing.
     """
+    if type(convert_judgements) is not bool:
+        raise TypeError("convert_judgements must be a bool")
     target = _target(migrations)
     state = await _inspect(store)
     version = _classify(state)
@@ -352,7 +368,7 @@ async def migrate(
     _check_embedding(state, config)
     recorded_model = state.record.embedding_model if state.record is not None else None
     model = config.embedding.model if config.embedding.model is not None else recorded_model
-    applied = await _run(store, config, version, target, migrations, model, index_timeout)
+    applied = await _run(store, config, version, target, migrations, model, index_timeout, convert_judgements)
     if not applied:
         model = await _pin_model(store, state.record, config, version, config.embedding.dimensions)
     _SET_UP.add(store)
@@ -377,6 +393,7 @@ async def _run(
     migrations: Sequence[Migration],
     model: str | None,
     index_timeout: float,
+    convert_judgements: bool = False,
 ) -> tuple[str, ...]:
     by_source = {migration.source: migration for migration in migrations}
     applied: list[str] = []
@@ -385,7 +402,10 @@ async def _run(
         if migration is None:
             raise SchemaError(f"no migration from schema version {version} towards {target}")
         if migration.apply is current.upgrade_from_v1:
-            await current.upgrade_from_v1(store, config.embedding.dimensions, relations=config.long_term.allowed_relations)
+            await current.upgrade_from_v1(store, config.embedding.dimensions,
+                                          relations=config.long_term.allowed_relations,
+                                          convert_judgements=convert_judgements)
+            remember_key_format(store, True)
         else:
             await migration.apply(store, config.embedding.dimensions)
         await _await_indexes(store, index_timeout)
@@ -497,7 +517,7 @@ def _dimensions(options: Any) -> int | None:
 
 
 async def _write_record(store: GraphStore, version: int, model: str | None, dimensions: int) -> None:
-    meta = {"schemaVersion": version, **current.record_fields(version), "embeddingModel": model,
+    meta = {"schemaVersion": version, "embeddingModel": model,
             "embeddingDimensions": dimensions}
     await store.write(Q.META_WRITE, {"id": v1.META_ID, "workspaceId": META_WORKSPACE, "meta": meta})
 
@@ -519,14 +539,3 @@ async def _await_indexes(store: GraphStore, timeout: float) -> None:
             raise SchemaError(f"indexes not online after {timeout:.0f}s: {names}")
         await asyncio.sleep(delay)
         delay = min(delay * 2, 1.0)
-
-
-async def _backfill(store: GraphStore, write: str, count: str) -> None:
-    """Run a batched backfill until nothing is left, failing if a batch makes no progress."""
-    remaining = (await store.read(count, {}))[0]["n"]
-    while remaining:
-        await store.write(write, {"limit": BACKFILL_BATCH})
-        left = (await store.read(count, {}))[0]["n"]
-        if left >= remaining:
-            raise SchemaError(f"backfill made no progress ({left} rows left): {write}")
-        remaining = left

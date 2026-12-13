@@ -6,6 +6,8 @@ In the default bounded mode, forgetting a whole user first writes a forget job, 
 Until a batch runs, a caller's own Cypher or another program can still read the rows it has not deleted.
 Whole-user erasure waits for the user's live leases from other flushers. A crashed worker can delay erasure until its lease expires.
 Coordinate other writers, including `learn()` and direct stage runs, with erasure yourself.
-Finish pending jobs before setting `forget.batch_nodes` to `None`. That mode uses a single transaction under the flush lock and disables job recovery.
+Finish pending jobs before setting `forget.batch_nodes` to `None`.
+That mode pauses peer flushes with a job marker and uses one transaction for all data deletion under the flush lock.
+It disables automatic job recovery. Retry an interrupted erase to release the marker.
 Forgetting one conversation and `delete_message()` still send their statements in one transaction whose size grows with what they delete, under the same lock as `flush()` and `learn()`.
 ====

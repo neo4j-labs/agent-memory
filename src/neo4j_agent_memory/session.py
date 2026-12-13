@@ -227,6 +227,7 @@ class MemorySession:
         if context.origin != memory.origin:
             raise ScopeError("session origin does not match this store")
         self._context = context
+        self._memory = memory
         config = memory.config
         enabled = config.agents.enabled
         scope = self._scope = _SessionScope(
@@ -254,6 +255,14 @@ class MemorySession:
         # In particular, there is no path from here to a whole-user forget or flush.
         user = replace(scope, conversation_id=None)
         self._user_reads = SimpleNamespace(**{n: _bind(getattr(memory, n), user, config) for n in _USER_READS})
+
+    @property
+    def slices(self):
+        if not self._memory.config.agents.enabled:
+            raise ConfigError("slices requires agents.enabled")
+        from neo4j_agent_memory.slices import SessionSlices
+
+        return SessionSlices(self._memory, self._context)
 
     def __getattr__(self, name: str) -> Any:
         if name == "curation":

@@ -460,6 +460,56 @@ async def test_retrieval_refreshes_age(store):
     assert old not in await states(store)  # retrieved: touched at the reference of that flush
 
 
+@pytest.mark.parametrize("interruption", ["takeover", "erasure"])
+async def test_retrievals_survive_a_lost_commit_only_when_the_user_remains(store, monkeypatch, interruption):
+    from neo4j_agent_memory.write.leases import FlushLeases
+
+    now = NOW
+    config = CONFIG.with_values({**AGE, "retention.record_retrievals": True, "context.assemble": True,
+                                 "context.retention": "include", "flush.lease_seconds": 1})
+    memory = Memory(store, config=config, clock=lambda: now)
+    peer = Memory(store, config=config, clock=lambda: now)
+    await memory.setup()
+    old = await message(memory, "u1", "the walrus tale", days(100))
+    await message(memory, "u1", "latest", LAST)
+    await memory.flush()
+    await memory.context("walrus", Scope("u1"))
+    successor = FlushLeases(peer)
+    write = memory._write_for_user
+
+    async def interrupt(user, ops):
+        nonlocal now
+        # The pending reads are already in this transaction's proposed counts.
+        assert user == "u1" and not memory._retrievals
+        now += timedelta(seconds=2)
+        if interruption == "takeover":
+            assert await successor.analysis("retention", user)
+            # A read arriving while the batch is in flight must also survive.
+            await memory.context("walrus", Scope(user))
+        else:
+            await peer.forget(Scope(user))
+        return await write(user, ops)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(memory, "_write_for_user", interrupt)
+            result = await memory.flush()
+    finally:
+        await successor.release()
+    assert not report(result).written
+    if interruption == "erasure":
+        assert report(result).dropped == {"the user is being forgotten": 1}
+        assert not memory._retrievals and not await states(store)
+        return
+    assert result.deferred and result.held == (("retention", "u1"),)
+    assert report(result).dropped == {"the flush claim was lost": 1}
+    assert memory._retrievals["u1"]["reads"] == 2
+    assert (await states(store))[old] == ("demoted", "age")
+    await memory.flush()
+    assert not memory._retrievals and old not in await states(store)
+    assert await store.read("MATCH (m:Message {id:$id}) RETURN m.retentionRetrievals AS n", {"id": old}) == [{"n": 2}]
+
+
 # --- Audit, undo, forget, isolation -----------------------------------------------------------
 
 

@@ -890,7 +890,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal")
+                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -1100,7 +1100,8 @@ _LEASE_ROW = (
     # An erase job can start after discovery and before this claim. Check again
     # in the claim statement so the worker does not start stale delayed work.
     "WITH p OPTIONAL MATCH (job:PipelineMeta {id: $jobId, workspaceId: ''}) "
-    "RETURN job.nextStatement AS erasing, p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
+    "RETURN job.nextStatement AS erasing, job.erasedAt AS erasedAt, "
+    "p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
     "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
@@ -1114,6 +1115,22 @@ FLUSH_CLAIM = (
 # A GraphStore wrapper with only the public protocol has no write-with-result.
 FLUSH_CLAIM_READ = (
     "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) WHERE p.leaseHolder = $leaseHolder " + _LEASE_ROW
+)
+# Lock the same job key as whole-user forget, then the claimed cursor. A
+# failed predicate must abort *all* subsequent statements in write_batch.
+# The existing PipelineMeta unique key provides the same transaction abort
+# as replay's head check. A lock with no erasure history is transient.
+FLUSH_GUARD = (
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.id = j.id WITH j "
+    "OPTIONAL MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
+    "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
+    "WITH j, p "
+    "FOREACH (_ IN CASE WHEN p.leaseHolder = $leaseHolder AND j.nextStatement IS NULL "
+    "AND (j.erasedAt = $priorErasure OR (j.erasedAt IS NULL AND $priorErasure IS NULL)) "
+    # Relate checks uniqueness at commit, so use the permanent schema key,
+    # never the job key that this statement can remove.
+    "THEN [] ELSE [1] END | CREATE (:PipelineMeta {id: 'schema', workspaceId: ''})) "
+    "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
 )
 FLUSH_RELEASE = (
     "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
@@ -1148,8 +1165,12 @@ _DELETE_SCOPE_CURSORS = ForgetStep(
 )
 DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
-# A graph snapshot carries the cursors, so a restored store is not processed again.
-SNAPSHOT_CURSORS_READ = f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) RETURN p.id AS id, properties(p) AS props ORDER BY id"
+# Retain durable progress, erasures, local access boundaries and delivery state.
+SNAPSHOT_CURSORS_READ = (
+    f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) "
+    "OR (p.workspaceId = '' AND (p.id STARTS WITH 'slice:' OR p.id = 'journal:seq' OR p.id STARTS WITH 'replay:')) "
+    "RETURN p.id AS id, properties(p) AS props ORDER BY id"
+)
 SNAPSHOT_CURSORS_WRITE = "UNWIND $rows AS row MERGE (p:PipelineMeta {id: row.id, workspaceId: ''}) SET p += row.props"
 
 # Evidence that a stage's model, or its embedder, works (ADR 0235): per stage, `evidence:<stage>`
@@ -3934,11 +3955,13 @@ class Workbench:
     RUN_UPDATE = "MATCH (c:Conversation {id: $conversationId}) SET c += $props"
     RUN_MESSAGES = (
         "MATCH (c:Conversation {id: $conversationId})-[:HAS_MESSAGE]->(m:Message) "
+        "WHERE m.space = c.space "
         f"RETURN {_MESSAGE_ROW}, m.afterStepId AS afterStepId, m.tokenCount AS tokenCount ORDER BY m.index, m.id"
     )
     RUN_STEPS = (
-        "MATCH (c:Conversation {id: $conversationId})-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
-        "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+        "MATCH (c:Conversation {id: $conversationId})-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+        "WHERE rt.space = c.space AND s.space = c.space "
+        "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) WHERE coalesce(tc.space, s.space) = c.space "
         f"RETURN {_STEP_ROW}, tc.id AS toolId, properties(tc) AS tool ORDER BY createdAt, stepNumber, id, tc.createdAt, tc.id"
     )
 CONTRIBUTION_MOVE = (
@@ -3967,7 +3990,9 @@ AGENT_REFLECTIONS = (
 AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
     "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
 ).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
-AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(_in_user("c"), "coalesce(c.agentId,'') = $agentId")
+AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(
+    _in_user("c"), "coalesce(c.agentId,'') = $agentId"
+).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
 AGENT_REFLECTION_GROUNDING = (
     "MATCH (r:Reflection {id:$reflectionId}) WHERE r.space = $space "
     "UNWIND $sourceIds AS source MATCH (t:Reflection|Observation {id:source}) WHERE t.space = $space "
@@ -4044,6 +4069,13 @@ TOMBSTONE_RECORD = (
     "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind"
 )
 WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
+
+JOURNAL_APPEND = (
+    "MERGE (counter:PipelineMeta {id:$counterId, workspaceId:''}) "
+    "SET counter.seq=coalesce(counter.seq,0) + 1 WITH counter "
+    "MERGE (j:JournalEntry {id:$entry.id, op:$entry.op, args:$entry.args}) "
+    "ON CREATE SET j += $entry, j.seq=counter.seq"
+)
 
 CURATION_MERGE_MEMBERS = (
     "MATCH (owner:Statement {id:$id}) WITH owner UNWIND $ids AS id "

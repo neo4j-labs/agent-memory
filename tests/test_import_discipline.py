@@ -141,6 +141,8 @@ async def main():
     # Before the compliance kit, which loads pydantic itself.
     EARLY["write"] = sorted(m for m in sys.modules if m == "neo4j_agent_memory.write" or m.startswith("neo4j_agent_memory.write."))
     EARLY["pydantic"] = "pydantic" in sys.modules
+    for optional in ("httpx", "starlette", "uvicorn", "neo4j_agent_memory.nams", "neo4j_agent_memory.reference_server"):
+        assert optional not in sys.modules, optional
     # Queue rows 5 and 6: with their values at the defaults, neither read side is loaded.
     EARLY["read_side"] = sorted(m for m in ("neo4j_agent_memory.supersession", "neo4j_agent_memory.summaries")
                                 if m in sys.modules)

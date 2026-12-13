@@ -1,0 +1,108 @@
+= Run the reference sync server
+:description: Serve a single memory workspace to agents over HTTP with hashed bearer tokens and per-space grants.
+
+include::partial$unreleased.adoc[]
+
+Use the reference server to synchronize an agent's local cache with one workspace.
+It serves three routes over an agents-enabled `Memory`.
+It has no tenant routing, hosted REST API, UI, MCP server, background processing or token management.
+
+== Install the server
+
+In your 1.0 checkout, follow xref:install.adoc[] and install the `server` extra.
+Use `pip install -e ".[relate,server]"` for the embedded example below.
+A server over Neo4j needs only the `server` extra.
+
+== Give an agent access
+
+Generate a separate high-entropy random token for each agent, for example with Python's `secrets.token_urlsafe(32)`.
+Deliver it privately to the agent. Paste that same token at the hidden prompt below.
+Run these commands in a private directory with no existing `tokens.toml`.
+They create a TOML file holding the SHA-256 digest, the principal and the grants.
+
+[source,shell]
+----
+include::example$run-reference-server/tokens.sh[]
+----
+
+Use one `[[tokens]]` table per token.
+A principal must have kind `agent`. Its ID sets the agent on every session.
+Use nonblank, exact IDs for the agent and optional team. Wildcards are allowed only in space grants.
+A session for the example token has `team_id="red"`.
+The optional `team` field binds the session to that team. It grants no access by itself.
+The team's records enter the slice because of the separate read grant on `team:red`.
+
+The `write` grants include reading.
+The agent can pull workspace and agent records and request personal records for `sam`.
+A `write` grant on `user:*` would bind all users.
+A wide read grant alone never binds a user for sync.
+An offline forget also needs `forget` permission in the affected space.
+Only grant it where the agent may erase data.
+See xref:reference/scope.adoc[] for grant forms and scope rules.
+
+The server validates the entire file before starting.
+An invalid principal, team, hash or grant stops startup.
+A bad entry is identified by its position in the file.
+Keep the file private and never use a human password as the token.
+
+== Start the server
+
+[source,shell]
+----
+include::example$run-reference-server/start.sh[]
+----
+
+For Neo4j, replace `--relate workspace.rl` with `--neo4j-uri` followed by the database URI.
+Set `NEO4J_USERNAME` (default `neo4j`) and `NEO4J_PASSWORD` in the server environment.
+Choose a database with `--database` (default `neo4j`).
+For an existing store, match its embedding settings with `--embedding-model` and `--embedding-dimensions`.
+
+To host an application-owned `Memory`, enable `agents.enabled`, await `memory.setup()`, then give
+`neo4j_agent_memory.reference_server.create_app(memory, token_file)` to an ASGI server.
+Use the same event loop for the store and server and await `memory.close()` when serving ends.
+Run `await memory.flush()` yourself on the workspace with the desired processing configuration and models.
+See xref:how-to/flush.adoc[] for scheduling and retries.
+
+Keep the service on loopback and terminate TLS at a reverse proxy for remote clients.
+Preserve the `Authorization` header. Keep credentials out of URLs, request logs and error reports.
+The server logs one line per authenticated pull and push with the time, agent, users and result counts.
+It maintains no separate audit history.
+
+== Connect an agent
+
+Install the `nams` extra in the agent's environment.
+Use the service's HTTPS URL as `endpoint` and pass the original bearer token from your secret manager as `api_key`.
+For a same-machine test the default URL is `http://127.0.0.1:8000`.
+Open `neo4j_agent_memory.nams.NamsRemote(endpoint, api_key)` as an asynchronous context manager.
+Use `await remote.identify()` to check the agent, users and workspace origin before syncing.
+Set the local cache's `embedding.model` and `embedding.dimensions` to the returned `embedding_model` and `embedding_dimensions`.
+These values come from the workspace's schema record, even if the server reopened it without specifying the model.
+
+[cols="1,3",options="header"]
+|===
+|Route |Response
+
+|`GET /v1/meta`
+|Library and API revisions, schema version, embedding model and dimensions, origin, authenticated agent and bound users.
+
+|`POST /v1/slices`
+|One streamed, newline-delimited JSON file for the authorized spaces, requested users and available pinned items. The file lists withdrawn IDs. The token determines the agent. The server ignores any `agent_id` in the request body.
+
+|`POST /v1/journal`
+|One acknowledgement per entry, in increasing sequence order. The server checks each operation against the token's grants.
+|===
+
+== Revoke access
+
+Remove a token's entire table to deny that token, or delete one grant to narrow its access.
+Replace the file atomically to avoid exposing an incomplete edit.
+The server rereads and validates the entire file on every request, including requests on an existing connection.
+New grants and revocations take effect on the next request.
+A missing, unreadable or invalid file causes HTTP 503 until you correct it.
+The server never falls back to the previous grants.
+The server provides no expiry or automatic rotation.
+
+A missing or unknown token returns HTTP 401. A refused push leaves unacknowledged entries pending locally.
+A slice request for an unbound user returns HTTP 403.
+With a valid token, an individual journal operation that lost a required permission is rejected.
+Its local changes are quarantined for review. A fresh slice omits spaces the token can no longer read.

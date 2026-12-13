@@ -18,7 +18,7 @@ include::example$setup-and-checks/setup_store.py[tags=setup]
 It returns a `SchemaStatus`:
 
 * `action`: `created` on an empty store, `verified` on a store that was already at this library's schema version;
-* `version`: the store's schema version (this release has version 2, as a draft: see xref:reference/schema-changelog.adoc[]);
+* `version`: the store's schema version (see xref:reference/schema-changelog.adoc[version 2]);
 * `embedding_model` and `embedding_dimensions`: the embedding settings the store is set up for;
 * `applied`: the descriptions of the migration steps the call ran; empty from `setup()` in this release, filled by `migrate()`.
 
@@ -36,7 +36,7 @@ include::example$setup-and-checks/setup_store.out[]
 
 * *Indexes*: fulltext indexes on message, statement, entity and skill text for keyword search; range indexes on the user ids, conversation ids and times the queries look up; vector indexes for embeddings, each sized to `embedding.dimensions` (xref:how-to/choose-embedding-dimensions.adoc[]). The two `LOOKUP` indexes belong to the database, not to the library.
 * *Constraints*: uniqueness of each label's key: entity keys, the ids of every other label the library writes, tool names, and the library's records in `PipelineMeta` nodes, the schema record among them. Each brings its own index, which the queries that look a node up by its id use.
-* *The schema record*: one `PipelineMeta` node with id `schema`, holding the schema version and its draft, the embedding model (none unless configured) and the dimensions.
+* *The schema record*: one `PipelineMeta` node with id `schema`, holding the schema version, the embedding model (none unless configured) and the dimensions.
 * *The store record* holds a random origin on a second `PipelineMeta` node with id `store`. After setup, `memory.origin` identifies this store across calls and restarts.
 
 Every statement is written so that running it twice changes nothing.
@@ -51,7 +51,7 @@ Adding a type to `long_term.allowed_relations` or activating an ontology with ne
 
 On a store already set up, `setup()` reads the schema record, the indexes and the constraints, and checks:
 
-. that the store is at this library's schema version, and draft;
+. that the store is at this library's schema version;
 . that `embedding.dimensions` matches the vector indexes and the recorded dimensions;
 . that `embedding.model`, when both the configuration and the store name one, is the recorded model;
 . that every index and constraint of that schema version exists, by name, and that no such index failed to build; on Neo4j it waits for one still being built, as it does after creating them.
@@ -117,15 +117,15 @@ All of these are `SchemaError`s:
 
 | `UpgradeRequiredError`
 | The store is at an older schema version, or it was provisioned by the Neo4j Agent Memory Service (NAMS), the hosted memory service whose stores share this graph model, and has no schema record.
-| Snapshot the store first (xref:how-to/snapshot-restore.adoc[]), run the package's `migrate` function on it, once, then `setup()` as usual. Until a store the service provisioned is migrated it has no schema record, so every write through a `Memory` raises `SchemaError` and writes nothing.
+| Take a native database backup, run the package's `migrate` function once, then call `setup()` as usual. Until a store the service provisioned is migrated it has no schema record, so every write through a `Memory` raises `SchemaError` and writes nothing.
 
 | `UpgradeRequiredError`
 | The store is at a newer schema version than this library knows.
 | Use a release of the library that supports that version.
 
 | `UpgradeRequiredError`
-| The store is at schema version 2 but was made with another draft of it, older or newer, than this library's.
-| Rebuild the store: run `setup()` on an empty store and write its memory again. A draft is not migrated to another draft.
+| The store is at schema version 2 but has a development draft number.
+| Rebuild the store: run `setup()` on an empty store and write its memory again. A development draft cannot be upgraded.
 
 | `EmbeddingMismatchError`
 | The configured embedding model or dimensions differ from the store's.
@@ -142,7 +142,12 @@ All of these are `SchemaError`s:
 
 `UpgradeRequiredError` has two attributes, `found` (what the store is) and `required` (what has to happen), and its message is both.
 
-`migrate(store, config)` moves a store forward one schema version at a time, writing the version record after each step, so an interrupted run resumes where it stopped; on a store already current it changes nothing and reports `current`.
+== Upgrade an existing store
+
+Stop writers and take a native database backup first.
+Graph snapshot export requires the current schema, so use the database's backup tools before an upgrade.
+`migrate(store, config)` moves a store forward one version at a time.
+It writes the version record after each step, so an interrupted run can resume.
 This release has two steps: from a store NAMS provisioned to schema version 1, and from version 1 to version 2.
 A store NAMS provisioned goes through both in one call.
 Neither is one transaction.
@@ -150,12 +155,24 @@ Neither is one transaction.
 The first records the embedding dimensions, rewrites the shared items NAMS stored with an empty user id, copies each conversation's user id onto its messages, then drops and re-creates NAMS's seven vector indexes and adds this library's indexes and constraints, each in its own write.
 Until the version record is written at the end, the store is half upgraded: `setup()` refuses it (its message says an upgrade from NAMS was started and not finished), and running `migrate()` again finishes it.
 
-The second adds a uniqueness constraint on each label's key, which cannot be created while two nodes of the label share a value.
-So it first looks, reading only, for anything that would make a constraint fail: for every key, the values held by more than one node; an `Alias` whose `entityId` or `norm` is not a string; and an `Alias` id, as it would derive it from the alias's entity and normalised name, that more than one alias would then hold.
-When it finds any, it raises `SchemaError` naming each with its counts, and changes nothing: the store stays at version 1.
-Remove or correct them, then run `migrate()` again.
-Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names (none when that entity is shared; when it is gone, the alias keeps any `userId` it holds), in batches, replaces each range index NAMS keeps on a key with the constraint, and adds the indexes version 2 adds.
-An interrupted run leaves the store at version 1 with some of that done; running `migrate()` again finishes it.
+The second step checks existing and prospective node and relationship keys for collisions and unusable values.
+If it finds a problem, `SchemaError` names the affected labels or types and counts. The store stays at version 1.
+Correct the data and run `migrate()` again.
+
+After checking keys, the second step also normalizes shared owners and copies missing message owners for records the service wrote while the store was at version 1.
+On success, each memory has an identifier and a first revision.
+Personal records enter `user:<userId>` and children without their own user follow the parent.
+Shared records enter `org:`. Shared statements become workspace memory without curation, so review their contents before granting workspace access.
+Entity keys gain a level prefix. The migration keeps internal ids, conversation suffixes and identifying qualifiers.
+It fills in alias and relationship ids and rebuilds all nine vector indexes over the existing embeddings.
+Search can miss results until the indexes come online.
+
+To turn existing conversation judgements into verdicts, pass `convert_judgements=True` to `migrate`.
+The default preserves the original judgement fields without creating verdicts.
+After an interruption, repeat the call with the same options. While the store is still recorded at version 1, `setup()`, writes, `lookup()`, graph snapshots, slice exports and slice imports raise `UpgradeRequiredError`.
+Run `setup()` to verify the result before restarting writers.
+
+include::partial$known-limits/migration-history.adoc[]
 
 On a store opened read-only, `migrate()` raises `ReadOnlyError` before it writes anything when there is a step to run.
 On an empty store, `migrate()` does what `setup()` does.
@@ -163,7 +180,7 @@ On an empty store, `migrate()` does what `setup()` does.
 == Call setup() before the first write
 
 A write to a store that has no schema record is refused: `remember()`, and every other call that writes, raises `SchemaError` and writes nothing.
-A write to a store recorded at another schema version, or another draft of this one, is refused the same way with the `UpgradeRequiredError` that `setup()` would raise, which says what to do (for an older store, `migrate()`); reads still work.
+A write to a store recorded at another schema version, or another draft of this one, is refused the same way with the `UpgradeRequiredError` that `setup()` would raise, which says what to do (for an older store, `migrate()`).
 The store stays empty, so `setup()` then sets it up as usual:
 
 [source,python]
@@ -177,7 +194,7 @@ include::example$setup-and-checks/write_before_setup.out[]
 ----
 
 The library checks for the schema record once per store object in a process: with one read before the first write through any `Memory` over it, or not at all when `setup()` or `migrate()` has completed on it.
-Reads are not refused, but a search on a store with no schema fails, because the indexes it uses do not exist.
+Identifier lookup and graph snapshots also check the schema record. Other reads can still run. A search needs the indexes created by `setup()`.
 
 == Related
 

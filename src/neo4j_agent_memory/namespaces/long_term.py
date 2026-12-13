@@ -62,7 +62,8 @@ class LongTermMemory:
         admin = self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             level = "workspace" if self._m.config.agents.enabled else None
-            key = entity_key(scope, entity_type, name, level=level)
+            key_level, domain = await self._m._entity_key_spec(scope, workspace=level is not None)
+            key = entity_key(scope, entity_type, name, level=key_level)
             agent = scope.agent_id
             writer = scope
             if level:
@@ -74,7 +75,7 @@ class LongTermMemory:
                     **mint("explicit", scope=writer, by=by),
                     "key": key,
                     **({"createdByAgent": agent or ""} if level else {}),
-                    "id": derived_id("entity", key),
+                    "id": derived_id(domain, key),
                     "name": name,
                     "normName": normalise_name(name),
                     "type": entity_type,
@@ -176,6 +177,9 @@ class LongTermMemory:
                 raise NotFoundError(f"entity {source_id} or {target_id} is not a live entity in this scope")
             row = rows[0]
             extra = {k: v for k, v in row["properties"].items() if k not in ("id", "predicate", "space", "createdByAgent")}
+            if self._m.config.local.enabled:
+                extra.pop("journalId", None)
+                extra.pop("syncState", None)
             return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
 
     async def get_related_entities(

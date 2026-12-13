@@ -183,10 +183,13 @@ def _earlier(kind: str, owner: dict[str, Any], prior: dict[str, Any], *, version
 
 async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | None,
                  origin: str | None) -> list[LookupResult]:
+    from neo4j_agent_memory.schema.manager import require_schema_record
+
+    await require_schema_record(memory.store)
     if not isinstance(identifier, str):
         raise TypeError("identifier must be a string")
     own = memory.origin or await read_origin(memory.store)
-    if not own or (origin is not None and origin != own):
+    if not own or (not memory.config.local.enabled and origin is not None and origin != own):
         raise _missing(identifier)
     if rev is not None:
         if not isinstance(rev, str) or not rev:
@@ -198,6 +201,16 @@ async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | No
 
     async def read() -> list[LookupResult]:
         label, owner = await find_memory(memory, scope, identifier)
+        source = own
+        if memory.config.local.enabled and owner.get("syncState") == "pulled":
+            from neo4j_agent_memory.slices import record
+
+            held_slice = await record(memory)
+            if not held_slice or held_slice["sliceId"] != owner.get("sliceId"):
+                raise _missing(identifier)
+            source = held_slice["origin"]
+        if origin is not None and origin != source:
+            raise _missing(identifier)
         kind = (owner["kind"] if label == "MemoryRevision" else
                 next((k for k in _STATEMENTS if k in owner["labels"]), label))
         params = {"identifier": identifier, "rev": rev}
@@ -217,7 +230,7 @@ async def lookup(memory: Memory, scope: Scope, identifier: str, *, rev: str | No
                 rows = [_earlier(kind, owner, r["props"], version=True) for r in versions]
         refs = [(identifier, r["rev"]) for r in rows if r.get("rev") and not r.get("emptied")]
         hidden = await forgotten(memory, refs)
-        return [_result(kind, r, own, memory.config.agents.enabled) for r in rows
+        return [_result(kind, r, source, memory.config.agents.enabled) for r in rows
                 if r.get("rev") and not r.get("emptied") and (identifier, r["rev"]) not in hidden]
 
     results = await memory._read_scope(scope, read, hidden=[])

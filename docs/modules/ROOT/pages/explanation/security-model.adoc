@@ -141,3 +141,10 @@ The stored stage, prompt and model come from the write operation.
 * xref:explanation/scope-and-isolation.adoc[]: scopes, the shared scope, and when a tenant needs its own database.
 * xref:how-to/many-users.adoc[]: running many users in one database.
 * xref:explanation/two-engines.adoc[]: the two engines, and how read-only use differs between them.
+
+== Copies on local disks
+
+A local cache can contain selected personal memory. The application controls who can open the file.
+See xref:explanation/local-stores-and-sync.adoc[].
+
+include::partial$known-limits/personal-data-on-disk.adoc[]

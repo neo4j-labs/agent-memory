@@ -383,9 +383,12 @@ class ReasoningMemory:
                 if held:
                     candidate["identifier"] = held["identifier"]
             record = Q.PlacedDecision.RECORD if placed else Q.DECISION_RECORD
+            # A replay binds its local identity to this same candidate before
+            # commit. Read back the identifier that was actually written.
+            candidate.update(one, now=now, props=props)
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
-                (record, {**candidate, **one, "now": now, "props": props}),
+                (record, candidate),
                 (Q.DECISION_UNLINK_OWN, one),
                 (Q.DECISION_UNLINK_FOLLOWERS, one),
             ]

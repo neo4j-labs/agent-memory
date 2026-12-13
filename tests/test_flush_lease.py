@@ -97,6 +97,32 @@ async def test_crashed_holder_expires_and_old_cleanup_cannot_release_successor(s
     assert await active(store) == []
 
 
+@pytest.mark.parametrize("work", ["window", "analysis"])
+async def test_superseded_worker_cannot_commit_and_keeps_successors_claim(store, work):
+    now = T0
+    memory = Memory(store, config=CONFIG.with_values({"flush.lease_seconds": 1}), clock=lambda: now)
+    await memory.setup()
+    await seed(memory)
+    row = (await store.read(Q.FLUSH_CONVERSATIONS, {}))[0]
+    old, new = FlushLeases(memory), FlushLeases(memory)
+
+    async def claim(worker):
+        if work == "analysis":
+            return await worker.analysis("salience", "alice")
+        return await worker.conversation("distill", row)
+
+    assert await claim(old) is not None
+    now += timedelta(seconds=2)
+    assert await claim(new) is not None
+    ops = [("CREATE (:Statement {id:'old-output', userId:'alice'})", {})]
+    async with memory._forget.flush(old):
+        assert not await memory._write_for_user("alice", ops)
+    await old.release()
+    assert [r["holder"] for r in await active(store)] == [new.holder]
+    assert await store.read("MATCH (n:Statement {id:'old-output'}) RETURN n.id AS id", {}) == []
+    await new.release()
+
+
 async def test_cancellation_releases_the_lease_only_cursor_and_later_flush_resumes(store):
     model = Paused()
     memory = Memory(store, config=CONFIG, llm=model)
@@ -141,6 +167,36 @@ async def test_per_user_analysis_claims_and_ceilings_are_independent(store):
     stopped = await limited.flush()
     assert stopped.deferred and stopped.held == () and "flush.max_model_calls" in stopped.stage("distill").notes[0]
     assert await active(store) == []
+
+
+async def test_outcome_guards_each_conversation_in_a_same_user_batch(store):
+    now = T0
+
+    judge = Paused()
+    judge.answer = lambda _: '{"verdict":"succeeded","score":1.0,"reason":"old worker"}'
+    config = MemoryConfig().with_values({"flush.lease_seconds": 1, "outcome.enabled": True,
+                                         "outcome.conversations": True, "outcome.min_messages": 1})
+    memory = Memory(store, config=config, llm=judge, clock=lambda: now)
+    await memory.setup()
+    await seed(memory)
+    await seed(memory, Scope("alice", conversation_id="b"))
+    task = asyncio.create_task(memory.flush())
+    successor = FlushLeases(memory)
+    try:
+        await asyncio.wait_for(judge.entered.wait(), 10)
+        now += timedelta(seconds=2)
+        assert await successor.conversation("outcome", {"id": "a", "userId": "alice"})
+        await store.write(Q.OUTCOME_CONVERSATION_WRITE, {"conversationId": "a", "judged": {"judgedReason": "peer"}})
+        judge.release.set()
+        result = await asyncio.wait_for(task, 30)
+        assert result.deferred and result.held == (("outcome", "a"),)
+        assert result.stage("outcome").windows == 1
+        assert await store.read("MATCH (c:Conversation) RETURN c.id AS id, c.judgedReason AS reason ORDER BY id", {}) == [
+            {"id": "a", "reason": "peer"}, {"id": "b", "reason": "old worker"}]
+    finally:
+        judge.release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        await successor.release()
 
 
 async def test_racing_claims_on_an_existing_cursor_have_one_winner(store):

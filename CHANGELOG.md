@@ -14,8 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and graph analytics, and separate LangChain and Pydantic AI adapters. See
   [README.md](README.md) for the new API, installation instructions, default
   behavior and current limitations.
+- Finalize schema version 2 for new stores and snapshots. Back up a version 1
+  store or a store provisioned by NAMS before running `migrate()`. Rebuild
+  stores created with a development draft of version 2. See the
+  [migration guide](docs/modules/ROOT/pages/how-to/setup-and-checks.adoc).
 
 ### Added
+
+- The optional `nams` HTTP client and `server` reference sync service target
+  `/v1` revision `1.0`. Tests use the in-process reference server and mock
+  HTTP responses. No live hosted service was exercised. New fields and
+  minor revisions are accepted within major 1.
 
 - **1.0 Foundations:** Scope `flush()` to a user, conversation or the shared
   partition. Use `neo4j_agent_memory.engine` for direct stage runs, resets,

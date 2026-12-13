@@ -1,10 +1,12 @@
 """A user's erasure follows provenance across agent, team and workspace records."""
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.spaces import grants_user_agent, grants_workspace
 from support.recording import dump
 from test_write_extract import said
@@ -143,3 +145,58 @@ async def test_single_user_reflections_are_bound_and_retain_remaining_provenance
                                               "RETURN r.identifier AS id", {})} == {r["id"] for r in rows}
     await m.forget(Scope("u"))
     assert not await store.read("MATCH (r:Reflection) RETURN r.id AS id", {})
+
+
+@pytest.mark.parametrize("batch_nodes", [None, 3], ids=["transaction", "batched"])
+@pytest.mark.parametrize("second", ["u", "v"], ids=["single-owner", "multiple-owners"])
+async def test_delayed_agent_period_cannot_restore_erased_inputs(store, config, monkeypatch, batch_nodes, second):
+    now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    cfg = config.with_values({
+        "agents.enabled": True, "forget.batch_nodes": batch_nodes, "flush.lease_seconds": 1,
+        "summarize.enabled": True, "summarize.stretch_targets": 2,
+        "summarize.period_conversations": 2, "summarize.min_conversations": 2,
+        "summarize.levels": ["observation", "conversation", "period"],
+    })
+    # Make the conversation summaries current so the next flush has only the
+    # agent's analysis lease, with no individual conversation claim to wait for.
+    peer = Memory(store, config=cfg.with_values({"summarize.min_conversations": 3}),
+                  llm=model(), clock=lambda: now)
+    await peer.setup()
+    for i, owner in enumerate(("u", second)):
+        await peer.remember(Scope(owner, f"c{i}", agent_id="a"),
+                            said(*(f"Report {n}" for n in range(6)), prefix=f"c{i}-"))
+    await peer.flush()
+    summaries = await store.read(
+        "MATCH (r:Reflection {space:'agent:a'}) RETURN r.id AS id, r.userId AS owner ORDER BY r.conversationId", {})
+    assert [r["owner"] for r in summaries] == ["u", second]
+    llm = model()
+    worker = Memory(store, config=cfg, llm=llm, clock=lambda: now)
+    await worker.setup()
+    write = worker._write_for_user
+    paused, resume = asyncio.Event(), asyncio.Event()
+    candidate = []
+
+    async def delay(user, ops):
+        if user == "agent:a" and any(q == Q.USER_REFLECTION_WRITE for q, _ in ops):
+            candidate.extend(p["props"] for q, p in ops if q == Q.USER_REFLECTION_WRITE)
+            paused.set()
+            await resume.wait()
+        return await write(user, ops)
+
+    monkeypatch.setattr(worker, "_write_for_user", delay)
+    flush = asyncio.create_task(worker.flush())
+    try:
+        await asyncio.wait_for(paused.wait(), 15)
+        [period] = candidate
+        assert period["kind"] == "period" and period["userId"] == ("u" if second == "u" else None)
+        assert set(period["sourceIds"]) == {r["id"] for r in summaries}
+        assert len(llm.calls) == 1
+        now += timedelta(seconds=2)
+        await asyncio.wait_for(peer.forget(Scope("u")), 30)
+        assert not flush.done()
+    finally:
+        resume.set()
+        await asyncio.wait_for(flush, 30)
+    assert not await store.read("MATCH (r:Reflection {space:'agent:a',kind:'period'}) RETURN r.id", {})
+    assert await store.read("MATCH (r:Reflection {space:'agent:a'}) RETURN r.id AS id", {}) == (
+        [{"id": summaries[1]["id"]}] if second == "v" else [])

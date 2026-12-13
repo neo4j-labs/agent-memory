@@ -214,8 +214,11 @@ Text retained in a shared memory can still contain information supplied by a use
 The work depends on the memories and provenance links affected by the request.
 A whole user's statements run in bounded form, each execution in its own transaction and deleting at most `forget.batch_nodes` nodes of one label (10,000 by default), with a second pass to catch a window written on the same `Memory`.
 Bounded whole-user erasure does not wait for the flush lock.
-Setting `forget.batch_nodes` to `None` instead uses one transaction under the same lock as `flush()` and `learn()`.
-Finish pending jobs before changing to this mode because it bypasses job recovery.
+Setting `forget.batch_nodes` to `None` uses the same lock as `flush()` and `learn()`.
+The library first records a job marker so a peer cannot publish new results while it finds dependent memories.
+It then commits all data deletion, tombstones and completion in one transaction.
+Finish pending jobs before changing to this mode. If interrupted, retry the same whole-user forget to clear the marker.
+This mode bypasses automatic job recovery and leaves the previous data readable until deletion commits.
 Forgetting a conversation and deleting an individual message also use one transaction under that lock.
 A read-only memory refuses both with `ReadOnlyError`.
 On a store with no schema record, `forget()` raises `SchemaError` before deleting anything. Call `setup()` first.

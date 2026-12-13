@@ -1,0 +1,101 @@
+= Local stores and synchronization
+:description: What one agent can cache, how the workspace budget works and how a refresh handles deleted and withdrawn memories.
+
+include::partial$unreleased.adoc[]
+
+A slice is a file containing the memory one agent may copy from one workspace.
+A local Relate store holds that copy so an agent can read it without a connection to the server.
+The server decides what the agent may receive.
+The header names the server's store origin, the agent, the selected users and the exact spaces represented in the file.
+It carries no grants.
+The server gets the authenticated principal and grants from its session or from the program calling the export.
+The application supplies local session permissions separately. A session cannot expand the cache beyond the current slice.
+The local database keeps its own store origin.
+
+== Selection and size
+
+A pull may need a large part of a workspace even when the agent serves only a few people.
+The workspace selection starts with entities mentioned in the agent's runs for the users named in the slice.
+Salience where available, otherwise mention count, and then recency order the candidates.
+An entity travels with its aliases, the curated claims about it and their grounding.
+Relations travel when both ends are selected.
+The selection then considers remaining curated items and workspace-published skills.
+When the next group exceeds either limit, selection stops before that group.
+
+The agent's own items and published skills are outside this budget.
+The agent record, current criteria, assigned ontology revision and workspace default ontology also travel outside the budget when the key has agent-wide access.
+That requires a read on the agent's space and a `user:*` read, which may be limited to numbers.
+Access to a list of individual users leaves those records out of the slice, even when the list names every user the agent currently serves.
+Readable teams are outside the budget too. A wildcard read includes every team, even one whose last item has left the team and only its deletion records remain.
+The personal part includes the named users' conversations with this agent and their personal memory.
+For an upgraded store, that includes earlier entities that still belong to those users.
+An agent item still bound to a particular user travels only when the request names that user.
+Shared claims omit references to private runs and sources the key cannot read.
+Published skills carry the procedure without the private trace and step ids used to train it.
+Workspace and agent embeddings travel with their items.
+Personal vectors are optional, so a local search can use keywords and graph links even when personal vector matches are unavailable.
+The file records the widths of structural and neighbourhood vectors separately from the text embedding dimension.
+The cache checks each vector against the corresponding width before replacing data.
+The file carries current revisions and conflict ids, leaving out revision history, draft skills, review proposals and processing cursors.
+The final line carries the SHA-256 checksum of the intervening record lines, including their newline bytes.
+The header and checksum line are excluded. This detects corruption. The application must still authenticate the server.
+
+A pinned id asks for an accessible item even when it falls outside the budget.
+When two entities merge, a pin on a readable former member can follow a redirect to its survivor in the same space.
+The file carries the requested id, the former member's public identifier and the survivor's id.
+It leaves out the former member's content. The cache checks the identity and space before moving a local link.
+When the key can no longer obtain it, the server returns that id as withdrawn.
+The distinction matters for local references.
+A small budget alone must never quarantine a local write.
+
+== What happens at the next refresh
+
+A complete refresh replaces the pulled graph, discards locally derived results and resets processing cursors.
+Local processing protects content the server supplied, including descriptions and summaries.
+
+A rejected write can also invalidate earlier processing.
+If a local flush used a message before the server rejected it, the cache clears derived data for the affected run.
+Later flushes omit rejected input and can rebuild results from the remaining messages.
+A derived entity shared by several runs may need a refresh or reprocessing of the surviving runs before it appears again.
+
+An item can disappear because the agent lost a permission, the budget changed or a person removed it.
+Deleting that cached copy creates no tombstone on the server.
+The cache keeps unacknowledged local work and hides an item whose referenced end was explicitly withdrawn or forgotten.
+
+The server also sends deletion records so that an old revision cannot reappear later.
+A tombstone names a forgotten memory or revision.
+It carries the random identifier, the server origin, a time and a reason, omitting the original space and the actor.
+The agent can still infer when deletions clustered in its own or shared spaces and how many there were.
+A withdrawal identifies a revision that left the workspace or a readable team.
+Both kinds cover the slice lifetime plus a day for differences between clocks.
+Whole-user erasure records cover only named users, however old the records are.
+The cache keeps these records across refreshes and refuses older or expired files.
+
+== Why a push can fail after a local write
+
+The local slice describes a past decision about who could read the data.
+The server checks the authenticated principal and current grants again when receiving journal entries.
+It validates times and identifiers and checks deletion records before replay.
+A retry uses the original operation id.
+The server records a digest in the same transaction as the accepted write to recognize a repeated request.
+When a create request reuses an identifier already held or retired outside the agent’s access, the server returns `duplicate`.
+The request cannot recreate the record or read its content. This response can reveal that the identifier was used before.
+A rejected entry blocks later entries sharing its conversation or trace.
+The client keeps acknowledged arguments until the next refresh.
+
+A local memory begins with the cache's origin.
+Replay preserves its public identifier on the server under the server's origin.
+After the next pull, exact lookup of that copy uses the server's origin.
+
+When a writable store detects expiry, it evicts pulled and locally derived data, removes every local personal node and clears acknowledged operations.
+The purge covers earlier revisions of those personal items, including those awaiting delivery, blocked or rejected.
+Outstanding nonpersonal nodes remain. Quarantined nodes stay hidden.
+Deletion records and the unacknowledged journal survive, so a pull can still try pending operations before downloading fresh data.
+A read-only handle refuses access after expiry but cannot purge the database.
+An expired file outside the application's control can still expose its contents.
+
+include::partial$known-limits/personal-data-on-disk.adoc[]
+
+End-to-end tests run against the reference server on Neo4j and Relate. Hosted sync testing depends on the service implementing these endpoints.
+
+For a complete working example, see xref:how-to/pull-and-push.adoc[].

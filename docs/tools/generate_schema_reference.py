@@ -312,6 +312,12 @@ def build() -> dict:
     every problem."""
     notes = tomllib.loads(NOTES.read_text(encoding="utf-8"))
     label_notes: dict = notes.get("label", {})
+    # Reuse the same metadata descriptions on each label that can carry them.
+    local = notes.get("local", {}).get("properties", {})
+    for label, names in current.LOCAL_PROPERTIES.items():
+        if label in label_notes:
+            props = label_notes[label].setdefault("properties", {})
+            props.update({name: local[name] for name in names if name in local})
     rel_notes: dict = notes.get("relationship", {})
     problems: list[str] = []
     found = written()
@@ -415,7 +421,6 @@ def build() -> dict:
         raise SystemExit("graph schema reference:\n  " + "\n  ".join(problems))
     return {
         "schemaVersion": CURRENT_VERSION,
-        "schemaDraft": current.SCHEMA_DRAFT,
         "embeddingDimensions": MemoryConfig().embedding.dimensions,
         "labels": out_labels,
         "relationshipTypes": out_rels,
@@ -468,7 +473,6 @@ def render(model: dict) -> str:
         "// src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.",
         "// tag::count[]",
         f":schema-version: {model['schemaVersion']}",
-        f":schema-draft: {model['schemaDraft']}",
         f":schema-label-count: {len(model['labels'])}",
         f":schema-written-label-count: {sum(1 for l in model['labels'] if l['writtenByLibrary'])}",
         f":schema-relationship-type-count: {len(model['relationshipTypes'])}",

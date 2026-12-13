@@ -163,7 +163,8 @@ async def test_the_communities_batch_takes_the_lock(neo4j_store):
     await memory.flush()
     batches = [call[1] for call in recording.writes if call[0] == "write_batch"]
     written = [batch for batch in batches if Q.COMMUNITIES_WRITE in batch]
-    assert written and all(batch[0] == Q.ANALYSIS_LOCK for batch in written)
+    # Revalidate the claim and lock the analysis before any community mutation.
+    assert written and all(batch[:2] == [Q.FLUSH_GUARD, Q.ANALYSIS_LOCK] for batch in written)
     rows = await neo4j_store.read("MATCH (p:PipelineMeta {id: 'analysis:communities:u1', workspaceId: ''}) "
                                   "RETURN p.step AS step, p.userId AS u, p.runConfig AS c", {})
     assert rows == [{"step": "communities", "u": "u1", "c": None}]  # communities keep their run state on their nodes

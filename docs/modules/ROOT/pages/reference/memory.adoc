@@ -78,7 +78,7 @@ include::partial$generated/api-memory.adoc[tag=Memory.attributes]
 include::partial$generated/api-memory.adoc[tag=Memory.setup]
 
 Call `setup()` before the first write: on a store with no schema record, every call that writes raises `SchemaError` and writes nothing, `forget()`, `flush()`, `learn()` and the namespaces' writes included (xref:how-to/setup-and-checks.adoc[]).
-On a store recorded at another schema version or draft, writes raise `UpgradeRequiredError`. Reads still work.
+On a store recorded at another schema version or draft, writes, identifier lookup, graph snapshots, slice export and slice import raise `UpgradeRequiredError`. Other reads can still run.
 Use `migrate()` for supported earlier versions. An earlier draft of the same version requires a rebuild.
 The library reads the schema record once per store object in a process, before the first write through any `Memory` over it, unless `setup()` or `migrate()` has already completed on that store object.
 On a store at the current schema version, `setup()` also raises `SchemaError` when an index or constraint of that version is missing or failed to build, and on Neo4j it waits, up to 300 seconds, for one still being built.

@@ -75,10 +75,11 @@ def _scoped_methods(memory):
     for key in dir(memory):
         if key.startswith("_"):
             continue
-        if isinstance(inspect.getattr_static(memory, key), property) and not memory.config.agents.enabled:
-            continue
-        if key == "curation" and not memory.config.curation.enabled:
-            continue
+        if isinstance(inspect.getattr_static(memory, key), property):
+            if not memory.config.agents.enabled or (key == "outbox" and not memory.config.outbox.enabled):
+                continue
+            if key == "curation" and not memory.config.curation.enabled:
+                continue
         value = getattr(memory, key)
         if type(value).__module__.startswith("neo4j_agent_memory.namespaces"):
             targets[key] = value

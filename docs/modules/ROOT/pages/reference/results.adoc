@@ -4,7 +4,10 @@
 include::partial$unreleased.adoc[]
 
 Every call that returns stored memory returns one of these records.
-Each is a frozen dataclass, exported from `neo4j_agent_memory`: read its fields as attributes.
+Read a frozen dataclass's fields as attributes.
+Import `SliceBudget` and `SliceInfo` from `neo4j_agent_memory.slices`.
+Import `JournalEntry` and `PushReport` from `neo4j_agent_memory.outbox`.
+The other records below are available from `neo4j_agent_memory`.
 Python names are in snake case, where the graph stores the same values under camel-case property names (`conversation_id` is stored as `conversationId`); xref:reference/graph-schema.adoc[] lists the stored names.
 
 Times are timezone-aware `datetime` values, on Neo4j and on Relate alike.
@@ -12,6 +15,16 @@ A field that the store did not hold is `None`.
 Frozen means a field cannot be reassigned, but a field that holds a dictionary, such as `Message.metadata` or `Hit.scores`, can still be changed in place, and a record that holds one cannot be hashed.
 
 The tables are generated from the code.
+
+== Local copies
+
+include::partial$generated/api-results.adoc[tag=SliceBudget]
+
+include::partial$generated/api-results.adoc[tag=SliceInfo]
+
+include::partial$generated/api-results.adoc[tag=JournalEntry]
+
+include::partial$generated/api-results.adoc[tag=PushReport]
 
 == Lookup and provenance
 

@@ -73,7 +73,7 @@ args=()
 check=()
 case $suite in
   library)
-    dir=. sync=(--extra relate --extra tck) args=(-p no:cacheprovider tests)
+    dir=. sync=(--extra relate --extra tck --extra nams --extra server) args=(-p no:cacheprovider tests)
     # Tests of the Neo4j half that neither a parameter nor a fixture shows as such: they
     # compare the two backends, or probe Neo4j themselves. A new one fails the Relate job
     # (its skip is not accepted) until it is added here.

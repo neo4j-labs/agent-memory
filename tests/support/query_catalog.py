@@ -19,8 +19,11 @@ from conftest import DIM, axis
 from neo4j_agent_memory import queries as Q
 
 SAMPLES = {
+    "counterId": "outbox-counter",
+    "entry": {"id": "test-entry", "op": "remember", "args": "{}", "state": "pending"},
     "target": "st-f",
     "leaseHolder": "test-flusher",
+    "priorErasure": None,
     "leaseUntil": datetime(2026, 11, 24, 12, 5, tzinfo=timezone.utc),
     "identity": {"step": "salience", "userId": "alice"},
     "message": None,

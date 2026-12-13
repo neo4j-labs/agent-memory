@@ -1,6 +1,6 @@
 # Agent Memory 1.0 design
 
-The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Foundations and W1 Workbench core are implemented. See the [README](README.md) for current API examples and the [ADR vault](docs/adr/README.md) for why this design was chosen.
+The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. The rewrite includes workbench memory, curation and local sync. See the [README](README.md) for current API examples and the [ADR vault](docs/adr/README.md) for why this design was chosen.
 
 ## Boundaries
 
@@ -11,9 +11,12 @@ The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Founda
 | `MemoryConfig` and model integrations | Select optional model calls and processing. The deterministic core works without a model or server when using Relate. |
 | `GraphStore` | Execute reads, writes and transactional batches. The supplied stores wrap Neo4j and embedded Relate. |
 | `MemoryAPI` and `SyncMemoryAPI` | Let separate framework adapters consume memory operations without depending on a concrete store. |
+| `MemoryRemote` | A dependency-free protocol for metadata, scoped slices and ordered journal batches. |
+| `nams` extra | An asynchronous HTTP implementation of `MemoryRemote` and the hosted REST client. |
+| `server` extra | An ASGI reference server over one operator-managed `Memory`. Bearer credentials identify the principal and its grants. |
 | `typescript/` | Independent TypeScript client for hosted Neo4j Agent Memory Service. |
 
-Portable Cypher and shared scope binding keep the backends aligned. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 is still a draft. Verify the store with `setup()` before use. Earlier version 2 drafts require a rebuild.
+Portable Cypher and shared scope binding keep the backends aligned. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 records only its version and embedding settings on the schema record. Verify the store with `setup()` before use. Earlier version 2 drafts require a rebuild.
 
 ## Identity and access
 
@@ -37,11 +40,23 @@ Whole-user forget, and shared-partition forget with agents disabled, create a jo
 
 Recovery from an older graph snapshot can use a current store or a newer graph snapshot of the same origin to apply subsequent tombstones, withdrawals and whole-user erasures. A withdrawn publication can return only when the restored publication is provably newer. An earlier backup may still contain deleted messages or conversations. Coordinate other writers and manage external copies separately.
 
+## Publication and withdrawal
+
+With curation enabled, the scorer counts distinct source agents, users and conversations. Its default threshold sends eligible claims to review. A promotion keeps the identifier and changes the space and revision. Equivalent statements become hidden members of a workspace fact. A team decision moves only the selected memory. Publishing from a team to the workspace is an attributed human decision.
+
+The private proposal preserves the previous binding. A demotion reverses one step and leaves a withdrawal. Redaction can empty prior revisions, so a demotion cannot recover the original text. Removing the curated item erases the entire group. See [ADR 0350](docs/adr/ADR/0350.md).
+
+## Local copies and delivery
+
+The server selects a slice using the authenticated agent’s grants. Each refresh checks the originating store, agent, selection, schema, embedding settings, expiry and deletion records before replacing cached data in a single transaction. Offline authorization cannot grant access on the server. Local reads also exclude rejected children of otherwise accessible runs.
+
+With the outbox enabled, one local transaction writes the graph changes, ownership metadata and an ordered journal entry. The client verifies the remote identity before sending a batch. The server rechecks the agent and current grants at delivery and records a receipt in the write transaction. A client may retry an interrupted delivery without replacing later content. The cache retains failures for explicit handling. See [ADR 0352](docs/adr/ADR/0352.md) and [ADR 0354](docs/adr/ADR/0354.md).
+
 ## Milestones
 
 | Milestone | Branch status |
 |---|---|
 | [W0 Foundations](https://github.com/neo4j-labs/agent-memory/milestone/1) | Implemented. Scoped processing, ceilings and timeouts, bounded erasure, replay and search behavior, and the regression gate are on this branch. |
 | [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2) | Implemented. Spaces, sessions, identity, erasure and workbench operations landed in [#468](https://github.com/neo4j-labs/agent-memory/pull/468), [#469](https://github.com/neo4j-labs/agent-memory/pull/469), [#470](https://github.com/neo4j-labs/agent-memory/pull/470) and [#471](https://github.com/neo4j-labs/agent-memory/pull/471). |
-| [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) | Planned. Proposals, review, promotion and privacy controls. |
-| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | Planned. Slices, journal replay, a reference server and final schema migration. |
+| [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) | Implemented. Scored proposals, team and workspace publication, withdrawal and removal. |
+| [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | Implemented. Scoped refresh, offline delivery, HTTP transports, the reference server and migration to schema version 2. |

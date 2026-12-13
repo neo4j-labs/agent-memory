@@ -701,6 +701,33 @@ outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" 
 _about = "Quality checks for requested skill distillation with agents enabled."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
 
+[outbox]
+_about = "Options for capturing local writes and checking their timestamps during replay."
+enabled = "Journal each supported local write and enable push. Requires a local store for client operations. The server checks incoming entries with agents enabled."
+batch = "Maximum number of entries sent in one push request. An interruption can leave an accepted batch awaiting acknowledgement."
+max_skew_seconds = "Maximum number of seconds that a recorded time may be ahead of the server clock."
+max_age_days = "Maximum age of a journal entry or recorded event at receipt. Older entries are rejected and remain available for inspection."
+
+[accepts."outbox.max_skew_seconds"]
+text = "a non-negative integer"
+inside = [{ "outbox.max_skew_seconds" = 0 }, { "outbox.max_skew_seconds" = 300 }]
+outside = [{ "outbox.max_skew_seconds" = -1 }, { "outbox.max_skew_seconds" = true }]
+
+[slices]
+_about = "Limits for the workspace part of an exported slice and the lifetime of the cache."
+max_items = "Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
+max_bytes = "Maximum total bytes of the encoded workspace records in that selection."
+ttl_days = "Lifetime of a slice, in days from the server's issue time."
+
+[local]
+_about = "An embedded Relate store can hold a cache for one agent of one server."
+enabled = "Permit applying a validated slice and restrict writes to local operations. Requires agents."
+
+[accepts."local.enabled"]
+text = "a boolean, true only with agents enabled"
+inside = [{ "agents.enabled" = true, "local.enabled" = true }]
+outside = [{ "local.enabled" = true }]
+
 [curation]
 _about = "Review and share memories across agents. See xref:explanation/curated-memory.adoc[]."
 enabled = "Score eligible agent memories during a flush and enable promotion review. Requires `agents.enabled`."

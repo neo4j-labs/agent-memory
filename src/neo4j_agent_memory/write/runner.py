@@ -251,7 +251,7 @@ async def flush(memory: Memory, stages: Sequence[WindowStage] | None = None,
     finishing what it can, when a window failed or the scope holds messages without an
     index. `Memory.flush()` holds the flush lock."""
     budget = FlushBudget(memory)
-    async with memory._forget.flush(budget.leases.holder):
+    async with memory._forget.flush(budget.leases):
         try:
             return await _flush(memory, budget, stages, scope)
         finally:
@@ -265,7 +265,7 @@ async def _flush(memory: Memory, budget: FlushBudget, stages: Sequence[WindowSta
     # The steps after the passes (entity communities and their summaries) run only when the
     # stages are the configuration's.
     after = _after_pass_steps(memory) if stages is None else []
-    curate = stages is None and memory.config.curation.enabled
+    curate = stages is None and memory.config.curation.enabled and not memory.config.local.enabled
     stages = configured_stages(memory) if stages is None else list(stages)
     if not stages and not after and not curate:
         return FlushResult((), 0, 0)

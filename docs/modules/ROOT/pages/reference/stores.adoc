@@ -103,7 +103,7 @@ include::partial$generated/api-stores.adoc[tag=migrate]
 
 == Snapshots
 
-The functions of `neo4j_agent_memory.snapshot` save a store to a file and load it back; their errors are `SnapshotError`, which the package exports.
+The functions of `neo4j_agent_memory.snapshot` save a store to a file and load it back. Graph snapshots require a current schema. A store at an earlier version raises `UpgradeRequiredError`. File and format errors raise `SnapshotError`.
 xref:how-to/snapshot-restore.adoc[] shows how to use them.
 
 include::partial$generated/api-stores.adoc[tag=snapshot.SnapshotInfo]

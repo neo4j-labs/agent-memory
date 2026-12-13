@@ -15,7 +15,7 @@ make install
 make test
 ```
 
-`make install` runs `uv sync --extra relate --extra tck`, including the development dependency group. `make test` runs the root suite on embedded Relate with Neo4j pointed at a closed port, so it needs no database or API key.
+`make install` runs `uv sync --extra relate --extra tck --extra nams --extra server`, including the development dependency group. `make test` runs the root suite on embedded Relate with Neo4j pointed at a closed port, so it needs no database or API key.
 
 Run `make help` for every supported target. The Makefile deliberately has no lint, mypy, example-application or package-publishing targets: this branch does not configure those 0.8 tools or contain those applications.
 
@@ -138,3 +138,9 @@ CI is advisory, but an unexpected skip or missing backend half is a failure. Run
 3. Run the narrow affected checks, then the relevant complete suite targets.
 4. Describe user-facing effects, schema effects and any validation that could not run.
 5. Do not include generated build output, credentials, local database files or unrelated formatting changes.
+
+### Direct Relate transfer tests
+
+The Neo4j job installs the standalone Relate 1.6.0 Linux CLI and checks its SHA-256 against the digest pinned from the signed [release manifest](https://github.com/relatedb/relate/releases/tag/v1.6.0). When updating the pin, verify the new manifest using the [Relate release signing instructions](https://relatedb.ai/docs/get-started/install/).
+
+To exercise both transfer scenarios locally, put `relate` on `PATH` and expose the Query API of the **same disposable database** as the Bolt fixture. The HTTP endpoint defaults to `http://127.0.0.1:7474`. Set `NAM_TEST_NEO4J_HTTP_URI` for another loopback port. The tests compare the two store origins before running the documented command. They cover idempotent state transfer and a real slice pull followed by offline writes. Without the standalone executable these two tests are not collected locally.

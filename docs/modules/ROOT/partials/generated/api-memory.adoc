@@ -82,11 +82,17 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A Neo4j server store was supplied for an embedded local cache.
+
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
 
 |`TypeError`
 |`store` does not have the `GraphStore` methods.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|A local session exceeds the permissions available on the cache.
 
 |===
 
@@ -142,6 +148,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+RetentionMemory+`
 |What retention archived or demoted, and its undo: xref:reference/namespaces.adoc#api-retention[`memory.retention`].
 
+|[[api-memory-slices]]`slices`
+|`+Slices+`
+|Refresh a local copy with `local.enabled`. Export from the server through `session.slices`. See xref:how-to/pull-and-push.adoc[].
+
 |[[api-memory-curation]]`curation`
 |`+CurationMemory+`
 |Promotion, demotion and removal when `curation.enabled` is on.
@@ -169,6 +179,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |[[api-memory-runs]]`runs`
 |`+RunsMemory+`
 |Conversation runs with `agents.enabled`. See xref:reference/namespaces.adoc#api-runs[`memory.runs`].
+
+|[[api-memory-outbox]]`outbox`
+|`+Outbox+`
+|Manage pending local operations and inspect failed writes. Requires both `local.enabled` and `outbox.enabled`.
 
 |[[api-memory-agents]]`agents`
 |`+AgentsMemory+`
@@ -241,6 +255,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddingmismatcherror[`EmbeddingMismatchError`]
 |`embedding.dimensions` differs from the store's vector indexes, or `embedding.model` differs from the model the store recorded.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The local cache has conflicting slice records.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only and the store is empty, so the schema would have to be written.
 
@@ -251,7 +268,7 @@ A coroutine: call it with `await`.
 |The store declares a `read_only` that is not a bool.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at another draft of this version, which is rebuilt rather than migrated.
+|The store is at another schema version, or holds data of the hosted service's schema: run `migrate()` first, or use a release that supports the store's version. Also raised for a store at a development draft, which is rebuilt rather than migrated.
 
 |===
 
@@ -305,6 +322,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
 
@@ -321,7 +341,7 @@ A coroutine: call it with `await`.
 |A message's `content` is not a string, or its `id` is bytes, a list, a tuple, a set or a mapping. Nothing is written.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The scope has no `conversation_id`, a role is not one of the four, a `created_at` is not timezone-aware, a message id is longer than 1,024 characters or holds a lone surrogate, or the clock given to `Memory` returned a naive `datetime`. Nothing is written.
@@ -517,7 +537,7 @@ A coroutine: call it with `await`.
 |`+origin+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The expected store origin. Omit it to use the current store.
+|The expected origin. A pulled item keeps its server's origin. Omit this argument to accept the visible item's origin.
 
 |===
 
@@ -531,11 +551,20 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |An agent, team or wide scope requires agents to be enabled.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The cache has conflicting slice records.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier or revision is unavailable, forgotten, unreadable or from another origin.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
 |`TypeError`
 |`identifier` must be a string.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Identifier lookup requires a store at the current schema version.
 
 |`ValueError`
 |A scope names an invalid space.
@@ -984,8 +1013,14 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier is unknown or unreadable. A repeat is acknowledged only in a space the caller can read and forget.
 
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The store lacks a valid schema record.
+
 |`TypeError`
 |The identifier or scope has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|Forgetting a memory by identifier requires the current schema version.
 
 |`ValueError`
 |The reason, requester or revision is invalid.
@@ -1046,6 +1081,9 @@ A coroutine: call it with `await`.
 |===
 |Error |When
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
+
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
 
@@ -1059,7 +1097,7 @@ A coroutine: call it with `await`.
 |A scope or permission input has the wrong type.
 
 |xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
-|The store is recorded at another schema version, or another draft of this one, than this library's: run `migrate()` (for a newer version, use a release that supports it; for another draft, rebuild the store). Nothing is written.
+|The store is recorded at another schema version, or a development draft, than this library's: run `migrate()` (for a newer version, use a release that supports it; for a draft, rebuild the store). Nothing is written.
 
 |`ValueError`
 |The reason or requester id is invalid, or the scope combines incompatible deletion targets.
@@ -1187,11 +1225,11 @@ async def run_stage(
 
 From `neo4j_agent_memory.engine`.
 
-For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
+For `curation`, compares eligible agent memories within the selected scope on the server and updates the review queue. For `skills`, runs the requested distillation jobs and records progress on each job. Otherwise runs one named message-processing stage over the given messages as one window, writing the same derived items as `flush()` but reading and writing no cursor. The caller keeps progress and retries. Listed messages are targets whatever their roles; overlap before the first and unlisted messages between targets are context.
 
 A coroutine: call it with `await`.
 
-*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs.
+*Scope.* Message stages require a conversation scope owning the messages. The `skills` stage takes the agent or workspace scope with access to the requested jobs. Use `Scope.workspace()` to reconsider eligible items across agents with `curation`.
 
 *Needs.* The named stage's model, embedder, or other configuration requirements, as for `flush()`.
 
@@ -1208,17 +1246,17 @@ A coroutine: call it with `await`.
 |`+stage+`
 |`+str+`
 |required
-|The name of a stage that processes messages, or `skills` for requested distillation with agents enabled. The outcome stage judges traces and conversations and cannot run here.
+|A message stage, `skills` for requested distillation with agents enabled, or `curation` with `curation.enabled`. The outcome stage judges traces and conversations and cannot run here.
 
 |`+scope+`
 |`+Scope+`
 |required
-|The conversation to process, or the agent or workspace that can read the skill job.
+|The conversation to process, the agent or workspace that can read the skill job, or the scope to reconsider for curation.
 
 |`+message_ids+`
 |`+Sequence[str]+`
 |`+()+`
-|One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored.
+|One or more target message ids. For `skills`, supply the id of each requested job instead. Duplicates are ignored. For `curation`, omit this argument.
 
 |===
 
@@ -1232,6 +1270,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |The stage name is unknown, the stage judges traces or conversations rather than messages, or its model and configuration requirements are not met.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|Curation can run only on the server. Local caches cannot approve or publish items.
+
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A requested skill job is missing or inaccessible.
 
@@ -1242,10 +1283,10 @@ A coroutine: call it with `await`.
 |The store could not read or save a requested job.
 
 |`TypeError`
-|`stage` is not a string; stage objects are internal.
+|`stage` is not a string or the curation scope is invalid.
 
 |`ValueError`
-|`message_ids` is empty.
+|A message stage received no message ids or the curation stage received a nonempty list.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
 |The caller cannot read the required space.

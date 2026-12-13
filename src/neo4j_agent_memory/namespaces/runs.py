@@ -201,21 +201,26 @@ async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[Run
         return []
     users = _user_reads(scope, numbers=True)
     params = {"ids": [run["id"] for run in runs]}
+    # A rejected append stays attached for retry. Its parent may still be
+    # readable, so check each child's current space before counting or quoting it.
     counts = await memory._read(
         "UNWIND $ids AS id MATCH (c:Conversation {id: id}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
-        "WITH c, m ORDER BY m.index, m.id "
+        "WHERE m.space = c.space WITH c, m ORDER BY m.index, m.id "
         "WITH c, count(m) AS messages, max(m.index) AS last, sum(coalesce(m.tokenCount, 0)) AS tokens, "
         "head(collect(CASE WHEN m.role = 'user' THEN m.content END)) AS firstMessage "
         "RETURN c.id AS id, messages, last, tokens, firstMessage, "
-        "COUNT { (c)-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(:AgentStep) } AS steps, "
-        "COUNT { (c)-[:HAS_TRACE]->(:ReasoningTrace)-[:HAS_STEP]->(:AgentStep)-[:USED_TOOL]->(:ToolCall) } AS tools",
+        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) "
+        "WHERE rt.space = c.space AND s.space = c.space } AS steps, "
+        "COUNT { (c)-[:HAS_TRACE]->(rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep)-[:USED_TOOL]->(tc:ToolCall) "
+        "WHERE rt.space = c.space AND s.space = c.space AND coalesce(tc.space, s.space) = c.space } AS tools",
         params,
     )
     stats = {row["id"]: row for row in counts}
     fallback = {}
     for row in await memory._read(
         "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_TRACE]->(t:ReasoningTrace) "
-        "WHERE t.completedAt IS NOT NULL RETURN c.id AS id, t.task AS task, t.outcome AS outcome, t.success AS success "
+        "WHERE t.space = c.space AND t.completedAt IS NOT NULL "
+        "RETURN c.id AS id, t.task AS task, t.outcome AS outcome, t.success AS success "
         "ORDER BY t.completedAt DESC, t.id DESC", params,
     ):
         fallback.setdefault(row["id"], row)
@@ -313,15 +318,22 @@ class RunsMemory(RunAggregates):
         async with self._m._serial("conversation:" + cid), self._m._scoped_write(scope, earliest) as commit:
             now = self._m._now()
             ops = await ensure_conversation(self._m._read, scope, now, agents=True)
+            visible_child = "WHERE m.space = c.space " if self._m.config.local.enabled else ""
             rows = await self._m._read(
                 "MATCH (c:Conversation {id: $conversationId}) OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
-                "RETURN c.agentId AS agent, coalesce(c.startedAt, c.createdAt) AS start, c.completedAt AS finish, "
+                + visible_child + "RETURN c.agentId AS agent, coalesce(c.startedAt, c.createdAt) AS start, c.completedAt AS finish, "
                 "min(m.createdAt) AS firstAt, max(m.createdAt) AS lastAt, sum(coalesce(m.tokenCount, 0)) AS tokens",
                 {"conversationId": cid},
             )
             stored = rows[0] if rows else {}
             start = started or stored.get("start") or now
             end = (completed or now) if finish else stored.get("finish")
+            if finish and started is None and self._m.config.outbox.enabled:
+                # The journal captured the finish before the first database read.
+                # A caller-timed first message can precede conversation creation.
+                start = stored.get("start") or end
+                if stored.get("firstAt"):
+                    start = min(start, stored["firstAt"])
             if started and stored.get("firstAt") and started > stored["firstAt"]:
                 raise ValueError("started_at is after the first message")
             if end and (end < start or (stored.get("lastAt") and end < stored["lastAt"])):

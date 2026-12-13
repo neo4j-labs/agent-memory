@@ -398,9 +398,22 @@ class SummarizeStage:
                 space = "agent:" + agent
                 if await run.claim_user(space) is None:
                     continue
-                prior = await memory._read(Q.AGENT_REFLECTIONS, {"space": space})
-                plan = await self._plan(run, space, {r["id"]: r for r in prior})
-                await self._apply(run, plan)
+                # A summary can draw on conversations outside the current
+                # flush scope. Claim the actual owners before reading content,
+                # even when every conversation cursor was already up to date.
+                starts = await memory._read(Q.AGENT_CONVERSATION_STARTS, {"agentId": agent})
+                owners = tuple(sorted({r["userId"] or "" for r in starts}))
+                for owner in owners:
+                    if await run.claim_user(owner) is None:
+                        break
+                else:
+                    prior = await memory._read(Q.AGENT_REFLECTIONS, {"space": space})
+                    plan = await self._plan(run, space, {r["id"]: r for r in prior}, starts=starts)
+                    if run.budget is None:
+                        await self._apply(run, plan)
+                    else:
+                        with run.budget.leases.sources(owners):
+                            await self._apply(run, plan)
             return
         reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
         stored = {row["userId"] for row in await memory._read(reflections, selection.params())}
@@ -421,13 +434,16 @@ class SummarizeStage:
         for plan in plans:
             await self._apply(run, plan)
 
-    async def _plan(self, run: Any, user: str, stored: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    async def _plan(self, run: Any, user: str, stored: Mapping[str, Mapping[str, Any]], *,
+                    starts: list[dict] | None = None) -> dict[str, Any]:
         """What one user's user-level reflections should be; their calls made concurrently."""
         memory, config = run.memory, self.config
         if memory.config.agents.enabled:
             params = {"agentId": user.removeprefix("agent:"), "space": user}
-            starts = await memory._read(Q.AGENT_CONVERSATION_STARTS, params)
-            nodes = await memory._read(Q.AGENT_SUMMARIES, params)
+            assert starts is not None
+            owners = {row["id"]: row["userId"] for row in starts}
+            nodes = [row for row in await memory._read(Q.AGENT_SUMMARIES, params)
+                     if row["conversationId"] in owners and row["userId"] == owners[row["conversationId"]]]
         else:
             starts = await memory._read(Q.CONVERSATION_STARTS, {"userId": user})
             nodes = await memory._read(Q.SUMMARY_NODES_USER, {"userId": user})

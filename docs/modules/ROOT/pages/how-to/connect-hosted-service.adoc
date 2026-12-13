@@ -1,0 +1,107 @@
+= Connect to the hosted service
+:description: Install the optional HTTP client, configure the service endpoint and API key, and handle HTTP errors.
+
+include::partial$unreleased.adoc[]
+
+== Install and configure the HTTP client
+
+From a 1.0 checkout, install `pip install -e ".[nams]"` in the application's environment (xref:install.adoc[]).
+Set `MEMORY_ENDPOINT` to the base URL supplied by the service, with or without the final `/v1`.
+Supply the bearer token from a secret manager as `MEMORY_API_KEY` or `NAMS_API_KEY`.
+Keep the key out of source code and URLs.
+Use HTTPS outside loopback tests.
+
+Explicit `endpoint` and `api_key` arguments override their environment defaults.
+If you rely on the environment for the key, set only one variable or give both the same value.
+Conflicting values raise `ConfigError`.
+A missing endpoint or key raises `ConfigError` at construction.
+The optional `MemoryClient` imports from `neo4j_agent_memory`.
+Use it as an asynchronous context manager or await `client.close()` when finished.
+For a direct Bolt connection use `Memory` and `Neo4jStore` as in xref:how-to/connect-neo4j.adoc[].
+See xref:how-to/migrate-from-0-8.adoc[] if your application used 0.8's settings.
+
+== Work with a hosted conversation
+
+This example uses `httpx.MockTransport` and a simulated service, so you can run it without a key or network connection.
+It creates a conversation and uses the service-assigned ID to save a message.
+
+[source,python]
+----
+include::example$connect-hosted-service/conversation.py[]
+----
+
+[source,text]
+----
+include::example$connect-hosted-service/conversation.out[]
+----
+
+For a live service, remove the mock transport and use `async with MemoryClient() as client` after configuring the environment.
+The hosted service controls access through the key. Use its conversation ID on subsequent calls.
+
+The asynchronous `client.short_term` methods take ordinary arguments without a `Scope`.
+
+* `create_conversation(user_id=..., metadata=...)` returns the new conversation.
+  `list_conversations(user_id=..., limit=...)` follows the service's cursor up to the requested count, default 100.
+* `get_conversation_metadata(conversation_id)` returns the service's header as a dictionary.
+  `get_conversation(conversation_id, limit=...)` returns a conversation with the newest messages in insertion order, at most 200.
+* `add_message(conversation_id, role, content)` and `bulk_add_messages(conversation_id, messages)` return the saved message or list of messages.
+  Submit at most 100 messages in one batch.
+  The service accepts only role and content. It assigns the IDs and does not preserve caller-supplied IDs or message metadata.
+  Retrying a write may create duplicates.
+* `search_messages(query, conversation_id=..., limit=...)` returns matching messages.
+  An optional `threshold` filters scored vector results locally.
+* `get_context(conversation_id, token_budget=...)` assembles reflections, observations and recent messages.
+  This route returns the same sections for every query. The client quotes stored text and applies the budget.
+* `delete_conversation(conversation_id)` deletes that conversation on the service.
+
+For reasoning records use `client.reasoning.record_step(conversation_id, reasoning=..., action_taken=..., result=...)`.
+Pass the returned step ID to `client.reasoning.record_tool_call(step_id, tool_name, arguments, result=...)`.
+The service groups steps by conversation.
+
+== Use the adapter view
+
+`client.api()` returns an asynchronous `MemoryAPI` view.
+Pass a `Scope` with the conversation's user and ID, as in the example.
+The view checks the user and any supplied workspace against the conversation header before reading messages or making changes.
+A mismatch raises `ScopeError`.
+These checks help catch a mismatched ID. Keep access control on the service.
+
+* `remember` uses bulk insertion. `short_term.get_conversation` reads the latest page.
+* `search` supports the `message` kind. `context` uses the hosted conversation context.
+* `forget` deletes the conversation. The service offers no whole-user forget through this client.
+* For `reasoning.add_step`, use the conversation ID as the trace ID.
+  `reasoning.record_tool_call` checks that the step belongs to that conversation.
+
+[NOTE]
+.Known limit
+====
+Use only adapter features whose calls the service can fulfill.
+Calls with no hosted route raise `NotImplementedError`, including `recall_traces`, `reasoning.start_trace` and `reasoning.complete_trace`.
+The same applies to user-wide, agent and team filters, caller-assigned step and tool call IDs or times, influenced links, a separate tool error field and custom deletion reasons or attribution.
+The adapter view takes a `Scope` and has no `session()` method.
+An adapter that relies on stable message IDs, metadata, trace creation or cross-conversation retrieval needs a different implementation of those operations.
+====
+
+== Transfer local memory
+
+For sync endpoints use `NamsRemote` from `neo4j_agent_memory.nams`.
+It uses the same configuration, supports `async with` and implements `MemoryRemote` from `neo4j_agent_memory.remote`.
+Use it with a service offering these endpoints or the xref:how-to/run-reference-server.adoc[reference sync server].
+
+* `await remote.identify()` returns the store origin, agent ID, bound users, versions and embedding settings.
+* `await remote.pull(request, target)` takes a `PullRequest` from `neo4j_agent_memory.remote` and a destination path. It validates a complete slice before replacing the destination, writes it with permissions `0600` and returns `SliceInfo`.
+* `await remote.push(entries)` sends journal entries in sequence order and returns matching acknowledgements.
+
+The HTTP client sends `X-Agent-Memory-Version` on each request.
+Each `NamsRemote` checks the API revision before its first transfer, even when you skip `identify()`.
+The tested `/v1` revision is `1.0`. Identification accepts later minor revisions and rejects a different major before sending a slice request or journal entries.
+Call `identify()` again to refresh metadata. The server checks permissions on every request.
+Tests use simulated hosted responses and the in-process reference server. They do not establish that any particular hosted deployment offers sync.
+
+== Handle failures
+
+Catch `RemoteError` for HTTP, transport or response errors.
+Check `status` for an HTTP status when available and `message` for the reason.
+For HTTP 401 verify the token. For HTTP 403 check the requested users and spaces against the grants.
+A failed pull leaves the previous file intact and removes its temporary file.
+See xref:reference/errors.adoc[] for error attributes.

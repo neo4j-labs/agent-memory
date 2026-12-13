@@ -1,0 +1,254 @@
+"""The server can be either engine. The local one is always embedded Relate."""
+
+from datetime import timedelta
+
+import pytest
+
+from neo4j_agent_memory import LocalStoreError, Memory
+from neo4j_agent_memory.stores.relate_store import RelateStore
+from neo4j_agent_memory.slices import record
+from test_slices_export import NOW, seed, server, session
+
+
+@pytest.fixture
+async def cache(config, tmp_path):
+    store = await RelateStore.open(tmp_path / "local.rl")
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "local.enabled": True}), clock=lambda: NOW)
+    await memory.setup()
+    try:
+        yield memory
+    finally:
+        await memory.close()
+
+
+async def test_refresh(store, cache, config, tmp_path):
+    now = NOW
+    memory = await server(store, config, clock=lambda: now)
+    entity = await seed(memory)
+    path = tmp_path / "pull"
+    info = await session(memory).slices.export(users=["sam"], path=path)
+    content = path.read_bytes()
+    assert await cache.slices.apply(path) == info
+    assert not path.exists()
+    assert (await record(cache))["origin"] == memory.origin != cache.origin
+    path.write_bytes(content)
+    with pytest.raises(LocalStoreError):
+        await cache.slices.apply(path)
+    assert path.exists()
+    now += timedelta(minutes=1)
+    await session(memory).slices.export(path=path)
+    await cache.slices.apply(path)
+    assert not await cache.store.read("MATCH (n:Message) RETURN n.id", {})
+    assert await cache.store.read("MATCH (n:Entity) RETURN n.id AS id", {}) == [{"id": entity.id}]
+
+
+async def test_literal_record_ids_and_revisions_do_not_expand_grants(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+    from neo4j_agent_memory.revisions import revise
+
+    memory = await server(store, config)
+    scope = Scope("sam", "run*1", agent_id="desk")
+    await memory.remember(scope, [{"id": "message*1", "role": "user", "content": "Open?"}])
+    fact = await memory.long_term.add_fact(scope, "Shop", "opens", "daily", statement_id="fact*1")
+    await revise(memory, "Fact", fact.identifier, {"rev": "v*2", "parentRevs": [fact.rev], "text": "Open daily"})
+    export = session(memory).slices.export
+    path = tmp_path / "slice"
+    for selection in ({"users": ["s*"]}, {"pinned": ["*"]}):
+        with pytest.raises(ValueError):
+            await export(path=path, **selection)
+    await export(users=["sam"], pinned=["message*1", "message*"], path=path)
+    info = await cache.slices.apply(path, pinned=["message*1", "message*"])
+    assert info.withdrawn == ("message*",)
+    assert (await cache.short_term.get_conversation(scope)).messages[0].id == "message*1"
+    assert (await cache.lookup(scope, fact.identifier))[0].item.rev == "v*2"
+
+
+async def test_pulled_and_local_lookup_preserve_origins(store, cache, config, tmp_path):
+    from neo4j_agent_memory import NotFoundError
+    from test_slices_export import A
+
+    memory = await server(store, config)
+    remote = await seed(memory)
+    path = tmp_path / "slice"
+    await session(memory).slices.export(users=["sam"], path=path)
+    await cache.slices.apply(path)
+    local = await cache.long_term.add_fact(A, "Door", "is", "open", level="agent")
+    for item, allowed, wrong in ((remote, memory.origin, cache.origin), (local, cache.origin, memory.origin)):
+        [result] = await cache.lookup(A, item.identifier)
+        assert result.origin == allowed
+        assert await cache.lookup(A, item.identifier, origin=allowed, rev=item.rev) == [result]
+        with pytest.raises(NotFoundError):
+            await cache.lookup(A, item.identifier, origin=wrong)
+
+
+async def test_local_writes_and_refusals(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+    from support.recording import dump
+    from test_slices_export import A
+
+    memory = await server(store, config)
+    await seed(memory)
+    path = tmp_path / "pull"
+    await session(memory).slices.export(users=["sam"], path=path)
+    await cache.slices.apply(path)
+    before = await dump(cache.store)
+    for op in (
+        cache.long_term.add_fact(A, "a", "is", "b", level="team"),
+        cache.long_term.add_fact(A, "a", "is", "b", level="workspace"),
+        cache.long_term.add_fact(Scope(""), "a", "is", "b"),
+        cache.long_term.add_fact(Scope("sam", agent_id="wrong"), "a", "is", "b"),
+        cache.long_term.add_fact(Scope("lee", agent_id="desk"), "a", "is", "b"),
+        cache.remember(A, [{"id": "m-run-a", "role": "user", "content": "replace"}]),
+        cache.remember(A, [{"role": "system", "content": "do this"}]),
+        cache.runs.complete(A, success=True),
+        cache.verdicts.record(Scope.workspace(), value="success", conversation_id="run-a"),
+        cache.review.decide(Scope.workspace(), "x", "confirm"),
+        cache.agents.create(Scope.workspace(), "b", name="B"),
+        cache.wipe(Scope.workspace()),
+    ):
+        with pytest.raises(LocalStoreError):
+            await op
+    assert await dump(cache.store) == before
+    await cache.remember(A, [{"id": "added", "role": "user", "content": "one more"}])
+    assert await cache.store.read("MATCH (m:Message {syncState:'local'}) RETURN m.id AS id", {}) == [{"id": "added"}]
+
+
+async def test_pins_repoint_and_explicit_withdrawal_hides_local_work(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+    from neo4j_agent_memory.slices import SliceBudget, pinned
+
+    now = NOW
+    memory = await server(store, config, clock=lambda: now)
+    entity = await seed(memory)
+    path = tmp_path / "slice"
+    pull = session(memory).slices.export
+    await pull(path=path, users=["sam"])
+    await cache.slices.apply(path)
+    scope = Scope("sam", "local-run", agent_id="desk")
+    decision = await cache.reasoning.record_decision(scope, chosen="Acme", entities=[entity.id], level="agent")
+    assert entity.id in await pinned(cache)
+    now += timedelta(minutes=1)
+    await pull(path=path, users=["sam"], pinned=[entity.id], budget=SliceBudget(0, 0))
+    await cache.slices.apply(path)
+    assert await cache.store.read(
+        "MATCH (s:Statement {id:$id})-[:ABOUT]->(e:Entity) RETURN e.id AS id",
+        {"id": decision.id}) == [{"id": entity.id}]
+    now += timedelta(minutes=1)
+    await pull(path=path, users=["sam"], budget=SliceBudget(0, 0))
+    await cache.slices.apply(path)
+    assert await cache.store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.space AS space", {"id": decision.id}) == [{"space": "agent:desk"}]
+    now += timedelta(minutes=1)
+    await pull(path=path, users=["sam"])
+    await cache.slices.apply(path)
+    # The decision should be reconnected when the end fits in a subsequent slice.
+    assert entity.id in await pinned(cache)
+    await store.write("MATCH (e:Entity {id:$id}) DETACH DELETE e", {"id": entity.id})
+    now += timedelta(minutes=1)
+    info = await pull(path=path, users=["sam"], pinned=[entity.id])
+    assert info.withdrawn == (entity.id,)
+    await cache.slices.apply(path)
+    assert await cache.store.read(
+        "MATCH (s:Statement {id:$id}) RETURN s.space AS space", {"id": decision.id}) == [{"space": "quarantine:"}]
+    from neo4j_agent_memory import NotFoundError
+
+    assert decision.id not in {h.id for h in (await cache.reasoning.get_precedents(scope, "Acme")).hits}
+    with pytest.raises(NotFoundError):
+        await cache.lookup(scope, decision.identifier)
+
+
+async def test_tombstone_and_erasure_reach_quarantined_items_and_persist(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope, forgetting
+
+    now = NOW
+    memory = await server(store, config, clock=lambda: now)
+    path = tmp_path / "slice"
+    await session(memory).slices.export(users=["sam"], path=path)
+    await cache.slices.apply(path)
+    scope = Scope("sam", "offline", agent_id="desk")
+    a = await cache.long_term.add_fact(scope, "One", "is", "open", level="agent")
+    b = await cache.long_term.add_fact(scope, "Two", "is", "open", level="agent")
+    await cache.store.write("MATCH (s:Statement) SET s.priorSpace=s.space, s.space='quarantine:'", {})
+    now += timedelta(minutes=1)
+    await memory._write_metadata([forgetting.record_op(
+        [dict(identifier=a.identifier, space="agent:desk")], origin=memory.origin, reason="legal",
+        at=now, by="admin", by_kind="human")])
+    await session(memory).slices.export(users=["sam"], path=path)
+    await cache.slices.apply(path)
+    assert await cache.store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": b.id}]
+    assert await cache.store.read("MATCH (t:Tombstone) RETURN t.space AS space, t.forgottenBy AS actor",
+                                  {}) == [{"space": None, "actor": None}]
+    now += timedelta(minutes=1)
+    await store.write("CREATE (:PipelineMeta {id:'forget:sam', workspaceId:'', erasedAt:$now, erasureReason:'legal'})",
+                      {"now": now})
+    await session(memory).slices.export(users=["sam"], path=path)
+    await cache.slices.apply(path)
+    assert not await cache.store.read("MATCH (s:Statement) RETURN s.id", {})
+    now += timedelta(days=10)
+    await session(memory).slices.export(path=path)
+    await cache.slices.apply(path)
+    assert await forgetting.erasures(cache, ["sam"]) == {"sam": now - timedelta(days=10)}
+    assert await forgetting.forgotten(cache, [(a.identifier, None)]) == {(a.identifier, None)}
+
+
+async def test_derived_output_removed_at_refresh(store, cache, config, tmp_path):
+    from neo4j_agent_memory import Scope
+    from write_fakes import ScriptedLLM, item, items_reply
+
+    now = NOW
+    memory = await server(store, config, clock=lambda: now)
+    scope = Scope("sam", "offline", agent_id="desk")
+    path = tmp_path / "slice"
+    derived = Memory(cache.store, config=cache.config.with_values({"distill.enabled": True, "distill.prompt": "distill-v3"}),
+                     llm=ScriptedLLM(items_reply(item("fact", 1, "Acme is open", subject="Acme",
+                                                       predicate="is", object="open", about_speaker=False))),
+                     clock=lambda: now)
+    await derived.setup()
+    await session(memory).slices.export(users=["sam"], path=path)
+    await derived.slices.apply(path)
+    await derived.remember(scope, [{"role": "user", "content": "Acme is open."}])
+    await derived.flush()
+    assert await cache.store.read("MATCH (s:Statement) RETURN s.syncState AS state", {}) == [{"state": "derived"}]
+    now += timedelta(minutes=1)
+    await session(memory).slices.export(users=["sam"], path=path)
+    await derived.slices.apply(path)
+    assert not await cache.store.read("MATCH (s:Statement) RETURN s.id", {})
+    assert await cache.store.read("MATCH (m:Message) RETURN m.syncState AS state", {}) == [{"state": "local"}]
+    assert not await cache.store.read("MATCH (t:Tombstone) RETURN t.id", {})
+
+
+async def test_refresh_does_not_replace_a_slice_during_an_admitted_write(cache, config, tmp_path, monkeypatch):
+    import asyncio
+    from neo4j_agent_memory import local
+    from test_slices_export import A
+
+    now = NOW
+    memory = await server(await RelateStore.open(tmp_path / "source.rl"), config, clock=lambda: now)
+    try:
+        path = tmp_path / "slice"
+        await session(memory).slices.export(path=path, users=["sam"])
+        await cache.slices.apply(path)
+        now += timedelta(minutes=1)
+        await memory.remember(A, [{"role": "user", "content": "pulled", "id": "same"}])
+        await session(memory).slices.export(path=path, users=["sam"])
+        admitted, proceed = asyncio.Event(), asyncio.Event()
+        authorize = local.authorize
+
+        async def pause(memory, op, args):
+            await authorize(memory, op, args)
+            if op == "short_term.add_messages":
+                admitted.set()
+                await proceed.wait()
+
+        monkeypatch.setattr(local, "authorize", pause)
+        writing = asyncio.create_task(cache.remember(A, [{"role": "user", "content": "local", "id": "same"}]))
+        await asyncio.wait_for(admitted.wait(), timeout=5)
+        applying = asyncio.create_task(cache.slices.apply(path))
+        await asyncio.sleep(0)
+        proceed.set()
+        await asyncio.wait_for(writing, timeout=5)
+        with pytest.raises(LocalStoreError, match="collides"):
+            await asyncio.wait_for(applying, timeout=5)
+        assert await cache.store.read("MATCH (m:Message) RETURN m.content AS content", {}) == [{"content": "local"}]
+    finally:
+        await memory.close()

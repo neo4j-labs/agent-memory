@@ -180,6 +180,8 @@ def variant(f: SpaceFilter, query: str, vectors: tuple[str, ...] = ()) -> str:
                             f"[x:SUPERSEDED_BY]->(later:Statement) WHERE {visible('later', 'Statement')} AND x.closed")
     if query in (Q.CONVERSATION_GET, Q.CONVERSATIONS_LIST):
         text = text.replace("RETURN c.id AS id", "RETURN c.agentId AS agentId, c.id AS id")
+        text = text.replace("COUNT { (c)-[:HAS_MESSAGE]->(:Message) }",
+                            "COUNT { (c)-[:HAS_MESSAGE]->(m:Message) WHERE m.space = c.space }")
     if query == Q.CONVERSATION_JUDGEMENTS:
         text = text.replace("MATCH (c:Conversation) WHERE c.id IN $ids",
                             seek_ids("c", "Conversation") + " WHERE " + visible("c", "Conversation"))

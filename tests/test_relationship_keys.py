@@ -7,6 +7,7 @@ import pytest
 
 from neo4j_agent_memory import Memory, SchemaError, Scope, queries as Q
 from neo4j_agent_memory.schema import v2
+from support.recording import RecordingStore
 
 
 async def relationship_keys(store):
@@ -78,6 +79,27 @@ async def test_distinct_keys_on_parallel_links_and_same_keys_on_replay(store, co
     assert {r["kind"] for r in before} <= await relationship_keys(store)
 
 
+async def test_scored_and_team_proposals_merge_one_link_per_pair(store, config):
+    recording = RecordingStore(store)
+    memory = Memory(recording, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    agent = await memory.long_term.add_fact(Scope("sam", agent_id="desk"), "Shop", "opens", "Friday", level="agent")
+    await memory.flush()
+    team = await memory.long_term.add_fact(Scope("sam", team_id="red"), "Shop", "closes", "Sunday", level="team")
+    assert await memory.curation.promote(Scope.workspace(), [team.id, team.id]) == 1
+    rows = await store.read(
+        "MATCH (p:Proposal)-[:PROPOSES]->(n:Statement) RETURN p.itemId AS item, n.id AS id", {})
+    assert len(rows) == 2
+    assert {(r["item"], r["id"]) for r in rows} == {(agent.id, agent.id), (team.id, team.id)}
+
+    # The team writer builds its query outside the static catalogue. Check both paths.
+    links = [query for call, ops, *_ in recording.calls if call == "write_batch"
+             for query, _ in ops if "[:PROPOSES]" in query]
+    assert len(links) == 2
+    for query in links:
+        assert re.search(r"MERGE\s+\(\w+\)-\[:PROPOSES\]->\(\w+\)", query), query
+
+
 def test_pair_writers_merge_on_endpoints_without_properties():
     # MERGED_REL and JUDGED_AGAINST have no writers. Snapshot restore creates
     # links into an empty store from a dynamic type, preserving multiplicity.
@@ -85,6 +107,7 @@ def test_pair_writers_merge_on_endpoints_without_properties():
                    HAS_OBSERVATION HAS_REFLECTION IN_COMMUNITY HAS_VERSION SUPERSEDES HAS_COMPONENT
                    DISTILLED_FROM HAS_CRITERIA HAS_VERDICT CONTRIBUTES_TO ALIAS_OF CHOSE REJECTED
                    GOVERNED_BY HAS_PRECEDENT STRUCT_SIMILAR SUGGESTED_RELATION SAME_AS SUPERSEDED_BY
+                   PROPOSES TARGETS PROMOTED_FROM
                    RESTATES CONTRADICTS INFLUENCED HAS_REVISION USES_ONTOLOGY""".split())
     written = set()
     link = re.compile(r"(CREATE|MERGE)\s*\(\w+\)\s*-\[\w*:([A-Z_]+)([^\]]*)\]->\(\w+\)")

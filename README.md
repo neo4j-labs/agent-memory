@@ -2,7 +2,7 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-**Python 1.0 is unreleased.** This branch includes W0 Foundations and [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 is still a draft.
+**Python 1.0 is unreleased.** This branch includes W0 Foundations, [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2), [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) and [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 no longer carries a draft number.
 
 The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
 
@@ -19,9 +19,17 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 | `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
 | `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
 | `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| `httpx` (>=0.28, <1), the `nams` extra | The asynchronous HTTP client and sync transport. |
+| `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
 Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
+
+For hosted REST calls install the `nams` extra and import `MemoryClient` from `neo4j_agent_memory`. See the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
+For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
+`neo4j_agent_memory.remote.MemoryRemote` over HTTP. The [reference sync server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc)
+accepts only identification, full slice export and ordered journal replay over a single store.
+Keep bearer tokens behind TLS. Run `memory.flush()` yourself.
 
 ## Quickstart
 
@@ -77,7 +85,7 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 | `RelateStore(path, *, read_only=False)`, or `await RelateStore.open(path, *, read_only=False)` from async code | Embedded Relate, one file | No server and no network. A writable open holds the file alone: another open, read-only or not, fails with `storage locked`; several read-only opens can be held together. No GDS, so the GDS features are unavailable. |
 | `Neo4jStore.connect(uri, auth, database="neo4j", *, read_only=False)`, or `Neo4jStore(driver, database)` | Neo4j 2026.x or Aura, over Bolt | GDS is optional. The suites run against Neo4j 2026.10.2 in a container; Aura is not part of them. |
 
-Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (a draft until it is finalised; `reference/schema-changelog.adoc` in the documentation), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
+Both run the same Cypher (a portable subset with no APOC) against the same schema, version 2 (see `reference/schema-changelog.adoc`), which starts from the schema of the Neo4j Agent Memory Service (NAMS) and adds to it. Running the core inside NAMS as an engine service is planned. The operations on `Memory` are `async`, except for the `session()` factory. `neo4j_agent_memory.sync.SyncMemory` wraps a `Memory` for synchronous code.
 
 ### Scope
 
@@ -189,6 +197,8 @@ The default configuration stores explicit writes. Enable processing, optional co
 | `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
 | | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
+| | Publication review uses `curation.enabled`. Direct workspace writes require `curation.direct_writes`. Both require `agents.enabled`. |
+| | Embedded caches use `local.enabled` with `agents.enabled`. Sending offline writes also requires `outbox.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
 
 The values on the right are built and tested with fake models; none is on in `MemoryConfig`'s defaults. One class runs a stage whatever these values say: `MemoryEntityResolver` (under "With neo4j-graphrag").
@@ -214,7 +224,7 @@ Each layer depends only on the ones below it. The store protocol is four methods
 
 ## Data model
 
-The main node labels and relationships of the schema (version 2, draft 18). Solid lines and plain nodes can be written with the default configuration; dashed nodes and dotted links are written only by features that are off by default.
+The diagram shows the main node labels and relationships in schema version 2. The default configuration can write the solid lines and plain nodes. Dashed nodes and dotted links require optional features.
 
 ```mermaid
 flowchart LR
@@ -245,7 +255,7 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 
 | Call | Returns | What it does |
 |---|---|---|
-| `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 18) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
+| `setup()` | `SchemaStatus` | Creates the current schema (version 2) in an empty store, or verifies one. On a writable store it also records an unrecorded embedding model and creates constraints for additional types in `long_term.allowed_relations`. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError`, `SchemaError` (a missing node key or a missing or failed schema object) or `ReadOnlyError` (a read-only `Memory` over an empty store). |
 | `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
 | `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a ceiling or another worker’s lease. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
@@ -267,7 +277,7 @@ Each `LookupResult` contains the memory in `item`, its revision and parents, and
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration checks for duplicate node and relationship keys before writing, including keys it would derive. Pass `convert_judgements=True` to `migrate` to create verdicts from stored conversation judgements. Shared records become workspace memory without curation. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Identifier lookup, graph snapshots, slice export and slice import also require a current store. Other reads can still run. A search needs its indexes.
 
 ### Individual stages, analyses and forget jobs
 
@@ -331,6 +341,29 @@ A program can pass a scope directly. For sessions the same methods use the bound
 | `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
 | `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
+### Offline work
+
+An application can [pull a slice and push offline work](docs/modules/ROOT/pages/how-to/pull-and-push.adoc) with a separate embedded Relate store. The [local store guide](docs/modules/ROOT/pages/explanation/local-stores-and-sync.adoc) explains what a slice includes and how refresh and expiry affect it.
+Enable `agents.enabled` on both stores. On the cache, also set `local.enabled` and, before writing anything you want to send, `outbox.enabled`.
+The server can use either backend. A local store has a separate origin. Keep the database and slice files on protected storage because they can contain personal text.
+
+| Call | What it does |
+|---|---|
+| `memory.slices.export(agent_id, principal=..., grants=..., users=..., path=...)` | Export for an authenticated agent. Supply its current grants and a matching agent principal. |
+| `session.slices.export(users=..., path=...)` | Write the authenticated agent's selection. Grants bound the selection, including pinned records. |
+| `cache.slices.apply(path)` | Validate and replace a cache from a file. This does not send local operations. |
+| `cache.outbox.push(remote)` | Deliver pending operations in sequence. Check the response for rejections and blocked work. |
+| `cache.slices.pull(remote, users=...)` | Deliver pending operations when journalling is enabled, then request and apply a fresh selection. |
+| `cache.outbox.rejected()`, `retry(ids)`, `discard(ids)` | Inspect failed operations, queue them again or discard them locally. These ids identify journal entries. |
+
+The file carries a SHA-256 checksum over its records. Use a trusted channel to authenticate its source.
+Local sessions are limited to their slice. The server checks grants again on replay.
+Local entity creation is journalled when the outbox is on. Whole-user erasure requires an online store.
+Expiry purges personal nodes. The journal can still contain unsent personal data.
+A lost response is safe to retry. After the seven-day default lifetime expires, the cache refuses ordinary operations until refreshed.
+Use [the file example](docs/modules/ROOT/examples/local-stores/refresh.py) or [the in-process delivery example](docs/modules/ROOT/examples/local-stores/deliver.py) to try the workflow without an HTTP service.
+The optional [hosted client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc) and [reference server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc) use the `nams` and `server` extras respectively. The reference server exposes only sync routes. The hosted client supports conversations and the available `MemoryAPI` operations. Unsupported routes raise `NotImplementedError`.
+
 ### Results
 
 All results are frozen dataclasses.
@@ -338,6 +371,9 @@ All results are frozen dataclasses.
 | Type | Returned by | Main fields |
 |---|---|---|
 | `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
+| `SliceInfo` from `neo4j_agent_memory.slices` | `slices.export` on a server or session, `slices.apply`, `slices.pull` | Origin, selected spaces and users, lifetime, record counts, withdrawn ids and any preceding push report |
+| `PushReport` from `neo4j_agent_memory.outbox` | `outbox.push` | Counts of applied, duplicate, rejected and blocked operations, plus the failed entries |
+| `JournalEntry` from `neo4j_agent_memory.outbox` | `outbox.rejected`, `PushReport.failures` | Operation id, sequence, scope, arguments, timestamp, state and rejection reason |
 | `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
 | `ReviewItem`, `ReleaseResult` | `review` | Entity match or promotion proposal and decision, or released and skipped ids |
 | `Ontology`, `OntologyRevision` | `ontologies` | Schema, revision number and author |
@@ -365,6 +401,8 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
 | `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
 | `QuotaError` | An agent exceeds its configured daily limit. |
+| `LocalStoreError` | A slice fails validation, the local cache has expired or a local operation is outside its scope. |
+| `RemoteError` | An HTTP request fails or the remote service returns an invalid response. Check `status` for the HTTP status code when available. |
 | `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
 | `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
 | `NotFoundError` (also a `LookupError`) | A call refers to a trace, step, entity or decision that does not exist in the scope. |
@@ -378,7 +416,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `curation`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `curation`, `slices`, `local`, `outbox`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python
@@ -661,7 +699,7 @@ When recovering an older graph snapshot, supply the current store or a newer gra
 ## Development
 
 ```bash
-make install   # uv sync --extra relate --extra tck
+make install   # uv sync --extra relate --extra tck --extra nams --extra server
 make test      # embedded Relate only; the Neo4j half skips
 ```
 

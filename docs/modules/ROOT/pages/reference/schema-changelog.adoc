@@ -8,7 +8,7 @@ A store records the version of the graph schema it was set up with.
 Each release of {product} supports one schema version, and `setup()` checks the store's version before the library uses it.
 This page lists the versions, says what changed in each, and what `setup()` and `migrate()` do when they meet a store at a version other than the library's.
 
-The current schema version is {schema-version}, which is in development: until it is finished, a store records the draft of it that it was made with, draft {schema-draft} in this release, and a store of another draft is rebuilt rather than migrated.
+The current schema version is {schema-version}. A store or snapshot made with a development draft needs rebuilding.
 Its labels, relationship types, properties, indexes and constraints are listed in xref:reference/graph-schema.adoc[].
 
 == Where the version is recorded
@@ -22,10 +22,6 @@ On one `PipelineMeta` node with `id` `schema` and `workspaceId` the empty string
 |`schemaVersion`
 |INTEGER
 |The schema version of the store.
-
-|`schemaDraft`
-|INTEGER
-|At version 2, the draft of it the store was made with.
 
 |`embeddingDimensions`
 |INTEGER
@@ -51,15 +47,15 @@ It returns a `SchemaStatus`, whose `action` is `created` or `verified`.
 |Creates the schema of the current version: {schema-statement-count} indexes and constraints, sized with `embedding.dimensions`; waits until every index is online; writes the schema and store origin records.
 Action `created`.
 
-|At the library's version and draft
+|At the library's version
 |Checks the embedding configuration, the indexes and constraints of the version and the presence of each node's key properties.
 `SchemaError` names missing or failed schema objects and reports missing node keys by label and count.
 If `long_term.allowed_relations` includes extra types, it creates any missing constraints for those types. A read-only check raises `SchemaError` if they are missing.
 Action `verified`.
 If the store has no `embeddingModel` and `embedding.model` is set, it records the model, so that a later run with another model is refused.
 
-|At the library's version, with another draft, older or newer, or none
-|Raises `UpgradeRequiredError`, saying the store's draft and the library's, and that the store is to be rebuilt: a draft is not migrated to another.
+|At version 2 with a development draft number
+|Raises `UpgradeRequiredError`. Rebuild the store with `setup()` and reload your data.
 
 |At a newer version than the library's
 |Raises `UpgradeRequiredError`, saying the store's version and that a release supporting it is needed.
@@ -97,7 +93,7 @@ Before it creates or verifies anything, `setup()` also checks the embedding conf
 With `Memory(..., read_only=True)`, or on a store opened read-only, `setup()` writes nothing: on an empty store it raises `ReadOnlyError`, and on a store at the current version it verifies without recording the model.
 It refuses a store at another version or draft as above.
 
-A write through a `Memory` into a store the library cannot use as it stands is refused before anything is written: with `SchemaError` on a store with no schema record, and with the `UpgradeRequiredError` `setup()` would raise on a store at another version or draft (for an older store, it names `migrate()`). Reads still work.
+A write through a `Memory` into a store the library cannot use as it stands is refused before anything is written: with `SchemaError` on a store with no schema record, and with the `UpgradeRequiredError` `setup()` would raise on a store at another version or draft (for an older store, it names `migrate()`). Identifier lookup, graph snapshots, slice export and slice import require the current version. Other reads can still run.
 
 == What `migrate()` does
 
@@ -117,25 +113,25 @@ The first brings a store written by the hosted Neo4j Agent Memory Service to ver
 It removes the empty `userId` the service gives shared items, copies each conversation's `userId` onto its messages, drops and re-creates the service's seven vector indexes with the filterable properties version 1 needs, and adds this library's constraints and indexes.
 On Neo4j, vector search over a label is incomplete until its re-created index has finished building; `migrate()` waits for every index to be online.
 
-The second brings a store at version 1 to version 2, draft {schema-draft}.
+The second brings a store at version 1 to version 2.
 A uniqueness constraint cannot be created while two nodes of its label share a value, on either engine, so it first looks, reading only, for what would make one fail: for every key version 2 adds, the values held by more than one node; an `Alias` whose `entityId` or `norm` is not a string; and an `Alias` id, as the step would derive it from `entityId` and `norm`, that more than one alias would then hold (a repeated pair, two pairs whose parts join to the same text, or an alias already holding that id).
 When there are any it raises `SchemaError` naming each with its counts, and changes nothing; the store stays at version 1 until they are removed or corrected and `migrate()` runs again.
-Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names, in batches (an alias whose entity is shared gets an `id` and no `userId`; one whose entity is gone keeps the `userId` it holds, if any; one missing `entityId` or `norm` gets neither); drops each range index version 1 keeps on a key and creates the key's constraint in its place; and creates the indexes version 2 adds.
+Otherwise it gives each `Alias` node its `id` and the `userId` of the entity its `entityId` names, in batches (an alias whose entity is shared gets an `id` and no `userId`; one whose entity is gone keeps the `userId` it holds, if any; a missing `entityId` or `norm` on an alias without an id stops the step before it writes); drops each range index version 1 keeps on a key and creates the key's constraint in its place; and creates the indexes version 2 adds.
 The step checks for duplicate relationship ids before writing, including ids it would derive for `THROUGH` and `GROUNDED_IN`.
 It fills in missing ids on those two types in batches.
 A store written by the hosted service goes through both steps in one call. When its ids repeat, it is left at version 1 with the report.
-After migration, run `setup()` and check for missing node keys. A hosted writer may have omitted `Entity.key`, which migration cannot infer reliably.
+If the hosted writer omitted `Entity.key`, migration derives it from owner, type and name. Missing or conflicting inputs stop the step before writes.
 How 1.0 relates to the hosted service, and what is and is not known about using such a store after the step, is in xref:explanation/hosted-service-and-0-8.adoc[].
 
-== Version 2 (draft {schema-draft})
+== Version 2
 
-The schema version of this release, in development.
+The schema version of this release.
 With the default configuration, an empty store gets {schema-index-count} indexes and {schema-constraint-count} constraints.
 It is version 1 with these changes:
 
 * Range indexes on `space` speed up reads of `Conversation`, `ReasoningTrace`, `Message`, `Statement`, `Entity`, `Reflection` and `Community` records.
 * All nine vector indexes support filtering by `space`. Upgrading from version 1 rebuilds every vector index. Allow time for them to come online before searching.
-* Memory items, run records and their children carry a `space` key. The upgrade assigns the existing user's space or the workspace space in batches. Steps and tool calls follow their trace. Existing personal entities keep their keys. Agents are off by default.
+* Memory items, run records and their children carry a `space` key. The upgrade assigns the existing user's space or the workspace space in batches. Steps and tool calls follow their trace. Existing personal entities keep their ids. Agents are off by default.
 * With agents enabled, runs carry `agentId`. Explicit agent statements have `agentId` and `boundUserId`, and team statements have `teamId`. An entity can record its first writer in `createdByAgent`.
 * A `PipelineMeta` record with id `store` and empty `workspaceId` carries the store's `origin`.
 * Each memory has an `identifier`, `rev`, `revAt` and, after an edit, `parentRevs`. Each memory label has its own uniqueness constraint on `identifier`. Skill versions carry `rev` and `parentRevs`. Migration assigns missing identities in batches.
@@ -153,7 +149,13 @@ Activating an ontology creates constraints for its relationship types. These con
 * `DistillationRun` job fields, step dependencies, coverage, quality warnings and skill drift and publication records;
 * Attribution fields on memory writes and their revisions identify the writer and model when known.
 * `Tombstone` and `Withdrawal` have unique ids. Tombstones are indexed by memory identifier. An erased revision can retain its ancestry with `emptied` set. Whole-user erasures retain their cutoff and requester on `PipelineMeta`.
-* `schemaDraft` in the schema record.
+* A composite range index on `Conversation(agentId, startedAt)` supports run queries.
+* Local writes have a unique `JournalEntry.id`. The `PipelineMeta` key covers the journal sequence, slice ownership and expiry, server replay receipts and temporary processing leases.
+Graph snapshots preserve delivery state and omit temporary leases. See xref:how-to/snapshot-restore.adoc#recovery[Recover a sync store].
+* Entity keys gain an owner prefix. Migration preserves entity ids and all key qualifiers.
+* Optionally, `migrate` converts conversation judgements into `Verdict` nodes.
+
+include::partial$known-limits/migration-history.adoc[]
 
 == Version 1
 

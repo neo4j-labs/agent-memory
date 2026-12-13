@@ -1,0 +1,335 @@
+"""Server-side selection uses the session's actual grants."""
+
+from datetime import datetime, timezone
+
+import pytest
+
+from neo4j_agent_memory import Grant, Memory, Principal, Scope, SessionContext, VisibilityError
+from neo4j_agent_memory._slice_format import read
+from neo4j_agent_memory.slices import SliceBudget, read_info
+from neo4j_agent_memory.spaces import grants_user_agent
+
+NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
+A = Scope("sam", "run-a", agent_id="desk", team_id="red")
+
+
+def session(memory, grants=None):
+    grants = grants if grants is not None else grants_user_agent("sam", "desk", "red")
+    return memory.session(SessionContext("pull", "", "desk", memory.origin, Principal("desk", "agent"), grants))
+
+
+async def server(store, config, *, clock=lambda: NOW):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}), clock=clock)
+    await memory.setup()
+    return memory
+
+
+async def seed(memory):
+    scopes = [A, Scope("lee", "run-b", agent_id="desk", team_id="blue"),
+              Scope("sam", "run-c", agent_id="other")]
+    for scope in scopes:
+        cid = scope.conversation_id
+        await memory.remember(scope, [{"id": "m-" + cid, "role": "user", "content": "message " + cid}])
+        await memory.long_term.add_fact(scope, "fact", "for", cid, level="agent")
+        await memory.long_term.add_preference(scope, "color", "green " + cid)
+        if scope.team_id:
+            await memory.long_term.add_fact(scope, "team", "name", scope.team_id, level="team")
+    return await memory.long_term.add_entity(A, "Acme", "organization")
+
+
+async def test_export_selects_only_readable_spaces(store, config, tmp_path):
+    memory = await server(store, config)
+    await seed(memory)
+    path = tmp_path / "pull"
+    info = await session(memory).slices.export(path=path, users=["sam"])
+    assert read_info(path) == info
+    assert info.spaces == ("org:", "agent:desk", "team:red", "user:sam")
+    assert info.agent_id == "desk" and info.origin == memory.origin
+    assert path.stat().st_mode & 0o777 == 0o600
+    header, records = read(path)
+    nodes = [r for r in records if r["t"] == "node"]
+    assert len(nodes) == info.nodes == header["nodes"]
+    assert [r["key"] for r in nodes if "Message" in r["labels"]] == ["m-run-a"]
+    assert {r["props"]["text"] for r in nodes if "Fact" in r["labels"]} == {"team name red", "fact for run-a"}
+    for node in nodes:
+        if set(node["labels"]) & {"Statement", "Entity"}:
+            assert all(node["props"][k] for k in ("identifier", "rev", "space"))
+    assert not any(word in path.read_text() for word in ("grants", "team:blue", "agent:other", "user:lee"))
+
+
+async def test_budget_and_pin(store, config, tmp_path):
+    memory = await server(store, config)
+    entity = await seed(memory)
+    path = tmp_path / "pull"
+    for budget in (SliceBudget(0, 10000), SliceBudget(10, 1)):
+        await session(memory).slices.export(path=path, budget=budget)
+        header, records = read(path)
+        assert not header["budgetedNodes"] and not header["budgetedBytes"]
+        assert entity.id not in repr(records) and "team name red" in repr(records)
+        info = await session(memory).slices.export(path=path, budget=budget, pinned=[entity.id, "missing", "m-run-b"])
+        assert info.withdrawn == ("missing", "m-run-b")
+        assert entity.id in path.read_text()
+
+
+async def test_program_export_requires_bound_agent_and_current_grants(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import ScopeError
+
+    memory = await server(store, config)
+    await seed(memory)
+    path = tmp_path / "slice"
+    agent = Principal("desk", "agent")
+    grants = grants_user_agent("sam", "desk", "red")
+    export = memory.slices.export
+    result = await export("desk", principal=agent, grants=grants, users=["sam"], path=path)
+    assert result.spaces == ("org:", "agent:desk", "team:red", "user:sam")
+    assert "grants" not in path.read_text()
+    original = path.read_bytes()
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("the key must be authorized before reading the store")
+
+    monkeypatch.setattr(memory.store, "read", forbidden)
+    with pytest.raises(TypeError):
+        await export("desk", users=["sam"], path=path)
+    for principal in (Principal("desk", "human"), Principal("other", "agent")):
+        with pytest.raises(ScopeError):
+            await export("desk", principal=principal, grants=grants, path=path)
+    with pytest.raises(ScopeError):
+        await export("desk", principal=agent, grants=grants, users=["lee"], path=path)
+    with pytest.raises(VisibilityError):
+        await export("desk", principal=agent, grants=[Grant("user:sam", "write")], users=["sam"], path=path)
+    assert path.read_bytes() == original
+
+
+async def test_grant_failures_precede_store_reads(store, config, tmp_path, monkeypatch):
+    memory = await server(store, config)
+    def forbidden(*args, **kwargs):
+        pytest.fail("grant checks must run before reading")
+    monkeypatch.setattr(memory, "_read", forbidden)
+    grants = (Grant("org:", "read"), Grant("agent:desk", "read"), Grant("user:sam", "write"))
+    for i in range(len(grants)):
+        with pytest.raises(VisibilityError):
+            await session(memory, grants[:i] + grants[i+1:]).slices.export(users=["sam"], path=tmp_path / "out")
+    with pytest.raises(VisibilityError):
+        await session(memory).slices.export(users=["lee"], path=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+async def test_ledger_window_scope_and_actor_fields(store, config, tmp_path):
+    from datetime import timedelta
+    from neo4j_agent_memory import forgetting, keys
+    memory = await server(store, config)
+    spaces = ("org:", "agent:desk", "team:red", "user:sam", "agent:other", "team:blue", "user:lee")
+    ids = [keys.new_id() for _ in spaces]
+    for identifier, space in zip(ids, spaces):
+        await memory._write_metadata([forgetting.record_op(
+            [dict(identifier=identifier, space=space)], origin=memory.origin, at=NOW, reason="legal",
+            by="private-actor", by_kind="human")])
+        await forgetting.write_withdrawal(memory, identifier=identifier, rev=keys.new_rev(), space=space,
+                                          by="private-actor")
+    await memory._write_metadata([forgetting.record_op(
+        [dict(identifier=keys.new_id(), space="org:")], origin=memory.origin, at=NOW - timedelta(days=9),
+        reason="error", by="private-actor", by_kind="human")])
+    for user in ("sam", "lee"):
+        await store.write("CREATE (:PipelineMeta {id:$id, workspaceId:'', erasedAt:$at, erasureReason:'legal', "
+                          "erasedBy:'private-actor'})", {"id": "forget:" + user, "at": NOW - timedelta(days=90)})
+    path = tmp_path / "export"
+    info = await session(memory).slices.export(path=path, users=["sam"])
+    assert (info.tombstones, info.withdrawals, info.erasures) == (4, 2, 1)
+    _, rows = read(path)
+    assert {r["identifier"] for r in rows if r["t"] == "tombstone"} == set(ids[:4])
+    assert {r["space"] for r in rows if r["t"] == "withdrawal"} == {"org:", "team:red"}
+    assert all("space" not in r for r in rows if r["t"] == "tombstone")
+    assert [r["user"] for r in rows if r["t"] == "erasure"] == ["sam"]
+    assert "private-actor" not in path.read_text()
+
+
+async def test_vectors_and_workspace_budget_order(store, config, tmp_path):
+    memory = await server(store, config)
+    first = await seed(memory)
+    high = await memory.long_term.add_entity(A, "Delta", "organization")
+    await store.write("MATCH (n:Entity {id:$id}) SET n.salience=50.0", {"id": high.id})
+    # A mention by the same agent for a different user, or by another
+    # agent for the same user, must not influence the caller's ranking.
+    await store.write("MATCH (m:Message), (n:Entity {id:$id}) WHERE m.id IN ['m-run-b','m-run-c'] "
+                      "MERGE (m)-[:MENTIONS]->(n)", {"id": first.id})
+    path = tmp_path / "export"
+    await session(memory).slices.export(path=path, users=["sam"], budget=SliceBudget(1, 100000))
+    _, rows = read(path)
+    assert [r["key"] for r in rows if "Entity" in r.get("labels", [])] == [high.id]
+    await store.write("MATCH (m:Message {id:'m-run-a'}), (n:Entity {id:$id}) "
+                      "SET m.embedding=$vector, n.embedding=$vector MERGE (m)-[:MENTIONS]->(n)",
+                      {"id": first.id, "vector": [1.0] * config.embedding.dimensions})
+    for personal in (False, True):
+        await session(memory).slices.export(path=path, users=["sam"], personal_vectors=personal,
+                                            budget=SliceBudget(1, 100000))
+        _, rows = read(path)
+        nodes = {r["key"]:r["props"] for r in rows if r["t"] == "node"}
+        assert high.id not in nodes and nodes[first.id]["embedding"]
+        assert ("embedding" in nodes["m-run-a"]) is personal
+
+
+def test_slice_vocabulary_tracks_schema():
+    import json
+    from pathlib import Path
+    from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
+
+    graph = Path(__file__).parents[1] / "docs/modules/ROOT/attachments/graph-schema.json"
+    data = json.loads(graph.read_text())
+    excluded = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
+    for group, allowed in (("labels", LABELS), ("relationshipTypes", RELATIONSHIPS)):
+        for item in data[group]:
+            if item["name"] in allowed:
+                declared = {p["name"] for p in item["properties"]} - excluded
+                assert declared <= set(allowed[item["name"]]), item["name"]
+
+
+async def test_entity_budget_never_separates_curated_claim(store, config, tmp_path):
+    memory = await server(store, config)
+    entity = await memory.long_term.add_entity(A, "Acme", "organization")
+    fact = await memory.long_term.add_fact(A, "Acme", "owns", "the desk", level="agent")
+    # A promotion normally creates this state. Keep this selection test independent of scoring.
+    await store.write("MATCH (e:Entity {id:$entity}), (f:Statement {id:$fact}) SET f.space='org:', f.curated=true "
+                      "REMOVE f.agentId, f.boundUserId MERGE (f)-[:ABOUT]->(e)", {"entity": entity.id, "fact": fact.id})
+    path = tmp_path / "slice"
+    export = session(memory).slices.export
+    await export(path=path, budget=SliceBudget(1, 100000))
+    header, rows = read(path)
+    assert header["nodes"] == 0 and not rows
+    await export(path=path, budget=SliceBudget(2, 100000))
+    header, rows = read(path)
+    assert header["nodes"] == 2 and header["relationships"] == 1
+    assert {r["key"] for r in rows if r["t"] == "node"} == {fact.id, entity.id}
+    size = header["budgetedBytes"]
+    await export(path=path, budget=SliceBudget(2, size - 1))
+    assert read(path)[1] == []
+    await export(path=path, budget=SliceBudget(2, size))
+    assert read(path)[1] == rows
+
+
+async def test_workbench_metadata_and_no_agent_run_disclosure(store, config, tmp_path):
+    from neo4j_agent_memory.spaces import grants_agent_wide
+    from neo4j_agent_memory.write.graphrag_extract import schema_text
+
+    memory = await server(store, config)
+    workspace = Scope.workspace()
+    await memory.agents.create(workspace, "desk", name="Desk", criteria=["old"])
+    await memory.agents.update(workspace, "desk", criteria=["new"])
+    await memory.agents.create(workspace, "other", name="Hidden agent", criteria=["never"])
+    for key in ("assigned", "default", "hidden"):
+        ontology = await memory.ontologies.create(workspace, key, name=key, schema=schema_text("general"), source="test")
+        if key == "default":
+            await memory.ontologies.set_default(workspace, key)
+        else:
+            await memory.ontologies.assign(workspace, "desk" if key == "assigned" else "other",
+                                           ontology.latest_revision.id)
+    await seed(memory)
+    path = tmp_path / "slice"
+    await session(memory, grants_agent_wide("desk")).slices.export(path=path)
+    _, rows = read(path)
+    assert not any("Message" in r.get("labels", ()) or "Conversation" in r.get("labels", ()) for r in rows)
+    assert [r["props"]["criteria"] for r in rows if "CriteriaRevision" in r.get("labels", ())] == [["new"]]
+    assert [r["key"] for r in rows if "Agent" in r.get("labels", ())] == ["desk"]
+    assert {r["key"] for r in rows if "Ontology" in r.get("labels", ())} == {"assigned", "default"}
+    assert {r["props"]["ontologyId"] for r in rows if "OntologyRevision" in r.get("labels", ())} == {
+        "assigned", "default"}
+    assert "Hidden agent" not in path.read_text()
+    restricted = {"Agent", "CriteriaRevision", "Ontology", "OntologyRevision"}
+    pins = [r["key"] for r in rows if restricted.intersection(r.get("labels", ()))]
+    for users in (["sam"], ["sam", "lee"]):
+        grants = grants_user_agent("sam", "desk") + tuple(Grant("user:" + u, "write") for u in users[1:])
+        info = await session(memory, grants).slices.export(path=path, users=users, pinned=pins)
+        assert set(info.withdrawn) == set(pins)
+        _, rows = read(path)
+        assert not any(restricted.intersection(r.get("labels", ())) for r in rows)
+        assert {r["props"]["userId"] for r in rows if "Message" in r.get("labels", ())} == set(users)
+
+
+async def test_interrupted_upgrade_cannot_export(store, config, tmp_path):
+    from neo4j_agent_memory import UpgradeRequiredError
+    from neo4j_agent_memory.slices import SessionSlices
+    from support.schema_stores import make_version_1_store
+
+    await make_version_1_store(store)
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    with pytest.raises(UpgradeRequiredError):
+        await memory.setup()
+    context = SessionContext("pull", "", "desk", "old-store", Principal("desk", "agent"),
+                             grants_user_agent("sam", "desk"))
+    path = tmp_path / "unmigrated.jsonl"
+    with pytest.raises(UpgradeRequiredError):
+        await SessionSlices(memory, context).export(path=path)
+    with pytest.raises(UpgradeRequiredError):
+        await memory.slices.export("desk", principal=context.principal, grants=context.grants, path=path)
+    with pytest.raises(VisibilityError):
+        await memory.slices.export("desk", principal=context.principal, grants=(), path=path)
+    assert not path.exists()
+
+
+async def test_user_erasure_during_selection_never_publishes_stale_bytes(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory._slice_export import _Selection
+
+    memory = await server(store, config.with_values({"forget.batch_nodes": 10}))
+    await memory.remember(A, [{"role": "user", "content": "private text"}])
+    select = _Selection.select
+
+    async def erase_before_publish(selection, **kwargs):
+        await select(selection, **kwargs)
+        assert any(label == "Message" for label, _ in selection.nodes)
+        # A batched job can finish between two reads of the same export.
+        await memory.forget(Scope("sam"))
+
+    monkeypatch.setattr(_Selection, "select", erase_before_publish)
+    path = tmp_path / "interrupted"
+    with pytest.raises(VisibilityError, match="erasure"):
+        await session(memory).slices.export(path=path, users=["sam"])
+    assert not path.exists()
+
+
+async def test_published_skill_does_not_export_private_grounding(store, config, tmp_path):
+    from test_skills_namespace import finish, run, setup
+    from neo4j_agent_memory.stores import RelateStore
+
+    memory = await setup(store, config)
+    owner, workspace = Scope.agent("a"), Scope.workspace()
+    trace_ids = [await run(memory, cid) for cid in ("private-first", "private-second")]
+    job = await memory.skills.distill(owner, conversation_ids=["private-first", "private-second"])
+    skill = await finish(memory, owner, job)
+    context = SessionContext("export", "", "a", memory.origin, Principal("a", "agent"),
+                             grants_user_agent("unrelated", "a"))
+    export = memory.session(context).slices.export
+    path = tmp_path / "skills"
+    await export(path=path)
+    assert skill not in path.read_text()
+    await memory.skills.publish(workspace, skill, audience="workspace")
+    await export(path=path)
+    rows = read(path)[1]
+    assert any("SkillVersion" in row.get("labels", ()) for row in rows)
+    assert not any(i in path.read_text() for i in trace_ids)
+    assert "provenanceJson" not in path.read_text() and "leaderTraceId" not in path.read_text()
+    cache = Memory(await RelateStore.open(tmp_path / "skills.rl"), clock=memory._now,
+                   config=memory.config.with_values({"local.enabled": True}))
+    try:
+        await cache.setup()
+        await cache.slices.apply(path)
+        published = await cache.skills.get(Scope("unrelated", agent_id="a"), skill)
+        assert published.steps == ("Do search.", "Do book.") and not published.grounding
+    finally:
+        await cache.close()
+
+
+async def test_shared_content_only_names_readable_source_runs(store, config, tmp_path):
+    memory = await server(store, config)
+    private = Scope("sam", "private-source-run", agent_id="desk", team_id="red")
+    released = await memory.long_term.add_fact(private, "One", "is", "public", level="agent")
+    team = await memory.long_term.add_fact(private, "Two", "is", "shared", level="team")
+    assert (await memory.review.release(Scope.workspace(), [released.id], by="reviewer")).released == (released.id,)
+    path = tmp_path / "slice"
+    for users in ([], ["sam"]):
+        await session(memory).slices.export(path=path, users=users)
+        _, rows = read(path)
+        facts = {row["key"]: row["props"] for row in rows if "Fact" in row.get("labels", ())}
+        assert facts.keys() == {released.id, team.id}
+        assert all(fact.get("conversationId") == (private.conversation_id if users else None)
+                   for fact in facts.values())
+        assert (private.conversation_id in path.read_text()) == bool(users)

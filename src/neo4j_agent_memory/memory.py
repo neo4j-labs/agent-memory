@@ -112,6 +112,26 @@ class Memory:
         self.long_term = LongTermMemory(self)
         self.reasoning = ReasoningMemory(self)
         self.retention = RetentionMemory(self)  # ADR 0114; imports nothing until it is used
+        if self.config.local.enabled:
+            from neo4j_agent_memory.local import install
+
+            install(self)
+
+    def _workbench(self, name, namespace):
+        if self.config.local.enabled:
+            from neo4j_agent_memory.local import protect
+
+            return protect(self, name, namespace)
+        return namespace
+
+    @property
+    def slices(self):
+        """Export an authorized slice or refresh a local store from a slice file."""
+        if not self.config.agents.enabled:
+            raise ConfigError("slices requires agents.enabled")
+        from neo4j_agent_memory.slices import Slices
+
+        return Slices(self)
 
     @property
     def curation(self):
@@ -120,7 +140,7 @@ class Memory:
             raise ConfigError("curation requires curation.enabled")
         from neo4j_agent_memory.namespaces.curation import CurationMemory
 
-        return CurationMemory(self)
+        return self._workbench("curation", CurationMemory(self))
 
     @property
     def review(self):
@@ -129,7 +149,7 @@ class Memory:
             raise ConfigError("review requires agents.enabled")
         from neo4j_agent_memory.namespaces.review import ReviewMemory
 
-        return ReviewMemory(self)
+        return self._workbench("review", ReviewMemory(self))
 
     @property
     def ontologies(self):
@@ -138,7 +158,7 @@ class Memory:
             raise ConfigError("ontologies requires agents.enabled")
         from neo4j_agent_memory.namespaces.ontologies import OntologiesMemory
 
-        return OntologiesMemory(self)
+        return self._workbench("ontologies", OntologiesMemory(self))
 
     @property
     def skills(self):
@@ -147,7 +167,7 @@ class Memory:
             raise ConfigError("skills requires agents.enabled")
         from neo4j_agent_memory.namespaces.skills import SkillsMemory
 
-        return SkillsMemory(self)
+        return self._workbench("skills", SkillsMemory(self))
 
     @property
     def verdicts(self):
@@ -156,7 +176,7 @@ class Memory:
             raise ConfigError("verdicts requires agents.enabled")
         from neo4j_agent_memory.namespaces.verdicts import VerdictsMemory
 
-        return VerdictsMemory(self)
+        return self._workbench("verdicts", VerdictsMemory(self))
 
     @property
     def run_sets(self):
@@ -164,7 +184,7 @@ class Memory:
         if not self.config.agents.enabled:
             raise ConfigError("run_sets requires agents.enabled")
         from neo4j_agent_memory.namespaces.run_sets import RunSetsMemory
-        return RunSetsMemory(self)
+        return self._workbench("run_sets", RunSetsMemory(self))
 
     @property
     def runs(self):
@@ -173,7 +193,16 @@ class Memory:
             raise ConfigError("runs requires agents.enabled")
         from neo4j_agent_memory.namespaces.runs import RunsMemory
 
-        return RunsMemory(self)
+        return self._workbench("runs", RunsMemory(self))
+
+    @property
+    def outbox(self):
+        """Manage journal entries in a local cache."""
+        if not self.config.outbox.enabled:
+            raise ConfigError("outbox requires outbox.enabled")
+        from neo4j_agent_memory.outbox import Outbox
+
+        return Outbox(self)
 
     @property
     def agents(self):
@@ -182,7 +211,7 @@ class Memory:
             raise ConfigError("agents requires agents.enabled")
         from neo4j_agent_memory.namespaces.agents import AgentsMemory
 
-        return AgentsMemory(self)
+        return self._workbench("agents", AgentsMemory(self))
 
     def session(self, context: SessionContext) -> MemorySession:
         """Bind scoped calls to the identity and conversation supplied by the application."""
@@ -196,6 +225,10 @@ class Memory:
         """Create the schema on an empty store, or verify it (schema.setup)."""
         status = await _schema.setup(self.store, self.config, read_only=self.read_only)
         self.origin = await _schema.current.read_origin(self.store)
+        if self.config.local.enabled:
+            from neo4j_agent_memory._expiry import check
+
+            await check(self, maintenance=True)
         if self.config.agents.enabled:
             retired = await self._read("MATCH (a:Agent {status: 'deleted'}) RETURN a.id AS id", {})
             self._retired_agents = {row["id"] for row in retired}
@@ -398,6 +431,10 @@ class Memory:
         else:
             async with self._flush_lock():
                 if scope.conversation_id is None:
+                    # Pause peers before discovering cross-level dependencies.
+                    # Data deletion, tombstones and completion still commit
+                    # together. Retry an interrupted forget to finish the job.
+                    await self._write_metadata([(Q.FORGET_JOB_START, self._forget._key(scope.user_id))])
                     await self._forget.wait_for_leases(scope.user_id)
                 async with self._scoped_write(scope) as commit:
                     await commit(await self._forget_transaction_ops(scope, context))
@@ -506,6 +543,19 @@ class Memory:
             raise ValueError("the clock must return timezone-aware datetimes")
         return now
 
+    async def _entity_key_spec(self, scope: Scope, *, workspace: bool = False) -> tuple[str | None, str]:
+        """Return the level and UUID domain for new entities.
+
+        A level prefix may itself be part of a version 1 user id. Reusing
+        the old UUID domain after key rewriting can therefore alias two
+        owners. The existing entity keeps its id when a merge finds it.
+        """
+        migrated = await _schema.uses_level_keys(self.store)
+        level = "workspace" if workspace else None
+        if migrated and not workspace:
+            level = "personal" if scope.user_id else "workspace"
+        return level, "entity-v2" if migrated else "entity"
+
     def _writable(self) -> None:
         if self.read_only:
             raise ReadOnlyError("this Memory is read-only")
@@ -518,6 +568,16 @@ class Memory:
 
     async def _write_metadata(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         """Write internal metadata with no user ownership, such as stage model evidence."""
+        if self.config.outbox.enabled:
+            from neo4j_agent_memory.journal import augment
+            ops = await augment(self, ops)
+        elif self.config.agents.enabled:
+            from neo4j_agent_memory._replay import augment as receive
+            ops = receive(self, ops)
+        if self.config.local.enabled:
+            from neo4j_agent_memory.local import mark
+
+            ops = mark(self, ops, derived=True)
         await self._prepare_write(ops)
         await self.store.write_batch(ops)
 
@@ -540,6 +600,16 @@ class Memory:
             await self._refuse_forgetting(scope, supplied)
 
             async def commit(ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+                if self.config.outbox.enabled:
+                    from neo4j_agent_memory.journal import augment
+                    ops = await augment(self, ops)
+                elif self.config.agents.enabled:
+                    from neo4j_agent_memory._replay import augment as receive
+                    ops = receive(self, ops)
+                if self.config.local.enabled:
+                    from neo4j_agent_memory.local import mark
+
+                    ops = mark(self, ops, derived=False)
                 await self._prepare_write(ops)
                 if self.config.agents.enabled and self.config.agents.max_items_per_day is not None:
                     from neo4j_agent_memory.write.quota import charged
@@ -553,6 +623,10 @@ class Memory:
 
     async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
         """Commit delayed user work while holding the erase job's write barrier."""
+        if self.config.local.enabled:
+            from neo4j_agent_memory.local import mark
+
+            ops = mark(self, ops, derived=True)
         await self._prepare_write(ops)
         if self.config.agents.enabled and self.config.agents.max_items_per_day is not None:
             from neo4j_agent_memory.write.quota import charged
@@ -562,6 +636,10 @@ class Memory:
         return await self._forget.write(user_id, ops, delayed=True)
 
     async def _read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
+        if self.config.local.enabled:
+            from neo4j_agent_memory._local_stages import READS
+
+            cypher = READS.get(cypher, cypher)
         return await self.store.read(cypher, params)
 
     async def _embed(self, texts: Sequence[str | None]) -> list[list[float] | None]:

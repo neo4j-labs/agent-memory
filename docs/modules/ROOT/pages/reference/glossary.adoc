@@ -110,7 +110,7 @@ xref:reference/compatibility.adoc[] lists them.
 [[glossary-hosted-service]]hosted service (Neo4j Agent Memory Service)::
 A hosted memory service from Neo4j that writes the same graph schema; some labels, relationship types and indexes in the schema exist only so that its stores and this library's stay compatible, and this library never writes them.
 _Also called_: NAMS.
-The library has no client for it; xref:explanation/hosted-service-and-0-8.adoc[] explains how the two relate.
+The optional xref:how-to/connect-hosted-service.adoc[HTTP client] calls its REST API. See xref:explanation/hosted-service-and-0-8.adoc[] for how the two relate.
 
 [[glossary-hit]]hit (`Hit`)::
 One result of a search: its kind, the item's id, the item, and one score per <<glossary-leg,leg>> that found it; `Hit.legs` names those legs.
@@ -202,7 +202,7 @@ _Also called_: sample store, for the store file the example writes.
 [[glossary-schema-version]]schema version::
 The version of the graph's labels, properties, indexes and constraints.
 A store records its version, and `setup()` refuses a store at a version other than the library's.
-While version 2 is in development the store also records the draft of it that it was made with, and a store of another draft is refused too.
+Version 2 has no draft number. A store made with a development draft needs rebuilding.
 xref:reference/schema-changelog.adoc[] lists the versions.
 
 [[glossary-scope]]scope (`Scope`)::
