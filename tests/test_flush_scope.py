@@ -257,9 +257,10 @@ async def test_scoped_summarize_finish_uses_scoped_discovery(store):
         reads = [call for call in recording.calls if call[0] == "read"]
         assert not any(call[1] in (Q.FLUSH_CONVERSATIONS, Q.USER_REFLECTIONS) for call in reads)
         reflections = [call for call in reads if call[1] == Q.USER_REFLECTIONS_IN_SCOPE]
-        assert len(reflections) == 1
-        assert reflections[0][2]["userId"] == scope.params()["userId"]
-        assert reflections[0][2]["conversationId"] == scope.conversation_id
+        # Re-read the same user after claiming it. There is no shared-user work.
+        assert len(reflections) == (2 if scope.user_id else 1)
+        assert all(call[2]["userId"] == scope.params()["userId"] for call in reflections)
+        assert all(call[2]["conversationId"] == scope.conversation_id for call in reflections)
 
 
 async def test_scoped_item_work_leaves_other_users_items_untouched(store):

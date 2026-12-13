@@ -716,6 +716,16 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |===
 |Property |Type |Present |What it holds
 
+|`leaseHolder`
+|STRING
+|on a leased cursor or analysis record
+|Random id of the flush that claimed this work. Cleared on release.
+
+|`leaseUntil`
+|ZONED DATETIME
+|on a leased cursor or analysis record
+|Expiry of the current claim. Another flush can claim the work at or after this time.
+
 |`erasedAt`
 |ZONED DATETIME
 |after a whole-user erasure
@@ -803,7 +813,7 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`conversationCreatedAt`
 |ZONED DATETIME
-|on cursors
+|on cursors with recorded progress
 |The conversation's `createdAt`.
 
 |`throughIndex`
@@ -818,17 +828,17 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`throughCount`
 |INTEGER
-|on cursors
+|on cursors with recorded progress
 |How many messages are at or before the cursor.
 
 |`prompt`
 |STRING
-|on cursors
+|on cursors with recorded progress
 |The prompt the stage processed them with.
 
 |`failures`
 |INTEGER
-|on cursors
+|on cursors with recorded progress
 |Consecutive failures on the next window.
 
 |`lastError`

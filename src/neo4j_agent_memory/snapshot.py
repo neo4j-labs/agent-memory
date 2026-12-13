@@ -190,7 +190,14 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
             # The write stages' cursors (PipelineMeta nodes, outside SNAPSHOT_LABELS), so a
             # restored store is not processed again. A store with none writes no record.
             for row in await store.read(Q.SNAPSHOT_CURSORS_READ, {}):
-                emit({"cursor": _encode(row["props"])})
+                # A crashed worker's temporary claim belongs to the running store.
+                props = dict(row["props"])
+                if "leaseHolder" in props or "leaseUntil" in props:
+                    if props.get("updatedAt") is None and props.get("throughIndex") is None:
+                        continue
+                    props.pop("leaseHolder", None)
+                    props.pop("leaseUntil", None)
+                emit({"cursor": _encode(props)})
             if (nodes, relationships) != (expected_nodes, expected_relationships):
                 raise SnapshotError(
                     f"exported {nodes} nodes and {relationships} relationships but the store holds "

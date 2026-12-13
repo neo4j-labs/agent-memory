@@ -88,7 +88,15 @@ include::example$flush/engine.py[tags=run-analysis]
 ----
 
 The second call reports `users_current` and writes nothing when the selected user's analysis is already current.
-These entry points do not coordinate separate `Memory` objects or processes; the one-flusher-per-store rule still applies.
+Coordinate these direct calls yourself. Only `flush()` claims work across workers.
+When multiple workers flush the same store, repeat the same scope while `result.deferred` is true and wait between calls whenever `result.held` lists work a peer claimed.
+
+[source,python]
+----
+include::example$flush/flush.py[tags=resume]
+----
+
+See xref:how-to/flush.adoc#_share_work_across_flushers[sharing work across flushers] for expiry and retries.
 
 == Measure crowding on your own data
 

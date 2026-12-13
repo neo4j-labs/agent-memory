@@ -87,7 +87,7 @@ class Memory:
         self._retired_agents: set[str] = set()
         self.embedder = embedder
         self.config = config if config is not None else MemoryConfig()
-        self._forget = ForgetJobs(lambda: self.store, self.config.forget.batch_nodes)
+        self._forget = ForgetJobs(lambda: self.store, self.config.forget.batch_nodes, self._now)
         # A store opened read-only makes the Memory read-only too.
         self.read_only = bool(read_only) or is_read_only(store)
         self.calls = calls
@@ -208,8 +208,9 @@ class Memory:
                 raise ConfigError("distillation with agents.enabled requires distill.prompt = 'distill-v3'")
 
     async def flush(self, scope: Scope | None = None) -> FlushResult:
-        """Run every enabled write stage until nothing is pending: the "processing
-        complete" barrier. `None` processes the whole store; a Scope processes one
+        """Run the enabled stages. Repeat with the same scope while the result is
+        `deferred`, waiting between calls when `held` lists work leased by a peer.
+        `None` processes the whole store; a Scope processes one
         user's conversations, one conversation, or the shared scope. A conversation
         scope must name an existing conversation of its user. After-pass analyses are
         per user, so a conversation scope only reports them with a note. With every
@@ -358,8 +359,9 @@ class Memory:
         relations' `sourceMessages`. Tool nodes are a shared registry and are kept. NAMS's
         skills (no `origin`) are never touched. One fixed list of statements per shape of
         scope (`queries.forget_statements`). A conversation is still forgotten in one transaction
-        under the flush lock. A whole user is hidden at once by a job, then deleted in resumable
-        transactions of at most `forget.batch_nodes` nodes per label, without that lock. When
+        under the flush lock. A whole-user job hides the user, waits for other workers'
+        live flush leases for that user, then deletes in resumable transactions of at
+        most `forget.batch_nodes` nodes per label, without that lock. When
         the store holds nothing of a scope's conversation (it never existed, was forgotten
         already or is another user's), the statements that reset something of the whole user
         (community summaries, the graph analytics' results) do nothing. The verb's name is
@@ -386,6 +388,8 @@ class Memory:
             await self._erase_user(scope, context)
         else:
             async with self._flush_lock():
+                if scope.conversation_id is None:
+                    await self._forget.wait_for_leases(scope.user_id)
                 async with self._scoped_write(scope) as commit:
                     await commit(await self._forget_transaction_ops(scope, context))
                     self._clear_retrievals(scope.user_id)

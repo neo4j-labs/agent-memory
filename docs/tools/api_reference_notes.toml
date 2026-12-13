@@ -56,6 +56,9 @@ StoreError = "The store declares a `read_only` that is not a bool."
 TypeError = "`store` does not have the `GraphStore` methods."
 ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
 
+["Memory.__init__".ignore]
+ValueError = "The constructor passes the clock to the erase and lease coordinator. Only a later operation reads and checks its value."
+
 ["Memory.session"]
 text = "Binds a user's conversation and a principal to a view of this memory. Call directly, without `await`, after setup. An origin different from `memory.origin` raises `ScopeError`. See xref:reference/scope.adoc[Scope and sessions]."
 returns = "A `MemorySession` with the scoped calls of this memory and its namespaces. Omit `scope`, `session_id` and `by`. An explicit `agent_id` on a workbench method selects the target agent and leaves the acting principal unchanged."
@@ -100,10 +103,10 @@ QuotaError = "This call uses the common write admission but cannot write a charg
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause; a message mapping with no `role` or `content` also raises KeyError, from a subscript, not a raise statement"
 
 ["Memory.flush"]
-text = "Runs every write stage and after-pass step the configuration switches on until nothing is pending in the selected scope, in this order: distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
+text = "Runs every write stage and after-pass step the configuration switches on until the selected work finishes or is deferred. The order is distill, extract, resolve, reconcile, summarize and outcome, then the after-pass steps. With every stage off, the default, it returns an empty result at once without touching the store and calls no model. A stage's lookup meeting a store whose `fulltext_limits()` raised or did not return a pair of positive integers makes `flush()` raise the same `StoreError` `learn()` raises."
 scope = "`None` selects the whole store. A user scope selects that user’s conversations. A conversation must exist and belong to the user. A conversation flush reports deferred analyses. With agents off, `Scope(\"\")` selects shared memory. With agents on, a user scope limits message processing and retention while graph analyses cover workspace entities and agent statements."
 needs = "At least one write stage or after-pass step switched on in the configuration, such as xref:reference/configuration.adoc#config-extract[`extract.enabled`] or xref:reference/configuration.adoc#config-distill[`distill.enabled`]; an `llm` for the stages that call a model; Graph Data Science for the analysis steps that use it."
-returns = "One report per stage that ran, in run order, the number of passes that found work, and the number of messages in the selected scope that no stage can reach."
+returns = "One report per stage, pass and unindexed message counts, and work held by other flushers. Repeat with the same scope while `deferred` is true. Wait between calls when `held` is nonempty."
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
@@ -275,7 +278,7 @@ ConfigError = "A model caller with a cache and an embedder were given to `Memory
 EmbeddingLengthError = "The embedder returned a vector whose length is not `embedding.dimensions`."
 
 ["Memory.forget"]
-text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
+text = "Deletes one conversation transactionally, or by default hides a whole user’s memory and erases it in bounded, resumable transactions. Whole-user erasure waits for other flushers’ live leases for the user. Erasure rechecks support for shared data, including each skill version separately. See xref:how-to/forget-and-delete.adoc[deletion and recovery]."
 scope = "A session erases its own conversation with a read covering run text and forget permission on the user space. To erase a whole user, pass `Scope(user_id)` without an agent or team. With agents disabled, `Scope(\"\")` deletes shared data. With agents enabled, use `Scope.agent(id)` to erase an agent’s private memory and return its runs to Unassigned. Whole-team erasure is unavailable. Use `forget_memory()` for individual team memories."
 returns = "Completes after deletion. Shared tool names and memories with surviving support can remain. Deleting a conversation leaves no tombstone for that conversation."
 ["Memory.forget".params]
@@ -1340,13 +1343,14 @@ text = "What `flush()` or `learn()` did."
 stages = "One report per stage that ran, in run order."
 passes = "How many passes found work."
 unindexed = "Messages with no `index`, which no stage can process."
-deferred = "`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure."
+deferred = "`True` when another worker held work or a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the call between work units. The next `flush()` resumes from the cursors."
+held = "The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work."
 
 ["FlushResult.failed"]
 text = "`True` when a window of some stage failed."
 
 ["FlushResult.complete"]
-text = "`True` when nothing failed and every message could be processed. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
+text = "`True` when nothing failed and every message has an index. Check `deferred` separately to decide whether to resume. `flush()` raises `ProcessingError` instead of returning a result that is not complete."
 
 ["FlushResult.stage"]
 text = "The report of the stage with this name."

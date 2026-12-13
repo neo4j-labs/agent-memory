@@ -745,6 +745,20 @@
       "extends": null,
       "properties": [
         {
+          "name": "leaseHolder",
+          "type": "STRING",
+          "present": "on a leased cursor or analysis record",
+          "always": false,
+          "about": "Random id of the flush that claimed this work. Cleared on release."
+        },
+        {
+          "name": "leaseUntil",
+          "type": "ZONED DATETIME",
+          "present": "on a leased cursor or analysis record",
+          "always": false,
+          "about": "Expiry of the current claim. Another flush can claim the work at or after this time."
+        },
+        {
           "name": "erasedAt",
           "type": "ZONED DATETIME",
           "present": "after a whole-user erasure",
@@ -866,7 +880,7 @@
         {
           "name": "conversationCreatedAt",
           "type": "ZONED DATETIME",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "The conversation's `createdAt`."
         },
@@ -887,21 +901,21 @@
         {
           "name": "throughCount",
           "type": "INTEGER",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "How many messages are at or before the cursor."
         },
         {
           "name": "prompt",
           "type": "STRING",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "The prompt the stage processed them with."
         },
         {
           "name": "failures",
           "type": "INTEGER",
-          "present": "on cursors",
+          "present": "on cursors with recorded progress",
           "always": false,
           "about": "Consecutive failures on the next window."
         },

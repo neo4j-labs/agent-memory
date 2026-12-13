@@ -27,6 +27,7 @@ from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM
+from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import translate
 from support.recording_identity import normalise_minted
 
@@ -143,7 +144,9 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     model = llm()
     writer = Memory(store, Embedder(), JUDGING, llm=model, clock=clock)
     store.calls.clear()
+    writer._forget.now = lambda: T0  # lease checks must not advance the recording's ticking data clock
     first = await writer.flush()
+    store.calls[:] = before_leases(store.calls, stage_claims("outcome", "c1 c2 c4 c9"))
     out["flush-judge"] = plain({"calls": store.calls, "requests": _requests(model), "reports": _report(first)})
 
     store.calls.clear()
@@ -162,6 +165,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     third = await writer.flush()
     later = [{"format": getattr(f, "__name__", None), "messages": call}
              for call, f in list(zip(model.calls, model.formats))[before:]]
+    store.calls[:] = before_leases(store.calls, stage_claims("outcome", "c4 c2"))
     out["flush-changed"] = plain({"calls": store.calls, "requests": sorted(later, key=lambda r: json.dumps(r, sort_keys=True)),
                                   "reports": _report(third)})
 

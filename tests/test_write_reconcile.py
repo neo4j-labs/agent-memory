@@ -25,6 +25,7 @@ from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
 from neo4j_agent_memory.write import runner
 from neo4j_agent_memory.write.reconcile import RECONCILE_V1, Item, ReconcileStage, _slot_order, render_pairs, undo
+from support.recording_flush import before_leases, stage_claims
 from support.recording_compatibility import before_forget_guards, before_overfetch
 from support.recording import RecordingStore
 from write_fakes import ScriptedLLM, calls_without_evidence, item, targets
@@ -1064,7 +1065,8 @@ async def test_with_the_kind_lane_off_every_request_and_write_is_unchanged(store
     assert _digest(judged) == LANE_OFF_DIGESTS["judge"], _digest(judged)
     # Recorded before the evidence records (ADR 0235); the one EVIDENCE_WRITE batch a flush now adds is left out.
     # And in its earlier, non-over-fetching form: the vector lane's statement as it was then.
-    sent = before_overfetch(before_forget_guards(calls_without_evidence(recording.calls)))
+    original = before_leases(recording.calls, stage_claims("distill reconcile", "c1 c2"))
+    sent = before_overfetch(before_forget_guards(calls_without_evidence(original)))
     assert _digest(sent) == LANE_OFF_DIGESTS["store"], _digest(sent)
     assert _digest(await _state(store)) == LANE_OFF_DIGESTS["state"], _digest(await _state(store))
 
@@ -1696,7 +1698,8 @@ async def test_selecting_reconcile_v3_changes_nothing_but_the_prompt(store):
     judged = [request for stage, request in calls.requests if stage == "reconcile"]
     assert all(r["messages"][0]["content"] == RECONCILE_V3 for r in judged) and judged
     assert as_v1(judged) == LANE_OFF_DIGESTS["judge"]
-    assert as_v1(before_overfetch(before_forget_guards(calls_without_evidence(recording.calls)))) == LANE_OFF_DIGESTS["store"]
+    original = before_leases(recording.calls, stage_claims("distill reconcile", "c1 c2"))
+    assert as_v1(before_overfetch(before_forget_guards(calls_without_evidence(original)))) == LANE_OFF_DIGESTS["store"]
     state = await _state(store)
     assert any(link[3].get("prompt") == "reconcile-v3" for link in state[0])
     assert as_v1(state) == LANE_OFF_DIGESTS["state"]
