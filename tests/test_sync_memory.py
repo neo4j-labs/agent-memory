@@ -105,8 +105,10 @@ def _public_coroutine_methods(obj: Any) -> set[str]:
     return {n for n in dir(obj) if not n.startswith("_") and inspect.iscoroutinefunction(getattr(obj, n, None))}
 
 
-@pytest.mark.parametrize("enabled", (False, True))
-def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled):
+@pytest.mark.parametrize("enabled, local, outbox", (
+    (False, False, False), (True, False, False), (True, True, False), (True, True, True),
+))
+def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, local, outbox):
     """Each namespace object of `Memory` is a real attribute of the facade whose coroutine methods
     are synchronous (ADR 0109, point 2). The facade's list of
     namespaces (`_NAMESPACES` in sync.py) is kept by hand, and `memory.retention` (ADR 0114) was
@@ -120,7 +122,9 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled):
     from neo4j_agent_memory.sync import _SyncNamespace
 
     from neo4j_agent_memory import ConfigError
-    memory = Memory(_NoDatabase(), config=CONFIG.with_values({"agents.enabled": enabled}))
+    memory = Memory(_NoDatabase(), config=CONFIG.with_values({
+        "agents.enabled": enabled, "local.enabled": local, "outbox.enabled": outbox,
+    }))
     namespaces = set()
     for name in dir(memory):
         if name.startswith("_"):
@@ -128,7 +132,7 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled):
         try:
             value = getattr(memory, name)
         except ConfigError:
-            assert not enabled
+            assert not enabled or (name == "outbox" and not outbox)
             continue
         if callable(value) or not hasattr(value, "__dict__"):
             continue
@@ -466,3 +470,45 @@ def test_session_uses_the_facades_loop_and_lifetime(sync):
     sync.close()
     with pytest.raises(StoreError):
         session.forget()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_session_slices_are_lazy_and_run_on_the_facade(tmp_path, monkeypatch, enabled):
+    from neo4j_agent_memory import ConfigError, Principal, SessionContext
+    from neo4j_agent_memory.session import MemorySession
+    from neo4j_agent_memory.spaces import grants_user_agent
+
+    access = []
+    slices = MemorySession.slices
+
+    def observed(session):
+        access.append(session)
+        return slices.fget(session)
+
+    monkeypatch.setattr(MemorySession, "slices", property(observed))
+    config = CONFIG.with_values({"agents.enabled": enabled})
+    with sync_memory("relate", tmp_path, config=config) as sync:
+        session = sync.session(SessionContext("c1", "u1", "desk", sync.memory.origin, Principal("desk", "agent"),
+                                              grants_user_agent("u1", "desk")))
+        [message] = session.remember([{"role": "user", "content": "trip"}])
+        assert session.short_term.get_conversation().messages == (message,)
+        assert not access
+        if not enabled:
+            with pytest.raises(ConfigError, match="agents.enabled"):
+                _ = session.slices
+            assert len(access) == 1
+            return
+        exported = session.slices
+        assert len(access) == 1 and not inspect.iscoroutinefunction(exported.export)
+        path = tmp_path / "sync.jsonl"
+        info = exported.export(users=["u1"], path=path)
+        assert info.agent_id == "desk" and info.users == ("u1",)
+        with sync_memory("relate", tmp_path, name="cache", config=config.with_values({
+            "local.enabled": True, "outbox.enabled": True,
+        })) as local:
+            assert local.slices.apply(path) == info
+            scope = Scope("u1", "c1", agent_id="desk")
+            assert local.short_term.get_conversation(scope).messages == (message,)
+            assert local.outbox.rejected() == []
+    with pytest.raises(StoreError, match="closed"):
+        exported.export(path=path)
