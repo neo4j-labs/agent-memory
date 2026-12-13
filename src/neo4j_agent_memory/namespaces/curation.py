@@ -126,12 +126,34 @@ async def _empty_history(memory: Memory, item: dict, context: dict) -> list[Op]:
     ]
 
 
-async def removal_ops(memory: Memory, items: Sequence[dict], context: dict, *, status: str) -> list[Op]:
+def _removal_checks(items: Sequence[dict], members: Sequence[dict]) -> list[Op]:
+    """Check the authorized versions and the complete membership, including newly attached members."""
+    checks = []
+    for label in dict.fromkeys(i["label"] for i in items):
+        rows = [{key: i[key] for key in ("id", "identifier", "rev", "space")} for i in items if i["label"] == label]
+        selection = (f"UNWIND $rows AS row MATCH (n:{label} {{id:row.id}}) "
+                     "WHERE n.identifier=row.identifier AND n.space=row.space AND n.rev=row.rev AND n.curated=true "
+                     "WITH count(n) AS found ")
+        checks.append((selection, {"rows": rows, "expected": len(rows)}))
+    owners = [i["id"] for i in items if i["label"] == "Statement"]
+    if owners:
+        selection = (
+            "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(n:Statement {id:id}) "
+            "WITH count(m) AS total, count(CASE WHEN m.mergedInto=id AND "
+            "{owner:id, identifier:m.identifier, id:m.id, rev:m.rev, space:m.space} IN $members THEN m END) AS known "
+            "WITH CASE WHEN total=known THEN total ELSE -1 END AS found "
+        )
+        checks.append((selection, {"owners": owners, "members": members, "expected": len(members)}))
+    return checks
+
+
+async def remove_group(memory: Memory, items: Sequence[dict], context: dict, *, status: str) -> None:
     """Delete the whole group, including each member's revisions, without storing their text."""
     owners = [i["id"] for i in items if i["label"] == "Statement"]
     members = await memory._read(
         "UNWIND $owners AS id MATCH (m:Statement)-[:PROMOTED_FROM]->(:Statement {id:id}) "
-        "RETURN m.identifier AS identifier, m.id AS id, m.space AS space", {"owners": owners})
+        "RETURN id AS owner, m.identifier AS identifier, m.id AS id, m.rev AS rev, m.space AS space",
+        {"owners": owners})
     targets = [*items, *(dict(m, label="Statement") for m in members)]
     ids = [i["id"] for i in targets]
     previous = await memory._read(
@@ -150,7 +172,20 @@ async def removal_ops(memory: Memory, items: Sequence[dict], context: dict, *, s
     if previous:
         ops.append((Q.RECONCILE_VALID_UNTIL, {"userId": None, "statementIds": [r["id"] for r in previous]}))
     ops.append(forgetting.record_op(targets, **context))
-    return ops
+    # Serialize with promotion and erasure across Memory instances. As with
+    # proposal admission, a failed guard aborts the entire batch, including
+    # tombstones and changes to earlier claims.
+    checks = _removal_checks(items, members)
+    abort = ("FOREACH (_ IN CASE WHEN found=$expected THEN [] ELSE [1] END | "
+             "CREATE (:PipelineMeta {id:'store', workspaceId:''}))")
+    guards = [(Q._FORGET_LOCK + query + abort, params) for query, params in checks]
+    try:
+        await memory._write_metadata([*guards, *ops])
+    except Exception:
+        for query, params in checks:
+            if await memory._read(query + "RETURN found=$expected AS ok", params) == [{"ok": False}]:
+                raise ValueError("curated item or membership changed before removal") from None
+        raise
 
 
 class CurationMemory:
@@ -171,5 +206,5 @@ class CurationMemory:
                 if not item.get("curated") or not item["space"].startswith(("org:", "team:")):
                     raise ValueError("remove requires a curated item")
             if items:
-                await self._m._write_metadata(await removal_ops(self._m, items, context, status="removed"))
+                await remove_group(self._m, items, context, status="removed")
         return len(items)

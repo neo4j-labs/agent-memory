@@ -141,3 +141,38 @@ async def test_team_removal_checks_every_destination_before_deleting(store, conf
         "MATCH (t:Tombstone) RETURN t.identifier AS id, t.space AS space, t.reason AS reason, "
         "t.forgottenBy AS actor, t.forgottenByKind AS kind", {}) == [
         dict(id=facts["east"].identifier, space="team:east", reason="legal", actor="moderator", kind="human")]
+
+
+@pytest.mark.parametrize("change", ["demote", "attach", "detach", "reassign"])
+async def test_removal_rechecks_the_authorized_group_at_commit(store, config, monkeypatch, change):
+    memory = Memory(store, config=config.with_values({
+        "agents.enabled": True, "curation.enabled": True, "curation.direct_writes": True,
+    }))
+    await memory.setup()
+    owner = await memory.long_term.add_fact(Scope(""), "Museum", "opens", "daily")
+    member = await memory.long_term.add_fact(Scope("u", agent_id="a"), "Museum", "opens", "daily", level="agent")
+    link = (Q.CURATION_MERGE_MEMBERS, {"id": owner.id, "ids": [member.id]})
+    if change in ("detach", "reassign"):
+        await store.write(*link)
+    commit = memory._write_metadata
+    after_peer = []
+
+    async def race(ops):
+        if change == "demote":
+            await store.write("MATCH (n:Statement {id:$id}) SET n.space='agent:a', n.agentId='a', "
+                              "n.rev='moved' REMOVE n.curated", {"id": owner.id})
+        elif change == "attach":
+            await store.write(*link)
+        elif change == "reassign":
+            await store.write("MATCH (m:Statement {id:$id}) SET m.space='agent:b', m.agentId='b', m.rev='new'",
+                              {"id": member.id})
+        else:
+            await store.write("MATCH (m:Statement {id:$id})-[r:PROMOTED_FROM]->() DELETE r REMOVE m.mergedInto",
+                              {"id": member.id})
+        after_peer.append(await dump(store))
+        await commit(ops)
+
+    monkeypatch.setattr(memory, "_write_metadata", race)
+    with pytest.raises(ValueError, match="changed"):
+        await memory.curation.remove(Scope.workspace(), [owner.id])
+    assert after_peer == [await dump(store)]
