@@ -109,3 +109,35 @@ async def test_workspace_removal_grants_are_checked_before_the_batch(store, conf
     assert await editor.curation.remove([fact.id]) == 1
     rows = await store.read("MATCH (t:Tombstone) RETURN t.identifier AS id, t.forgottenBy AS editor", {})
     assert {r["id"]: r["editor"] for r in rows} == {fact.identifier:"editor", second.identifier:"editor"}
+
+
+async def test_team_removal_checks_every_destination_before_deleting(store, config):
+    from neo4j_agent_memory import Grant, Principal, SessionContext
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    facts = {}
+    for team in ("east", "west"):
+        owner = Scope("u", agent_id="desk", team_id=team)
+        facts[team] = await memory.long_term.add_fact(owner, "Museum", "opens", team, level="team")
+    # Start with curated team records, independently of how a reviewer selected the team.
+    await store.write("MATCH (s:Statement) WHERE s.space STARTS WITH 'team:' SET s.curated=true", {})
+
+    def editor(*grants):
+        return memory.session(SessionContext(
+            "review", "", "", memory.origin, Principal("moderator", "human"), grants)).curation
+
+    ids = [f.id for f in facts.values()]
+    east = (Grant("team:east", "read"), Grant("team:east", "forget"))
+    before = await dump(store)
+    for grants in (east, (*east, Grant("team:west", "read")), (*east, Grant("team:west", "forget")),
+                   (*east, Grant("org:", "read"), Grant("org:", "forget"))):
+        with pytest.raises(VisibilityError):
+            await editor(*grants).remove(ids)
+        assert await dump(store) == before
+    assert await editor(*east).remove([ids[0], ids[0]], reason="legal") == 1
+    assert await store.read("MATCH (s:Statement) RETURN s.id AS id", {}) == [{"id": ids[1]}]
+    assert await store.read(
+        "MATCH (t:Tombstone) RETURN t.identifier AS id, t.space AS space, t.reason AS reason, "
+        "t.forgottenBy AS actor, t.forgottenByKind AS kind", {}) == [
+        dict(id=facts["east"].identifier, space="team:east", reason="legal", actor="moderator", kind="human")]
