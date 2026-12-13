@@ -244,6 +244,8 @@ async def _communities(run: StageRun, after: analyse.AfterPass) -> None:
 async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapping[str, Any]],
                     after: analyse.AfterPass, fingerprint: str) -> None:
     """Step 5.4 for one user: read, build, project, partition, write."""
+    from neo4j_agent_memory.write import analyse
+
     memory = run.memory
     config = memory.config.communities
     params = {"userId": user, "relationTypes": relation_types(memory)}
@@ -252,8 +254,18 @@ async def _run_user(run: StageRun, user: str, size: int, existing: Sequence[Mapp
     about = await memory._read(Q.COMMUNITY_ABOUT_LINKS, params)
     relations = await memory._read(Q.COMMUNITY_RELATIONS, params)
     nodes, edges = build_graph(entities, mentions, about, relations, config)
-    if (existing or edges) and await run.claim_user(user) is None:
-        return
+    if existing or edges:
+        if await run.claim_user(user) is None:
+            return
+        # Community progress lives on the partition, not on its analysis lock.
+        if run.budget is not None:
+            if memory.config.agents.enabled:
+                existing = [row for row in await memory._read(Q.COMMUNITY_RUNS, {}) if row["userId"] == user]
+            else:
+                existing = await memory._read(Q.COMMUNITY_RUNS_IN_SCOPE, Scope(user).params())
+            if existing and analyse.is_current(existing[0], fingerprint, size, config.rerun_fraction):
+                run.count("users_current")
+                return
     own = {row["id"] for row in entities}
     assert set(nodes) <= own, "an edge reached an entity of another user"
     digest = run_hash(fingerprint, nodes, edges)
@@ -596,7 +608,13 @@ async def _summaries(run: StageRun, after: analyse.AfterPass) -> None:
     for user in sorted(by_user):
         if await run.claim_user(user) is None:
             continue
-        for target in await _render_user(run, user, sorted(by_user[user], key=lambda c: (-c.size, c.id))):
+        # Hash and failure markers are on each community. Re-read them after
+        # claiming, including any summary a peer just completed.
+        ids = {candidate.id for candidate in by_user[user]}
+        latest = await memory._read(Q.COMMUNITY_SUMMARY_CANDIDATES,
+                                    {"userId": user, "minSize": config.summary_min_size})
+        candidates = [_Candidate.of(user, row) for row in latest if row["id"] in ids]
+        for target in await _render_user(run, user, sorted(candidates, key=lambda c: (-c.size, c.id))):
             if target.candidate.stored_hash == target.input_hash:
                 run.count("unchanged")
             else:

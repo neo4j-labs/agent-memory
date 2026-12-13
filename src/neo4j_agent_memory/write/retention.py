@@ -328,7 +328,7 @@ class RetentionStep:
                 run.windows += 1
 
     async def _one(self, run: StageRun, user: str, ref: datetime, fingerprint: str,
-                   recorded: Mapping[str, Any] | None) -> bool | None:
+                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> bool | None:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
@@ -400,11 +400,18 @@ class RetentionStep:
             return False
         # Retention discovers pending work by comparing decisions with stored
         # marks. A peer holding the claim must leave our retrieval buffer intact.
-        if await run.claim_user(user) is None:
-            run.written = before
-            if recorded is not None and memory._retrievals is not None and await run.admits(user):
-                _merge_back(memory._retrievals, user, recorded)
-            return None
+        if not claimed and run.budget is not None:
+            latest = await run.claim_user(user)
+            if latest is None:
+                run.written = before
+                if recorded is not None and memory._retrievals is not None and await run.admits(user):
+                    _merge_back(memory._retrievals, user, recorded)
+                return None
+            if latest["runHash"] != (record or {}).get("runHash"):
+                # Another worker made progress during discovery. Recompute once
+                # with its committed marks, still holding the claim.
+                run.written = before
+                return await self._one(run, user, ref, fingerprint, recorded, claimed=True)
         size = sum(len(r) for r in rows.values())
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),

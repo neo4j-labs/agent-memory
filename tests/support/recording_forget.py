@@ -117,7 +117,12 @@ def outcome_admission(calls: list[Any]) -> list[Any]:
                 selecting = True
             elif selecting and queries.intersection({Q.OUTCOME_TRACE_STEPS, Q.PENDING_MESSAGES,
                                                        Q.OUTCOME_TRACE_WRITE, Q.OUTCOME_CONVERSATION_WRITE}):
+                # Recheck the four outcome selection queries under the claims.
+                selected = out[-4:]
+                assert [item[1] for item in selected] == [Q.OUTCOME_TRACES, Q.OUTCOME_CONVERSATION_COUNTS,
+                                                          Q.OUTCOME_CONVERSATIONS, Q.OUTCOME_CONVERSATIONS_THROUGH]
                 out.append(["read", Q.FORGET_JOBS, {}])
+                out.extend(selected)
                 selecting = False
         out.append(item)
     return out
