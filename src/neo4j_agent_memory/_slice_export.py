@@ -13,6 +13,7 @@ from neo4j_agent_memory._slice_format import (
 )
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.schema import v1, v2
+from neo4j_agent_memory.schema.manager import require_schema_record
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
 from neo4j_agent_memory.spaces import check
 
@@ -244,6 +245,7 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
         budget = SliceBudget(cfg.max_items, cfg.max_bytes)
     if not isinstance(budget, SliceBudget):
         raise TypeError("budget must be a SliceBudget")
+    await require_schema_record(memory.store)
     if "team:*" in teams:
         teams.remove("team:*")
         teams.update(r["space"] for r in await memory._read(
