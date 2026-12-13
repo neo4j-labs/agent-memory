@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
@@ -29,7 +30,12 @@ async def pinned(memory: Memory) -> tuple[str, ...]:
     """Ids of pulled nodes referenced by surviving local and quarantined work."""
     rows = await memory.store.read(
         "MATCH (n {syncState:'local'})--(p {syncState:'pulled'}) RETURN DISTINCT p.id AS id", {})
-    return tuple(sorted(r["id"] for r in rows if r["id"]))
+    ids = {r["id"] for r in rows if r["id"]}
+    pending = await memory.store.read(
+        "MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL RETURN n.pendingLinks AS links", {})
+    for row in pending:
+        ids.update(link["pid"] for link in json.loads(row["links"]))
+    return tuple(sorted(ids))
 
 
 async def apply(memory: Memory, path: str | Path) -> SliceInfo:

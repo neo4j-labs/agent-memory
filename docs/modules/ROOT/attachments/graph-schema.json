@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "schemaDraft": 16,
+  "schemaDraft": 17,
   "embeddingDimensions": 1536,
   "labels": [
     {
@@ -744,6 +744,20 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "seq",
+          "type": "INTEGER",
+          "present": "on the local journal counter",
+          "always": false,
+          "about": "Highest assigned journal sequence, including entries already removed."
+        },
+        {
+          "name": "digest",
+          "type": "STRING",
+          "present": "on a replay receipt",
+          "always": false,
+          "about": "Digest of the accepted operation. A retry must present the same data."
+        },
         {
           "name": "leaseHolder",
           "type": "STRING",
@@ -4071,6 +4085,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "provisionalEntry",
+          "type": "STRING",
+          "present": "on a pending local deletion",
+          "always": false,
+          "about": "Journal entry awaiting a decision from the server."
+        },
+        {
           "name": "id",
           "type": "STRING",
           "present": "always",
@@ -4358,6 +4379,107 @@
           "present": "always",
           "always": true,
           "about": "Creation time."
+        }
+      ]
+    },
+    {
+      "name": "JournalEntry",
+      "about": "One local write and its acknowledgement state. Arguments can contain personal data.",
+      "written": "In the same transaction as a local operation with the outbox enabled.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Unique journal operation id."
+        },
+        {
+          "name": "seq",
+          "type": "INTEGER",
+          "present": "always",
+          "always": true,
+          "about": "Increasing sequence within this store."
+        },
+        {
+          "name": "op",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Public method that performed the operation."
+        },
+        {
+          "name": "scope",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "JSON object with user, agent and conversation ids."
+        },
+        {
+          "name": "args",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "JSON arguments including locally fixed ids and timestamps."
+        },
+        {
+          "name": "createdAt",
+          "type": "ZONED DATETIME",
+          "present": "always",
+          "always": true,
+          "about": "When the local write was requested."
+        },
+        {
+          "name": "state",
+          "type": "STRING",
+          "present": "always",
+          "always": true,
+          "about": "Pending, applied, duplicate, rejected or blocked."
+        },
+        {
+          "name": "ackedAt",
+          "type": "ZONED DATETIME",
+          "present": "after a reply",
+          "always": false,
+          "about": "When the client recorded the reply."
+        },
+        {
+          "name": "ackResult",
+          "type": "STRING",
+          "present": "after a reply",
+          "always": false,
+          "about": "Server outcome."
+        },
+        {
+          "name": "error",
+          "type": "STRING",
+          "present": "on failure",
+          "always": false,
+          "about": "Reason code supplied with the acknowledgement."
+        },
+        {
+          "name": "conversationId",
+          "type": "STRING",
+          "present": "for a conversation",
+          "always": false,
+          "about": "Allows a conversation forget to retire its pending writes."
+        },
+        {
+          "name": "identifier",
+          "type": "STRING",
+          "present": "for a memory",
+          "always": false,
+          "about": "Public id used to match unpushed revisions during deletion."
+        },
+        {
+          "name": "createdHere",
+          "type": "BOOLEAN",
+          "present": "always",
+          "always": true,
+          "about": "Whether the operation created a local memory."
         }
       ]
     }
@@ -7546,6 +7668,15 @@
       "type": "uniqueness",
       "entity": "node",
       "on": "RunSet",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "journalentry_id",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "JournalEntry",
       "properties": [
         "id"
       ]

@@ -248,7 +248,8 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
     if pending is None or pending.memory is not memory:
         return ops
     if pending.written:
-        raise RuntimeError("one journal operation requires a single write batch")
+        from neo4j_agent_memory.errors import LocalStoreError
+        raise LocalStoreError("one journal operation requires a single write batch")
     pending.written = True
     batch = list(ops)
     args = dict(pending.args)
@@ -268,6 +269,6 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
                                   agent_id=scope.agent_id, team_id=scope.team_id, workspace_id=scope.workspace_id)),
                  args=dumps(args), conversationId=scope.conversation_id, identifier=args.get("identifier"),
                  createdHere="parentRevs" in args and not args["parentRevs"])
-    batch.append((Q.JOURNAL_APPEND, {"entry": props}))
+    batch.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": "journal:seq"}))
     return batch
 

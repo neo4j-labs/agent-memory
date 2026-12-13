@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from contextvars import ContextVar
 from functools import wraps
 from types import MethodType
 from typing import TYPE_CHECKING
@@ -35,7 +34,6 @@ _OPERATIONS = {
     "run_sets": ("create",),
     "review": ("decide", "decide_many", "release", "unmerge", "remove_by_agent"),
 }
-_ACTIVE = ContextVar("local_write", default=None)
 _PROTECTED = {
     "runs.start": ("Conversation", "conversation_id"),
     "runs.complete": ("Conversation", "conversation_id"),
@@ -94,19 +92,12 @@ async def authorize(memory: Memory, operation: str, supplied: dict) -> None:
 
 
 async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
-    # remember delegates to add_messages. Their shared commit has just one journal entry.
-    if _ACTIVE.get() is memory:
-        return await fn(**supplied)
     await authorize(memory, operation, supplied)
-    token = _ACTIVE.set(memory)
-    try:
-        if _outbox(memory):
-            from neo4j_agent_memory.journal import dispatch as journal
+    if _outbox(memory):
+        from neo4j_agent_memory.journal import dispatch as journal
 
-            return await journal(memory, operation, supplied, fn)
-        return await fn(**supplied)
-    finally:
-        _ACTIVE.reset(token)
+        return await journal(memory, operation, supplied, fn)
+    return await fn(**supplied)
 
 
 def _guard(memory, operation, fn):
@@ -131,6 +122,10 @@ def protect(memory: Memory, namespace: str, instance):
 
 
 def install(memory: Memory) -> None:
+    from neo4j_agent_memory.stores.neo4j_store import Neo4jStore
+
+    if isinstance(memory.store, Neo4jStore):
+        raise LocalStoreError("local mode requires embedded Relate")
     protect(memory, "", memory)
     for name in ("long_term", "short_term", "reasoning", "retention"):
         protect(memory, name, getattr(memory, name))

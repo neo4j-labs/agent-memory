@@ -2,13 +2,13 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 16
-:schema-label-count: 34
-:schema-written-label-count: 34
+:schema-draft: 17
+:schema-label-count: 35
+:schema-written-label-count: 35
 :schema-relationship-type-count: 51
 :schema-index-count: 71
-:schema-constraint-count: 37
-:schema-statement-count: 108
+:schema-constraint-count: 38
+:schema-statement-count: 109
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -153,6 +153,10 @@
 |<<schema-label-runset,`RunSet`>>
 |A frozen set of runs from one agent.
 |When a member or agent creates a set.
+
+|<<schema-label-journalentry,`JournalEntry`>>
+|One local write and its acknowledgement state. Arguments can contain personal data.
+|In the same transaction as a local operation with the outbox enabled.
 
 |===
 // end::labels[]
@@ -715,6 +719,16 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`seq`
+|INTEGER
+|on the local journal counter
+|Highest assigned journal sequence, including entries already removed.
+
+|`digest`
+|STRING
+|on a replay receipt
+|Digest of the accepted operation. A retry must present the same data.
 
 |`leaseHolder`
 |STRING
@@ -3252,6 +3266,11 @@ Written: When a memory is forgotten.
 |===
 |Property |Type |Present |What it holds
 
+|`provisionalEntry`
+|STRING
+|on a pending local deletion
+|Journal entry awaiting a decision from the server.
+
 |`id`
 |STRING
 |always
@@ -3475,6 +3494,84 @@ Written: When a member or agent creates a set.
 |ZONED DATETIME
 |always
 |Creation time.
+
+|===
+
+[#schema-label-journalentry]
+=== `JournalEntry`
+
+One local write and its acknowledgement state. Arguments can contain personal data.
+
+Written: In the same transaction as a local operation with the outbox enabled.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|always
+|Unique journal operation id.
+
+|`seq`
+|INTEGER
+|always
+|Increasing sequence within this store.
+
+|`op`
+|STRING
+|always
+|Public method that performed the operation.
+
+|`scope`
+|STRING
+|always
+|JSON object with user, agent and conversation ids.
+
+|`args`
+|STRING
+|always
+|JSON arguments including locally fixed ids and timestamps.
+
+|`createdAt`
+|ZONED DATETIME
+|always
+|When the local write was requested.
+
+|`state`
+|STRING
+|always
+|Pending, applied, duplicate, rejected or blocked.
+
+|`ackedAt`
+|ZONED DATETIME
+|after a reply
+|When the client recorded the reply.
+
+|`ackResult`
+|STRING
+|after a reply
+|Server outcome.
+
+|`error`
+|STRING
+|on failure
+|Reason code supplied with the acknowledgement.
+
+|`conversationId`
+|STRING
+|for a conversation
+|Allows a conversation forget to retire its pending writes.
+
+|`identifier`
+|STRING
+|for a memory
+|Public id used to match unpushed revisions during deletion.
+
+|`createdHere`
+|BOOLEAN
+|always
+|Whether the operation created a local memory.
 
 |===
 
@@ -4646,6 +4743,10 @@ A run selected when the set was created.
 
 |`runset_id`
 |`RunSet`
+|`id`
+
+|`journalentry_id`
+|`JournalEntry`
 |`id`
 
 |`includes_id`

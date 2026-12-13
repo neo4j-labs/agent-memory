@@ -1,0 +1,55 @@
+= Refresh a local store
+:description: Export one agent's selection on a server and apply the file to an embedded Relate store.
+
+include::partial$unreleased.adoc[]
+
+Use a slice to copy the agent's own memory and selected users' conversations to a local Relate store.
+Only one process can hold the writable database at a time.
+Run the refresh in that process or close the store first.
+
+== Configure the two stores
+
+Enable agents on both stores and local mode only on the receiving store.
+Use the same schema draft, embedding model and dimensions.
+Set up both stores before exporting.
+The example uses separate files and no model.
+
+== Export and apply
+
+On the server, bind the authenticated agent and its grants to a session.
+It needs read access to the workspace and its own agent space, and write permission for every user named in the request.
+Readable team spaces travel automatically.
+The server uses the session's agent, so no agent id is accepted in the request.
+
+[source,python]
+----
+include::example$local-stores/refresh.py[]
+----
+
+[source,text]
+----
+include::example$local-stores/refresh.out[]
+----
+
+The budget limits the workspace part of the file.
+Leave `personal_vectors` off to omit the named users' embeddings.
+To use vector search locally, supply an embedder compatible with the server's embedding settings.
+
+== Diagnose a refusal
+
+A successful apply deletes the slice file.
+If validation raises `LocalStoreError`, the previous cache remains in place.
+Check the server origin, agent, schema and embedding settings.
+Request a fresh export if the file expired or the local store already holds an equally recent copy.
+
+A cache cannot authorize writes on the server.
+Use the agent and users in the slice.
+Appending messages to a pulled conversation is allowed.
+Changing a pulled message, writing at team or workspace level, recording a human verdict or making a review decision locally is refused.
+
+include::partial$known-limits/personal-data-on-disk.adoc[]
+
+== Related
+
+* xref:explanation/local-stores-and-sync.adoc[]
+* xref:reference/errors.adoc[]

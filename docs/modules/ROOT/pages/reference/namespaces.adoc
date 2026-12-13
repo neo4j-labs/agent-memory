@@ -262,3 +262,9 @@ include::partial$generated/api-namespaces.adoc[tag=Outbox.rejected]
 include::partial$generated/api-namespaces.adoc[tag=Outbox.retry]
 
 include::partial$generated/api-namespaces.adoc[tag=Outbox.discard]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.head]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.apply]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.pull]

@@ -1,0 +1,9 @@
+[NOTE]
+.Known limit
+====
+A slice can contain private messages, tool inputs and outputs, and personal memories.
+The exporter writes the file with mode `0600`.
+The library does not encrypt either the file or the embedded database.
+Use operating-system disk encryption and restrict access to the directory and backups.
+Anyone with a copy can read it after the original expires or is erased.
+====

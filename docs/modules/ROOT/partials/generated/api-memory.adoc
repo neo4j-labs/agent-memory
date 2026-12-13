@@ -82,6 +82,9 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`.
 
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A Neo4j server store was supplied for an embedded local cache.
+
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.
 
@@ -142,6 +145,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+RetentionMemory+`
 |What retention archived or demoted, and its undo: xref:reference/namespaces.adoc#api-retention[`memory.retention`].
 
+|[[api-memory-slices]]`slices`
+|`+Slices+`
+|Select a slice or refresh a local copy. See xref:how-to/pull-and-push.adoc[].
+
 |[[api-memory-review]]`review`
 |`+ReviewMemory+`
 |Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[].
@@ -165,6 +172,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |[[api-memory-runs]]`runs`
 |`+RunsMemory+`
 |Conversation runs with `agents.enabled`. See xref:reference/namespaces.adoc#api-runs[`memory.runs`].
+
+|[[api-memory-outbox]]`outbox`
+|`+Outbox+`
+|Manage pending local operations and inspect failed writes. Requires both `local.enabled` and `outbox.enabled`.
 
 |[[api-memory-agents]]`agents`
 |`+AgentsMemory+`
@@ -300,6 +311,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
@@ -507,7 +521,7 @@ A coroutine: call it with `await`.
 |`+origin+` (keyword only)
 |`+str \| None+`
 |`+None+`
-|The expected store origin. Omit it to use the current store.
+|The expected origin. A pulled item keeps its server's origin. Omit this argument to accept the visible item's origin.
 
 |===
 
@@ -520,6 +534,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-configerror[`ConfigError`]
 |An agent, team or wide scope requires agents to be enabled.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The cache has conflicting slice records.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |The identifier or revision is unavailable, forgotten, unreadable or from another origin.
@@ -1035,6 +1052,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.

@@ -206,7 +206,7 @@ async def pull(memory: Memory, remote: MemoryRemote, *, users: Sequence[str] = (
 
 
 async def apply(memory: Memory, principal: Principal, grants: Sequence[Grant],
-                entries: Sequence[JournalEntry], *, team_id: str | None = None) -> list[Ack]:
+                entries: Sequence[JournalEntry | dict], *, team_id: str | None = None) -> list[Ack]:
     """Replay a batch on the server using only the key's authenticated principal and grants."""
     from neo4j_agent_memory._replay import replay
 

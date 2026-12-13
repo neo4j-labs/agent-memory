@@ -1,0 +1,54 @@
+= Local stores and synchronization
+:description: What one agent can cache, how the workspace budget works and how a refresh handles deleted and withdrawn memories.
+
+include::partial$unreleased.adoc[]
+
+A slice is a file containing the memory one agent may copy from one workspace.
+A local Relate store holds that copy so an agent can read it without a connection to the server.
+The server decides what the agent may receive.
+The header names the server's store origin, the agent, the selected users and the exact spaces represented in the file.
+It carries no grants.
+The local database keeps its own store origin.
+
+== Selection and size
+
+A pull may need a large part of a workspace even when the agent serves only a few people.
+The workspace selection starts with entities the agent's runs mention.
+Salience where available, otherwise mention count, and then recency order the candidates.
+An entity travels with its aliases, the curated claims about it and their grounding.
+Relations travel when both ends are selected.
+The selection then considers remaining curated items and workspace-published skills.
+When the next group exceeds either limit, selection stops before that group.
+
+The agent's own items, published skills, current criteria, assigned ontology revision and workspace default ontology are outside this budget.
+So are teams the key can read, including every team for a wildcard read.
+The personal part includes the named users' conversations with this agent and their personal memory.
+An agent item still bound to a particular user travels only when the request names that user.
+Workspace and agent embeddings travel with their items.
+Personal vectors are optional, so a local search can use keywords and graph links even when personal vector matches are unavailable.
+The file carries current revisions and conflict ids, leaving out revision history, draft skills, review proposals and processing cursors.
+
+A pinned id asks for an accessible item even when it falls outside the budget.
+When the key can no longer obtain it, the server returns that id as withdrawn.
+The distinction matters for local references.
+A small budget alone must never quarantine a local write.
+
+== What happens at the next refresh
+
+A complete refresh replaces the pulled graph and discards locally derived results.
+An item can disappear because the agent lost a permission, the budget changed or a person removed it.
+Deleting that cached copy creates no tombstone on the server.
+The cache keeps unacknowledged local work and hides an item whose referenced end was explicitly withdrawn or forgotten.
+
+The server also sends deletion records so that an old revision cannot reappear later.
+A tombstone names a forgotten memory or revision.
+It carries the random identifier, the server origin, a time and a reason, omitting the original space and the actor.
+The agent can still infer when deletions clustered in its own or shared spaces and how many there were.
+A withdrawal identifies a revision that left the workspace or a readable team.
+Both kinds cover the slice lifetime plus a day for differences between clocks.
+Whole-user erasure records cover only named users, however old the records are.
+The cache keeps these records across refreshes and refuses older or expired files.
+
+include::partial$known-limits/personal-data-on-disk.adoc[]
+
+For a complete working example, see xref:how-to/pull-and-push.adoc[].

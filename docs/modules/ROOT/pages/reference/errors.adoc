@@ -74,6 +74,8 @@ include::partial$generated/api-errors.adoc[tag=AnalyticsUnavailableError]
 
 include::partial$generated/api-errors.adoc[tag=SnapshotError]
 
+include::partial$generated/api-errors.adoc[tag=LocalStoreError]
+
 include::partial$generated/api-errors.adoc[tag=ProcessingError]
 
 It is raised at the end of the call, after everything that could be written has been, and its `result` holds the call's result, failed windows included.

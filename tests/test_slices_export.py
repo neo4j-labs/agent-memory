@@ -83,3 +83,104 @@ async def test_grant_failures_precede_store_reads(store, config, tmp_path, monke
     with pytest.raises(VisibilityError):
         await session(memory).slices.export(users=["lee"], path=tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+async def test_ledger_window_scope_and_actor_fields(store, config, tmp_path):
+    from datetime import timedelta
+    from neo4j_agent_memory import forgetting, keys
+    memory = await server(store, config)
+    spaces = ("org:", "agent:desk", "team:red", "user:sam", "agent:other", "team:blue", "user:lee")
+    ids = [keys.new_id() for _ in spaces]
+    for identifier, space in zip(ids, spaces):
+        await memory._write_metadata([forgetting.record_op(
+            [dict(identifier=identifier, space=space)], origin=memory.origin, at=NOW, reason="legal",
+            by="private-actor", by_kind="human")])
+        await forgetting.write_withdrawal(memory, identifier=identifier, rev=keys.new_rev(), space=space,
+                                          by="private-actor")
+    await memory._write_metadata([forgetting.record_op(
+        [dict(identifier=keys.new_id(), space="org:")], origin=memory.origin, at=NOW - timedelta(days=9),
+        reason="error", by="private-actor", by_kind="human")])
+    for user in ("sam", "lee"):
+        await store.write("CREATE (:PipelineMeta {id:$id, workspaceId:'', erasedAt:$at, erasureReason:'legal', "
+                          "erasedBy:'private-actor'})", {"id": "forget:" + user, "at": NOW - timedelta(days=90)})
+    path = tmp_path / "export"
+    info = await session(memory).slices.export(path=path, users=["sam"])
+    assert (info.tombstones, info.withdrawals, info.erasures) == (4, 2, 1)
+    _, rows = read(path)
+    assert {r["identifier"] for r in rows if r["t"] == "tombstone"} == set(ids[:4])
+    assert {r["space"] for r in rows if r["t"] == "withdrawal"} == {"org:", "team:red"}
+    assert all("space" not in r for r in rows if r["t"] == "tombstone")
+    assert [r["user"] for r in rows if r["t"] == "erasure"] == ["sam"]
+    assert "private-actor" not in path.read_text()
+
+
+async def test_vectors_and_workspace_budget_order(store, config, tmp_path):
+    memory = await server(store, config)
+    first = await seed(memory)
+    high = await memory.long_term.add_entity(A, "Delta", "organization")
+    await store.write("MATCH (m:Message {id:'m-run-a'}), (n:Entity {id:$id}) "
+                      "SET m.embedding=$vector, n.embedding=$vector MERGE (m)-[:MENTIONS]->(n)",
+                      {"id": first.id, "vector": [1.0] * config.embedding.dimensions})
+    await store.write("MATCH (n:Entity {id:$id}) SET n.salience=50.0", {"id": high.id})
+    for personal in (False, True):
+        path = tmp_path / "export"
+        await session(memory).slices.export(path=path, users=["sam"], personal_vectors=personal,
+                                            budget=SliceBudget(1, 100000))
+        _, rows = read(path)
+        nodes = {r["key"]:r["props"] for r in rows if r["t"] == "node"}
+        assert high.id not in nodes and nodes[first.id]["embedding"]
+        assert ("embedding" in nodes["m-run-a"]) is personal
+
+
+def test_slice_vocabulary_tracks_schema():
+    import json
+    from pathlib import Path
+    from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
+
+    graph = Path(__file__).parents[1] / "docs/modules/ROOT/attachments/graph-schema.json"
+    data = json.loads(graph.read_text())
+    excluded = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
+    for group, allowed in (("labels", LABELS), ("relationshipTypes", RELATIONSHIPS)):
+        for item in data[group]:
+            if item["name"] in allowed:
+                declared = {p["name"] for p in item["properties"]} - excluded
+                assert declared <= set(allowed[item["name"]]), item["name"]
+
+
+async def test_entity_budget_never_separates_curated_claim(store, config, tmp_path):
+    memory = await server(store, config)
+    entity = await memory.long_term.add_entity(A, "Acme", "organization")
+    fact = await memory.long_term.add_fact(A, "Acme", "owns", "the desk", level="agent")
+    # A promotion normally creates this state. Keep this selection test independent of scoring.
+    await store.write("MATCH (e:Entity {id:$entity}), (f:Statement {id:$fact}) SET f.space='org:', f.curated=true "
+                      "REMOVE f.agentId, f.boundUserId MERGE (f)-[:ABOUT]->(e)", {"entity": entity.id, "fact": fact.id})
+    path = tmp_path / "slice"
+    export = session(memory).slices.export
+    await export(path=path, budget=SliceBudget(1, 100000))
+    header, rows = read(path)
+    assert header["nodes"] == 0 and not rows
+    await export(path=path, budget=SliceBudget(2, 100000))
+    header, rows = read(path)
+    assert header["nodes"] == 2 and header["relationships"] == 1
+    assert {r["key"] for r in rows if r["t"] == "node"} == {fact.id, entity.id}
+    size = header["budgetedBytes"]
+    await export(path=path, budget=SliceBudget(2, size - 1))
+    assert read(path)[1] == []
+    await export(path=path, budget=SliceBudget(2, size))
+    assert read(path)[1] == rows
+
+
+async def test_workbench_metadata_and_no_agent_run_disclosure(store, config, tmp_path):
+    memory = await server(store, config)
+    workspace = Scope.workspace()
+    await memory.agents.create(workspace, "desk", name="Desk", criteria=["old"])
+    await memory.agents.update(workspace, "desk", criteria=["new"])
+    await memory.agents.create(workspace, "other", name="Hidden agent", criteria=["never"])
+    await seed(memory)
+    path = tmp_path / "slice"
+    await session(memory).slices.export(path=path)
+    _, rows = read(path)
+    assert not any("Message" in r.get("labels", ()) or "Conversation" in r.get("labels", ()) for r in rows)
+    assert [r["props"]["criteria"] for r in rows if "CriteriaRevision" in r.get("labels", ())] == [["new"]]
+    assert [r["key"] for r in rows if "Agent" in r.get("labels", ())] == ["desk"]
+    assert "Hidden agent" not in path.read_text()
