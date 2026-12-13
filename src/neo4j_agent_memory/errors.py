@@ -16,6 +16,15 @@ class AgentMemoryError(Exception):
     """Base class of every error the core raises itself."""
 
 
+class RemoteError(AgentMemoryError):
+    """An HTTP request failed, or the remote service returned an invalid response."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        self.status = status
+        self.message = message
+        super().__init__(f"HTTP {status}: {message}" if status is not None else message)
+
+
 class ConfigError(AgentMemoryError, ValueError):
     """A configuration value is invalid or unknown."""
 

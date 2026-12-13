@@ -58,6 +58,14 @@ include::example$install/install-pypi-0.8.sh[]
 
 The install also brings the library's two required dependencies, `neo4j-graphrag` (1.24 or later, below 2) and `graphdatascience` (2.4 or later, below 3), and theirs, among them the Neo4j Python driver, `neo4j`, which the library uses but does not declare itself.
 
+== Add HTTP support
+
+In the same checkout and environment, use `pip install -e ".[nams]"` for the
+xref:how-to/connect-hosted-service.adoc[hosted REST client and HTTP sync transport].
+This adds httpx.
+Use `pip install -e ".[server]"` for the xref:how-to/run-reference-server.adoc[reference sync server].
+This adds Starlette and Uvicorn. Include `relate` too to serve an embedded database, as in `pip install -e ".[relate,server]"`.
+
 == Check the installation
 
 Save this as `check_install.py`:

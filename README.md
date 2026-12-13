@@ -19,9 +19,17 @@ uv sync --extra relate        # or: pip install -e ".[relate]"
 | `neo4j-graphrag` (>=1.24, <2), required | The model interfaces (`Embedder`, `LLMInterfaceV2`), ontology types and the `GraphRAG` integration. It brings the `neo4j` driver, numpy and scipy. |
 | `graphdatascience` (>=2.4, <3), required | Declared for the Graph Data Science (GDS) features; it brings pandas and pyarrow. The core calls GDS through the store's own connection and does not import this client. |
 | `relate-db` (>=1.2), the `relate` extra | Embedded Relate. On PyPI with prebuilt wheels for macOS, Linux (x86_64, aarch64) and Windows; this repository's `uv.lock` pins 1.2.0. |
+| `httpx` (>=0.28, <1), the `nams` extra | The asynchronous HTTP client and sync transport. |
+| `starlette` (>=0.47, <2) and `uvicorn` (>=0.30, <1), the `server` extra | A reference sync server for one workspace. |
 | A model provider, optional | Whatever neo4j-graphrag's provider classes need, through its own extras, for example `pip install "neo4j-graphrag[openai]"`. |
 
 Importing `neo4j_agent_memory` loads neither `neo4j` nor `relate`; each store imports its engine when it is created.
+
+For hosted REST calls install the [optional HTTP client](docs/modules/ROOT/pages/how-to/connect-hosted-service.adoc).
+For an agent synchronizing a local cache, `neo4j_agent_memory.nams.NamsRemote` implements
+`neo4j_agent_memory.remote.MemoryRemote` over HTTP. The [reference sync server](docs/modules/ROOT/pages/how-to/run-reference-server.adoc)
+accepts only identification, full slice export and ordered journal replay over a single store.
+Keep bearer tokens behind TLS. Run `memory.flush()` yourself.
 
 ## Quickstart
 
@@ -658,7 +666,7 @@ When recovering an older graph snapshot, supply the current store or a newer gra
 ## Development
 
 ```bash
-make install   # uv sync --extra relate --extra tck
+make install   # uv sync --extra relate --extra tck --extra nams --extra server
 make test      # embedded Relate only; the Neo4j half skips
 ```
 

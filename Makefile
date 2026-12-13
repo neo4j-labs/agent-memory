@@ -9,8 +9,8 @@ help: ## List the available development targets
 	@awk 'BEGIN { FS = ":.*?## "; printf "neo4j-agent-memory 1.0 development targets\n\n" } \
 		/^[a-zA-Z0-9_-]+:.*?## / { printf "  %-24s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-install: ## Install the Python library, Relate, TCK and development dependencies
-	uv sync --extra relate --extra tck
+install: ## Install the Python library, all extras and development dependencies
+	uv sync --extra relate --extra tck --extra nams --extra server
 
 test: install ## Run the Python tests on embedded Relate (the Neo4j half skips)
 	NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest

@@ -432,11 +432,14 @@ relate = [
 [package.metadata]
 requires-dist = [
     { name = "graphdatascience", specifier = ">=2.4,<3" },
+    { name = "httpx", marker = "extra == 'nams'", specifier = ">=0.28,<1" },
     { name = "neo4j-agent-memory-tck", marker = "extra == 'tck'", git = "https://github.com/neo4j-labs/agent-memory-tck?rev=b8aa523f038a407f1008ddf724cc5a0618dded0f" },
     { name = "neo4j-graphrag", specifier = ">=1.24,<2" },
     { name = "relate-db", marker = "extra == 'relate'", specifier = ">=1.2" },
+    { name = "starlette", marker = "extra == 'server'", specifier = ">=0.47,<2" },
+    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.30,<1" },
 ]
-provides-extras = ["relate", "tck"]
+provides-extras = ["relate", "nams", "server", "tck"]
 
 [package.metadata.requires-dev]
 dev = [

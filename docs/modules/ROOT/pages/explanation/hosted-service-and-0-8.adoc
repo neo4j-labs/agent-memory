@@ -43,7 +43,7 @@ Adding a fulltext leg means new indexes and a different result type: every searc
 
 *Whose memory a call reads.*
 In 0.8, entities and facts take no user argument: they are shared by everyone who uses the database, and only some calls take a `user_identifier`.
-In 1.0 every read and write takes a `Scope`, and every query filters on it (xref:explanation/scope-and-isolation.adoc[]).
+The 1.0 `Memory` API takes a `Scope` for scoped reads and writes or binds the scope through a session (xref:explanation/scope-and-isolation.adoc[]).
 A scope cannot be added to some calls and not others without leaving holes, so it changed the signature of every call.
 
 *When processing happens.*
@@ -64,7 +64,7 @@ Each of these touches the stored graph as well as the API, so 1.0 also has a dif
 1.0 keeps the package's name and import name, `neo4j_agent_memory`, and the three namespaces of 0.8's client: `short_term` for conversations and messages, `long_term` for entities, facts and preferences, `reasoning` for traces, steps and tool calls.
 Within them, most method names are 0.8's: `add_message`, `get_conversation`, `search_messages`, `add_entity`, `add_fact`, `add_preference`, `start_trace`, `add_step`, `record_tool_call`, `complete_trace` and others.
 Most of them are also the names the conformance kit for agent memory uses (xref:how-to/conformance-kit.adoc[]).
-What did not survive is the client around them: `MemoryClient`, its settings and its backends.
+Direct database access goes through `Memory`. The optional `MemoryClient` is a new HTTP client with its own constructor and methods.
 
 === The schema, from the hosted service
 
@@ -90,7 +90,8 @@ It calls the models you give it and no others.
 The service is run for you and reached over the network: clients call its REST API or its MCP server, authenticate with API keys, and keep their data in workspaces, each with its own database.
 
 Version 0.8 joined the two in one client, with a switch between a Neo4j connection and the service.
-1.0 is only the library: it contains no client for the service, makes no HTTP requests of its own (the model objects you give it make theirs), and reads no API key.
+In 1.0, `Memory` manages the store directly. The `nams` extra provides a separate xref:how-to/connect-hosted-service.adoc[HTTP client] for the hosted REST API.
+The `server` extra runs a xref:how-to/run-reference-server.adoc[reference sync server]. It serves three sync endpoints for a single workspace.
 
 == What works with what
 
@@ -99,13 +100,13 @@ Version 0.8 joined the two in one client, with a switch between a Neo4j connecti
 |Combination |What happens
 
 |0.8 code on 1.0
-|Does not run: its imports fail. The calls are rewritten (xref:how-to/migrate-from-0-8.adoc[]).
+|Rewrite calls that rely on removed imports, settings or methods (xref:how-to/migrate-from-0-8.adoc[]).
 
 |A database 0.8 wrote, opened by 1.0
 |Refused, as far as was run: on a graph written on Relate in 0.8.0's shape, with the index names read from its source, `setup()` and `migrate()` raised `SchemaError` and changed nothing, and a write through a `Memory` raises `SchemaError` too, since such a graph has no schema record of 1.0's. The refusal holds because none of those indexes has one of the hosted service's index names or the name of a vector index of 1.0's schema (xref:how-to/migrate-from-0-8.adoc[]). What you keep is copied into a new store through 1.0's calls.
 
 |1.0 calling the hosted service's API
-|Not possible: 1.0 has no client for it. 0.8's `backend="nams"` has no counterpart.
+|Install the `nams` extra and use `MemoryClient`. The HTTP client has no `backend` setting.
 
 |A database the hosted service wrote, opened by 1.0
 |Recognised: `setup()` raises `UpgradeRequiredError`, every write through a `Memory` raises `SchemaError` and writes nothing until the store is migrated, and `migrate()` converts the store to the current schema version, changing the service's shared items, its messages, its aliases and its indexes on the way, and refusing, with a report, a store in which two nodes of one label share an id (xref:how-to/setup-and-checks.adoc[]). Reaching such a database means connecting to it directly, as to any Neo4j database. Whether the service goes on serving a store after `migrate()` has changed it is not something the service's documentation or these pages state; snapshot the store first (xref:how-to/snapshot-restore.adoc[]).
