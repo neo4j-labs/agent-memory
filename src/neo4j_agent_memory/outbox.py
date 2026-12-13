@@ -166,10 +166,12 @@ class Outbox:
     async def push(self, remote: MemoryRemote) -> PushReport:
         """Push pending entries to the source of the local slice."""
         from neo4j_agent_memory.slices import record
+        from neo4j_agent_memory._expiry import check
 
         memory = self._m
         memory._writable()
         async with memory._serial("outbox"):
+            await check(memory, maintenance=True)
             pending = await entries(memory, ["pending"])
             if not pending:
                 return PushReport()
@@ -206,7 +208,7 @@ async def pull(memory: Memory, remote: MemoryRemote, *, users: Sequence[str] = (
 
 
 async def apply(memory: Memory, principal: Principal, grants: Sequence[Grant],
-                entries: Sequence[JournalEntry], *, team_id: str | None = None) -> list[Ack]:
+                entries: Sequence[JournalEntry | dict], *, team_id: str | None = None) -> list[Ack]:
     """Replay a batch on the server using only the key's authenticated principal and grants."""
     from neo4j_agent_memory._replay import replay
 

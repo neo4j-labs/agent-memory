@@ -101,10 +101,15 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
 
 
 def _guard(memory, operation, fn):
+    from neo4j_agent_memory._expiry import check
+
     signature = inspect.signature(fn)
 
     @wraps(fn.__func__)
     async def guarded(self, *args, **kwargs):
+        await check(memory)
+        if operation is None:
+            return await fn(*args, **kwargs)
         bound = signature.bind(*args, **kwargs)
         return await dispatch(memory, operation, bound.arguments, fn)
 
@@ -113,11 +118,13 @@ def _guard(memory, operation, fn):
 
 def protect(memory: Memory, namespace: str, instance):
     """Keep original signatures and method binding for session and sync clients."""
-    for name in _OPERATIONS[namespace]:
-        fn = getattr(instance, name, None)
-        if fn is not None:
+    for name, method in inspect.getmembers(type(instance), inspect.iscoroutinefunction):
+        if name.startswith("_") or name in ("setup", "close"):
+            continue
+        operation = None
+        if name in _OPERATIONS[namespace]:
             operation = f"{namespace}.{name}" if namespace else name
-            setattr(instance, name, _guard(memory, operation, fn))
+        setattr(instance, name, _guard(memory, operation, getattr(instance, name)))
     return instance
 
 

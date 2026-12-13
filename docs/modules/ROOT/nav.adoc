@@ -18,6 +18,8 @@
 ** xref:how-to/read-only.adoc[Open a memory read-only]
 ** xref:how-to/snapshot-restore.adoc[Snapshot and restore a memory]
 ** xref:how-to/migrate-from-0-8.adoc[Migrate from version 0.8]
+** xref:how-to/connect-hosted-service.adoc[Connect to the hosted service]
+** xref:how-to/run-reference-server.adoc[Run the reference sync server]
 * Writing
 ** xref:how-to/store-messages.adoc[Store messages]
 ** xref:how-to/write-entities-facts-preferences.adoc[Write entities, facts and preferences]

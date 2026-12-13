@@ -65,6 +65,7 @@ from neo4j_agent_memory import tools as nam_tools
 from neo4j_agent_memory.config import MemoryConfig
 from neo4j_agent_memory.namespaces import _args as nam_args
 from neo4j_agent_memory import slices as nam_slices
+from neo4j_agent_memory import outbox as nam_outbox
 
 HERE = Path(__file__).resolve().parent
 NOTES = HERE / "api_reference_notes.toml"
@@ -334,6 +335,7 @@ def _namespaces() -> dict[str, type]:
                     if alias.name.endswith("Memory"):
                         out[attribute] = getattr(importlib.import_module(node.module), alias.name)
     out["slices"] = nam_slices.Slices
+    out["outbox"] = nam_outbox.Outbox
     return out
 
 
@@ -393,7 +395,7 @@ def inventory() -> dict[str, list[Entry]]:
     result_classes = [cls for name, cls in vars(nam_models).items()
                       if isinstance(cls, type) and cls.__module__ == nam_models.__name__ and name in exported]
     result_classes.append(nam.SchemaStatus)
-    result_classes.extend((nam_slices.SliceBudget, nam_slices.SliceInfo))
+    result_classes.extend((nam_slices.SliceBudget, nam_slices.SliceInfo, nam_outbox.JournalEntry, nam_outbox.PushReport))
     for cls in result_classes:
         entry = Entry(cls.__name__, "class", "results", anchor(cls.__name__), cls, title=cls.__name__)
         _add_dataclass_members(entry, cls, "results")

@@ -4,7 +4,7 @@ the modules that are gone, and a name that still imports but means something els
 import importlib
 
 # tag::names[]
-for name in ["MemoryClient", "MemorySettings", "connect", "NamsSettings"]:
+for name in ["MemorySettings", "connect", "NamsSettings"]:
     try:
         exec(f"from neo4j_agent_memory import {name}")
     except ImportError as error:
@@ -12,7 +12,7 @@ for name in ["MemoryClient", "MemorySettings", "connect", "NamsSettings"]:
 # end::names[]
 
 # tag::modules[]
-for module in ["neo4j_agent_memory.integrations.langchain", "neo4j_agent_memory.mcp", "neo4j_agent_memory.nams"]:
+for module in ["neo4j_agent_memory.integrations.langchain", "neo4j_agent_memory.mcp"]:
     try:
         importlib.import_module(module)
     except ImportError as error:

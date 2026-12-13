@@ -217,3 +217,78 @@ async def test_documented_token_file_and_start_command(tmp_path, monkeypatch):
     await asyncio.to_thread(reference_server.main)
     assert len(served) == 1 and served[0].startswith("store:")
 
+
+
+async def test_journal_replay_uses_token_identity_and_permissions(store, config, tmp_path):
+    from dataclasses import replace
+    from test_replay import SCOPE, event
+
+    memory = await server(store, config)
+    fact = await memory.long_term.add_fact(SCOPE, "Museum", "opens", "daily")
+    delete = event(1, "forget_memory", identifier=fact.identifier, reason="user_request")
+    valid = event(2, cid="allowed")
+    agent = event(3, cid="other-agent")
+    user = event(4, cid="other-user")
+    app = create_app(memory, _file(tmp_path))
+    async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+        replies = await remote.push([
+            delete, valid, replace(agent, scope=dict(agent.scope, agent_id="other")),
+            replace(user, scope=dict(user.scope, user_id="lee")),
+        ])
+        assert replies == [Ack("1", "rejected", "forbidden"), Ack("2", "applied"),
+                           Ack("3", "rejected", "forbidden"), Ack("4", "rejected", "forbidden")]
+        assert await remote.push([valid]) == [Ack("2", "duplicate")]
+    assert await memory.lookup(SCOPE, fact.identifier)
+    rows = await store.read("MATCH (m:Message) RETURN m.id AS id, m.agentId AS agent", {})
+    assert rows == [{"id": "m2", "agent": "desk"}]
+
+    async with httpx.AsyncClient(base_url=URL, headers=AUTH, transport=httpx.ASGITransport(app)) as http:
+        response = await http.post("/v1/journal", json=[
+            dict(event(5).to_dict(), origin="injected"), dict(event(6).to_dict(), state="applied"), valid.to_dict(),
+        ])
+        assert response.status_code == 400  # out-of-order, refuse the whole batch
+        response = await http.post("/v1/journal", json=[
+            valid.to_dict(), dict(event(5).to_dict(), origin="injected"), dict(event(6).to_dict(), state="applied"),
+        ])
+        assert response.json() == [Ack("2", "duplicate").to_dict(), Ack("5", "rejected", "invalid").to_dict(),
+                                   Ack("6", "rejected", "invalid").to_dict()]
+
+
+async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store, config, tmp_path):
+    from neo4j_agent_memory import Memory
+    from neo4j_agent_memory.stores import RelateStore
+    from test_journal import RUN
+    from test_slices_export import NOW
+
+    memory = await server(store, config)
+    path = _file(tmp_path)
+    app = create_app(memory, path)
+    cache = Memory(await RelateStore.open(tmp_path / "cache.rl"), config=config.with_values({
+        "local.enabled": True, "outbox.enabled": True, "agents.enabled": True,
+    }), clock=lambda: NOW)
+    try:
+        await cache.setup()
+        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
+            await cache.slices.pull(remote, users=["sam"])
+        await cache.remember(RUN, [{"role": "user", "content": "a local note"}])
+        [pending] = await outbox.entries(cache, ["pending"])
+        _file(tmp_path, "")
+        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(create_app(memory, path))) as remote:
+            with pytest.raises(RemoteError) as exc:
+                await cache.outbox.push(remote)
+            assert exc.value.status == 401
+            with pytest.raises(RemoteError) as exc:
+                await remote.push([pending])
+            assert exc.value.status == 401
+        assert await outbox.entries(cache, ["pending"]) == [pending]
+        _file(tmp_path, FILE.replace("user:sam", "user:alex").replace("team:red", "team:blue"))
+        async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(create_app(memory, path))) as remote:
+            report = await cache.outbox.push(remote)
+            assert report.rejected == 1
+            [rejected] = await cache.outbox.rejected()
+            assert rejected.id == pending.id and rejected.error == "forbidden"
+            info = await remote.pull(PullRequest(), tmp_path / "new-slice")
+            assert "team:red" not in info.spaces and "team:blue" in info.spaces
+        assert not await store.read("MATCH (m:Message) RETURN m.id AS id", {})
+    finally:
+        await cache.close()

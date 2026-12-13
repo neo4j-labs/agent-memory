@@ -4025,7 +4025,7 @@ TOMBSTONE_RECORD = (
 WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
 
 JOURNAL_APPEND = (
-    "MERGE (counter:PipelineMeta {id:'journal:seq', workspaceId:''}) "
+    "MERGE (counter:PipelineMeta {id:$counterId, workspaceId:''}) "
     "SET counter.seq=coalesce(counter.seq,0)+1 WITH counter "
     "CREATE (j:JournalEntry) SET j += $entry, j.seq=counter.seq"
 )

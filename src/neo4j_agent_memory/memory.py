@@ -216,6 +216,10 @@ class Memory:
         """Create the schema on an empty store, or verify it (schema.setup)."""
         status = await _schema.setup(self.store, self.config, read_only=self.read_only)
         self.origin = await _schema.current.read_origin(self.store)
+        if self.config.local.enabled:
+            from neo4j_agent_memory._expiry import check
+
+            await check(self, maintenance=True)
         if self.config.agents.enabled:
             retired = await self._read("MATCH (a:Agent {status: 'deleted'}) RETURN a.id AS id", {})
             self._retired_agents = {row["id"] for row in retired}

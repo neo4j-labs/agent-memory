@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository. Source code and tests are
 
 ## Repository status
 
-This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and root `examples/` tree are not part of this implementation. Do not reintroduce them or cite their documentation.
+This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and root `examples/` tree are not part of this implementation. Do not reintroduce them or cite their documentation. Version 1.0 uses the name `MemoryClient` for its optional HTTP-only REST client. Keep `nams` and `server` imports lazy, and exercise requests with mock transports or an in-process ASGI application.
 
 W0 Foundations and W1 Workbench core are implemented through PR #471. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
 
@@ -28,7 +28,7 @@ The Python and TypeScript packages share no build environment. Do not describe t
 Use Python 3.13 (`.python-version`) and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-make install                 # uv sync --extra relate --extra tck
+make install                 # uv sync --extra relate --extra tck --extra nams --extra server
 make test                    # whole Python suite on embedded Relate
 make test-library            # library suite through the CI runner
 make test-tck                # compliance kit through the CI runner

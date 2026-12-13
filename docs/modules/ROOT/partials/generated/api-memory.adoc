@@ -173,6 +173,10 @@ Creates the memory. Nothing is read or written until the first call; call `setup
 |`+RunsMemory+`
 |Conversation runs with `agents.enabled`. See xref:reference/namespaces.adoc#api-runs[`memory.runs`].
 
+|[[api-memory-outbox]]`outbox`
+|`+Outbox+`
+|Manage pending local operations and inspect failed writes. Requires both `local.enabled` and `outbox.enabled`.
+
 |[[api-memory-agents]]`agents`
 |`+AgentsMemory+`
 |Agent records and criteria with `agents.enabled`. See xref:reference/namespaces.adoc#api-agents[`memory.agents`].
@@ -307,6 +311,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |The embedder returned a vector whose length is not `embedding.dimensions`.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
 |A message names a step outside this conversation.
@@ -1045,6 +1052,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|A local cache cannot perform this operation or the write is outside its slice.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The `Memory` is read-only.
