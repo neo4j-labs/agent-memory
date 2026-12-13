@@ -2,7 +2,7 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-draft: 2
+:schema-draft: 3
 :schema-label-count: 23
 :schema-written-label-count: 22
 :schema-relationship-type-count: 44
@@ -1207,11 +1207,6 @@ Written: By `learn()` while `learn.enabled` is on.
 |ZONED DATETIME
 |always
 |When it was last written.
-
-|`namespace`
-|STRING
-|never: reserved
-|Not written today; the skill vector index can filter on it.
 
 |===
 
@@ -2756,7 +2751,7 @@ Two live entities of one user that link prediction suggests are related, from th
 |`idx_skill_embedding`
 |`Skill`
 |`embedding`
-|`namespace`
+|
 |1536
 |cosine
 

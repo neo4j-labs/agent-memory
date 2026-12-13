@@ -2,7 +2,7 @@
 // trace". The statements under each step are recorded by docs/tools/record_steps.py from the script
 // it names: edit the caption, not the statements, and record again.
 // step agent.py: agent.py: one call of plan_day_trip() is one trace, with one step for each call of a tool-wrapped function (four), each step with its tool call and the shared Tool node; the failed booking is a call with status error, and pay's call stores no arguments and no result.
-CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 2, schemaVersion: 2, workspaceId: ""}),
+CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 3, schemaVersion: 2, workspaceId: ""}),
        (n1:Conversation {createdAt: datetime('2026-12-10T22:12:54.720161Z'), id: "day-trip", updatedAt: datetime('2026-12-10T22:12:54.720161Z'), userId: "bob"}),
        (n2:ReasoningTrace {completedAt: datetime('2026-12-10T22:12:54.729546Z'), conversationId: "day-trip", id: "c4eab34d-875e-57fe-83d3-30f25b15a3b2", outcome: "Booked two tickets for Pena Palace on 13 May (PP-4471).", startedAt: datetime('2026-12-10T22:12:54.720161Z'), success: true, task: "Book Pena Palace in Sintra for 12 May", updatedAt: datetime('2026-12-10T22:12:54.729546Z'), userId: "bob"}),
        (n3:AgentStep {conversationId: "day-trip", createdAt: datetime('2026-12-10T22:12:54.721801Z'), id: "f8a43fc9-6e15-5da4-a7f6-32443ae6e100", stepNumber: 1, traceId: "c4eab34d-875e-57fe-83d3-30f25b15a3b2"}),

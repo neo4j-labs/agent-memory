@@ -32,11 +32,11 @@ def statement_name(statement: str) -> str:
 # --- setup() -------------------------------------------------------------------
 
 
-CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_RECORD = {"schemaVersion": 2, "schemaDraft": 3, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 
 
 async def test_setup_on_an_empty_store_creates_schema_version_2(store, config):
-    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 2, with every
+    """ADR 0241: an empty store gets version 2's draft, recorded as version 2, draft 3, with every
     key's constraint in place of NAMS's range index on the same property (ADR 0242)."""
     status = await setup(store, config)
 
@@ -138,7 +138,7 @@ async def test_the_status_reports_the_recorded_model_when_none_is_configured(sto
 
 
 async def test_setup_refuses_leftover_vector_indexes_of_another_size(store, config):
-    await store.write(v1.scoped_vector_index_statements(DIM * 2)[-1], {})  # idx_skill_embedding, wrong size
+    await store.write(v2.SKILL_VECTOR.statement(DIM * 2), {})  # idx_skill_embedding, wrong size
     with pytest.raises(EmbeddingMismatchError, match="idx_skill_embedding"):
         await setup(store, config)
     assert await record(store) is None

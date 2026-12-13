@@ -2,7 +2,7 @@
 // The statements under each step are recorded by docs/tools/record_steps.py from the script the
 // step names: edit the captions, not the statements, and record again.
 // step remember.py: remember.py: setup() records the schema in a PipelineMeta node, and remember() stores Alice's conversation and its four messages.
-CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 2, schemaVersion: 2, workspaceId: ""}),
+CREATE (n0:PipelineMeta {embeddingDimensions: 1536, id: "schema", schemaDraft: 3, schemaVersion: 2, workspaceId: ""}),
        (n1:Conversation {createdAt: datetime('2026-12-10T22:12:53.582046Z'), id: "trip-planning", updatedAt: datetime('2026-12-10T22:12:53.582046Z'), userId: "alice"}),
        (n2:Message {content: "I'm planning a trip to Lisbon in May with my partner Bob.", conversationId: "trip-planning", createdAt: datetime('2026-12-10T22:12:53.582046Z'), extractionStatus: "pending", id: "alice-trip-1", index: 0, ingestedAt: datetime('2026-12-10T22:12:53.582046Z'), metadata: "{}", role: "user", userId: "alice"}),
        (n3:Message {content: "Lovely. What budget do you have in mind?", conversationId: "trip-planning", createdAt: datetime('2026-12-10T22:12:53.582046Z'), extractionStatus: "pending", id: "alice-trip-2", index: 1, ingestedAt: datetime('2026-12-10T22:12:53.582046Z'), metadata: "{}", role: "assistant", userId: "alice"}),

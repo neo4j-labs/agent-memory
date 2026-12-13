@@ -1,4 +1,4 @@
-"""Schema version 2 (draft 2): its objects, the constraints and indexes it adds to version 1, the
+"""Schema version 2 (draft 3): its objects, the constraints and indexes it adds to version 1, the
 step that migrates a version 1 store, and the draft rule, on both backends."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from support.schema_stores import (
     contents, make_version_1_store, provision_like_nams, record, schema_snapshot, write_record,
 )
 
-CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 2, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
+CURRENT_DRAFT = {"schemaVersion": 2, "schemaDraft": 3, "embeddingModel": "test-embedder", "embeddingDimensions": DIM}
 # NAMS's range indexes on a key, which version 2's constraints replace.
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
@@ -41,8 +41,8 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
 
-@pytest.mark.parametrize("draft, refused", [(2, False), (True, True), (2.0, True), ("2", True), (None, True), (1, True)])
-def test_only_the_integer_draft_2_is_this_librarys_draft(draft, refused):
+@pytest.mark.parametrize("draft, refused", [(3, False), (True, True), (3.0, True), ("3", True), (None, True), (1, True)])
+def test_only_the_integer_draft_3_is_this_librarys_draft(draft, refused):
     assert (v2.draft_refusal(2, draft) is not None) is refused
     assert v2.draft_refusal(1, draft) is None and v2.draft_refusal(3, draft) is None
 
@@ -58,7 +58,7 @@ def test_version_2_is_version_1_with_each_keys_index_replaced_and_seven_indexes_
 
 
 def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
-    statements = v2.upgrade_from_v1_statements()
+    statements = v2.upgrade_from_v1_statements(DIM)
     assert statements[:2] == (
         "DROP INDEX idx_conversation_id IF EXISTS",
         "CREATE CONSTRAINT conversation_id IF NOT EXISTS FOR (c:Conversation) REQUIRE c.id IS UNIQUE",
@@ -69,7 +69,7 @@ def test_the_step_drops_each_replaced_index_before_creating_its_constraint():
         "CREATE FULLTEXT INDEX idx_reasoningtrace_task_fulltext IF NOT EXISTS FOR (rt:ReasoningTrace) ON EACH [rt.task]",
     )
     drops = [s.split()[2] for s in statements if s.startswith("DROP INDEX")]
-    assert set(drops) == REPLACED and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
+    assert set(drops) == REPLACED | {"idx_skill_embedding"} and all(s.startswith(("DROP INDEX", "CREATE ")) for s in statements)
     assert [m.source for m in MIGRATIONS] == [0, 1] and MIGRATIONS[-1].target == 2
 
 
@@ -219,7 +219,7 @@ async def aliases(store) -> list[tuple]:
     return [(row["norm"], row["id"], row["userId"]) for row in rows]
 
 
-async def test_migrate_brings_a_version_1_store_to_draft_2_and_keeps_every_row(store, config):
+async def test_migrate_brings_a_version_1_store_to_draft_3_and_keeps_every_row(store, config):
     await make_version_1_store(store)
     before = await contents(store)
     with pytest.raises(UpgradeRequiredError, match=r"schema version 1") as raised:
@@ -360,7 +360,7 @@ async def test_an_interrupted_step_is_finished_by_migrate(store, config, nth):
     assert (await setup(store, config)).action == "verified"
 
 
-async def test_a_store_at_draft_2_is_current_and_left_as_it_is(store, config):
+async def test_a_store_at_draft_3_is_current_and_left_as_it_is(store, config):
     await setup(store, config)
     before = await schema_snapshot(store)
     status = await migrate(store, config)
@@ -368,7 +368,7 @@ async def test_a_store_at_draft_2_is_current_and_left_as_it_is(store, config):
     assert await schema_snapshot(store) == before
 
 
-@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (1, "draft 1"), (3, "draft 3")])
+@pytest.mark.parametrize("draft, found", [(None, "no draft number"), (0, "draft 0"), (1, "draft 1"), (2, "draft 2"), (4, "draft 4")])
 async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, config, draft, found):
     """ADR 0241: a store recorded at version 2 with another draft, older, newer or none, is refused by
     setup() (read-only or not) and migrate(), naming a rebuild, and nothing is changed."""
@@ -379,12 +379,12 @@ async def test_a_store_at_another_draft_is_refused_and_left_as_it_is(store, conf
                  lambda: migrate(store, config)):
         with pytest.raises(UpgradeRequiredError) as raised:
             await call()
-        assert f"schema version 2 with {found}" in raised.value.found and "draft 2" in raised.value.found
+        assert f"schema version 2 with {found}" in raised.value.found and "draft 3" in raised.value.found
         assert raised.value.required.startswith("rebuild the store")
     assert await schema_snapshot(store) == before
 
 
-async def test_a_store_nams_provisioned_reaches_draft_2_and_nams_ddl_then_changes_nothing(store, config):
+async def test_a_store_nams_provisioned_reaches_draft_3_and_nams_ddl_then_changes_nothing(store, config):
     """ADR 0252's hosted-service store: migrate() runs both steps; NAMS's aliases get their keys; and
     NAMS's own DDL, run again afterwards (`IF NOT EXISTS`), creates nothing on either engine."""
     await provision_like_nams(store)
@@ -460,9 +460,9 @@ async def test_a_write_into_a_version_1_store_is_refused_and_reads_still_work(st
 
 
 @pytest.mark.parametrize("record, found, needed", [
-    ({"schemaDraft": 3}, "The store is at schema version 2 with draft 3, and this library's is draft 2; nothing was written",
+    ({"schemaDraft": 4}, "The store is at schema version 2 with draft 4, and this library's is draft 3; nothing was written",
      "rebuild the store"),
-    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 2; "
+    ({"schemaDraft": None}, "The store is at schema version 2 with no draft number, and this library's is draft 3; "
      "nothing was written", "rebuild the store"),
     ({"schemaVersion": 3, "schemaDraft": None}, "The store is at schema version 3, newer than this library's 2; "
      "nothing was written", "a release of neo4j-agent-memory that supports schema version 3"),
@@ -480,3 +480,31 @@ async def test_a_write_into_a_store_at_another_draft_or_a_newer_version_is_refus
         assert (await memory.search("Ada", Scope("u1"))).hits == ()
     finally:
         await reopened.close()
+
+
+async def test_migration_retires_skill_namespaces_in_batches(store, config, caplog, monkeypatch):
+    await make_version_1_store(store)
+    monkeypatch.setattr(v2, "BACKFILL_BATCH", 1)
+    await store.write(
+        "CREATE (:Skill {id:'personal', userId:'alice', namespace:'private', status:'published', "
+        "name:'Itinerary', description:'Check travel dates', publishedVersionId:'v1'}), "
+        "(:Skill {id:'draft', userId:'alice', namespace:'work', status:'draft', name:'Itinerary'}), "
+        "(:SkillVersion {id:'v1'})-[:HAS_STEP]->(:SkillStep {id:'step', position:1, name:'Confirm dates'})", {})
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding", "namespace")
+
+    await migrate(store, config)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)
+    assert not await store.read("MATCH (s:Skill) WHERE s.namespace IS NOT NULL RETURN s.id", {})
+    assert sorted(m for m in caplog.messages if "Skill.namespace" in m) == [
+        "Retired Skill.namespace for id='draft' userId='alice' namespace='work'",
+        "Retired Skill.namespace for id='personal' userId='alice' namespace='private'",
+    ]
+    memory = Memory(store, config=config)
+    own = await memory.recall_procedures("Itinerary", Scope("alice", "another"))
+    assert own.sections[0].lines[0].sources == ("personal", "v1")
+    assert not (await memory.recall_procedures("Itinerary", Scope("bob"))).sections
+
+
+async def test_fresh_skill_vector_index_has_no_namespace_filter(store, config):
+    await setup(store, config)
+    assert dict((await schema_snapshot(store))["vector_properties"])["idx_skill_embedding"] == ("embedding",)
