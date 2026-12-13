@@ -252,3 +252,9 @@ include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.get]
 include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.compare]
 
 include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.export]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.head]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.apply]
+
+include::partial$generated/api-namespaces.adoc[tag=Slices.pull]

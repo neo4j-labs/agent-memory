@@ -18,7 +18,7 @@ FORMAT = "neo4j-agent-memory-slice"
 VERSION = 1
 COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "tombstone": "tombstones",
           "withdrawal": "withdrawals", "erasure": "erasures"}
-RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace"}
+RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +73,7 @@ def _default(value: Any) -> dict:
     raise LocalStoreError("only timezone-aware timestamps are supported in a slice")
 
 
-def encoded(record: dict) -> bytes:
+def encoded(record: dict | list) -> bytes:
     return (json.dumps(record, default=_default, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
             + "\n").encode("utf-8")
 

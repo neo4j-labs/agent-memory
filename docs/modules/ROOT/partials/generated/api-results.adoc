@@ -757,7 +757,7 @@ One readable revision of the requested memory.
 
 |[[api-lookupresult-origin]]`origin`
 |`+str+`
-|The origin of the store holding this memory.
+|The exporting server's origin for a pulled item, otherwise the store's own origin.
 
 |[[api-lookupresult-space]]`space`
 |`+str \| None+`
@@ -2925,3 +2925,109 @@ What `setup()` or `migrate()` found and did.
 
 // end::SchemaStatus.head[]
 // end::SchemaStatus[]
+
+// tag::SliceBudget[]
+// tag::SliceBudget.head[]
+[#api-slicebudget]
+== `SliceBudget`
+
+`SliceBudget`, from `neo4j_agent_memory.slices`: a frozen dataclass.
+
+Limits the workspace items selected by an export.
+
+.Fields of `SliceBudget`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-slicebudget-max-items]]`max_items`
+|`+int+`
+|Maximum number of workspace nodes in the budgeted selection.
+
+|[[api-slicebudget-max-bytes]]`max_bytes`
+|`+int+`
+|Maximum encoded bytes of these nodes and links among them.
+
+|===
+
+// end::SliceBudget.head[]
+// end::SliceBudget[]
+
+// tag::SliceInfo[]
+// tag::SliceInfo.head[]
+[#api-sliceinfo]
+== `SliceInfo`
+
+`SliceInfo`, from `neo4j_agent_memory.slices`: a frozen dataclass.
+
+The scope, lifetime and counts for one completed transfer.
+
+.Fields of `SliceInfo`
+[cols="2,3,7",options="header"]
+|===
+|Field |Type |Meaning
+
+|[[api-sliceinfo-slice-id]]`slice_id`
+|`+str+`
+|Unique id of this export.
+
+|[[api-sliceinfo-agent-id]]`agent_id`
+|`+str+`
+|The agent whose private items the slice can hold.
+
+|[[api-sliceinfo-users]]`users`
+|`+tuple[str, ...]+`
+|Named end users.
+
+|[[api-sliceinfo-spaces]]`spaces`
+|`+tuple[str, ...]+`
+|The exact workspace, agent, team and personal spaces selected.
+
+|[[api-sliceinfo-issued-at]]`issued_at`
+|`+datetime+`
+|When the server issued this slice.
+
+|[[api-sliceinfo-expires-at]]`expires_at`
+|`+datetime+`
+|Last instant of validity, exclusive.
+
+|[[api-sliceinfo-nodes]]`nodes`
+|`+int+`
+|Number of graph nodes transferred.
+
+|[[api-sliceinfo-relationships]]`relationships`
+|`+int+`
+|Number of graph relationships transferred.
+
+|[[api-sliceinfo-withdrawn]]`withdrawn`
+|`+tuple[str, ...]+`
+|Pinned ids that could no longer be obtained with these permissions.
+
+|[[api-sliceinfo-complete]]`complete`
+|`+bool+`
+|True for a complete file, including a budget-limited selection.
+
+|[[api-sliceinfo-origin]]`origin`
+|`+str+`
+|The exporting store's origin.
+
+|[[api-sliceinfo-tombstones]]`tombstones`
+|`+int+`
+|Number of memory and revision deletions.
+
+|[[api-sliceinfo-withdrawals]]`withdrawals`
+|`+int+`
+|Number of withdrawals from shared spaces.
+
+|[[api-sliceinfo-erasures]]`erasures`
+|`+int+`
+|Number of whole-user erasure records.
+
+|[[api-sliceinfo-push-report]]`push_report`
+|`+Any+`
+|The preceding push's report when a pull supplies one.
+
+|===
+
+// end::SliceInfo.head[]
+// end::SliceInfo[]

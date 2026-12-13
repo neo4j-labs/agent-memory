@@ -23,6 +23,7 @@
 text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]
 review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
+slices = "Select a slice or refresh a local copy. See xref:how-to/pull-and-push.adoc[]."
 ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
 run_sets = "Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`]."
 verdicts = "Human and model assessments with `agents.enabled`. See xref:reference/namespaces.adoc#api-verdicts[`memory.verdicts`]."
@@ -52,6 +53,7 @@ llm = "A chat model with the neo4j-graphrag LLM shape (an `ainvoke` coroutine), 
 calls = "A `ModelCaller` from `neo4j_agent_memory.model_calls`, which sends every embedding and LLM call through a cache and records its usage in a ledger. `None`: no cache and no ledger."
 clock = "A function that returns the current time as a timezone-aware `datetime`, used for every time the library writes. `None`: the system clock, in UTC."
 ["Memory.__init__".raises]
+LocalStoreError = "A Neo4j server store was supplied for an embedded local cache."
 StoreError = "The store declares a `read_only` that is not a bool."
 TypeError = "`store` does not have the `GraphStore` methods."
 ConfigError = "`embedder` has neither `embed_query` nor `async_embed_query`; `llm` has no `ainvoke`; or `llm` is an empty mapping, or a mapping with a key that is not a non-empty string or a value with no `ainvoke`."
@@ -174,8 +176,9 @@ returns = "One `LookupResult` for each visible current head, or a single result 
 scope = "Whose memory to read. Omit this parameter on a session."
 identifier = "The public identifier of the memory, such as `fact.identifier`."
 rev = "A specific held revision, or `None` for the current heads."
-origin = "The expected store origin. Omit it to use the current store."
+origin = "The expected origin. A pulled item keeps its server's origin. Omit this argument to accept the visible item's origin."
 ["Memory.lookup".raises]
+LocalStoreError = "The cache has conflicting slice records."
 ConfigError = "An agent, team or wide scope requires agents to be enabled."
 ValueError = "A scope names an invalid space."
 NotFoundError = "The identifier or revision is unavailable, forgotten, unreadable or from another origin."
@@ -1072,7 +1075,7 @@ identifier = "The public identifier, stable across revisions."
 rev = "The revision returned."
 parent_revs = "The revisions it directly replaces, empty for a first revision."
 rev_at = "When this revision was written, when known."
-origin = "The origin of the store holding this memory."
+origin = "The exporting server's origin for a pulled item, otherwise the store's own origin."
 space = "The routing key with agents enabled, otherwise `None`."
 conflict = "A shared id for concurrent heads, or `None`."
 provenance = "The writer of this revision and the item's ownership fields."
@@ -3053,3 +3056,53 @@ nodes = "All nodes excluding `PipelineMeta`."
 relationships = "All relationships."
 indexes = "Index count including constraint-backed indexes."
 by_label = "Node count for each label. A node with multiple labels contributes once to each."
+
+[LocalStoreError]
+text = "The file failed validation, a local operation would change a pulled item, or the write is outside the slice's authority."
+
+[SliceBudget]
+text = "Limits the workspace items selected by an export."
+[SliceBudget.fields]
+max_items = "Maximum number of workspace nodes in the budgeted selection."
+max_bytes = "Maximum encoded bytes of these nodes and links among them."
+
+[SliceInfo]
+text = "The scope, lifetime and counts for one completed transfer."
+[SliceInfo.fields]
+slice_id = "Unique id of this export."
+agent_id = "The agent whose private items the slice can hold."
+users = "Named end users."
+spaces = "The exact workspace, agent, team and personal spaces selected."
+issued_at = "When the server issued this slice."
+expires_at = "Last instant of validity, exclusive."
+nodes = "Number of graph nodes transferred."
+relationships = "Number of graph relationships transferred."
+withdrawn = "Pinned ids that could no longer be obtained with these permissions."
+complete = "True for a complete file, including a budget-limited selection."
+origin = "The exporting store's origin."
+tombstones = "Number of memory and revision deletions."
+withdrawals = "Number of withdrawals from shared spaces."
+erasures = "Number of whole-user erasure records."
+push_report = "The preceding push's report when a pull supplies one."
+
+[Slices]
+text = "Refresh a local Relate store. The server exports through a session with the authenticated agent and its permissions."
+
+["Slices.apply"]
+text = "Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file."
+returns = "The slice's scope and counts."
+["Slices.apply".params]
+path = "Path of a completed slice."
+["Slices.apply".raises]
+ConfigError = "Local mode is off."
+LocalStoreError = "The slice is invalid, expired, for another server or agent, or no newer than the held one."
+ValueError = "The clock returned a timestamp without a time zone."
+
+["Slices.pull"]
+text = "Push pending writes, then refresh the agent's local cache."
+returns = "Slice details and the preceding push's report."
+["Slices.pull".params]
+remote = "An authenticated memory remote."
+users = "End users to include in the refresh."
+budget = "Limits on the workspace selection. Omit for the server defaults."
+personal_vectors = "Request embeddings for personal content as well."

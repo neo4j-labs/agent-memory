@@ -6296,3 +6296,110 @@ A coroutine: call it with `await`.
 
 // end::AgentsMemory.delete[]
 // end::AgentsMemory[]
+
+// tag::Slices[]
+// tag::Slices.head[]
+[#api-slices]
+== `memory.slices`
+
+Class `Slices`, reached as `memory.slices`.
+
+Refresh a local Relate store. The server exports through a session with the authenticated agent and its permissions.
+
+// end::Slices.head[]
+
+// tag::Slices.apply[]
+[#api-slices-apply]
+=== `apply()`
+
+[source,python]
+----
+async def memory.slices.apply(path: str | Path) -> SliceInfo
+----
+
+Validate a file before replacing cached nodes and derived results in one transaction. A successful apply deletes the file.
+
+A coroutine: call it with `await`.
+
+.Parameters of `apply()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+path+`
+|`+str \| Path+`
+|required
+|Path of a completed slice.
+
+|===
+
+*Returns* `+SliceInfo+`. The slice's scope and counts.
+
+.Errors `apply()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Local mode is off.
+
+|xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
+|The slice is invalid, expired, for another server or agent, or no newer than the held one.
+
+|`ValueError`
+|The clock returned a timestamp without a time zone.
+
+|===
+
+// end::Slices.apply[]
+
+// tag::Slices.pull[]
+[#api-slices-pull]
+=== `pull()`
+
+[source,python]
+----
+async def memory.slices.pull(
+    remote,
+    *,
+    users: Sequence[str] = (),
+    budget: SliceBudget | None = None,
+    personal_vectors: bool = False,
+) -> SliceInfo
+----
+
+Push pending writes, then refresh the agent's local cache.
+
+A coroutine: call it with `await`.
+
+.Parameters of `pull()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+remote+`
+|`++`
+|required
+|An authenticated memory remote.
+
+|`+users+` (keyword only)
+|`+Sequence[str]+`
+|`+()+`
+|End users to include in the refresh.
+
+|`+budget+` (keyword only)
+|`+SliceBudget \| None+`
+|`+None+`
+|Limits on the workspace selection. Omit for the server defaults.
+
+|`+personal_vectors+` (keyword only)
+|`+bool+`
+|`+False+`
+|Request embeddings for personal content as well.
+
+|===
+
+*Returns* `+SliceInfo+`. Slice details and the preceding push's report.
+
+// end::Slices.pull[]
+// end::Slices[]

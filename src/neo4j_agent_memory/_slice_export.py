@@ -160,6 +160,8 @@ class _Selection:
                 props = row["props"]
                 if "sourceMessages" in props:
                     props["sourceMessages"] = [i for i in props["sourceMessages"] if ("Message", i) in self.nodes]
+                allowed = RELATIONSHIPS.get(kind, RELATIONSHIPS["RELATED_TO"])
+                row["props"] = {k: v for k, v in props.items() if k in allowed}
                 self.links.append((source, target, dict(t="rel", sourceLabel=source_label, targetLabel=target_label, **row)))
                 if kind in ("HAS_VERSION", "HAS_COMPONENT") or (kind == "HAS_STEP" and source_label == "SkillVersion"):
                     self.parts[source].add(target)
@@ -216,9 +218,11 @@ class _Selection:
             included.difference_update(self.parts[root] - org)
         included.update(taken)
         found = set()
+        wanted = set(pinned)
         for k, r in self.nodes.items():
-            if k[1] in pinned or r["props"].get("identifier") in pinned:
-                found.add(k[1] if k[1] in pinned else r["props"]["identifier"])
+            matched = wanted.intersection((k[1], r["props"].get("identifier")))
+            if matched:
+                found.update(matched)
                 included.update(self.closure(k))
         records = [self.nodes[k] for k in sorted(taken)] + [self.nodes[k] for k in sorted(included - taken)]
         records += [r for a, b, r in self.links if a in included and b in included]

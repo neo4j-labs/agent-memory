@@ -10,7 +10,7 @@ from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._slice_format import (
-    COUNTS, SliceBudget, SliceInfo, encoded, info, read, require, string, timestamp,
+    COUNTS, SliceBudget, SliceInfo, _object, encoded, info, read, require, string, timestamp,
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
@@ -220,9 +220,11 @@ def _merge_links(links: dict) -> list:
     ops = []
     for (source, target, repeatable), rows in groups.items():
         # Only checked label constants enter query text. The type is always data.
-        query = Q.snapshot_relationships_write(source, target)
         ident = " {id:row.props.id}" if repeatable else ""
-        query = query.replace("CREATE (a)-[r:$(row.type)]", f"MERGE (a)-[r:$(row.type){ident}]")
+        require(source in LABELS and target in LABELS, "invalid link endpoint")
+        query = (f"UNWIND $rows AS row MATCH (a:{source} {{{Q.snapshot_key(source)}: row.source}}), "
+                 f"(b:{target} {{{Q.snapshot_key(target)}: row.target}}) "
+                 f"MERGE (a)-[r:$(row.type){ident}]->(b) SET r += row.props")
         ops.append((query, {"rows": rows}))
     return ops
 
@@ -258,6 +260,11 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
             require((label, p[key]) not in nodes, "slice collides with unacknowledged local work")
     withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
     restore = {}
+    prior = [link for row in local if row["props"].get("pendingLinks")
+             for link in json.loads(row["props"]["pendingLinks"], object_pairs_hook=_object)]
+    pending = defaultdict(list)
+    if prior:
+        ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
     for outgoing in (True, False):
         pattern = "-[r]->" if outgoing else "<-[r]-"
         links = await memory.store.read(
@@ -265,7 +272,7 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
             "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
             "coalesce(p.id,p.toolName) AS pid, p.mergedInto AS survivor, p.identifier AS identifier, p.rev AS rev, "
             "type(r) AS kind, properties(r) AS props", {})
-        for row in links:
+        for row in [*links, *(r for r in prior if r["outgoing"] == outgoing)]:
             local_key = Q.primary_label(row["source"]), row["lid"]
             if local_key in lost:
                 continue
@@ -279,6 +286,13 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
                 label, key = local_key
                 ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
                             "SET n.priorSpace=coalesce(n.priorSpace,n.space), n.space='quarantine:'", {"key": key}))
+            else:
+                # Retain reference metadata on its local owner while the other
+                # end is outside the budget. A later pull pins it again.
+                pending[local_key].append(dict(row, outgoing=outgoing))
+    for (label, key), rows in pending.items():
+        ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) SET n.pendingLinks=$links",
+                    {"key": key, "links": encoded(rows).decode()}))
     return ops, _merge_links(restore)
 
 
@@ -305,7 +319,7 @@ async def refresh(memory: Memory, path: Path) -> SliceInfo:
     ops.extend(_merge_links(links))
     ops.extend(after)
     fields = {k: h[k] for k in ("sliceId", "issuedAt", "expiresAt", "origin", "agent", "users", "spaces")}
-    ops.append(("MERGE (p:PipelineMeta {id:$id, workspaceId:''}) SET p += $fields",
+    ops.append(("MERGE (p:PipelineMeta {id:$id, workspaceId:''}) SET p += $fields REMOVE p.expired",
                 {"id": "slice:" + h["agent"], "fields": fields}))
     await memory.store.write_batch(ops)
     path.unlink()

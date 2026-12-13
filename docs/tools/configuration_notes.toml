@@ -698,3 +698,18 @@ outside = [{ "outcome.runs" = true }, { "agents.enabled" = true, "outcome.runs" 
 [skills]
 _about = "Quality checks for requested skill distillation with agents enabled."
 coverage_min = "Minimum share of selected runs that must ground a step to avoid a coverage warning."
+
+[slices]
+_about = "Limits for the workspace part of an exported slice and the lifetime of the cache."
+max_items = "Maximum number of nodes in the budgeted workspace selection. Pinned items, the agent, readable teams, named users and deletion records are outside this budget."
+max_bytes = "Maximum total bytes of the encoded workspace records in that selection."
+ttl_days = "Lifetime of a slice, in days from the server's issue time."
+
+[local]
+_about = "An embedded Relate store can hold a cache for one agent of one server."
+enabled = "Permit applying a validated slice and restrict writes to local operations. Requires agents."
+
+[accepts."local.enabled"]
+text = "a boolean, true only with agents enabled"
+inside = [{ "agents.enabled" = true, "local.enabled" = true }]
+outside = [{ "local.enabled" = true }]
