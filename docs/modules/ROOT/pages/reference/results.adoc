@@ -161,3 +161,7 @@ include::partial$generated/api-results.adoc[tag=RunSet]
 include::partial$generated/api-results.adoc[tag=RunSetMetrics]
 
 include::partial$generated/api-results.adoc[tag=RunSetComparison]
+
+include::partial$generated/api-results.adoc[tag=JournalEntry]
+
+include::partial$generated/api-results.adoc[tag=PushReport]

@@ -252,3 +252,13 @@ include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.get]
 include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.compare]
 
 include::partial$generated/api-namespaces.adoc[tag=RunSetsMemory.export]
+
+include::partial$generated/api-namespaces.adoc[tag=Outbox.head]
+
+include::partial$generated/api-namespaces.adoc[tag=Outbox.push]
+
+include::partial$generated/api-namespaces.adoc[tag=Outbox.rejected]
+
+include::partial$generated/api-namespaces.adoc[tag=Outbox.retry]
+
+include::partial$generated/api-namespaces.adoc[tag=Outbox.discard]

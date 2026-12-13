@@ -22,6 +22,7 @@
 [Memory]
 text = "Use a `Memory` over one graph store. A trusted program selects memory with a `Scope`. A session supplies this scope and enforces the grants from the application. A program can also call `flush(None)` to process the whole store."
 [Memory.attributes]
+outbox = "Manage pending local operations and inspect failed writes. Requires both `local.enabled` and `outbox.enabled`."
 review = "Decide possible duplicates and release user bindings. See xref:how-to/review-entity-pairs.adoc[]."
 ontologies = "Store extraction schemas and pin revisions. See xref:how-to/ontologies-per-agent.adoc[]."
 run_sets = "Frozen run sets with `agents.enabled`. See xref:reference/namespaces.adoc#api-run-sets[`memory.run_sets`]."
@@ -3057,3 +3058,73 @@ nodes = "All nodes excluding `PipelineMeta`."
 relationships = "All relationships."
 indexes = "Index count including constraint-backed indexes."
 by_label = "Node count for each label. A node with multiple labels contributes once to each."
+
+[Outbox]
+text = "The journal of a local store. An application authenticates to the server through a remote."
+
+["Outbox.push"]
+text = "Send pending entries in sequence and record the result of each batch."
+returns = "A `PushReport` with the counts and failures of this call."
+["Outbox.push".params]
+remote = "The source of the cache, authenticated for its agent."
+["Outbox.push".raises]
+ScopeError = "The remote has a different origin or agent, or returned invalid acknowledgements."
+ReadOnlyError = "The local store is read-only."
+
+["Outbox.rejected"]
+text = "Read operations still in the rejected or blocked state."
+returns = "Entries in sequence order, including their arguments and failure reason."
+
+["Outbox.retry"]
+text = "Queue the selected failed operations at their original sequence positions for the next push."
+returns = "Nothing."
+["Outbox.retry".params]
+ids = "Rejected or blocked journal entry ids."
+["Outbox.retry".raises]
+TypeError = "The ids are not a sequence of strings."
+ValueError = "An id does not identify a failed entry."
+ReadOnlyError = "The local store is read-only."
+
+["Outbox.discard"]
+text = "Delete failed operations and their quarantined local nodes without a tombstone. The server is unchanged."
+returns = "Nothing."
+["Outbox.discard".params]
+ids = "Rejected or blocked journal entry ids."
+["Outbox.discard".raises]
+TypeError = "The ids are not a sequence of strings."
+ValueError = "An id does not identify a failed entry."
+ReadOnlyError = "The local store is read-only."
+
+[JournalEntry]
+text = "One local write. Its arguments may include personal data."
+[JournalEntry.fields]
+id = "Stable id of this operation."
+seq = "Sequence within the local store."
+op = "Name of the recorded method."
+scope = "Identifiers supplied by the local scope."
+args = "Arguments, generated ids and recorded times."
+created_at = "Time of the operation, with timezone."
+state = "Pending before push, then applied, duplicate, rejected or blocked."
+acked_at = "Time the local store received the acknowledgement, if any."
+ack_result = "Outcome recorded from the server, if any."
+error = "Reason for rejection or blocking, if any."
+
+["JournalEntry.to_dict"]
+text = "Serialize the operation for replay, omitting local acknowledgement fields."
+returns = "The six wire fields."
+["JournalEntry.from_dict"]
+text = "Read one operation and validate the wire fields before dispatch."
+returns = "An unacknowledged journal entry."
+["JournalEntry.from_dict".params]
+data = "An object with the id, sequence, operation, scope, arguments and time."
+["JournalEntry.from_dict".raises]
+ValueError = "An unexpected field, invalid sequence or invalid timestamp was supplied."
+
+[PushReport]
+text = "The results of a push, including rejected and blocked writes."
+[PushReport.fields]
+applied = "Number of newly applied entries."
+duplicate = "Number the server already had."
+rejected = "Number refused by the server."
+blocked = "Number waiting behind rejected work."
+failures = "Rejected and blocked entries, with reasons, in original order."

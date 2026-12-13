@@ -598,6 +598,8 @@ written = "The store and schema records by `setup()`; cursors by `flush()` while
 default = true
 
 [label.PipelineMeta.properties]
+seq = { type = "INTEGER", present = "on the local journal counter", about = "Highest assigned journal sequence, including entries already removed." }
+digest = { type = "STRING", present = "on a replay receipt", about = "Digest of the accepted operation. A retry must present the same data." }
 leaseHolder = { type = "STRING", present = "on a leased cursor or analysis record", about = "Random id of the flush that claimed this work. Cleared on release." }
 leaseUntil = { type = "ZONED DATETIME", present = "on a leased cursor or analysis record", about = "Expiry of the current claim. Another flush can claim the work at or after this time." }
 erasedAt = { type = "ZONED DATETIME", present = "after a whole-user erasure", about = "Reject caller-supplied writes older than this cutoff." }
@@ -1119,6 +1121,7 @@ written = "When a memory is forgotten."
 default = true
 
 [label.Tombstone.properties]
+provisionalEntry = { type = "STRING", present = "on a pending local deletion", about = "Journal entry awaiting a decision from the server." }
 id = { type = "STRING", present = "always", about = "Unique key derived from the store and the affected memory." }
 identifier = { type = "STRING", present = "always", about = "Public memory id." }
 origin = { type = "STRING", present = "always", about = "Store origin." }
@@ -1143,3 +1146,23 @@ rev = { type = "STRING", present = "when specific to a revision", about = "The a
 withdrawnAt = { type = "ZONED DATETIME", present = "always", about = "Time of the operation." }
 withdrawnBy = { type = "STRING", present = "if known", about = "Requester id." }
 withdrawnByKind = { type = "STRING", present = "if known", about = "Requester kind." }
+
+[label.JournalEntry]
+about = "One local write and its acknowledgement state. Arguments can contain personal data."
+written = "In the same transaction as a local operation with the outbox enabled."
+default = false
+
+[label.JournalEntry.properties]
+id = { type = "STRING", present = "always", about = "Unique journal operation id." }
+seq = { type = "INTEGER", present = "always", about = "Increasing sequence within this store." }
+op = { type = "STRING", present = "always", about = "Public method that performed the operation." }
+scope = { type = "STRING", present = "always", about = "JSON object with user, agent and conversation ids." }
+args = { type = "STRING", present = "always", about = "JSON arguments including locally fixed ids and timestamps." }
+createdAt = { type = "ZONED DATETIME", present = "always", about = "When the local write was requested." }
+state = { type = "STRING", present = "always", about = "Pending, applied, duplicate, rejected or blocked." }
+ackedAt = { type = "ZONED DATETIME", present = "after a reply", about = "When the client recorded the reply." }
+ackResult = { type = "STRING", present = "after a reply", about = "Server outcome." }
+error = { type = "STRING", present = "on failure", about = "Reason code supplied with the acknowledgement." }
+conversationId = { type = "STRING", present = "for a conversation", about = "Allows a conversation forget to retire its pending writes." }
+identifier = { type = "STRING", present = "for a memory", about = "Public id used to match unpushed revisions during deletion." }
+createdHere = { type = "BOOLEAN", present = "always", about = "Whether the operation created a local memory." }
