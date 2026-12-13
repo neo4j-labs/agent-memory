@@ -1432,6 +1432,13 @@
           "about": "The source of this promoted item."
         },
         {
+          "name": "teamId",
+          "type": "STRING",
+          "present": "on promotion to a team",
+          "always": false,
+          "about": "Team named by the space key."
+        },
+        {
           "name": "stage",
           "type": "STRING",
           "present": "when the writer is known",
@@ -1671,6 +1678,13 @@
           "present": "on promotion",
           "always": false,
           "about": "The source of this promoted item."
+        },
+        {
+          "name": "teamId",
+          "type": "STRING",
+          "present": "on promotion to a team",
+          "always": false,
+          "about": "Team named by the space key."
         },
         {
           "name": "stage",
@@ -4596,9 +4610,23 @@
         {
           "name": "supersedesId",
           "type": "STRING",
-          "present": "when applicable",
+          "present": "on a conflict",
           "always": false,
-          "about": "Curated fact that the decision would close."
+          "about": "Curated fact in dispute. Only a closing decision sets its validity end."
+        },
+        {
+          "name": "comparisonRevs",
+          "type": "LIST<STRING>",
+          "present": "on comparison",
+          "always": false,
+          "about": "Revisions of the curated comparison items, in id order."
+        },
+        {
+          "name": "closeEarlier",
+          "type": "BOOLEAN",
+          "present": "on comparison",
+          "always": false,
+          "about": "Whether reconciliation would close the earlier fact on promotion."
         },
         {
           "name": "reviewText",

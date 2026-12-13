@@ -11,7 +11,7 @@ The original conversations keep their own permissions.
 Curation requires `agents.enabled` and `curation.enabled`.
 Both are off by default.
 When enabled, the curation stage runs during `flush()` after the message processing stages.
-Only the stage creates proposals.
+Only the stage creates pending proposals.
 A proposal records the originating stage, its supporting items and the intended destination.
 While it awaits review, the memory stays in its original space.
 
@@ -54,6 +54,8 @@ Partial, inconclusive and missing verdicts contribute zero to the numerator.
 A human verdict takes precedence over a judge's verdict.
 
 The stage counts users and runs from the source messages.
+Unassigned contributes no agent to the count.
+A claim without a workspace entity link or without source evidence requires human review.
 Two agents serving the same visitor still have just one end user.
 With two agents, two users and two runs, the score is 0.48 without verdicts or 0.68 with two successes.
 The score measures support. A repeated claim can still be false.
@@ -74,13 +76,17 @@ Only user and assistant messages qualify.
 A tool message in the evidence or a contradiction with a curated fact blocks automatic promotion.
 The stage records blocking conditions in the review row's `inputs`.
 The daily limit, `curation.max_auto_per_agent_per_day`, defaults to 50 automatic promotions per agent per UTC day.
+Each automatic promotion uses one place in every contributing agent's allowance.
 Excess items go to review. A person's decisions do not spend this allowance.
 
 == Who can read the result
 
 Every new proposal targets the workspace (`org:`).
 A reviewer can choose the team named by their session instead.
-Only a person can promote a team memory on to the workspace.
+Only the selected item moves into the team. Other supporting items remain in their original spaces.
+A person can promote a team memory to the workspace.
+That decision records who acted without assigning a score.
+Equivalent facts join an existing workspace fact when one is available.
 In a move, the memory keeps its public `identifier` and internal `id` and gets a new `rev`.
 The previous user binding no longer restricts the shared item.
 An agent whose sessions lack read access to the target team can lose access to the item it contributed.

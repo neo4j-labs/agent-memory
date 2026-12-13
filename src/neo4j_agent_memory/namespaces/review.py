@@ -222,9 +222,6 @@ class ReviewMemory:
             if not await commit(self._m, proposal, [reject]):
                 raise ValueError("review item is no longer pending")
         else:
-            from neo4j_agent_memory.namespaces.curation import check_promotion
-
-            await check_promotion(self._m, proposal)
             from neo4j_agent_memory.namespaces.curation import move
 
             await move(self._m, scope, proposal, target=target, reason=review["reviewReason"], by=by)

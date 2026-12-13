@@ -283,7 +283,9 @@ and populate node keys, including the entity resolution key.
 ### Draft 18 (2026-12-12)
 
 Curation adds uniqueness on `Proposal.id`. Each proposal records its evidence,
-destination and review decision. `PROPOSES` identifies the candidate and
+destination, comparison revisions and review decision. Private proposal fields
+hold the former binding and prior promotion for one-step demotion. A team
+statement, observation or reflection carries its team's id. `PROPOSES` identifies the candidate and
 `TARGETS` an equivalent curated fact. Hidden statements have `mergedInto` and a
 `PROMOTED_FROM` link to the curated item. The item keeps its public identifier
 across moves. Promotions and demotions use the existing revision history,

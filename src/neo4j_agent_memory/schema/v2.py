@@ -105,11 +105,13 @@ WORKBENCH_RELATIONSHIPS += ("PROPOSES", "TARGETS", "PROMOTED_FROM")
 ADDED_PROPERTIES["Proposal"] = (
     "id", "kind", "itemId", "agentId", "score", "inputs", "band", "status", "rule", "stage",
     "targetSpace", "createdAt", "decidedAt", "decidedBy", "reason", "supportIds", "targetId",
-    "supportRevs", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
+    "supportRevs", "comparisonRevs", "closeEarlier", "decidedByKind", "autoAgents", "autoAt", "supersedesId", "reviewText", "sourceSpace", "promotedRev", "previousBinding", "priorPromotion",
 )
 for _label in ("Statement", "Observation", "Reflection"):
     ADDED_PROPERTIES[_label] += ("curated", "promotedAt", "promotedFrom")
 ADDED_PROPERTIES["Statement"] += ("mergedInto",)
+for _label in ("Observation", "Reflection"):
+    ADDED_PROPERTIES[_label] += ("teamId",)
 ADDED_PROPERTIES["SkillVersion"] += ("redacted",)
 ADDED_PROPERTIES["RunSet"] = ("id", "agentId", "name", "description", "createdAt", "filter", "heldOut", "erasedMembers")
 ADDED_PROPERTIES["INCLUDES"] = ("id",)

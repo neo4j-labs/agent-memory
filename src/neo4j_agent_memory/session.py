@@ -43,7 +43,7 @@ _BOUND = frozenset(("scope", "user_id", "agent_id", "space", "by", "team_id", "s
 
 _WORKBENCH = {
     "verdicts": ("record", "request_judge", "list", "effective", "state"),
-    "curation": ("remove",),
+    "curation": ("promote", "demote", "demote_by_agent", "remove"),
     "review": ("pending", "decide", "decide_many", "history", "counts", "unmerge", "release", "remove_by_agent"),
     "skills": ("distill", "job", "list", "get", "check_drift", "recall", "publish", "unpublish"),
     "ontologies": ("create", "revise", "get", "list", "revisions", "assign", "set_default"),

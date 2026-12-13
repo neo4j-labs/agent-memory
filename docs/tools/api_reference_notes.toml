@@ -111,6 +111,8 @@ returns = "One report per stage, pass and unindexed message counts, and work hel
 ["Memory.flush".params]
 scope = "The work to process: one user, one conversation, or shared items. `None`: the whole store. Any other type is refused before store access."
 ["Memory.flush".raises]
+NotFoundError = "A proposed item disappeared during automatic promotion."
+ValueError = "A curation input or hook result is invalid."
 ReadOnlyError = "The `Memory` is read-only, even when no stage is on."
 ConfigError = "Before anything is written: a stage that calls a model is on and `Memory` has no `llm`; a stage's `<stage>.model` names a model the `llm` (or the `llm` mapping) does not provide; a stage needs structured output that the LLM does not support; a step needs Graph Data Science and the store has none; or a cache is used and the model's name is not set."
 ProcessingError = "After doing everything it could: a window of messages failed, or some messages in the selected scope have no `index`. The error's `result` holds the `FlushResult`."
@@ -3119,10 +3121,55 @@ agent_id = "Agent whose contributions to remove."
 since = "Inclusive lower time bound with a time zone."
 ["ReviewMemory.remove_by_agent".raises]
 ConfigError = "Curation is disabled."
-EmbeddingLengthError = "An embedding has the wrong size."
-ReadOnlyError = "The store is read-only."
-SchemaError = "The schema record is missing."
 TypeError = "An argument has the wrong type."
-UpgradeRequiredError = "The store needs migration."
 ValueError = "An id or argument value is invalid."
 VisibilityError = "The caller lacks permission to remove the items."
+
+["CurationMemory.promote"]
+text = "Publish current team items to the workspace. This human decision is attributed and unscored. Equivalent facts join the existing curated fact."
+scope = "Use a workspace scope or a session with read on each source team and share on the workspace."
+returns = "Number of distinct items processed."
+["CurationMemory.promote".params]
+scope = "Workspace scope. Omit through a session."
+ids = "Internal ids of team memories."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.promote".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."
+
+["CurationMemory.demote"]
+text = "Withdraw each item to its previous space. A direct administrative write or a later edit prevents demotion."
+scope = "Use a workspace scope or a session with read and share on each space the items leave."
+returns = "Number of distinct items processed."
+["CurationMemory.demote".params]
+scope = "Workspace scope. Omit through a session."
+ids = "Internal ids of unchanged promoted memories."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.demote".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."
+
+["CurationMemory.demote_by_agent"]
+text = "Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members."
+scope = "Use a workspace scope or a session with read and share on the workspace."
+returns = "Number of distinct items processed."
+["CurationMemory.demote_by_agent".params]
+scope = "Workspace scope. Omit through a session."
+agent_id = "Source agent of the supporting memories."
+since = "Inclusive lower bound on creation time, with a time zone."
+reason = "Explanation recorded with the decision."
+by = "Optional trusted program attribution. A session supplies its own principal."
+["CurationMemory.demote_by_agent".raises]
+NotFoundError = "A requested item is missing."
+ReadOnlyError = "The store is read-only."
+TypeError = "An argument has the wrong type."
+ValueError = "The item is ineligible, its revision changed or an argument is invalid."
+VisibilityError = "The caller lacks the necessary permissions."

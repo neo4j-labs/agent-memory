@@ -623,6 +623,9 @@ A coroutine: call it with `await`.
 |`ValueError`
 |`name` or `entity_type` is empty once normalised, or the clock returned a naive `datetime`.
 
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller cannot write a workspace entity directly.
+
 |===
 
 // end::LongTermMemory.add_entity[]
@@ -855,6 +858,9 @@ A coroutine: call it with `await`.
 |`ValueError`
 |`properties` names a property the library sets, an entity was merged into another (relate that one instead), the type is empty, or the clock returned a naive `datetime`.
 
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|A direct workspace write with agents enabled requires `curation.direct_writes`.
+
 |===
 
 // end::LongTermMemory.add_relationship[]
@@ -1002,6 +1008,9 @@ A coroutine: call it with `await`.
 
 |`ValueError`
 |The two ids are the same, either entity was already merged, or the clock returned a naive `datetime`.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|A direct workspace merge with agents enabled requires `curation.direct_writes`.
 
 |===
 
@@ -2538,6 +2547,329 @@ A coroutine: call it with `await`.
 // end::RetentionMemory.clear[]
 // end::RetentionMemory[]
 
+// tag::CurationMemory[]
+// tag::CurationMemory.head[]
+[#api-curation]
+== `memory.curation`
+
+Class `CurationMemory`, reached as `memory.curation`.
+
+Manage shared memories with `curation.enabled`. The application owns review permissions.
+
+// end::CurationMemory.head[]
+
+// tag::CurationMemory.promote[]
+[#api-curation-promote]
+=== `promote()`
+
+[source,python]
+----
+async def memory.curation.promote(
+    scope: Scope,
+    ids: Sequence[str],
+    *,
+    reason: str | None = None,
+    by: str | None = None,
+) -> int
+----
+
+Publish current team items to the workspace. This human decision is attributed and unscored. Equivalent facts join the existing curated fact.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read on each source team and share on the workspace.
+
+.Parameters of `promote()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Workspace scope. Omit through a session.
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Internal ids of team memories.
+
+|`+reason+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Explanation recorded with the decision.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional trusted program attribution. A session supplies its own principal.
+
+|===
+
+*Returns* `+int+`. Number of distinct items processed.
+
+.Errors `promote()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A requested item is missing.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|The item is ineligible, its revision changed or an argument is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the necessary permissions.
+
+|===
+
+// end::CurationMemory.promote[]
+
+// tag::CurationMemory.demote[]
+[#api-curation-demote]
+=== `demote()`
+
+[source,python]
+----
+async def memory.curation.demote(
+    scope: Scope,
+    ids: Sequence[str],
+    reason: str,
+    *,
+    by: str | None = None,
+) -> int
+----
+
+Withdraw each item to its previous space. A direct administrative write or a later edit prevents demotion.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share on each space the items leave.
+
+.Parameters of `demote()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Workspace scope. Omit through a session.
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Internal ids of unchanged promoted memories.
+
+|`+reason+`
+|`+str+`
+|required
+|Explanation recorded with the decision.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional trusted program attribution. A session supplies its own principal.
+
+|===
+
+*Returns* `+int+`. Number of distinct items processed.
+
+.Errors `demote()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A requested item is missing.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|The item is ineligible, its revision changed or an argument is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the necessary permissions.
+
+|===
+
+// end::CurationMemory.demote[]
+
+// tag::CurationMemory.demote_by_agent[]
+[#api-curation-demote-by-agent]
+=== `demote_by_agent()`
+
+[source,python]
+----
+async def memory.curation.demote_by_agent(
+    scope: Scope,
+    agent_id: str,
+    since: datetime,
+    *,
+    reason: str = 'error',
+    by: str | None = None,
+) -> int
+----
+
+Withdraw workspace items supported by a particular agent. The cutoff applies to the creation time of the contributing item, including merged members.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and share on the workspace.
+
+.Parameters of `demote_by_agent()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Workspace scope. Omit through a session.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Source agent of the supporting memories.
+
+|`+since+`
+|`+datetime+`
+|required
+|Inclusive lower bound on creation time, with a time zone.
+
+|`+reason+` (keyword only)
+|`+str+`
+|`+'error'+`
+|Explanation recorded with the decision.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional trusted program attribution. A session supplies its own principal.
+
+|===
+
+*Returns* `+int+`. Number of distinct items processed.
+
+.Errors `demote_by_agent()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A requested item is missing.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|The item is ineligible, its revision changed or an argument is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks the necessary permissions.
+
+|===
+
+// end::CurationMemory.demote_by_agent[]
+
+// tag::CurationMemory.remove[]
+[#api-curation-remove]
+=== `remove()`
+
+[source,python]
+----
+async def memory.curation.remove(
+    scope: Scope,
+    ids: Sequence[str],
+    *,
+    reason: str = 'error',
+    by: str | None = None,
+) -> int
+----
+
+Delete curated items, merged members and their history. Each deleted identifier gets its own tombstone.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and forget permission on the affected space.
+
+.Parameters of `remove()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Workspace scope. Omit through a session.
+
+|`+ids+`
+|`+Sequence[str]+`
+|required
+|Internal ids of curated memories.
+
+|`+reason+` (keyword only)
+|`+str+`
+|`+'error'+`
+|Tombstone reason. Choose `error`, `legal`, `retention_expiry` or `user_request`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional trusted program attribution. A session supplies its own principal.
+
+|===
+
+*Returns* `+int+`. Number of curated items removed.
+
+.Errors `remove()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
+|An embedding has the wrong size.
+
+|xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
+|A requested item is missing.
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only.
+
+|xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
+|The schema record is missing.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|xref:reference/errors.adoc#api-upgraderequirederror[`UpgradeRequiredError`]
+|The store needs migration.
+
+|`ValueError`
+|An id or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission to remove the items.
+
+|===
+
+// end::CurationMemory.remove[]
+// end::CurationMemory[]
+
 // tag::ReviewMemory[]
 // tag::ReviewMemory.head[]
 [#api-review]
@@ -2545,9 +2877,86 @@ A coroutine: call it with `await`.
 
 Class `ReviewMemory`, reached as `memory.review`.
 
-List and decide entity matches and release statements. Requires `agents.enabled`.
+Review entity pairs, release statements and manage promotion proposals. Promotion and removal by agent require `curation.enabled`.
 
 // end::ReviewMemory.head[]
+
+// tag::ReviewMemory.remove_by_agent[]
+[#api-review-remove-by-agent]
+=== `remove_by_agent()`
+
+[source,python]
+----
+async def memory.review.remove_by_agent(
+    scope: Scope,
+    agent_id: str,
+    since: datetime,
+    *,
+    reason: str = 'error',
+    by: str | None = None,
+) -> int
+----
+
+Remove entity contributions from one agent. Delete exclusive entities and choose a surviving description for shared ones.
+
+A coroutine: call it with `await`.
+
+*Scope.* Use a workspace scope or a session with read and forget permission on the affected space.
+
+.Parameters of `remove_by_agent()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+scope+`
+|`+Scope+`
+|required
+|Workspace scope. Omit through a session.
+
+|`+agent_id+`
+|`+str+`
+|required
+|Agent whose contributions to remove.
+
+|`+since+`
+|`+datetime+`
+|required
+|Inclusive lower time bound with a time zone.
+
+|`+reason+` (keyword only)
+|`+str+`
+|`+'error'+`
+|Tombstone reason. Choose `error`, `legal`, `retention_expiry` or `user_request`.
+
+|`+by+` (keyword only)
+|`+str \| None+`
+|`+None+`
+|Optional trusted program attribution. A session supplies its own principal.
+
+|===
+
+*Returns* `+int+`. Number of contributions removed.
+
+.Errors `remove_by_agent()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Curation is disabled.
+
+|`TypeError`
+|An argument has the wrong type.
+
+|`ValueError`
+|An id or argument value is invalid.
+
+|xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
+|The caller lacks permission to remove the items.
+
+|===
+
+// end::ReviewMemory.remove_by_agent[]
 
 // tag::ReviewMemory.pending[]
 [#api-review-pending]
@@ -2564,7 +2973,7 @@ async def memory.review.pending(
 ) -> list[ReviewItem]
 ----
 
-Lists undecided pairs of live entities, newest first.
+Lists undecided entity pairs or promotion proposals, newest first.
 
 A coroutine: call it with `await`.
 
@@ -2583,7 +2992,7 @@ A coroutine: call it with `await`.
 |`+kind+` (keyword only)
 |`+str+`
 |`+'entity_pair'+`
-|Only `entity_pair` is supported.
+|Use `entity_pair` for resolver matches or `promotion` with curation enabled.
 
 |`+min_similarity+` (keyword only)
 |`+float \| None+`
@@ -2603,6 +3012,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Promotion review requires curation to be enabled.
 
 |`TypeError`
 |An argument has the wrong type.
@@ -2645,7 +3057,7 @@ A coroutine: call it with `await`.
 |`+limit+` (keyword only)
 |`+int+`
 |`+100+`
-|Maximum number of pairs to return. Zero returns an empty list.
+|Maximum number of items to return. Zero returns an empty list.
 
 |===
 
@@ -2729,10 +3141,11 @@ async def memory.review.decide(
     *,
     reason: str | None = None,
     by: str | None = None,
+    level: str = 'workspace',
 ) -> ReviewItem
 ----
 
-Confirms a pending pair with the resolver's merge or records a rejection.
+Confirms an entity pair, promotes a proposed memory or records a rejection.
 
 A coroutine: call it with `await`.
 
@@ -2756,7 +3169,7 @@ A coroutine: call it with `await`.
 |`+decision+`
 |`+str+`
 |required
-|Either `confirm` or `reject`.
+|Use `confirm` for pairs, `promote` for proposals or `reject` for either.
 
 |`+reason+` (keyword only)
 |`+str \| None+`
@@ -2768,6 +3181,11 @@ A coroutine: call it with `await`.
 |`+None+`
 |Actor id for a trusted program. A session supplies its own principal and refuses this argument.
 
+|`+level+` (keyword only)
+|`+str+`
+|`+'workspace'+`
+|Destination level for a promotion. The default is `workspace`.
+
 |===
 
 *Returns* `+ReviewItem+`. The newly decided item.
@@ -2776,6 +3194,9 @@ A coroutine: call it with `await`.
 [cols="2,7",options="header"]
 |===
 |Error |When
+
+|xref:reference/errors.adoc#api-configerror[`ConfigError`]
+|Promotion review requires curation to be enabled.
 
 |xref:reference/errors.adoc#api-embeddinglengtherror[`EmbeddingLengthError`]
 |An embedding produced during the merge has the wrong length.
@@ -2788,6 +3209,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |The store has no schema record.
+
+|xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
+|The selected destination needs a team on the session.
 
 |`TypeError`
 |An argument has the wrong type.

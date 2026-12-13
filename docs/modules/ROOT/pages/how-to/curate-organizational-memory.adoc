@@ -59,7 +59,7 @@ Avoid logging the input or including sensitive material in exception messages.
 Redaction runs before publication and the library computes a fresh embedding from the redacted text when an embedder is present.
 If a hook raises during promotion, the item stays in review.
 When redaction changes a statement, the library empties earlier revisions in the same transaction.
-Each emptied revision leaves a tombstone and can no longer be read by `lookup()`.
+Each emptied revision leaves a `user_request` tombstone and can no longer be read by `lookup()`.
 Demotion brings back the redacted text.
 The hook does not scrub the original messages or the shared entity graph.
 
@@ -79,12 +79,17 @@ Use `curation.demote()` with the item ids and a reason to go back one step.
 For an item that went from an agent to a team and then to the workspace, demote it twice to return it to the agent.
 Each step leaves a withdrawal recording the revision and the space it left.
 The returned memory can be promoted again.
+An item written directly by an administrator has no previous space.
+Demotion also fails if someone has edited the item since promotion.
 
 [#remove]
 == Remove incorrect information
 
 Stop the source of bad data first.
 Use a timezone-aware `since` value for operations that apply to a source agent.
+Both bulk calls include the cutoff instant.
+For demotion, use the time the agent created the supporting item, including a merged member.
+For entity removal, use the time the agent created the contribution.
 The script simulates accepting two facts before finding an error, then uses three different operations.
 
 . Use `curation.demote_by_agent()` to withdraw curated items supported by that agent during the affected period.

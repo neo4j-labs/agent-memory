@@ -3830,7 +3830,7 @@ CONTRIBUTIONS_WRITE = (
     "WITH e, c, row, c.rev AS previous, c.description AS old "
     "SET c.description = row.description, c.source = row.source, c.agentId = row.agentId, "
     "c.updatedAt = row.updatedAt, c.runIds = row.runIds "
-    "FOREACH (_ IN CASE WHEN previous IS NULL OR old <> row.description THEN [1] ELSE [] END | "
+    "FOREACH (_ IN CASE WHEN previous IS NULL OR (old IS NULL) <> (row.description IS NULL) OR old <> row.description THEN [1] ELSE [] END | "
     "SET c += coalesce(row.stamp, {}), c.rev = row.rev, c.revAt = $now, "
     "c.parentRevs = CASE WHEN previous IS NULL THEN null ELSE [previous] END) "
     "MERGE (c)-[:CONTRIBUTES_TO]->(e)"

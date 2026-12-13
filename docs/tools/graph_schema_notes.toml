@@ -350,6 +350,7 @@ written = "By the summarize stage while `summarize.enabled` is on."
 curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a published item or a direct workspace write." }
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
+teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
@@ -389,6 +390,7 @@ written = "By the summarize stage while `summarize.enabled` is on; user-level re
 curated = { type = "BOOLEAN", present = "on curated items", about = "Marks a published item or a direct workspace write." }
 promotedAt = { type = "ZONED DATETIME", present = "on promotion", about = "Time the current publication took effect." }
 promotedFrom = { type = "STRING", present = "on promotion", about = "The source of this promoted item." }
+teamId = { type = "STRING", present = "on promotion to a team", about = "Team named by the space key." }
 stage = { type = "STRING", present = "when the writer is known", about = "The stage or operation that wrote this revision." }
 prompt = { type = "STRING", present = "on a model-assisted write", about = "The name of the prompt used." }
 model = { type = "STRING", present = "on a model-assisted write", about = "The model used with that prompt." }
@@ -1183,7 +1185,9 @@ supportRevs = { type = "LIST<STRING>", present = "when applicable", about = "Rev
 decidedByKind = { type = "STRING", present = "when applicable", about = "Kind of the session principal." }
 autoAgents = { type = "LIST<STRING>", present = "when applicable", about = "Agents counted against the daily limit." }
 autoAt = { type = "ZONED DATETIME", present = "when applicable", about = "Time of automatic promotion for the daily limit." }
-supersedesId = { type = "STRING", present = "when applicable", about = "Curated fact that the decision would close." }
+supersedesId = { type = "STRING", present = "on a conflict", about = "Curated fact in dispute. Only a closing decision sets its validity end." }
+comparisonRevs = { type = "LIST<STRING>", present = "on comparison", about = "Revisions of the curated comparison items, in id order." }
+closeEarlier = { type = "BOOLEAN", present = "on comparison", about = "Whether reconciliation would close the earlier fact on promotion." }
 reviewText = { type = "STRING", present = "when applicable", about = "Redacted text of a summary offered for review." }
 sourceSpace = { type = "STRING", present = "when applicable", about = "Space the item left during promotion." }
 promotedRev = { type = "STRING", present = "when applicable", about = "Revision produced by the move." }
