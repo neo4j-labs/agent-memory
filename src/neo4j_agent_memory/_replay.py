@@ -78,6 +78,8 @@ def _arguments(entry: JournalEntry, fn, now: datetime, settings) -> tuple[dict, 
                 or rev in parents or len(set(parents)) != len(parents) or not all(isinstance(i, str) and i for i in parents)):
             raise Reject("invalid")
         identity = dict(identifier=value, rev=rev, parentRevs=parents)
+    if "references" in args and entry.op not in ("reasoning.record_decision", "long_term.add_relationship"):
+        raise Reject("invalid")
     refs = args.pop("references", {})
     if not isinstance(refs, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in refs.items()):
         raise Reject("invalid")
@@ -123,13 +125,11 @@ async def _check_times(memory: Memory, entry: JournalEntry, args: dict, now: dat
 
 
 def _visible(space: str, principal: Principal, grants: tuple[Grant, ...]) -> bool:
-    if space in ("org:", "agent:" + principal.id):
-        return True
     kind = space.partition(":")[0]
-    if kind not in ("user", "team"):
+    if kind not in ("user", "team") and space not in ("org:", "agent:" + principal.id):
         return False
     return any(g.space in (space, kind + ":*") and
-               (g.permission == "write" or (kind == "team" and g.permission == "read")) for g in grants)
+               (g.permission == "write" or (kind != "user" and g.permission == "read" and g.part is None)) for g in grants)
 
 
 async def _deletion(memory: Memory, identifier: str, rev: str | None, principal: Principal,
@@ -209,7 +209,10 @@ async def _revision(memory: Memory, session, identity: dict) -> str | None:
         return "duplicate"
     kind = type(heads[0].item).__name__
     [row] = await memory._read(revisions._read_history(kind), {"identifier": identifier})
-    if revisions._known(row, identity["rev"]) == "stale":
+    known = revisions._known(row, identity["rev"])
+    if known == "held":
+        return "duplicate"
+    if known == "stale":
         raise Reject("stale")
     if len(heads) != 1 or heads[0].rev not in identity["parentRevs"]:
         raise Reject("conflict")
@@ -223,6 +226,11 @@ async def _one(memory, principal, grants, entry, team_id):
     await _check_times(memory, entry, args, now)
     receipt = _receipt(principal, entry)
     if entry.op == "forget_memory":
+        if not isinstance(args["identifier"], str) or not args["identifier"]:
+            raise Reject("invalid")
+        if args.get("rev") is not None and (not isinstance(args["rev"], str) or not args["rev"]):
+            raise Reject("invalid")
+        forgetting.actor(session._scope, None, args["reason"])
         gone = await _deletion(memory, args["identifier"], args.get("rev"), principal, grants)
         if gone == "unknown_identifier":
             raise Reject(gone)
@@ -232,6 +240,8 @@ async def _one(memory, principal, grants, entry, team_id):
                 "MATCH (t:Tombstone {identifier:$id}) WHERE t.rev IS NULL OR t.rev=$rev RETURN t.space AS space",
                 {"id": args["identifier"], "rev": args.get("rev")})
             for row in rows:
+                if not _visible(row["space"], principal, grants):
+                    continue
                 check(session, "read", row["space"])
                 check(session, "forget", row["space"])
             return "duplicate"

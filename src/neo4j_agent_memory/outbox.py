@@ -101,7 +101,8 @@ async def _acknowledge(memory: Memory, batch: Sequence[JournalEntry], acks: Sequ
     """Accept a complete, ordered reply for exactly this batch or change nothing."""
     if len(batch) != len(acks) or any(
         ack.entry_id != entry.id or ack.result not in ("applied", "duplicate", "blocked", "rejected")
-        or (ack.result in ("rejected", "blocked") and not ack.reason)
+        or (ack.result in ("rejected", "blocked") and (not isinstance(ack.reason, str) or not ack.reason))
+        or (ack.result in ("applied", "duplicate") and ack.reason is not None)
         for entry, ack in zip(batch, acks)
     ):
         raise ScopeError("remote returned invalid acknowledgements")
@@ -179,13 +180,32 @@ class Outbox:
             peer = await remote.identify()
             if not source or peer.origin != source["origin"] or peer.agent_id != source["agent"]:
                 raise ScopeError("remote does not match the local slice")
+            from neo4j_agent_memory.remote import Ack
+
+            # A request boundary must not release a dependency. Account for
+            # earlier failures still on disk, including after a client restart.
+            blocked = {}
+            for failed in await self.rejected():
+                if conversation := failed.scope.get("conversation_id"):
+                    blocked.setdefault(conversation, failed.seq)
             size = memory.config.outbox.batch
             totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
             failures = []
             for start in range(0, len(pending), size):
                 batch = pending[start:start + size]
-                acks = await remote.push(batch)
-                failures.extend(await _acknowledge(memory, batch, acks))
+                deferred = {e.id for e in batch
+                            if blocked.get(e.scope.get("conversation_id"), e.seq) < e.seq}
+                send = [e for e in batch if e.id not in deferred]
+                received = await remote.push(send) if send else []
+                if len(received) != len(send):
+                    raise ScopeError("remote returned invalid acknowledgements")
+                stream = iter(received)
+                acks = [Ack(e.id, "blocked", "blocked") if e.id in deferred else next(stream) for e in batch]
+                failed = await _acknowledge(memory, batch, acks)
+                failures.extend(failed)
+                for entry in failed:
+                    if conversation := entry.scope.get("conversation_id"):
+                        blocked[conversation] = min(entry.seq, blocked.get(conversation, entry.seq))
                 for ack in acks:
                     totals[ack.result] += 1
             return PushReport(**totals, failures=tuple(failures))

@@ -99,9 +99,11 @@ async def test_rejected_delete_cancels_only_its_provisional_record(pair):
     assert (await cache.outbox.rejected())[0].op == "forget_memory"
 
 
-async def test_quarantined_dependency_chain_can_be_retried(pair):
+@pytest.mark.parametrize("batch_size", [1, 500])
+async def test_quarantined_dependency_chain_can_be_retried(pair, batch_size):
     cache, source, peer = pair
     await cache.slices.pull(peer, users=["sam"])
+    cache.config = cache.config.with_values({"outbox.batch": batch_size})
     await cache.short_term.add_message(RUN,"user","Tour schedule")
     await cache.short_term.add_message(RUN,"assistant","Afternoon")
     peer.grants = (Grant("user:sam", "read"),)
