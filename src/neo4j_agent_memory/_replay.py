@@ -192,10 +192,10 @@ async def _check_times(memory: Memory, entry: JournalEntry, args: dict, now: dat
 
 
 def _visible(space: str, principal: Principal, grants: tuple[Grant, ...]) -> bool:
-    if space in ("org:", "agent:" + principal.id):
-        return True
-    kind = space.partition(":")[0]
-    if kind not in ("user", "team"):
+    # A key can retain its user grant after losing access to workspace
+    # content or the agent's own records. Never disclose those deletions.
+    kind = (space or "").partition(":")[0]
+    if space not in ("org:", "agent:" + principal.id) and kind not in ("user", "team"):
         return False
     return any(g.space in (space, kind + ":*") and
                (g.permission == "write" or (kind != "user" and g.permission == "read" and g.part is None)) for g in grants)

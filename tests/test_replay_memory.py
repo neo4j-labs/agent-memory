@@ -74,6 +74,25 @@ async def test_create_with_inaccessible_identity_is_duplicate_even_when_retired(
         assert await dump(store) == before
 
 
+@pytest.mark.parametrize("space", ["org:", "agent:desk", "agent:*"])
+async def test_tombstones_do_not_reveal_a_space_after_read_revocation(store, config, space):
+    memory = await server(store, config)
+    if space == "org:":
+        item = await memory.long_term.add_entity(SCOPE, "Pier", "Place")
+    else:
+        item = await memory.long_term.add_fact(SCOPE, "Pier", "opens", "daily", level="agent")
+    await memory.forget_memory(SCOPE, item.identifier, reason="error")
+    before = await dump(store)
+    revoked = (Grant("user:sam", "write"),)
+    create = fact(identifier=item.identifier)
+    revise = fact(identifier=item.identifier, parentRevs=[item.rev])
+    assert await apply(memory, AGENT, revoked, [create]) == [Ack("1", "duplicate")]
+    assert await apply(memory, AGENT, revoked, [revise]) == [Ack("1", "rejected", "unknown_identifier")]
+    assert await apply(memory, AGENT, (*revoked, Grant(space, "read")), [create]) == [
+        Ack("1", "rejected", "forgotten")]
+    assert await dump(store) == before
+
+
 async def test_receiving_applies_a_child_and_rejects_a_divergent_branch(store, config):
     memory = await server(store, config)
     parent = fact()
