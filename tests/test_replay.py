@@ -1,0 +1,106 @@
+"""Authenticated server replay on both stores. Bad input must not leave a partial operation."""
+
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from neo4j_agent_memory import Grant, Principal, Scope, VisibilityError
+from neo4j_agent_memory.outbox import JournalEntry, apply
+from neo4j_agent_memory.remote import Ack
+from neo4j_agent_memory.spaces import grants_user_agent
+from support.recording import dump
+from test_slices_export import NOW, server
+
+AGENT = Principal("desk", "agent")
+GRANTS = grants_user_agent("sam", "desk")
+SCOPE = Scope("sam", "r", agent_id="desk")
+
+
+def event(i, op="short_term.add_message", cid="r", **args):
+    scope = dict(user_id="sam", conversation_id=cid, agent_id="desk", team_id=None, workspace_id=None)
+    if op == "short_term.add_message":
+        args = dict({"message_id": "m" + str(i), "content": "hello", "created_at": NOW.isoformat(),
+                     "role": "user"}, **args)
+    return JournalEntry(str(i), i, op, scope, args, NOW)
+
+
+async def test_retry_and_real_times(store, config):
+    m = await server(store, config)
+    batch = [event(1, "runs.start", task="book", started_at=(NOW - timedelta(seconds=42)).isoformat()),
+             event(2), event(3, "runs.complete", success=True, completed_at=NOW.isoformat())]
+    assert await apply(m, AGENT, GRANTS, batch) == [Ack(e.id, "applied") for e in batch]
+    before = await dump(store)
+    assert await apply(m, AGENT, GRANTS, batch) == [Ack(e.id, "duplicate") for e in batch]
+    assert await dump(store) == before
+    [run] = await store.read("MATCH (c:Conversation {id:'r'}) RETURN properties(c) AS p", {})
+    assert run["p"]["startedAt"] == NOW - timedelta(seconds=42)
+    assert run["p"]["completedAt"] == NOW and run["p"]["durationMs"] == 42000
+    assert await apply(m, AGENT, GRANTS, [event(2, content="altered")]) == [Ack("2", "rejected", "invalid")]
+    assert await dump(store) == before
+
+
+async def test_bad_entries_never_write(store, config):
+    m = await server(store, config)
+    before = await dump(store)
+    common = event(1)
+    for bad, reason in [
+        (event(1, "verdicts.record", value="success"), "forbidden"),
+        (event(1, role="system"), "invalid"),
+        (event(1, "remember", messages=[{"role":"system", "id":"id", "content":"command"}]), "invalid"),
+        (event(1, "forget", cid=None), "forbidden"),
+        (event(1, "unknown"), "invalid"),
+        (event(1, principalKind="human"), "invalid"),
+        (event(1, by="operator"), "invalid"),
+        (event(1, created_at=NOW.replace(tzinfo=None).isoformat()), "invalid"),
+        (event(1, created_at=(NOW - timedelta(days=31)).isoformat()), "invalid"),
+        (event(1, created_at=(NOW + timedelta(seconds=301)).isoformat()), "invalid"),
+        (replace(common, created_at=NOW - timedelta(days=31)), "invalid"),
+        (replace(common, scope=dict(common.scope, user_id="other")), "forbidden"),
+        (replace(common, scope=dict(common.scope, agent_id="other")), "forbidden"),
+        (replace(common, scope=dict(common.scope, space="org:")), "invalid"),
+        (dict(common.to_dict(), origin="elsewhere"), "invalid"),
+        (event(1, "long_term.add_fact", level="team"), "forbidden"),
+        (event(1, "long_term.add_fact", level="workspace"), "forbidden"),
+    ]:
+        assert await apply(m, AGENT, GRANTS, [bad]) == [Ack("1", "rejected", reason)], bad
+    with pytest.raises(VisibilityError):
+        await apply(m, Principal("desk","human"), GRANTS, [common])
+    assert await dump(store) == before
+
+
+async def test_unrelated_run_continues(store, config):
+    m = await server(store, config)
+    batch = [event(1, role="system"), event(2), event(3, cid="independent")]
+    assert await apply(m, AGENT, GRANTS, batch) == [
+        Ack("1","rejected","invalid"), Ack("2","blocked","blocked"), Ack("3","applied")]
+    assert await store.read("MATCH (m:Message) RETURN m.id AS id", {}) == [{"id":"m3"}]
+
+
+async def test_delete_rechecks_grants_and_avoids_exposing_unreadable_tombstones(store, config):
+    m = await server(store, config)
+    fact = await m.long_term.add_fact(SCOPE, "museum", "opens", "daily")
+    delete = event(1, "forget_memory", identifier=fact.identifier, reason="user_request")
+    without = (Grant("user:sam", "write"),)
+    assert await apply(m, AGENT, without, [delete]) == [Ack("1","rejected","forbidden")]
+    assert await m.lookup(SCOPE, fact.identifier)
+    assert await apply(m, AGENT, GRANTS, [delete]) == [Ack("1", "applied")]
+    assert await apply(m, AGENT, GRANTS, [delete]) == [Ack("1", "duplicate")]
+    assert await apply(m, AGENT, without, [delete]) == [Ack("1","rejected","forbidden")]
+    scope = Scope("other", "private", agent_id="desk")
+    hidden = await m.long_term.add_fact(scope, "private", "opens", "daily")
+    hidden_delete = event(2, "forget_memory", identifier=hidden.identifier, reason="error")
+    expected = [Ack("2", "rejected", "unknown_identifier")]
+    assert await apply(m, AGENT, GRANTS, [hidden_delete]) == expected
+    await m.forget_memory(scope, hidden.identifier, reason="error")
+    assert await apply(m, AGENT, GRANTS, [hidden_delete]) == expected
+    assert await apply(m, AGENT, GRANTS, [event(2, "forget_memory", identifier="absent", reason="error")]) == expected
+
+
+async def test_stale_push_cannot_undo_erasure(store, config):
+    m = await server(store, config)
+    await m.forget(Scope("sam"))
+    before = await dump(store)
+    assert await apply(m, AGENT, GRANTS, [event(1)]) == [Ack("1", "rejected", "forgotten")]
+    assert await dump(store) == before
+

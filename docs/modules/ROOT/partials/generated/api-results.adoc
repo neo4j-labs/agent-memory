@@ -1425,7 +1425,11 @@ What `flush()` or `learn()` did.
 
 |[[api-flushresult-deferred]]`deferred`
 |`+bool+`
-|`True` when a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the flush between its work units: what was in flight was written, and the next `flush()` continues from the cursors. Deferral is not a failure.
+|`True` when another worker held work or a `flush.max_model_calls`, `flush.max_input_tokens` or `flush.deadline_seconds` ceiling stopped the call between work units. The next `flush()` resumes from the cursors.
+
+|[[api-flushresult-held]]`held`
+|`+tuple[tuple[str, str], ...]+`
+|The `(stage, conversation_id)` pairs skipped because another flush held a lease. For a per-user step the pair is `(step, user_id)`, or the space key for a workspace analysis. Empty when only a ceiling deferred work.
 
 |===
 
@@ -1453,7 +1457,7 @@ What `flush()` or `learn()` did.
 @property complete -> bool
 ----
 
-`True` when nothing failed and every message could be processed. `flush()` raises `ProcessingError` instead of returning a result that is not complete.
+`True` when nothing failed and every message has an index. Check `deferred` separately to decide whether to resume. `flush()` raises `ProcessingError` instead of returning a result that is not complete.
 
 // end::FlushResult.complete[]
 

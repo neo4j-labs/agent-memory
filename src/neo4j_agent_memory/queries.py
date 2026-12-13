@@ -889,7 +889,7 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
 SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet")
+                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "JournalEntry")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"
@@ -1091,6 +1091,42 @@ MESSAGES_THROUGH_COUNT = (
     "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) RETURN count(m) AS n"
 )
+
+# Write a property in terms of itself to acquire the node lock *before* reading the
+# lease predicate. Two writers can find the same existing MERGE target concurrently.
+# The first claim may precede any progress. Keep identity for reset and erasure.
+_LEASE_ROW = (
+    # An erase job can start after discovery and before this claim. Check again
+    # in the claim statement so the worker does not start stale delayed work.
+    "WITH p OPTIONAL MATCH (job:PipelineMeta {id: $jobId, workspaceId: ''}) "
+    "RETURN job.nextStatement AS erasing, p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
+    "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
+    "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
+    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
+)
+FLUSH_CLAIM = (
+    "MERGE (p:PipelineMeta {id: $recordId, workspaceId: ''}) ON CREATE SET p += $identity "
+    "SET p.id = p.id WITH p "
+    "WHERE p.leaseUntil IS NULL OR p.leaseUntil <= $now OR p.leaseHolder = $leaseHolder "
+    "SET p.leaseHolder = $leaseHolder, p.leaseUntil = $leaseUntil " + _LEASE_ROW
+)
+# A GraphStore wrapper with only the public protocol has no write-with-result.
+FLUSH_CLAIM_READ = (
+    "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) WHERE p.leaseHolder = $leaseHolder " + _LEASE_ROW
+)
+FLUSH_RELEASE = (
+    "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
+    "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
+    "REMOVE p.leaseHolder, p.leaseUntil WITH p "
+    "WHERE p.updatedAt IS NULL AND p.lockedAt IS NULL AND p.throughIndex IS NULL AND p.runConfig IS NULL "
+    "DELETE p"
+)
+FLUSH_USER_LEASES = scoped(" UNION ALL ".join(
+    f"MATCH (p:PipelineMeta) WHERE p.workspaceId = '' AND p.id STARTS WITH '{prefix}' AND {_in_user('p')} "
+    "AND p.leaseHolder IS NOT NULL AND p.leaseUntil IS NOT NULL "
+    "RETURN p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil"
+    for prefix in (v1.STAGE_CURSOR_ID_PREFIX, v1.ANALYSIS_ID_PREFIX)
+))
 
 # Every cursor property is set from $cursor; a null value removes the property.
 CURSOR_WRITE = "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor"
@@ -3987,3 +4023,9 @@ TOMBSTONE_RECORD = (
     "t.reason=$reason, t.forgottenAt=$at, t.forgottenBy=$by, t.forgottenByKind=$byKind"
 )
 WITHDRAWAL_RECORD = "MERGE (w:Withdrawal {id:$id}) ON CREATE SET w += $props"
+
+JOURNAL_APPEND = (
+    "MERGE (counter:PipelineMeta {id:'journal:seq', workspaceId:''}) "
+    "SET counter.seq=coalesce(counter.seq,0)+1 WITH counter "
+    "CREATE (j:JournalEntry) SET j += $entry, j.seq=counter.seq"
+)

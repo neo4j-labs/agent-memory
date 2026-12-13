@@ -84,7 +84,7 @@ An embedder with only a blocking `embed_query` runs on a worker thread: the time
 A flush without ceilings can process a large backlog when a stage is first enabled. An unscoped flush covers every user and the shared partition.
 ====
 
-Set `flush.deadline_seconds` instead of wrapping the call in `asyncio.timeout()`. When the deadline passes, no further window, unit, batch or after-pass step starts; the work in flight finishes and is written, and the result comes back with `deferred` true. Call `flush()` again until it is not:
+Set `flush.deadline_seconds` instead of wrapping the call in `asyncio.timeout()`. When the deadline passes, no further window, unit, batch or after-pass step starts; the work in flight finishes and is written, and the result comes back with `deferred` true. Call `flush()` again while `deferred` is true. Wait between calls when `held` lists work another flusher claimed.
 
 [source,python]
 ----

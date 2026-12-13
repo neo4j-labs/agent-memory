@@ -1,0 +1,232 @@
+"""Cross-worker flush coordination on both stores, with scripted model calls only."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+from conftest import NEO4J_AUTH, NEO4J_DATABASE, NEO4J_URI
+from neo4j_agent_memory import ConfigError, Memory, MemoryConfig, ProcessingError, Scope
+from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.stores import Neo4jStore
+from neo4j_agent_memory.write.leases import FlushLeases
+from write_fakes import ScriptedLLM, distill_reply
+
+
+T0 = datetime(2026, 12, 10, tzinfo=timezone.utc)
+CONFIG = MemoryConfig().with_values({"distill.enabled": True, "distill.window_size": 1,
+                                      "distill.overlap": 0, "flush.attempts": 1})
+A = Scope("alice", conversation_id="a")
+B = Scope("bob", conversation_id="b")
+
+
+class Paused(ScriptedLLM):
+    def __init__(self):
+        super().__init__(distill_reply)
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def ainvoke(self, *args, **kwargs):
+        self.entered.set()
+        await self.release.wait()
+        return await super().ainvoke(*args, **kwargs)
+
+
+async def seed(memory, scope=A, n=1):
+    await memory.remember(scope, [{"role": "user", "content": f"My destination for trip {i} is {scope.user_id}."}
+                                  for i in range(n)])
+
+
+async def active(store):
+    return await store.read("MATCH (p:PipelineMeta) WHERE p.leaseHolder IS NOT NULL OR p.leaseUntil IS NOT NULL "
+                            "RETURN p.id AS id, p.leaseHolder AS holder, p.leaseUntil AS expires ORDER BY id", {})
+
+
+def test_duration_is_a_positive_number_of_seconds():
+    assert CONFIG.flush.lease_seconds == 300
+    for value in (None, 0, -1, False, 0.5, "300"):
+        with pytest.raises(ConfigError, match="flush.lease_seconds"):
+            CONFIG.with_values({"flush.lease_seconds": value})
+
+
+async def test_two_memories_share_windows_and_skip_only_the_held_conversation(store):
+    paused, other = Paused(), ScriptedLLM(distill_reply)
+    first, second = Memory(store, config=CONFIG, llm=paused), Memory(store, config=CONFIG, llm=other)
+    await first.setup()
+    await seed(first, n=3)
+    await seed(first, B, 2)
+    task = asyncio.create_task(first.flush(A))
+    try:
+        await asyncio.wait_for(paused.entered.wait(), 10)
+        result = await second.flush()
+        assert result.complete and result.deferred and result.held == (("distill", "a"),)
+        assert result.stage("distill").windows == len(other.calls) == 2
+        assert [r["id"] for r in await active(store)] == ["stage:distill:a"]
+    finally:
+        paused.release.set()
+        await task
+    assert not task.result().deferred and len(paused.calls) == 3
+    assert not (await second.flush()).deferred
+    assert len(other.calls) == 2 and await active(store) == []
+
+
+async def test_crashed_holder_expires_and_old_cleanup_cannot_release_successor(store):
+    now = T0
+    model = ScriptedLLM(distill_reply)
+    memory = Memory(store, config=CONFIG.with_values({"flush.lease_seconds": 4}), llm=model, clock=lambda: now)
+    await memory.setup()
+    await seed(memory)
+    row = (await store.read(Q.FLUSH_CONVERSATIONS, {}))[0]
+    dead, successor = FlushLeases(memory), FlushLeases(memory)
+    assert await dead.conversation("distill", row) is not None
+    now += timedelta(seconds=3)
+    held = await memory.flush()
+    assert held.deferred and held.held == (("distill", "a"),) and not model.calls
+    now += timedelta(seconds=1)
+    assert await successor.conversation("distill", row) is not None
+    await dead.release()
+    assert await active(store) == [{"id": "stage:distill:a", "holder": successor.holder,
+                                    "expires": now + timedelta(seconds=4)}]
+    now += timedelta(seconds=4)
+    assert (await memory.flush()).stage("distill").windows == len(model.calls) == 1
+    assert await active(store) == []
+
+
+async def test_cancellation_releases_the_lease_only_cursor_and_later_flush_resumes(store):
+    model = Paused()
+    memory = Memory(store, config=CONFIG, llm=model)
+    await memory.setup()
+    await seed(memory)
+    task = asyncio.create_task(memory.flush())
+    await asyncio.wait_for(model.entered.wait(), 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await active(store) == []
+    assert await store.read(Q.STAGE_CURSORS, {"stage": "distill"}) == []
+    model.release.set()
+    assert (await memory.flush()).stage("distill").windows == 1
+
+
+async def test_failure_releases_the_lease_and_preserves_failure_progress(store):
+    model = ScriptedLLM(distill_reply, fail=lambda _: True)
+    memory = Memory(store, config=CONFIG, llm=model)
+    await memory.setup()
+    await seed(memory)
+    with pytest.raises(ProcessingError):
+        await memory.flush()
+    assert await active(store) == []
+    assert (await store.read(Q.STAGE_CURSORS, {"stage": "distill"}))[0]["lastError"]
+
+
+async def test_per_user_analysis_claims_and_ceilings_are_independent(store):
+    memory = Memory(store, config=MemoryConfig().with_values({"salience.enabled": True}))
+    await memory.setup()
+    await seed(memory)
+    await seed(memory, B)
+    other = FlushLeases(memory)
+    await other.analysis("salience", "alice")
+    held = await memory.flush()
+    assert held.deferred and held.held == (("salience", "alice"),)
+    assert held.stage("salience").written["users_run"] == 1
+    await other.release()
+    assert (await memory.flush()).stage("salience").written["users_run"] == 1
+    limited = Memory(store, config=CONFIG.with_values({"flush.max_model_calls": 1, "flush.batch_windows": 1}),
+                     llm=ScriptedLLM(distill_reply))
+    stopped = await limited.flush()
+    assert stopped.deferred and stopped.held == () and "flush.max_model_calls" in stopped.stage("distill").notes[0]
+    assert await active(store) == []
+
+
+async def test_racing_claims_on_an_existing_cursor_have_one_winner(store):
+    memory = Memory(store, config=CONFIG, llm=ScriptedLLM(distill_reply))
+    await memory.setup()
+    await seed(memory)
+    await memory.flush()
+    row = (await store.read(Q.FLUSH_CONVERSATIONS, {}))[0]
+    workers = [FlushLeases(memory) for _ in range(4)]
+    results = await asyncio.gather(*(worker.conversation("distill", row) for worker in workers))
+    winner, = [result for result in results if result is not None]
+    assert winner["throughIndex"] == 0
+    assert sum(bool(worker.held) for worker in workers) == 3
+    await asyncio.gather(*(worker.release() for worker in workers))
+    assert await active(store) == []
+
+
+async def test_claim_rechecks_erasure_after_discovery_and_finds_shared_leases(store):
+    memory = Memory(store)
+    await memory.setup()
+    shared = Scope("", conversation_id="shared")
+    await seed(memory, shared)
+    row = (await store.read(Q.FLUSH_CONVERSATIONS, {}))[0]
+    leases = FlushLeases(memory)
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:"})
+    assert await leases.conversation("distill", row) is None
+    assert not leases.held
+    assert await store.read(Q.FLUSH_USER_LEASES, shared.params())
+    assert not await store.read(Q.FLUSH_USER_LEASES, A.params())
+    await leases.release()
+
+
+async def test_graph_snapshot_preserves_progress_but_no_worker_claims(store, tmp_path):
+    from neo4j_agent_memory.snapshot import snapshot_graph
+
+    memory = Memory(store, config=CONFIG, llm=ScriptedLLM(distill_reply))
+    await memory.setup()
+    await seed(memory)
+    await memory.flush()
+    await seed(memory, B)
+    claims = FlushLeases(memory)
+    for row in await store.read(Q.FLUSH_CONVERSATIONS, {}):
+        await claims.conversation("distill", row)
+    path = tmp_path / "snapshot.jsonl"
+    await snapshot_graph(store, path)
+    cursors = [item["cursor"] for line in path.read_text().splitlines() if "cursor" in (item := json.loads(line))]
+    assert len(cursors) == 1 and cursors[0]["throughIndex"] == 0
+    assert "leaseHolder" not in cursors[0] and "leaseUntil" not in cursors[0]
+    await claims.release()
+
+
+async def test_processes_share_a_neo4j_store(neo4j_store):
+    model = Paused()
+    first = Memory(neo4j_store, config=CONFIG, llm=model)
+    await first.setup()
+    await seed(first, n=2)
+    await seed(first, B)
+    task = asyncio.create_task(first.flush(A))
+    try:
+        await asyncio.wait_for(model.entered.wait(), 15)
+        proc = await asyncio.create_subprocess_exec(sys.executable, str(Path(__file__).resolve()),
+                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), 90)
+        except BaseException:
+            proc.kill()
+            await proc.wait()
+            raise
+        assert not proc.returncode, err.decode()
+        assert json.loads(out) == {"held": [["distill", "a"]], "calls": 1, "deferred": True}
+    finally:
+        model.release.set()
+        await task
+    assert len(model.calls) == 2 and await active(neo4j_store) == []
+
+
+async def _worker():
+    # Never call open_neo4j() here. The parent owns and prepared this disposable store.
+    model = ScriptedLLM(distill_reply)
+    store = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE)
+    try:
+        result = await Memory(store, config=CONFIG, llm=model).flush()
+        print(json.dumps({"held": result.held, "calls": len(model.calls), "deferred": result.deferred}))
+    finally:
+        await store.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(_worker())

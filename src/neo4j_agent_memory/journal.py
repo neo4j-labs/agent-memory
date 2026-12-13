@@ -1,0 +1,273 @@
+"""Bind one offline operation to the very transaction writing its graph changes."""
+
+from __future__ import annotations
+
+import json
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
+
+from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory.scope import Scope
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+
+# Operation names and argument names match the public methods. Generated ids
+# and clock readings must be captured before the write can be retried.
+_GENERATED = {
+    "short_term.add_message": ("message_id", "created_at"),
+    "reasoning.start_trace": ("trace_id", "started_at"),
+    "reasoning.add_step": ("step_id", "created_at"),
+    "reasoning.record_tool_call": ("tool_call_id", "created_at"),
+    "reasoning.complete_trace": (None, "completed_at"),
+    "runs.start": (None, "started_at"),
+    "runs.complete": (None, "completed_at"),
+    "long_term.add_fact": ("statement_id", None),
+    "long_term.add_preference": ("statement_id", None),
+    "reasoning.record_decision": ("decision_id", None),
+}
+_MANY = {"remember", "short_term.add_messages"}
+_DELETE = {"short_term.delete_message", "forget", "forget_memory"}
+ALLOWED = frozenset(_GENERATED) | _MANY | _DELETE | {"long_term.add_entity", "long_term.add_relationship"}
+_TIMES = {"created_at", "started_at", "completed_at"}
+
+
+def _fill(args: dict, name: str | None, value) -> None:
+    if name and args.get(name) is None:
+        args[name] = value
+
+
+def _fixed(operation: str, supplied: dict, now: datetime) -> dict:
+    args = dict(supplied)
+    if operation in _MANY:
+        args["messages"] = [dict(m, id=m.get("id") or keys.new_id(),
+                                 created_at=now if m.get("created_at") is None else m["created_at"])
+                            for m in supplied["messages"]]
+    if operation in _GENERATED:
+        key, time = _GENERATED[operation]
+        if key and args.get(key) is None:
+            args[key] = keys.new_id()
+        _fill(args, time, now)
+    return args
+
+
+def _encode(value: Any):
+    if isinstance(value, datetime):
+        if value.utcoffset() is None:
+            raise ValueError("journal times must be timezone-aware")
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError("journal values must be JSON serializable")
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=_encode, allow_nan=False)
+
+
+@dataclass
+class _Pending:
+    memory: Memory
+    operation: str
+    id: str
+    scope: Scope
+    args: dict
+    now: datetime
+    written: bool = False
+
+
+_active: ContextVar[_Pending | None] = ContextVar("journal_operation", default=None)
+
+
+async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
+    """Called after local authorisation. remember() delegates to add_messages()."""
+    from neo4j_agent_memory.errors import LocalStoreError
+
+    current = _active.get()
+    if current and current.memory is memory:
+        if current.operation == "remember" and operation == "short_term.add_messages":
+            return await fn(**supplied)
+        raise LocalStoreError("a journalled write cannot start another write")
+    if operation not in ALLOWED:
+        raise LocalStoreError("operation is not allowed on a local store")
+    now = memory._now()
+    args = _fixed(operation, supplied, now)
+    scope = args.pop("scope")
+    if args.get("by") is not None or args.get("session_id") is not None:
+        raise LocalStoreError("local identity comes from the slice")
+    args.pop("by", None)
+    args.pop("session_id", None)
+    if args.get("role") == "system" or any(m.get("role") == "system" for m in args.get("messages", ())):
+        raise LocalStoreError("system messages are not allowed on a local store")
+    if args.get("level") in ("team", "workspace"):
+        raise LocalStoreError("invalid local write level")
+    pending = _Pending(memory, operation, keys.new_id(), scope, args, now)
+    async with memory._serial("outbox"):
+        token = _active.set(pending)
+        try:
+            return await fn(scope=scope, **args)
+        finally:
+            _active.reset(token)
+
+
+def _written(pending: _Pending, ops: Sequence) -> dict[str, list[str]]:
+    args, op = pending.args, pending.operation
+    nodes = {}
+    if op in _MANY:
+        nodes["Message"] = [m["id"] for m in args["messages"]]
+    if op == "short_term.add_message":
+        nodes["Message"] = [args["message_id"]]
+    if op.startswith("runs.") or op in _MANY or op == "short_term.add_message":
+        nodes["Conversation"] = [pending.scope.conversation_id]
+    if op in ("reasoning.start_trace", "reasoning.complete_trace"):
+        nodes["ReasoningTrace"] = [args["trace_id"]]
+    if op == "reasoning.add_step":
+        nodes["AgentStep"] = [args["step_id"]]
+    if op == "reasoning.record_tool_call":
+        nodes["ToolCall"] = [args["tool_call_id"]]
+    if "statement_id" in args or "decision_id" in args:
+        nodes["Statement"] = [args.get("statement_id") or args.get("decision_id")]
+    for query, params in ops:
+        if query == Q.ENTITIES_WRITE:
+            nodes["Entity"] = [e["id"] for e in params["entities"]]
+        if query == Q.CONTRIBUTIONS_WRITE:
+            nodes["EntityContribution"] = [e["id"] for e in params["contributions"]]
+        if query in (Q.RELATIONSHIPS_WRITE, Q.RELATED_TO_WRITE):
+            nodes["relationship"] = [e["id"] for e in params["relationships"]]
+    if pending.scope.conversation_id and op not in _DELETE:
+        nodes.setdefault("Conversation", [pending.scope.conversation_id])
+    return nodes
+
+
+def _marks(nodes: dict, entry_id: str) -> list:
+    marks = []
+    for label, ids in nodes.items():
+        if label == "relationship":
+            match = "MATCH ()-[n]->() WHERE n.id IN $ids"
+        else:
+            match = f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) WHERE coalesce(n.syncState,'')<>'pulled'"
+        marks.append((match + " SET n.syncState='local', n.journalId=$entry", {"ids": ids, "entry": entry_id}))
+    return marks
+
+
+def candidate(op: str, batch: Sequence):
+    """The candidate minted by the public write, including its stamp."""
+    for query, params in batch:
+        if op == "reasoning.record_decision" and query in (Q.DECISION_RECORD, Q.PlacedDecision.RECORD):
+            return "Statement", params
+        if op in ("long_term.add_fact", "long_term.add_preference") and params.get("statements"):
+            return "Statement", params["statements"][0]
+        if op == "long_term.add_entity" and query == Q.ENTITIES_WRITE:
+            return "Entity", params["entities"][0]
+    return None, None
+
+
+async def _identities(memory: Memory, pending: _Pending, ops: Sequence, args: dict) -> str | None:
+    label, new = candidate(pending.operation, ops)
+    if not new:
+        return None
+    previous = await memory._read(
+        f"MATCH (n:{label} {{id:$id}}) RETURN n.identifier AS identifier, n.rev AS rev, n.parentRevs AS parents, "
+        "properties(n) AS props", {"id": new["id"]})
+    identity, revision, parents = new["identifier"], new["rev"], []
+    if previous:
+        old = previous[0]
+        identity = old["identifier"]
+        parents = [old["rev"]]
+        props = old["props"]
+        if label == "Entity":
+            changed = ((new.get("description") is not None and new["description"] != props.get("description"))
+                       or new["name"] not in (props.get("name"), *(props.get("aliases") or [])))
+        else:
+            changed = any(new["props"].get(k) != props.get(k)
+                          for k in ("text", "chosen", "alternatives", "reason", "outcome", "status"))
+        if not changed:
+            revision, parents = old["rev"], old["parents"] or []
+    args.update(identifier=identity, rev=revision, parentRevs=parents)
+    return identity
+
+
+async def _references(memory: Memory, args: dict) -> dict[str, str]:
+    refs = {}
+    entities = [*args.get("entities", ()), *args.get("influenced", ())]
+    if "source_id" in args:
+        entities.extend([args["source_id"], args["target_id"]])
+    statements = [*args.get("rules", ()), *args.get("based_on", ())]
+    if args.get("precedent"):
+        statements.append(args["precedent"])
+    for label, ids in (("Entity", entities), ("Statement", statements)):
+        if ids:
+            found = await memory._read(
+                f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) RETURN n.id AS id, n.identifier AS identifier",
+                {"ids": ids})
+            refs.update((r["id"], r["identifier"]) for r in found)
+    return refs
+
+
+async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[list, bool]:
+    """Set each provisional tombstone's true origin before the deletion is submitted."""
+    from neo4j_agent_memory.slices import record
+
+    source = await record(memory)
+    identifier = pending.args.get("identifier")
+    local_only = False
+    if pending.operation == "forget_memory":
+        local_only = bool(await memory._read(
+            "MATCH (j:JournalEntry {identifier:$identifier}) WHERE j.state IN ['pending','rejected','blocked'] "
+            "AND j.createdHere=true RETURN j.id AS id LIMIT 1", {"identifier": identifier}))
+    out = []
+    for query, params in batch:
+        if query != Q.TOMBSTONE_RECORD:
+            out.append((query, params))
+            continue
+        for item in params["rows"]:
+            rows = await memory._read(
+                "MATCH (n {identifier:$identifier}) WHERE n.syncState='pulled' RETURN n.id AS id LIMIT 1",
+                {"identifier": item["identifier"]})
+            origin = source["origin"] if rows else memory.origin
+            key = keys.derived_id("tombstone", origin, item["identifier"], item.get("rev") or "")
+            out.append((query, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)]}))
+            if not local_only:
+                out.append(("MATCH (t:Tombstone {id:$id}) SET t.provisionalEntry=$entry",
+                            {"id": key, "entry": pending.id}))
+    if local_only:
+        out.append(("MATCH (j:JournalEntry {identifier:$identifier}) DETACH DELETE j", {"identifier": identifier}))
+    elif pending.operation == "forget":
+        out.append(("MATCH (j:JournalEntry {conversationId:$id}) DETACH DELETE j",
+                    {"id": pending.scope.conversation_id}))
+    return out, local_only
+
+
+async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> Sequence:
+    """Add local bookkeeping and a single monotonic journal record to the caller's batch."""
+    pending = _active.get()
+    if pending is None or pending.memory is not memory:
+        return ops
+    if pending.written:
+        raise RuntimeError("one journal operation requires a single write batch")
+    pending.written = True
+    batch = list(ops)
+    args = dict(pending.args)
+    scope = pending.scope
+    if pending.operation in _DELETE:
+        batch, local_only = await _deletions(memory, pending, batch)
+        if local_only:
+            return batch
+    else:
+        refs = await _references(memory, args)
+        if refs:
+            args["references"] = refs
+        await _identities(memory, pending, batch, args)
+        batch.extend(_marks(_written(pending, ops), pending.id))
+    props = dict(id=pending.id, op=pending.operation, createdAt=pending.now, state="pending",
+                 scope=dumps(dict(user_id=scope.user_id, conversation_id=scope.conversation_id,
+                                  agent_id=scope.agent_id, team_id=scope.team_id, workspace_id=scope.workspace_id)),
+                 args=dumps(args), conversationId=scope.conversation_id, identifier=args.get("identifier"),
+                 createdHere="parentRevs" in args and not args["parentRevs"])
+    batch.append((Q.JOURNAL_APPEND, {"entry": props}))
+    return batch
+

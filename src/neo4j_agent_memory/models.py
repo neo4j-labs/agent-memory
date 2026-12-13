@@ -541,13 +541,15 @@ class FlushResult:
     """What `flush()` did: one report per enabled stage in run order, the number
     of passes that found work, and the number of messages with no `index`, which
     no stage can reach. `flush()` raises `ProcessingError` when it is not `complete`.
-    `deferred` is true when a flush ceiling (`flush.max_model_calls`, `flush.max_input_tokens`
-    or `flush.deadline_seconds`) stopped it between work units; the next `flush()` continues."""
+    `deferred` is true if a ceiling stopped the call or a peer held work. `held` lists
+    (stage, conversation id) and (analysis step, user or space key) pairs skipped
+    for the call. Wait between calls when it is nonempty."""
 
     stages: tuple[StageReport, ...] = ()
     passes: int = 0
     unindexed: int = 0
     deferred: bool = False
+    held: tuple[tuple[str, str], ...] = ()
 
     @property
     def failed(self) -> bool:

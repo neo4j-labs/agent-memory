@@ -41,7 +41,7 @@ class Recorder:
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
-            return [{"schemaVersion": 2, "schemaDraft": 16, "embeddingModel": None, "embeddingDimensions": 8}]
+            return [{"schemaVersion": 2, "schemaDraft": 17, "embeddingModel": None, "embeddingDimensions": 8}]
         if "RETURN m.origin AS origin" in cypher:
             return [{"origin": "store:test"}]
         if " RETURN " in cypher and "DELETE " not in cypher:
@@ -293,3 +293,28 @@ async def test_a_read_only_memory_refuses_forget(store, scope):
 
     with pytest.raises(ReadOnlyError):
         await Memory(store, None, BASE, read_only=True).forget(scope)
+
+
+async def test_forget_waits_for_a_different_memorys_live_lease(store):
+    from test_forget_write_barrier import DelayedStage
+    from neo4j_agent_memory.write import runner
+
+    worker, eraser = Memory(store), Memory(store)
+    await worker.setup()
+    await worker.remember(Scope("alice", conversation_id="a"), [{"role": "user", "content": "delayed work"}])
+    stage = DelayedStage("late")
+    processing = asyncio.create_task(runner.flush(worker, stages=[stage]))
+    await asyncio.wait_for(stage.started.wait(), 10)
+    erasing = asyncio.create_task(eraser.forget(Scope("alice")))
+    try:
+        async with asyncio.timeout(10):
+            while not await store.read(Q.FORGET_JOB, {"jobId": "forget:alice"}):
+                await asyncio.sleep(0.01)
+        # The user is already hidden, but no deletion may discard the peer's lease.
+        await asyncio.sleep(0.1)
+        assert not erasing.done()
+        assert await store.read(Q.FLUSH_USER_LEASES, {"userId": "alice"})
+    finally:
+        stage.release.set()
+        await asyncio.wait_for(asyncio.gather(processing, erasing), 30)
+    assert await store.read("MATCH (n {userId: 'alice'}) RETURN count(n) AS n", {}) == [{"n": 0}]
