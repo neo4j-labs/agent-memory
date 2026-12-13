@@ -113,7 +113,7 @@ def test_the_notes_are_accepted_as_they_stand(tmp_path, monkeypatch):
     # a result field with no meaning
     (lambda text: text.replace('index = "Its place in the conversation, from 0."\n', ""), '["Message"] fields.index has no meaning'),
     # a configuration value that does not exist
-    (lambda text: text.replace("`learn.enabled`], off by default", "`learn.switched_on`], off by default"), "`learn.switched_on`, which is not a configuration value"),
+    (lambda text: text.replace("#config-learn[`learn.enabled`]", "#config-learn[`learn.switched_on`]"), "`learn.switched_on`, which is not a configuration value"),
     # internal history in public text
     (lambda text: text.replace('text = "Closes the store.', 'text = "Since ADR 0080, closes the store.'), "mentions internal history"),
 ])

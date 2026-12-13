@@ -104,8 +104,12 @@ Importing `neo4j_agent_memory` does not load this module; import `neo4j_agent_me
 All three require a writable `Memory` and raise `ReadOnlyError` on a read-only one.
 
 * `run_stage(memory, stage, scope, message_ids)` runs one message-processing stage over explicit targets in one conversation, as one window, without reading or writing a cursor. Listed messages are targets whatever their roles; overlap and unlisted messages between targets provide context. The outcome stage cannot run this way.
+For the xref:how-to/distill-skills.adoc[skills stage] with agents enabled, pass the owning agent or workspace scope and job ids in place of message ids.
 * `reset_stage(memory, stage, scope)` deletes the named stage's cursors in a conversation, user, or shared scope and returns how many were deleted. The next flush of those conversations starts that stage from the beginning.
 * `run_analysis(memory, step, scope)` runs one enabled after-pass analysis for a user or the shared scope, never a conversation scope. It uses the same currentness record as `flush()`: an unchanged user reports `users_current` without rewriting the analysis.
+
+With agents enabled, a user scope still limits retention and which messages the write stages process.
+Graph analyses in both `flush()` and `run_analysis()` cover xref:how-to/graph-legs.adoc#_choose_the_graph[workspace entities and agent statements].
 
 The next example continues the same model-backed setup in a separate store.
 It first creates a cursor and analysis with a scoped flush, then runs the distill stage on a new message, resets that cursor, and runs salience twice:
@@ -123,7 +127,9 @@ include::example$flush/engine.out[]
 Unknown or disabled analysis steps raise `ConfigError` naming the configuration value to enable.
 `resolve_structure` refuses to run alone while `resolve.node_similarity` is enabled, because it needs that step's same-pass pairs; `community_summaries` likewise refuses to run alone while `communities.enabled` is on.
 No earlier step runs and no empty handoff is written.
-For `run_stage()` and `run_analysis()`, a model call failure, unreadable output, or abandoned window raises `ProcessingError` from the original error; its `result` contains one failed stage report.
+For message stages and `run_analysis()`, a model call failure, unreadable output or abandoned window raises `ProcessingError` from the original error.
+Its `result` contains one failed stage report.
+For the skills stage, inspect `StageReport.failed` and the job’s `error` returned by `memory.skills.job()`.
 
 == When a window fails
 

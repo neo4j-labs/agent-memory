@@ -1016,7 +1016,7 @@ async def restore_relate(
 
 From `neo4j_agent_memory.snapshot`.
 
-Copies a snapshot back to a Relate store file, which must be closed if it exists. The store file it writes is readable and writable by its owner only (mode 600 on Linux and macOS).
+Copies a snapshot back to a Relate store file, which must be closed if it exists. The store file it writes is readable and writable by its owner only (mode 600 on Linux and macOS). A file copy cannot apply later erasures and can restore deleted content.
 
 A coroutine: call it with `await`.
 
@@ -1124,7 +1124,7 @@ async def restore_graph(
 
 From `neo4j_agent_memory.snapshot`.
 
-Loads a snapshot into a store that has been through `setup()` with the same schema version and draft and the same embedding settings, and holds no data. A snapshot whose header records no draft, written before drafts, matches only a store with none. It is not one transaction: if it fails part way, wipe the target before trying again.
+Load a graph snapshot into a store with matching schema version, draft and embedding settings. The target can hold metadata, tombstones and withdrawals but no other data. Existing erasure records must match the snapshot origin. A successful restore adopts the recorded origin when present. If a restore fails part way through, clear the partial data before retrying. See xref:how-to/snapshot-restore.adoc[recovery limits].
 
 A coroutine: call it with `await`.
 
@@ -1150,7 +1150,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+SnapshotInfo+`. The counts restored and the schema settings.
+*Returns* `+SnapshotInfo+`. Restored counts, skipped nodes and relationships, and the schema settings.
 
 .Errors `restore_graph()` raises
 [cols="2,7",options="header"]
@@ -1161,7 +1161,7 @@ A coroutine: call it with `await`.
 |The target store was opened read-only. Nothing is read from the file and nothing is written.
 
 |xref:reference/errors.adoc#api-snapshoterror[`SnapshotError`]
-|The file is not a snapshot; the target has no schema record, another schema version or draft, other embedding settings, or data already; the file holds a label it cannot write; or the restore failed part way or restored other counts.
+|The snapshot is invalid, the schema or embedding settings differ, the target holds other data, the origins of deletion records disagree, or the restore fails part way through or restores incorrect counts.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

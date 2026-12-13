@@ -3,9 +3,58 @@
 
 include::partial$unreleased.adoc[]
 
-Enable `agents.enabled`, configure a structured-output chat model and record completed traces with steps.
+Turn a sequence of successful tool calls into a reusable procedure.
+Set `agents.enabled` to `True`, configure a structured-output chat model and record completed traces with steps.
 The worker uses the prompt and model from `learn`.
 While agents are enabled, calling `learn()` raises `ConfigError`.
+
+== Try the publication cycle
+
+Save one of these files as `models.py` beside the script.
+The OpenAI option sends the example data to OpenAI.
+The Ollama option uses its local OpenAI-compatible endpoint for structured output.
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$workbench-models/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$workbench-models/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Save the following as `distill_skills.py` and run it with Python.
+It records two trips in a temporary Relate store and runs the worker in the same process.
+Compare the draft with the tasks and steps from the source traces.
+Check that the instructions apply to both trips and contain no private details.
+Only enter `publish` if the draft is suitable for everyone in the workspace.
+The example withdraws the skill immediately after checking recall.
+
+[source,python]
+----
+include::example$workbench-models/distill_skills.py[]
+----
+
+In this run the reviewer entered `publish`.
+The agent could read the draft's metadata, while the workspace reviewer could also inspect its text and evidence.
+The published skill appeared in recall until the reviewer withdrew it.
+A real model may suggest different steps or fail to produce a grounded draft.
+
+[source,text]
+----
+include::example$workbench-models/distill_skills.out[]
+----
 
 == Request the draft
 
@@ -30,13 +79,16 @@ If a source user is erased while the model is working, the job fails with `sourc
 
 Use `memory.skills.get()` or `memory.skills.list()` under a workspace scope to inspect the draft.
 Check its evidence and the warnings for steps supported by fewer than `skills.coverage_min` of the selected runs.
-Other callers with read access to the agent see ids and counts only.
+An agent scope sees metadata such as the id, status, step count and coverage.
+It cannot see draft text or source trace ids.
 
 Call `memory.skills.publish()` with the workspace scope, the skill id and `audience="agent"` for one agent, or `audience="workspace"` to move it to the workspace.
-A session needs permission to share in the destination space and records its own principal.
+A session needs read permission on the current space and share permission on the destination space.
+It records its principal as the publisher and refuses a `by` argument.
 A published skill can appear in `skills.recall()` and `recall_procedures()`.
 Use `skills.check_drift()` after later runs to see whether the expected tools still succeed.
 Call `skills.unpublish()` to stop recall.
+For this call a session needs read and share permission on the current space.
 Withdrawing a workspace publication moves the same skill back to the agent's space.
 If you forget the current version, the skill disappears from reads and cannot be published again.
 

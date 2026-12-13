@@ -313,7 +313,7 @@ The trip-planning assistant's memory of two users, written with the library's ow
 | `Statement:Decision` | 2 | | `RELATED_TO` | 1 |
 | `PipelineMeta` (the schema and store records) | 2 | | | |
 
-What the graph does not hold, because the library cannot write it without a model or by default: embeddings, summaries, communities, distilled or extracted items, `SUPERSEDED_BY` links. The library has no agent scope: a `Scope` has a user, a conversation and a workspace. Alice's 9 messages, 7 entities and 6 relationships are checked by `tests/test_docs_site.py` and `ui/test/browser-check.mjs`: keep them, or change those checks with the graph.
+What the graph does not hold, because the library cannot write it without a model or by default: embeddings, summaries, communities, distilled or extracted items, `SUPERSEDED_BY` links. The sample graph uses the default configuration with agents disabled. Examples using agents, teams or wide scopes create their own stores with `agents.enabled` set to `True`. Alice's 9 messages, 7 entities and 6 relationships are checked by `tests/test_docs_site.py` and `ui/test/browser-check.mjs`: keep them, or change those checks with the graph.
 
 ## Before a pull request
 

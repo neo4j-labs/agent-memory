@@ -60,6 +60,9 @@ live-cypher::example$cypher/search-legs-kinds.cypher[]
 
 == Legs
 
+The skip reasons about a shared scope having no per-user graph or analysis apply with agents off.
+With agents on, a caller with a read of `org:` can use the xref:how-to/graph-legs.adoc#_choose_the_graph[workspace graph] even without an end user.
+
 include::partial$generated/search-legs.adoc[tag=legs]
 
 == Other reports

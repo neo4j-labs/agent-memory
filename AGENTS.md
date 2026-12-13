@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository. Source code and tests are
 
 This branch contains the unreleased **neo4j-agent-memory 1.0** Python rewrite. Its public entry point is `Memory`, configured by `MemoryConfig` and backed by `Neo4jStore` or embedded `RelateStore`. The 0.8 `MemoryClient` / `MemorySettings` API, bundled Python integrations, MCP server, CLI and root `examples/` tree are not part of this implementation. Do not reintroduce them or cite their documentation.
 
-W0 Foundations is complete through PRs #449 and #465. W1 Workbench core is the next milestone. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
+W0 Foundations and W1 Workbench core are implemented through PR #471. Read `README.md` for the current API, `DESIGN.md` for the architecture, and `docs/README.md` before changing the public site.
 
 ## Layout
 
@@ -49,6 +49,7 @@ For Neo4j runs, set `NAM_TEST_NEO4J_URI`, `NAM_TEST_NEO4J_USER`, `NAM_TEST_NEO4J
 
 - **Two engines, one behavior.** Neo4j and Relate execute the same portable Cypher. Scope-filtered statements go through `src/neo4j_agent_memory/_scope_filter.py`; query changes must satisfy `tests/test_query_plans.py` and `tests/plan_allowlist.toml`.
 - **Off means unchanged.** Optional processing, context, procedural-memory, retention and analytics behavior is disabled in `MemoryConfig` by default. With a switch off, preserve existing results and the recordings in `tests/test_off_means_unchanged*.py` unless the requested change explicitly alters them.
+- **Workbench isolation.** With `agents.enabled`, use the call-specific space filters for reads, including source ids, graph traversals and results fetched by id. Test direct scopes and equivalent sessions, including callers without permission. Keep the default user and shared partitions working with agents off.
 - **Public surface.** `Memory`, its namespaces, result types and configuration are described in `README.md`. Do not invent aliases or restore 0.8 names.
 - **Schema.** The executable version 2 draft is `src/neo4j_agent_memory/schema/v2.py`; record schema changes in `src/neo4j_agent_memory/schema/CHANGELOG.md`.
 - **Stored text is data.** Quote memory-derived text inserted into prompts or context with `src/neo4j_agent_memory/_quote.py`. Tests use the existing scripted models and must not make paid model calls.

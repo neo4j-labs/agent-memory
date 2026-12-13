@@ -24,20 +24,26 @@ A model that runs a write stage is trusted more than that, in a narrower way: wh
 
 *Stored text* is not trusted.
 Messages, notes, tool output, and what the models wrote from them come back later as text a model reads.
-Who wrote any one of them is not something the library can know, so it treats them all as data, as the next sections explain.
+For memory revisions the library records the writing stage and, when available, the prompt, model and principal.
+On an explicit write, the principal comes from the application's session or a writer id supplied by the program.
+This identifies the write. It cannot establish who authored the original text or whether its contents are true.
 
 *The database* is trusted, together with anyone who can reach it.
 The library's scope is applied by the library's queries; a client that connects to the database directly, with credentials or with the store file, reads every user's memory.
 The database's own access control, and the file system's permissions, are the boundary around the store.
 
-*Other users of the same database* are kept out of a user's results, not out of the database.
+*Users of the same database* have separate personal memory.
 They share its indexes, its capacity and its names, and that sharing has effects one user can sometimes see, as described below.
+With agents enabled, the application also chooses which agent, team and workspace memory they share.
 
 == A scope is a filter, not access control
 
 A `Scope` names whose memory a call is about.
 With agents off, the default, a call with Alice's scope returns Alice's memory and nothing of Bob's.
 With agents on, the scope can also select agent, team and workspace memory.
+Extraction can place an entity description from a single personal message into the workspace immediately.
+Agent facts and decisions can become visible across users of that agent through corroboration or review.
+See xref:explanation/memory-model.adoc[] for the risks of sharing model-derived content.
 Two things are not inherently per user: `flush()` called with `None`, which processes every user's pending messages rather than a selected scope, and the `Tool` nodes, one per tool name, shared by all users' tool calls (xref:how-to/many-users.adoc[] lists what is shared).
 
 What a scope is not:
@@ -85,12 +91,16 @@ It knows which texts came from its own code and which from outside; the library,
 
 == Erasure and its limits
 
-By default `forget()` hides a user or the shared partition from library reads before erasing its data in bounded transactions. `neo4j_agent_memory.engine.reclaim()` resumes interrupted jobs. A conversation forget or `delete_message()` uses one transaction.
+By default `forget()` hides a user from library reads before erasing that user's data in bounded transactions.
+The same applies to the shared partition only when agents are off.
+`neo4j_agent_memory.engine.reclaim()` resumes interrupted jobs.
+A conversation forget or `delete_message()` uses one transaction.
+The store retains content-free tombstones and whole-user erasure records, including the user id in personal space keys and erasure records.
 
 Erasure is narrower than it may look in three ways:
 
-* *What was derived.* Deleting one message, or one conversation, deletes what was drawn from it alone, but not an entity's description or relationship that the library built from it and that belongs to the user. Those go when the user is forgotten.
-* *Copies.* The library cannot reach snapshots, backups, a call cache on disk, or what model providers keep.
+* *What was derived.* An entity description or relationship can survive deletion of a source message or conversation. Even after a whole-user erasure, text in a shared fact, reflection or skill version that has other supporting evidence can still contain that user's words.
+* *Copies.* The library cannot change snapshots, backups, a call cache on disk, or what model providers keep. A graph restore can xref:how-to/snapshot-restore.adoc#recovery[apply later deletion records] from the same store.
 * *The engine's storage.* Deleted data can remain for a time in free space of a Relate file and in Neo4j's transaction logs.
 
 Coordinate other processes that write to the same store while erasure runs. Raw database access can still see rows that a pending job has yet to delete.

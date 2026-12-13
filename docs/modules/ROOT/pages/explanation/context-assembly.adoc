@@ -20,7 +20,15 @@ Statements, entity descriptions and community summaries are shown the same way, 
 The result is the same 20 messages that a message search with `k` of 20 returns, in time order instead of rank order.
 Facts, preferences and entities your code stored are not in it, however relevant: they reach the context only through the optional sections that read them.
 
-The scope decides where the messages come from: with a scope that names a conversation, the message legs read that conversation only, so the excerpts, and the Timeline section's turns, come from it; Instructions, Statements and Entities are read across all the user's conversations whatever the scope names (xref:explanation/scope-and-isolation.adoc[]).
+For a user scope that names a conversation, excerpts and timeline turns come from that conversation.
+Instructions, statements and entities can span conversations.
+With agents on, the selected conversation also limits trace retrieval.
+A workspace reviewer with run text access across users can read across conversations regardless of the review session id.
+
+Each section applies the caller's xref:explanation/scope-and-isolation.adoc[read permissions] to its content and source ids.
+A reader of workspace entities can see their paths and community summaries even without an end user.
+With agents enabled, a line for a memory with concurrent revisions carries `conflict_id` as metadata.
+Use `lookup()` to inspect the other visible heads.
 
 The default is messages because they are the one kind of memory that is always there and that no model has interpreted.
 xref:explanation/defaults.adoc[] explains why everything else is off until it has shown that it helps.
@@ -30,10 +38,10 @@ xref:explanation/defaults.adoc[] explains why everything else is off until it ha
 `context` can render up to eleven sections, always in this order:
 
 . *Guidance*: a fixed note telling the reading model how the lines are arranged and that a later statement replaces an earlier one it changes.
-. *Instructions*: the user's standing instructions and preferences, whatever the query.
+. *Instructions*: accessible standing instructions and preferences, whatever the query.
 . *Traces*: past runs of tasks like the query, successful ones first.
 . *Statements*: facts, preferences and decisions that match the query, each with the date it was said.
-. *Timeline*: the user's own turns that best match the query, a few from each conversation, labelled with the conversation and turn.
+. *Timeline*: readable user turns that best match the query, a few from each conversation, labelled with the conversation and turn.
 . *Contradictions*: both sides of each recorded disagreement between statements that bear on the query.
 . *Entities*: the entities the query names and those the top hits mention, with their relationships and the statements linked to them.
 . *Paths*: the shortest chains of relationships between the entities the query names.

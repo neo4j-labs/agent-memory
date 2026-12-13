@@ -1,34 +1,47 @@
 # Agent Memory 1.0 design
 
-The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Foundations is complete through [PR #449](https://github.com/neo4j-labs/agent-memory/pull/449) and [PR #465](https://github.com/neo4j-labs/agent-memory/pull/465). See the [README](README.md) for current API examples and the [ADR vault](docs/adr/README.md) for why this design was chosen.
+The `v1.0-graphrag-gds` branch contains the unreleased Python rewrite. W0 Foundations and W1 Workbench core are implemented. See the [README](README.md) for current API examples and the [ADR vault](docs/adr/README.md) for why this design was chosen.
 
 ## Boundaries
 
 | Surface | Responsibility |
 |---|---|
-| `Memory`, `SyncMemory` and their namespaces | Expose the library API for conversation, long-term, reasoning and retention data. |
+| `Memory`, `SyncMemory` and their namespaces | Expose conversation, long-term, reasoning, retention and workbench operations to trusted callers. |
+| `MemorySession` and its synchronous view | Bind the principal, conversation, store origin and grants supplied by the application. Enforce access on each call. |
 | `MemoryConfig` and model integrations | Select optional model calls and processing. The deterministic core works without a model or server when using Relate. |
 | `GraphStore` | Execute reads, writes and transactional batches. The supplied stores wrap Neo4j and embedded Relate. |
 | `MemoryAPI` and `SyncMemoryAPI` | Let separate framework adapters consume memory operations without depending on a concrete store. |
 | `typescript/` | Independent TypeScript client for hosted Neo4j Agent Memory Service. |
 
-Portable Cypher and shared scope binding keep the backends aligned. A user partitions the graph. A conversation identifies a subset of that user's records, and an empty user selects the shared partition. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 is still a draft, with explicit verification and migration.
+Portable Cypher and shared scope binding keep the backends aligned. The selected database is the workspace boundary. A workspace property carries metadata. Schema version 2 is still a draft. Verify the store with `setup()` before use. Earlier version 2 drafts require a rebuild.
+
+## Identity and access
+
+By default each user has a partition, and an empty user selects shared memory. A conversation groups messages and traces. With `agents.enabled`, a conversation also represents a run. A user can work with an agent and a team. Each memory belongs to one space. New entities are shared across the workspace, explicit statements default to personal, and an agent fact drawn from one user stays bound to that user until corroborated or released. A reflection supported by one user’s evidence retains its binding to that user.
+
+The application authenticates the principal and supplies read, write, share and forget grants. A write includes read. User reads can be limited to run text or numbers. A workspace reviewer can inspect runs across users without a grant to their personal statements. A session must match the store origin. A restored copy inherits that origin. Use it for recovery and keep only one live store for each origin. A workbench target id selects the agent being managed while the session principal remains the actor.
+
+A public identifier survives edits. Each revision records its parents and provenance. Concurrent heads share a conflict id. Search returns the searchable head, context exposes the conflict as metadata, and lookup returns the visible heads. A later revision naming every head resolves the conflict.
 
 ## Data flow
 
 Explicit ingests validate ownership and batch contents, optionally embed text, then write through the store. The primary entities, statements and reasoning records carry stable identities and graph provenance where available. `remember()` stores messages. Opt-in write stages use `flush()` to derive facts, entities, relationships, summaries and judgments.
 
-A scoped flush discovers its work within that selection. A stage writes each completed unit together with its cursor. Configured call, input-token or time ceilings stop admission at work boundaries, and the caller can resume deferred work with the same scope. The public `engine` functions expose direct stage runs, cursor reset, scoped analyses and forget job recovery. A store currently has one coordinating flusher.
+A scoped flush limits message processing and retention to the selection. With agents enabled, graph analyses still cover workspace entities and agent statements across spaces. A stage writes each completed unit together with its cursor. Configured call, input-token or time ceilings stop admission at work boundaries, and the caller can resume deferred work with the same scope. The public `engine` functions expose direct stage runs, cursor reset, scoped analyses and forget job recovery. A store currently has one coordinating flusher.
 
-Reads apply the requested scope and combine eligible retrieval legs. `search()` exposes hits and leg reports, while `context()` assembles typed, sourced lines under a budget. Optional graph and learning features add stored data and context when selected.
+The workbench tracks agent criteria and ontology revisions, verdicts, run sets and review decisions. A trusted worker runs requested skill jobs. Reviewers publish skills to an agent or the workspace. Only published skills enter recall. Reassignment withdraws the old agent's copy of affected memory.
 
-Whole-user and shared-partition forget create a job that hides the partition through library reads, fences local admission and erases data in resumable batches. Conversation erasure and message deletion remain transactional. Other database writers and out-of-store copies require application-level coordination.
+With agents enabled, a per-call `SpaceReader` applies space and conversation constraints to candidates, graph traversals, follow-up reads and evidence ids. A workspace review session can read across authorized conversations even when its session id differs from every run id. Reads combine eligible retrieval legs. `search()` exposes hits and leg reports, while `context()` assembles typed, sourced lines under a budget. Optional graph and learning features add stored data and context when selected.
+
+Whole-user forget, and shared-partition forget with agents disabled, create a job that hides the partition through library reads, fences local admission and erases data in resumable batches. Conversation erasure and message deletion remain transactional. Erase individual team items by identifier. Erasing an entire team or mixing a whole-user request with a team is refused. Shared memories and individual skill versions are rechecked against surviving evidence.
+
+Recovery from an older graph snapshot can use a current store or a newer graph snapshot of the same origin to apply subsequent tombstones, withdrawals and whole-user erasures. A withdrawn publication can return only when the restored publication is provably newer. An earlier backup may still contain deleted messages or conversations. Coordinate other writers and manage external copies separately.
 
 ## Milestones
 
 | Milestone | Branch status |
 |---|---|
 | [W0 Foundations](https://github.com/neo4j-labs/agent-memory/milestone/1) | Implemented. Scoped processing, ceilings and timeouts, bounded erasure, replay and search behavior, and the regression gate are on this branch. |
-| [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2) | Planned. Agent/workspace spaces, principal sessions, grants, stable public identifiers, revisions, tombstones and workbench operations. |
+| [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2) | Implemented. Spaces, sessions, identity, erasure and workbench operations landed in [#468](https://github.com/neo4j-labs/agent-memory/pull/468), [#469](https://github.com/neo4j-labs/agent-memory/pull/469), [#470](https://github.com/neo4j-labs/agent-memory/pull/470) and [#471](https://github.com/neo4j-labs/agent-memory/pull/471). |
 | [W2 Curation](https://github.com/neo4j-labs/agent-memory/milestone/3) | Planned. Proposals, review, promotion and privacy controls. |
 | [W3 Local sync](https://github.com/neo4j-labs/agent-memory/milestone/4) | Planned. Slices, journal replay, a reference server and final schema migration. |

@@ -1,5 +1,5 @@
 = Forget a conversation, a user or a message
-:description: Delete a conversation, all of a user's memory or one message with forget() and delete_message(), know what each leaves behind, and check that it worked.
+:description: Delete a message, memory, revision, conversation or user, check what remains, or wipe a workspace.
 
 include::partial$unreleased.adoc[]
 
@@ -7,7 +7,9 @@ Use `forget_memory()` to remove a memory or one of its revisions, `short_term.de
 Deletion is permanent.
 To push old memory out of the way without deleting it, use retention instead (xref:how-to/retention.adoc[]).
 
-The examples work on this memory, with two conversations for Alice and one for Bob:
+Agents are off by default.
+The first examples use a memory with two conversations for Alice and one for Bob.
+The team and workspace examples use separate stores with agents enabled.
 
 [source,python]
 ----
@@ -17,7 +19,7 @@ include::example$forget-and-delete/write_memory.py[]
 == Delete one message
 
 Pass the scope that holds the message and its id.
-It returns `True` when the message existed in the scope and is now deleted, and `False`, after one read and with nothing written, when there was no such message in the scope: already deleted, never written, or another user's.
+It returns `True` when the message existed in the scope and is now deleted, and `False`, with nothing written, when there was no such message in the scope: already deleted, never written, or another user's.
 The scope needs the user; a conversation in it narrows where the message is looked for.
 
 [source,python]
@@ -61,12 +63,36 @@ A program can supply a writer id with `by`.
 A session records its own principal and rejects `by`.
 
 Forgetting the current revision does not promote an older version.
+For a skill, forgetting the latest version archives the skill and removes it from recall.
 Forgetting a contribution to an entity removes that description and chooses again from the remaining contributions.
 Repeating a deletion for the same identifier or revision leaves the original deletion record in place.
 
 A session needs permission to read the memory and `forget` on its space.
 A member of the workbench can remove individual agent memories.
 An agent's own session can delete the user's conversation with the user's permission, but cannot remove another user's memory or erase shared agent memories directly.
+
+[#team-memory]
+== Forget a team memory
+
+With `agents.enabled`, remove a team's memories one at a time with `forget_memory()`.
+There is no whole-team `forget()`.
+Give the reviewer both `read` and `forget` on that team.
+The xref:reference/scope.adoc#grant-sets[workbench member grants] include both permissions.
+The team writer grants allow the writer to read and write the fact, but leave erasure to a separate grant.
+
+Here Alice writes to the support team and Bob removes the incorrect fact.
+The session's team selects the write destination.
+The reviewer can remove the fact by identifier without selecting a team.
+
+[source,python]
+----
+include::example$forget-and-delete/forget_team_memory.py[]
+----
+
+[source,text]
+----
+include::example$forget-and-delete/forget_team_memory.out[]
+----
 
 == Forget a conversation or a user
 
@@ -76,7 +102,8 @@ An agent's own session can delete the user's conversation with the user's permis
 * With agents on, a program can use `Scope.agent(agent_id)` to delete the agent's private memories, contributions, markers and run sets. The conversations stay as unassigned runs.
 
 With agents enabled, `forget()` rejects the empty shared scope and `Scope.workspace()`.
-To forget a user across agents, omit the agent id.
+To forget a whole user across all agents and teams, pass just the user id.
+Including an agent or team id without a conversation raises `ValueError`.
 To delete one conversation, name it explicitly.
 
 [source,python]
@@ -117,8 +144,10 @@ live-cypher::example$cypher/forget-and-delete-user-level.cypher[]
 `forget()` removes what any write stage or `learn()` wrote for the scope, whether or not that feature is on now: distilled statements, summaries, stage progress, learned skills, and the results of the graph analyses for the user, which the next `flush()` computes again.
 It returns nothing; an unknown or already forgotten scope is not an error.
 
-Forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
-Calling `forget()` for the same user resumes its job. `neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished; it takes no scope.
+By default, forgetting a whole user writes a job before deleting anything. While that job is pending, public reads return their empty result (search legs are `skipped` with reason `the user is being forgotten`), and public writes raise `ScopeError` with `this user is being forgotten; write again after forget() returns`.
+Calling `forget()` for the same user resumes its job.
+`neo4j_agent_memory.engine.reclaim(memory)` finishes every pending job and returns how many it finished.
+Completion clears the progress marker and keeps the job record as evidence of erasure.
 
 == Know what remains
 
@@ -126,12 +155,13 @@ Each forgotten memory or revision leaves a xref:reference/glossary.adoc#glossary
 It records the public identifier, the revision for a revision-only deletion, the origin, the space, the reason, the time and the caller when known.
 It contains no memory text, memory kind or internal memory id.
 A tombstone for a personal memory retains the user id in its local `user:<id>` space key.
-The completed erasure record also retains the user id.
+The completed erasure record also retains the user id, the time, the reason and the requester when known.
 These records survive a workspace wipe.
 A new write for that user with a supplied time earlier than the erasure is refused with `ScopeError`.
 
 When agents are enabled, deletion follows the sources of memories into other spaces.
 The caller only needs the appropriate permissions on the user's space for a conversation or message deletion.
+Forgetting a user removes a fact supported only by that user's messages even if a reviewer released it to the agent's other users.
 See xref:explanation/forgetting-and-retention.adoc#shared-erasure[How deletion affects shared memory].
 
 
@@ -146,7 +176,7 @@ See xref:explanation/forgetting-and-retention.adoc#shared-erasure[How deletion a
 | The user's entities, their aliases and relationships; the user's preferences and facts written without that conversation in the scope.
 
 | `forget` with a user
-| Shared tool names, deletion records and memories still supported by other users.
+| Shared tool names, deletion records and memories still supported by other users. Each skill version needs its own remaining evidence.
 
 | Any of them
 | Copies outside the store: snapshots, backups, caches of model calls you configured, and whatever the models' providers keep.
@@ -160,34 +190,32 @@ Text retained in a shared memory can still contain information supplied by a use
 
 * `short_term.get_conversation(scope)` returns `None` for a forgotten conversation, and `short_term.list_sessions(Scope(user))` no longer lists it.
 * An exact lookup of a forgotten memory raises `NotFoundError`. Other memories can contain the same text.
-* A Cypher count of the nodes with the user's `userId`, as in the script above, is empty after the user is forgotten. Agent steps and tool calls carry no `userId`; they go with their traces.
+* The sample's Cypher count finds no nodes with Alice's `userId`. A count by `userId` alone cannot check shared spaces, retained text or deletion records.
 
 == Know what it costs
 
 The work depends on the memories and provenance links affected by the request.
 A whole user's statements run in bounded form, each execution in its own transaction and deleting at most `forget.batch_nodes` nodes of one label (10,000 by default), with a second pass to catch a window written on the same `Memory`.
-A custom store can set `forget.batch_nodes` to `None` to run whole-user deletion in a single transaction.
-Conversation forget and `delete_message` keep their one transaction and wait for a running `flush()` or `learn()` on that `Memory`; whole-user forget does not wait for the flush lock and has no new wait timeout.
+Bounded whole-user erasure does not wait for the flush lock.
+Setting `forget.batch_nodes` to `None` instead uses one transaction under the same lock as `flush()` and `learn()`.
+Finish pending jobs before changing to this mode because it bypasses job recovery.
+Forgetting a conversation and deleting an individual message also use one transaction under that lock.
 A read-only memory refuses both with `ReadOnlyError`.
-On a store with no schema record, `forget()` raises `SchemaError` instead of sending its statements, and nothing is written; call `setup()` first. On a store at another schema version or draft it raises `UpgradeRequiredError` the same way; call `migrate()` first.
+On a store with no schema record, `forget()` raises `SchemaError` before deleting anything. Call `setup()` first.
+An incompatible schema raises `UpgradeRequiredError`. Follow xref:how-to/setup-and-checks.adoc[] to migrate a supported version or rebuild an earlier draft.
 
 include::partial$known-limits/forget-one-transaction.adoc[]
 
-== Related
-
-* xref:how-to/retention.adoc[]: demote and archive old memory without deleting it.
-* xref:explanation/forgetting-and-retention.adoc[]: forgetting and retention, and why they differ.
-* xref:how-to/scope-memory.adoc[]: the scopes `forget()` takes.
-* xref:how-to/snapshot-restore.adoc[]: snapshots, which keep what is forgotten.
-
+[#wipe]
 == Wipe a workspace
 
 With agents enabled, use `counts` to inspect the workspace before emptying it.
 It counts nodes other than `PipelineMeta` and counts each label on a node separately.
 It includes relationships and all indexes, including the ones that enforce constraints.
 
-Only the workspace scope or a session with the administrator's forget permission on `org:` can wipe the workspace.
-A member can check the counts.
+Use `Scope.workspace()` in a trusted program.
+For sessions, `counts()` requires `share` on `org:` and `wipe()` requires both `read` and `forget` on `org:`.
+The workbench member grants allow counting. The administrator grants in `grants_workspace_admin()` allow both calls.
 Stop other writers first.
 The operation deletes nodes in batches while holding this memory's flush lock.
 Repeat it after an interruption to finish.
@@ -208,4 +236,11 @@ Pass `keep_workbench=False` to remove the agent and ontology records as well, fr
 Both forms preserve the schema, origin, evidence of model use, tombstones, withdrawals and erasure records.
 A pending user erasure becomes a completed erasure.
 A wipe writes no new tombstone for the data it removes.
-Use `forget` to make a deletion survive xref:how-to/snapshot-restore.adoc[graph recovery].
+To prevent a memory returning from an older graph snapshot, forget it before wiping and supply the later records during xref:how-to/snapshot-restore.adoc#recovery[graph recovery].
+
+== Related
+
+* xref:how-to/retention.adoc[]
+* xref:explanation/forgetting-and-retention.adoc[]
+* xref:how-to/scope-memory.adoc[]
+* xref:how-to/snapshot-restore.adoc[]

@@ -66,12 +66,14 @@ include::example$snapshot-restore/copy_file.out[]
 * Both return the path they wrote, and create the target's folder if needed.
 * Neither replaces an existing file unless you pass `overwrite=True`; the file being replaced must not be open either.
 * The copy is written beside the target under a temporary name and then renamed, so an interrupted copy never leaves a half-written file at the target path; a copy that fails with an error removes its temporary file. A process killed during the copy can leave it, as `<target>.partial`.
-* The copy is the whole store: schema, embedding settings and every user's memory.
+* The copy includes the schema, embedding settings and every user's memory as they were when the file was copied. To honour erasures made later, use xref:how-to/snapshot-restore.adoc#recovery[graph recovery] instead.
 
 == Export any store's graph
 
 `snapshot_graph(store, path)` writes the memory graph to a JSON-lines file through plain Cypher, so it works on a Neo4j store as on a Relate one, and on a Relate store that is open.
-`restore_graph(store, path)` loads such a file into a store that has been through `setup()` and holds no data.
+`restore_graph(store, path)` loads the file into a store prepared with `setup()`.
+Use an empty target. It may already hold metadata, tombstones and withdrawals.
+Existing deletion records must have the snapshot's origin.
 
 [source,python]
 ----
@@ -98,7 +100,7 @@ What the two functions guarantee:
 * *The snapshot is complete or not written.* It is written under a temporary name, and the counts of nodes and relationships written are compared with the counts read before the export began; when either number changed, it raises `SnapshotError` and leaves no file. A change that leaves both numbers as they were, such as an edited property, or one node deleted and another added, is not detected, and the file then mixes the store before and after it. Do not write to the store while it runs.
 * *Only the memory's own graph is exported.* Nodes keep their labels and properties, relationships their type and properties, and the write stages' progress markers are kept so a restored store is not processed again. The records of when each stage's model and embedder last answered, which `flush()` reads when a window fails, are not exported: a restored store starts with none, so a window that fails there counts towards being given up on only once its stage is answered again (xref:how-to/flush.adoc#_when_a_window_fails[When a window fails]). A copied Relate file keeps them, with everything else. The store's schema record is not among the nodes: the target has its own. A store with no schema record (run `setup()` first), a store holding a node with a label the library's schema does not know, and a store holding a node without the key the file identifies it by (its `id`, or `toolName` for a tool), such as an `Alias` written without an `id`, cannot be snapshotted: `snapshot_graph` raises `SnapshotError` and writes no file.
 * *The restore checks before it writes.* It refuses a target store opened read-only with `ReadOnlyError`, before it reads the file, and with `SnapshotError` a file that is not a snapshot, a target with no schema record (run `setup()` first), a target whose schema version, schema draft, embedding model or embedding dimensions differ from the snapshot's (the file's first line records the source's; a file written before drafts records none), and a target that already holds data.
-* *The restore checks after it writes.* It compares the counts of nodes and relationships with the snapshot's and raises `SnapshotError` if they differ.
+* *The restore checks after it writes.* It compares node and relationship counts with the snapshot, accounting for skipped data and additional deletion records. A mismatch raises `SnapshotError`.
 * *The restore is not one transaction.* It writes in batches. If it fails part way, the error says so, and the target holds a partial restore: empty it before you try again.
 
 == Snapshot a memory on Neo4j
@@ -121,15 +123,48 @@ include::example$snapshot-restore-neo4j/snapshot_neo4j.py[tags=restore]
 include::example$snapshot-restore-neo4j/snapshot_neo4j.out[]
 ----
 
-To restore into Neo4j, the target database must hold no data: use a new database, set up with `setup()`.
+For a new Neo4j target, prepare the database with `setup()` before restoring the graph.
 
 For backups of the database as a whole (consistent with the server's transactions, including everything else the database holds) use Neo4j's own tools rather than these functions: `neo4j-admin database dump` and `load`, Neo4j's online backup, or Aura's snapshots.
 They are documented by Neo4j.
 
+[#recovery]
+== Respect deletions made since a backup
+
+A graph snapshot includes verdict history, frozen run sets and their memberships, revisions, erasures, withdrawals and tombstones.
+Take one before moving to another database to retain those records.
+
+. Finish any pending whole-user erasures on the source before taking its final snapshot.
+. When restoring an older backup, call `restore_graph(target, path, forgotten=source)`.
+Use the current source store or the path to a newer graph snapshot with the same origin as `source`.
+. Inspect `SnapshotInfo.skipped` for the number of skipped nodes and relationships.
+It excludes revisions kept in place with their content erased.
+
+Before importing text, recovery combines the tombstones, withdrawals and whole-user erasure records from the backup, target and supplied source.
+It skips retired memories, old or undated data of erased users and relationships to skipped nodes.
+It empties forgotten historical revisions and rechecks the evidence for shared memories.
+For example, if only one user's runs still support an agent fact, recovery binds it to that user.
+An unsupported skill version loses its content even if another version still has evidence.
+
+A withdrawn revision stays out of its former space unless the restored revision explicitly supersedes it.
+A skill records each revision withdrawn from the workspace.
+When you publish it there again, recovery can restore that later publication even if the timestamps are identical.
+If the order is unknown the restore skips the item.
+
+[NOTE]
+.Known limit
+====
+An old backup alone cannot tell you what was forgotten later.
+Even with `forgotten`, recovery can apply only recorded erasures.
+Deleting an individual message or conversation leaves no tombstone for that message or conversation.
+An earlier backup can restore it.
+Use a snapshot taken after such deletions and manage older copies separately.
+====
+
 == Pitfalls
 
 * *A snapshot holds the whole memory.* Every user's messages, facts and traces are in it, in plain text. The four functions write every file they make, a snapshot or a store file that `restore_relate` writes, readable and writable by its owner only (mode `600` on Linux and macOS), as Relate creates a new store file. Keep snapshots where you keep the database: a copy you make yourself, with `cp` or a backup tool, gets whatever permissions that tool gives it.
-* *Restore only files you trust.* `restore_graph` writes the nodes and properties in the file as they are; it checks labels, counts and the schema settings, not who the data belongs to.
+* *Restore only files you trust.* `restore_graph` checks labels, counts and schema settings. It cannot verify who owns the data.
 * *The graph functions hold up the event loop.* `snapshot_graph` and `restore_graph` read every node and relationship through your program, and read or write the file with ordinary blocking calls inside the coroutine, so other tasks of the event loop wait while the file is read or written. Run them when the program has nothing else to do. The file functions copy in a worker thread.
 
 == Related
@@ -137,22 +172,3 @@ They are documented by Neo4j.
 * xref:how-to/use-relate.adoc[]: where a Relate file lives and when it is open.
 * xref:how-to/choose-embedding-dimensions.adoc[]: why a snapshot cannot change the embedding model.
 * xref:how-to/setup-and-checks.adoc[]: the schema a target store needs.
-
-== Respect deletions made since a backup
-
-A graph snapshot includes verdict history, frozen run sets and their memberships, revisions, erasures, withdrawals and tombstones.
-Take one before moving to another database to retain those records.
-
-For an older backup, pass the current store or a newer graph snapshot of the same origin as `forgotten` to `restore_graph`.
-The restore combines those erasure records with those in the target and in the file before it imports content.
-It skips retired memories, old data of erased users and relationships to skipped nodes.
-It empties forgotten historical revisions.
-A withdrawn revision stays out of its former space unless the restored revision explicitly supersedes it.
-A skill records each revision withdrawn from the workspace.
-When you publish it there again, recovery can restore that later publication even if the timestamps are identical.
-If the order is unknown the restore skips the item.
-Inspect `SnapshotInfo.skipped` for the total number of skipped nodes and relationships.
-
-A backup alone cannot tell you what was forgotten later.
-A Relate file copy restores the whole file, including content forgotten since the copy.
-Use graph recovery with the later records when those deletions must be honored.

@@ -45,7 +45,7 @@ skipped = ["the query names no stored entity"]
 [legs.outline]
 used_by = "`context()` only, with the Outline section on"
 kinds = "`message`"
-searches = "The user's turns behind the observations the Outline section ranked best, in that order. It runs only for a query judged broad, and is not reported otherwise."
+searches = "Readable turns behind the observations the Outline section ranked best, in that order. It runs only for a query judged broad, and is not reported otherwise."
 needs = "Observations, which the summarize write stage writes with an LLM."
 values = ["context.outline_leg", "context.outline_leg_weight"]
 
@@ -68,7 +68,7 @@ skipped = ["the query names or reaches {}; the expansion needs {}"]
 [legs.pagerank]
 used_by = "`context()` only"
 kinds = "`message` and `statement`"
-searches = "Personalized PageRank from the seed entities over a projection of the user's statements, entities and messages, made for the call and dropped after it. Gated as the `spread` leg is, by `context.expansion_min_entities` and `context.expansion_from_hits`."
+searches = "Personalized PageRank from the seed entities over a projection of the caller’s readable statements, entities and messages, made for the call and dropped after it. Gated as the `spread` leg is, by `context.expansion_min_entities` and `context.expansion_from_hits`."
 needs = "Neo4j with the Graph Data Science plugin. On a store without it, `context()` raises `ConfigError` before it reads anything; the leg is never skipped for that reason. Each statement is bounded by `analytics.query_timeout_seconds`."
 values = ["context.pagerank_leg", "context.pagerank_leg_weight", "context.pagerank_damping", "context.pagerank_iterations"]
 skipped = ["a shared scope has no per-user graph", "the query names or reaches {}; the expansion needs {}", "the user has nothing to project", "the GDS call timed out after {} s"]
@@ -176,7 +176,7 @@ values = ["context.guidance", "context.guidance_disagreement", "context.guidance
 variable = "instructions"
 constant = "neo4j_agent_memory.context:INSTRUCTIONS"
 line_kind = "`statement`"
-holds = "The user's standing instructions and preferences, whatever the query: preferences of a kind in `context.instructions_kinds`, a repeat shown once, the kinds in priority order and newest first while they fit, then shown oldest first. A line is `[YYYY-MM-DD] kind (category): text`."
+holds = "Accessible standing instructions and preferences, whatever the query: preferences of a kind in `context.instructions_kinds`, a repeat shown once, the kinds in priority order and newest first while they fit, then shown oldest first. A line is `[YYYY-MM-DD] kind (category): text`."
 needs = "Preferences with the time they were said: written with `long_term.add_preference`, or by the distill write stage, which also writes the kind `instruction`."
 values = ["context.instructions", "context.instructions_kinds", "context.instructions_max", "context.instructions_share", "context.instructions_superseded", "context.instructions_complete"]
 
@@ -200,7 +200,7 @@ values = ["context.statements", "context.statements_depth", "context.statements_
 variable = "timeline"
 constant = "neo4j_agent_memory.context:TIMELINE"
 line_kind = "`message`"
-holds = "The user's own turns that best match the query, at most `context.timeline_per_session` from each conversation, in conversation order. A line is `[YYYY-MM-DD, session N, turn M] user: text`, cut to the head of `context.timeline_chars` characters. Turns shown here are left out of the excerpts."
+holds = "Readable user turns that best match the query, at most `context.timeline_per_session` from each conversation, in conversation order. A line is `[YYYY-MM-DD, session N, turn M] user: text`, cut to the head of `context.timeline_chars` characters. Turns shown here are left out of the excerpts."
 needs = "Messages. An embedder adds the vector scores a turn can enter by; without one the turns come from the fulltext leg alone. With `context.timeline_outcomes` on, a past session's judged outcome, which the outcome write stage writes."
 values = ["context.timeline", "context.timeline_pool", "context.timeline_per_session", "context.timeline_chars", "context.timeline_share", "context.timeline_floor", "context.timeline_outcomes"]
 
@@ -233,7 +233,7 @@ variable = "communities"
 constant = "neo4j_agent_memory.graph_legs:COMMUNITIES"
 line_kind = "`community`"
 holds = "The summaries of the communities the first hits touch, for a query judged broad from how its hits spread over communities. A line is `[topic] name: summary Includes A, B, C.`"
-needs = "Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. Not for the shared scope."
+needs = "Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. With agents off the shared partition has no communities. With agents on a reader of the workspace graph can retrieve summaries even without an end user."
 values = ["context.communities", "context.communities_route", "context.communities_max", "context.communities_share", "context.communities_pool", "context.communities_broad_min", "context.communities_broad_share"]
 
 [sections.outline]

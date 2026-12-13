@@ -1,6 +1,6 @@
 # Architecture decision records
 
-This Relate Markdown vault records design decisions for the Python 1.0 rewrite. [DESIGN.md](../../DESIGN.md) describes the architecture at the W0 boundary. Source and tests establish current behavior.
+This Relate Markdown vault records design decisions for the Python 1.0 rewrite. [DESIGN.md](../../DESIGN.md) describes the architecture through Workbench core. Source and tests establish current behavior.
 
 ## Find a decision
 
@@ -8,6 +8,7 @@ This Relate Markdown vault records design decisions for the Python 1.0 rewrite. 
 - [Scoped flush](ADR/0231.md) · [Flush ceilings](ADR/0234.md) · [Whole-partition erasure](ADR/0236.md)
 - [Caller IDs and replay](ADR/0239.md) · [Search leg reports](ADR/0228.md) · [Trace retrieval](ADR/0339.md)
 - [Antora site](ADR/0163.md) · [Executable examples](ADR/0169.md) · [Generated reference](ADR/0170.md)
+- [Principal sessions](ADR/0285.md) · [Permissions](ADR/0287.md) · [Public identifiers](ADR/0288.md) · [Concurrent revisions](ADR/0300.md)
 - [Milestone sequence](ADR/0222.md) · [Workbench](ADR/0284.md) · [Curation](ADR/0177.md) · [Local sync](ADR/0183.md)
 
 Browse all [numbered notes](ADR/) or query the vault from the repository root with Relate 1.6 or later. Opening it read-only works on a fresh checkout and leaves the Markdown untouched.

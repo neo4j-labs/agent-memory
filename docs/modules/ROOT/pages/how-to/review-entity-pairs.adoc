@@ -3,10 +3,59 @@
 
 include::partial$unreleased.adoc[]
 
+Review possible duplicates in the workspace graph before combining their aliases and relationships.
 Set `agents.enabled` to `True`.
 Use `Scope.workspace()` or a session with both read and share permission on `org:`.
 A session records its principal and refuses a `by` argument.
 A trusted program without a session can supply a reviewer with `by` or leave the reviewer absent.
+
+== Try a merge and undo it
+
+Save one of these files as `models.py` beside the script.
+The OpenAI option sends the example data to OpenAI.
+The Ollama option uses its local OpenAI-compatible endpoint for structured output.
+
+[.tabbed-example]
+====
+[.include-with-OpenAI]
+======
+[source,python]
+----
+include::example$workbench-models/models_openai.py[]
+----
+======
+[.include-with-Ollama]
+======
+[source,python]
+----
+include::example$workbench-models/models_ollama.py[]
+----
+======
+====
+
+include::partial$not-run/real-models.adoc[]
+
+Save the following as `review_pairs.py` and run it with Python.
+It stores two spellings of the same station in separate conversations in a temporary Relate store.
+The example enables `extract.enabled` and `resolve.enabled` so each call to `flush()` extracts entities and checks them for duplicates.
+Check the names and types before deciding.
+If you are unsure, press Enter to defer the decision.
+
+[source,python]
+----
+include::example$workbench-models/review_pairs.py[]
+----
+
+For this recording the model stand-in preserved both spellings and the resolver queued a possible match.
+The reviewer entered `confirm` and then `undo`.
+The pair left the queue and its final status in the history was `rejected`.
+A model that normalises both names to the same spelling may leave the queue empty.
+The example discards the store when it exits, including any pending pair.
+
+[source,text]
+----
+include::example$workbench-models/review_pairs.out[]
+----
 
 == Decide whether two entities refer to the same thing
 
@@ -32,12 +81,18 @@ A pair invalidated by an earlier merge is skipped.
 
 == Undo a merge
 
-Pass the id of the merged-away entity to `unmerge()`.
+Look up the pair's two entity ids with `memory.long_term.get_entity()`.
+The merged-away entity's `merged_into` points to the survivor.
+Pass the merged-away entity's id to `unmerge()`.
 The entity becomes live again, and the pair is marked rejected.
 Earlier merges into that entity stay with the survivor, as do relationships extracted after this merge.
 A name both entities already had may be removed from the survivor.
 
 == Release an agent statement
+
+A session also needs read access to the bound statement.
+The grants from `grants_workspace()` include that access.
+With only read and share on `org:`, the result lists the statement as skipped with `not_found`.
 
 Review the statement and its evidence before calling `memory.review.release()` with a list of statement ids.
 Clearing a user binding makes the statement readable by the agent across users, including sessions serving other users.

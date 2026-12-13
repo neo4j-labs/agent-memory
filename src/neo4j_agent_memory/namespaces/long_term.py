@@ -106,7 +106,7 @@ class LongTermMemory:
         if rows[0]["targetMergedInto"]:
             raise AgentMemoryError(
                 f"entity {key!r} was merged into {merged_into}, which was itself merged into "
-                f"{rows[0]['targetMergedInto']}; the update would reach a tombstone. Merge chains are not followed."
+                f"{rows[0]['targetMergedInto']}; the update would reach a merged-away entity. Merge chains are not followed."
             )
 
     async def get_entity(self, scope: Scope, entity_id: str) -> Entity:
@@ -199,7 +199,7 @@ class LongTermMemory:
         self, scope: Scope, source_id: str, target_id: str, *, canonical_name: str | None = None, by: str | None = None
     ) -> Entity:
         """Merge source into target: the target gains the source's relationships
-        and names, and the source is kept as a tombstone (`mergedInto`)."""
+        and names. The merged-away entity points to the target via `mergedInto`."""
         self._m._writable()
         async with self._m._scoped_write(scope) as commit:
             writer = scope

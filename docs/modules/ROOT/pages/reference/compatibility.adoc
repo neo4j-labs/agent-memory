@@ -221,7 +221,9 @@ Each is off by default.
 |An LLM with structured output.
 |===
 
-`learn()` is a verb of its own, not a stage of `flush()`:
+With agents off, call `learn()` separately from `flush()` and pass a scope without a conversation.
+With agents on, `learn()` raises `ConfigError`.
+Use xref:how-to/distill-skills.adoc[skill jobs] instead.
 
 [cols="3,2,1,1,1,3",options="header"]
 |===
@@ -240,7 +242,9 @@ Each is off by default.
 
 === After-pass steps: graph analytics and retention
 
-After the write stages, `flush()` runs these steps, in this order, each per user.
+After the write stages, `flush()` runs these steps in the order shown.
+With agents off, each runs per user.
+With agents on, retention stays per user and graph analyses cover xref:how-to/graph-legs.adoc#_choose_the_graph[workspace entities and agent statements].
 Each is off by default.
 
 [cols="3,2,1,1,1,3",options="header"]
@@ -431,10 +435,20 @@ None calls a model; every one but the PageRank leg reads only what is already st
 |===
 |Feature |Where |Neo4j |Neo4j with GDS |Relate |Also needs
 
+|Agent and team spaces, runs, verdicts, run sets, entity review and ontology revisions
+|`agents.enabled`
+|Yes |Yes |Yes
+|No model for explicit operations. A model assessment requires an LLM.
+
+|Skill distillation and publication
+|`memory.skills` and `engine.run_stage()` with `agents.enabled`
+|Yes |Yes |Yes
+|An LLM with structured output for distillation. Reviewing, publishing and withdrawing use no model.
+
 |Snapshot and restore through Cypher
 |`snapshot_graph`, `restore_graph` in `neo4j_agent_memory.snapshot`
 |Yes |Yes |Yes
-|A target store whose schema is set up and which holds no data.
+|A matching target set up with no data apart from metadata and compatible erasure records. See xref:how-to/snapshot-restore.adoc[].
 
 |Snapshot and restore by copying the store file
 |`snapshot_relate`, `restore_relate` in `neo4j_agent_memory.snapshot`
@@ -444,7 +458,7 @@ None calls a model; every one but the PageRank leg reads only what is already st
 |Recalling procedures and past runs
 |`recall_procedures`, `recall_traces`
 |Yes |Yes |Yes
-|What `learn()` wrote, for procedures; an embedder adds vector matches for past runs to keyword search.
+|Learned procedures or published skills. An embedder adds vector matches to keyword search.
 
 |The neo4j-graphrag integration
 |`neo4j_agent_memory.graphrag`

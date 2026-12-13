@@ -98,7 +98,7 @@ a|`context.guidance` = `False` +
 |`statement`
 
 |Holds
-|The user's standing instructions and preferences, whatever the query: preferences of a kind in `context.instructions_kinds`, a repeat shown once, the kinds in priority order and newest first while they fit, then shown oldest first. A line is `[YYYY-MM-DD] kind (category): text`.
+|Accessible standing instructions and preferences, whatever the query: preferences of a kind in `context.instructions_kinds`, a repeat shown once, the kinds in priority order and newest first while they fit, then shown oldest first. A line is `[YYYY-MM-DD] kind (category): text`.
 
 |Needs
 |Preferences with the time they were said: written with `long_term.add_preference`, or by the distill write stage, which also writes the kind `instruction`.
@@ -179,7 +179,7 @@ a|`context.statements` = `False` +
 |`message`
 
 |Holds
-|The user's own turns that best match the query, at most `context.timeline_per_session` from each conversation, in conversation order. A line is `[YYYY-MM-DD, session N, turn M] user: text`, cut to the head of `context.timeline_chars` characters. Turns shown here are left out of the excerpts.
+|Readable user turns that best match the query, at most `context.timeline_per_session` from each conversation, in conversation order. A line is `[YYYY-MM-DD, session N, turn M] user: text`, cut to the head of `context.timeline_chars` characters. Turns shown here are left out of the excerpts.
 
 |Needs
 |Messages. An embedder adds the vector scores a turn can enter by; without one the turns come from the fulltext leg alone. With `context.timeline_outcomes` on, a past session's judged outcome, which the outcome write stage writes.
@@ -286,7 +286,7 @@ a|`context.paths` = `False` +
 |The summaries of the communities the first hits touch, for a query judged broad from how its hits spread over communities. A line is `[topic] name: summary Includes A, B, C.`
 
 |Needs
-|Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. Not for the shared scope.
+|Communities, which the `communities` step of `flush()` writes with Graph Data Science on Neo4j, and their summaries, which `communities.summaries` writes with an LLM. With agents off the shared partition has no communities. With agents on a reader of the workspace graph can retrieve summaries even without an end user.
 
 |Values
 a|`context.communities` = `False` +

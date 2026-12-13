@@ -2,13 +2,13 @@
 
 Graph-native memory for AI agents, on Neo4j or on embedded Relate. An agent stores conversations, entities, facts, preferences, reasoning traces and decisions in a property graph, and reads them back as search hits or as a block of context sized to a token budget. It works with no model at all; an embedder adds vector search, and an LLM adds processing stages that turn raw messages into statements, entities and summaries. Models come from [neo4j-graphrag](https://github.com/neo4j/neo4j-graphrag-python).
 
-This branch holds the 1.0 rewrite of `neo4j-agent-memory`, the new implementation that will replace the 0.8 package in `neo4j-labs/agent-memory` at 1.0. The 0.8 API (`MemoryClient` and its bundled integrations) is different and is not carried over, and the 0.8 MCP server and CLI are not part of this core: they are to move to separate packages built on it.
+**Python 1.0 is unreleased.** This branch includes W0 Foundations and [W1 Workbench core](https://github.com/neo4j-labs/agent-memory/milestone/2). The deterministic core runs on both engines and is tested against the [agent memory compliance kit](https://github.com/neo4j-labs/agent-memory-tck). The workbench, model-driven processing, extra context sections, retention and graph analytics are opt-in. Schema version 2 is still a draft.
 
-**Status.** Python 1.0 is in development and unreleased. W0 Foundations is complete on this branch. The [Workbench core milestone](https://github.com/neo4j-labs/agent-memory/milestone/2) tracks the next work. Built: the deterministic core (no models), which passes the compliance kit ([neo4j-labs/agent-memory-tck](https://github.com/neo4j-labs/agent-memory-tck), a black-box test suite for agent memory libraries) on Neo4j 2026.x and on embedded Relate; the model-driven stages, the extra context sections, procedural memory, retention and the graph-analytics features, each behind a configuration switch that is off by default (none of them is on in the library's own defaults, `MemoryConfig`); and the integration surfaces, including a synchronous facade, a trace decorator, memory tools, neo4j-graphrag classes and two framework adapters. The schema is version 2, a draft that may still change before the release. "Not on this branch yet", below, says what this branch does not include.
+The Python library offers asynchronous and synchronous APIs, memory tools, neo4j-graphrag integrations and separate LangChain and Pydantic AI adapters. The [TypeScript client](typescript/) targets the hosted Neo4j Agent Memory Service (NAMS) and has its own release cycle.
 
 ## Install
 
-Python 3.11 to 3.14. Install from a checkout of this branch (`git clone --branch v1.0-graphrag-gds https://github.com/neo4j-labs/agent-memory.git`): `pip install neo4j-agent-memory` from PyPI gives the 0.8 package, not this one.
+Use Python 3.11 to 3.14. Install this unreleased version from a checkout of the branch (`git clone --branch v1.0-graphrag-gds https://github.com/neo4j-labs/agent-memory.git`).
 
 ```bash
 uv sync --extra relate        # or: pip install -e ".[relate]"
@@ -70,7 +70,7 @@ The same program on Neo4j 2026.x changes only the store: `Memory(Neo4jStore.conn
 
 ### Memory and the store
 
-`Memory(store, embedder=None, config=None, read_only=False, *, llm=None)` is the one object a caller uses. It holds no global connection: it is given a store, which is the only thing that touches a database, and optionally an embedder, an LLM and a configuration.
+`Memory(store, embedder=None, config=None, read_only=False, *, llm=None, calls=None, clock=None)` is the one object a caller uses. It holds no global connection: it is given a store, which is the only thing that touches a database, and optionally an embedder, an LLM and a configuration.
 
 | Store | Backend | Notes |
 |---|---|---|
@@ -83,11 +83,13 @@ Both run the same Cypher (a portable subset with no APOC) against the same schem
 
 Pass a `Scope(user_id, conversation_id=None, workspace_id=None, agent_id=None, team_id=None)` to each operation, or bind the caller and conversation with `memory.session(SessionContext(...))`.
 
-- `user_id` is the partition. An empty string means the shared scope, stored with no user.
-- `conversation_id` names one conversation. Writing messages or starting a trace needs one. Facts, preferences, entities and traces are user-level, and a search for them reads across the user's conversations; a message search with a conversation in the scope stays within it.
-- `workspace_id` is written as a property; isolation between workspaces comes from which database the store points at.
+- With the default configuration, each user has a partition. `Scope("")` selects the shared partition.
+- A `conversation_id` selects a conversation for messages, runs and traces. Message search and `list_traces` stay in that conversation. Facts, preferences and entities can span conversations. With agents off, trace search and recall span conversations too. With agents on, the selected conversation limits trace retrieval unless a wide grant allows run text across users.
+- The store's database isolates workspaces. The `workspace_id` property is metadata.
 
-Agents are off by default. Enabling `agents.enabled` lets a user scope name an agent and a team. Use `level="agent"` for a fact or decision bound to the user, and `level="team"` to write a statement for a team. Statements default to personal. New entities are shared across the workspace. Existing personal entities remain personal. `Scope.agent("a")` and `Scope.workspace()` are wide read scopes. A session checks the store origin and enforces the grants supplied by the application.
+Set `agents.enabled` to `True` to work across spaces. A user scope can then name an agent and a team. Statements default to personal. Use `level="agent"` for a fact or decision bound to the user, or `level="team"` for a fact, preference or decision shared with the team. A team write requires an end user and a team. New entities are shared across the workspace. Existing personal entities remain personal.
+
+With agents on, `Scope("")` reads only the workspace's shared memory. `Scope.agent("a")` reads across the agent's runs with numbers-only access to user data. `Scope.workspace()` can read run text across users but does not grant access to personal statements. A user-bound agent session cannot read agent records, success criteria or assigned ontology revisions with its ordinary grants.
 
 With agents enabled, set `distill.prompt` to `distill-v3` when using distillation. The worker keeps statements about the speaker personal. A domain fact that two users corroborate becomes readable by that agent’s other users. Shared entity descriptions retain one contribution per agent. Set `agents.max_items_per_day` to limit agent statements and contributions per agent per UTC day.
 
@@ -101,7 +103,42 @@ The `origin` names the store. The `Principal(id, kind)` identifies the human, ag
 Each `Grant(space, permission, part=None)` records a permission supplied by your application.
 For example, with `context.session_id` set to the conversation id, `await session.remember(messages)` stores messages there and `await session.forget()` erases that conversation only.
 The same context works with `SyncMemory.session()`, memory tools and both framework adapters.
-The application is responsible for authentication and authorization. The library checks the store origin when binding the session and enforces the granted permissions on each operation.
+Authenticate the caller and choose grants in your application. The library checks the store origin when binding the session and enforces permissions on each operation. A session supplies the scope and reviewer identity. It rejects overrides such as `scope` and `by`. Where a workbench method accepts `agent_id`, that argument selects the target of the operation. The actor stays bound to the session.
+
+The following example registers an agent from a trusted program, then records a run as that agent serving Alice.
+
+<!-- readme-test -->
+```python
+import asyncio
+
+from neo4j_agent_memory import Memory, MemoryConfig, Principal, Scope, SessionContext
+from neo4j_agent_memory.spaces import grants_user_agent
+from neo4j_agent_memory.stores import RelateStore
+
+
+async def main() -> None:
+    config = MemoryConfig().with_values({"agents.enabled": True})
+    memory = Memory(await RelateStore.open("memory.rl"), config=config)
+    try:
+        await memory.setup()
+        await memory.agents.create(Scope.workspace(), "travel", name="Travel")
+        session = memory.session(SessionContext(
+            session_id="trip", user_id="alice", agent_id="travel", origin=memory.origin,
+            principal=Principal("travel", "agent"), grants=grants_user_agent("alice", "travel"),
+        ))
+        await session.runs.start(task="Plan a trip")
+        await session.remember([{"id": "trip-1", "role": "user", "content": "Let's go to Lisbon."}])
+        run = await session.runs.complete(success=True)
+        assert (run.id, run.user_id, run.agent_id) == ("trip", "alice", "travel")
+        assert run.success and run.message_count == 1
+    finally:
+        await memory.close()
+
+
+asyncio.run(main())
+```
+
+Use the [session grant sets](docs/modules/ROOT/partials/grant-sets.adoc) as starting points. A write includes read. Sharing and forgetting are separate permissions. For example, a team read grant lets Alice see team statements. A team write also needs `team_id` on the session and write permission on that team.
 
 ### Three tiers
 
@@ -113,7 +150,7 @@ The application is responsible for authentication and authorization. The library
 
 ### The write path and the read path
 
-`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending or a configured flush ceiling defers more work. Calling it again resumes from the recorded progress. A user scope processes that user's conversations and after-pass analyses; a conversation scope processes only that existing conversation and merely reports its per-user analyses; a shared scope (`Scope("")`) processes shared memory; and an omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
+`remember()` stores messages and never calls an LLM; with an embedder it embeds them. Processing is a separate, resumable step run by `flush(scope=None)`, made of *write stages*: each stage (distill, extract, resolve, reconcile, summarize, outcome) reads the messages it has not yet processed and writes what it derives, such as statements, entities or summaries. `flush()` runs every enabled stage, records their progress in the graph and returns when nothing is pending or a configured flush ceiling defers more work. Calling it again resumes from the recorded progress. A user scope selects that user’s conversations and retention. A conversation scope processes only that existing conversation and reports deferred analyses. With agents off, graph analyses are per user and `Scope("")` selects shared memory. With agents on, graph analyses cover workspace entities and agent statements. An omitted or `None` scope processes the whole store. With the default configuration every stage is off and `flush()` returns an empty `FlushResult` at once.
 
 `search()` runs a fulltext leg and, with an embedder, a vector leg for each kind asked for, merges the legs rank by rank, and reports every leg that could not run. `context()` uses the same legs, assembles what they find into named sections within a token budget, and renders them as text. Neither calls a model beyond embedding the query.
 
@@ -136,9 +173,10 @@ flowchart LR
 | Reasoning: traces, steps and tool calls | `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool` | `reasoning.*`, the `traced` decorator, the trace tools | `reasoning.list_traces`, `get_similar_traces`, `recall_traces`; the Traces section |
 | Reasoning: decisions | `Statement:Decision` | `reasoning.record_decision`; the distill stage | `reasoning.get_precedents` |
 | Procedural: skills and policy rules | `Skill`, `SkillVersion`, `SkillStep`, `SkillComponent`, `Statement:Rule` | `learn` | `recall_procedures` |
+| Workbench skills | `DistillationRun`, `Skill`, `SkillVersion` | `skills.distill`, the skills stage and `skills.publish` | `skills.list`, `skills.get`, `skills.recall` |
 | Summaries | `Observation`, `Reflection`, `Community` | the summarize and communities stages | the Outline and Communities sections |
 
-The stages and `context` sections named after a semicolon, `learn`, and the summaries are off by default (below); the explicit calls are always available.
+The default configuration stores explicit writes. Enable processing, optional context sections and the workbench as needed.
 
 ### What is on by default
 
@@ -148,6 +186,7 @@ The stages and `context` sections named after a semicolon, `learn`, and the summ
 | Fulltext search, and vector search when an embedder is given (`search.fulltext`, `search.vector`) | `learn.enabled`: skills distilled from traces |
 | `context()` with one section, `excerpts`: the top 20 messages of the search, oldest first | The other context sections: `context.instructions`, `statements`, `entities`, `timeline`, `traces`, `contradictions`, `outline`, `communities`, `paths`, `guidance` |
 | `forget`, `delete_message`, read-only mode, schema setup and checks | Graph legs and steps, most of them needing GDS: `context.pagerank_leg`, `context.spread_leg`, `communities.enabled`, `salience.enabled`, `structural.enabled`, `path_embeddings.enabled`, `link_prediction.enabled`, `betweenness.enabled` |
+| | Workbench spaces, runs, review, ontologies and skill jobs require `agents.enabled`. |
 | | Retention, which demotes and archives old or covered memory without deleting it: `retention.enabled` |
 
 The values on the right are built and tested with fake models; none is on in `MemoryConfig`'s defaults. One class runs a stage whatever these values say: `MemoryEntityResolver` (under "With neo4j-graphrag").
@@ -205,26 +244,28 @@ Everything here is exported from `neo4j_agent_memory` unless a module is named.
 | Call | Returns | What it does |
 |---|---|---|
 | `setup()` | `SchemaStatus` | Creates the current schema (version 2, draft 16) in an empty store, or verifies one. Verifying writes nothing, except that a store recorded with no embedding model is given the configured one. Raises `UpgradeRequiredError` (a store at another version or draft, or one NAMS provisioned), `EmbeddingMismatchError` or `SchemaError` (an index or constraint missing or failed) without changing the store, and `ReadOnlyError` on a read-only `Memory` over an empty store. |
-| `session(context)` | `MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
-| `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware) and `id`. |
+| `session(context)` | `neo4j_agent_memory.session.MemorySession` | Bind the scoped operations to a `SessionContext`. The factory is synchronous. |
+| `remember(scope, messages)` | `list[Message]` | Stores messages in the scope's conversation, creating it on first use. Each is a mapping with `role` (`user`, `assistant`, `system` or `tool`) and `content`, and optionally `metadata`, `created_at` (timezone-aware), `id`, `after_step_id` and `token_count`. |
 | `flush(scope=None)` | `FlushResult` | Runs enabled write stages in the selected user, conversation or shared scope until drained or deferred by a configured ceiling. `None` selects the whole store. A conversation scope only reports per-user after-pass analyses. Raises `ProcessingError`, carrying the result, after doing what it can. |
 | `search(query, scope, *, kinds=("message", "fact", "preference", "entity"), k=10, threshold=None)` | `SearchResult` | Hits per kind, each with the legs that found it and their scores. `"trace"` is also a kind. |
 | `lookup(scope, identifier, *, rev=None, origin=None)` | `list[LookupResult]` | Reads each visible head or one held revision. Missing, forgotten and unreadable memories all raise `NotFoundError`. |
 | `context(query, scope, token_budget=None)` | `Context` | The memory relevant to `query`, in named sections, rendered as `text`, within `token_budget` estimated tokens. |
-| `learn(scope)` | `FlushResult` | Distils skills from the user's completed traces. Does nothing unless `learn.enabled`; the scope must have no conversation. |
+| `learn(scope)` | `FlushResult` | With agents off, distils skills from completed traces when `learn.enabled` is on. Pass a scope without a conversation. A session always has one. With agents on, this raises `ConfigError` even when learning is disabled. Use `skills.distill` instead. |
 | `recall_procedures(task, scope, k=3, char_budget=None)` | `Context` | The learned skills and policy rules that fit `task`. |
 | `recall_traces(task, scope, k=3, char_budget=None)` | `Context` | The user's past runs most similar to `task`, successful ones first. An embedder adds vector matching to keyword search. |
 | `forget_memory(scope, identifier, *, reason, rev=None, by=None)` | `None` | Forgets a memory or a single revision. The store retains a content-free tombstone. |
 | `forget(scope, *, reason="user_request", by=None)` | `None` | Deletes a conversation in one transaction. Forgetting a whole user runs as a bounded, resumable job by default. With agents enabled, a program can also erase an agent's private memory with `Scope.agent(id)`. |
+| `counts(scope)` | `Counts` | Inventories the workspace. Requires agents and a workspace scope or a session with `share` on `org:`. |
+| `wipe(scope, *, keep_workbench=True)` | `int` | Deletes workspace data in batches and returns the number of nodes removed. Requires agents and a workspace scope or a session with both `read` and `forget` on `org:`. Keeps agents, criteria and ontologies by default. |
 | `close()` | `None` | Closes the store. |
 
 After `setup()`, `memory.origin` identifies the store. Facts, preferences, decisions and entities expose a public `identifier` alongside their original `id`, and a `rev` for the current content. An edit keeps the identifier and changes the revision.
 
-Each `LookupResult` contains the memory in `item`, its revision and parents, and the writer in `provenance`. Explicit writes can supply `by` from a program. A session uses its own principal. Search returns the searchable head when two edits conflict. Use `lookup` to see both heads and their common conflict id.
+Each `LookupResult` contains the memory in `item`, its revision and parents, and the writer in `provenance`. Explicit writes can supply `by` from a program. A session uses its own principal. Search returns the searchable head when two edits conflict. Use `lookup` to see all visible heads and their common conflict id. With agents on, `ContextLine.conflict_id` carries that id as metadata without adding the alternate text to the prompt.
 
 A deletion reason is one of `user_request`, `legal`, `retention_expiry` and `error`. A user's erasure also removes memories supported only by that user in other spaces. Memories still supported by others can retain text from the deleted sources. The store keeps deletion records, including the local space key and the user id on a whole-user erasure.
 
-The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. It refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
+The package also exports `setup(store, config)` and `migrate(store, config)` as functions; `migrate` moves a store forward to the current schema version, a version 1 store and a store NAMS provisioned included, and is never run implicitly. Earlier version 2 drafts require rebuilding the store. Migration refuses, changing nothing, a version 1 store in which two nodes of one label share a key. Every write through a `Memory` into a store with no schema record, or one at another schema version or draft, is refused before anything is written. Reads still work on a store at another version or draft; a store with no schema record has no indexes either, so a search there fails at the engine.
 
 ### Individual stages, analyses and forget jobs
 
@@ -232,9 +273,9 @@ Import `neo4j_agent_memory.engine` explicitly for these coroutine functions. Eac
 
 | Call | Returns | What it does |
 |---|---|---|
-| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs one named message-processing stage over explicit messages in one conversation, as one window, without reading or writing a cursor. The outcome stage cannot run this way. |
+| `run_stage(memory, stage, scope, message_ids)` | `StageReport` | Runs a message stage over explicit messages in one conversation without moving a cursor. The outcome stage cannot run this way. For `"skills"`, pass the agent scope and the distillation job ids. |
 | `reset_stage(memory, stage, scope)` | `int` | Deletes the named stage's cursors in a conversation, user or shared scope, and returns how many were deleted. |
-| `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled after-pass analysis for a user or the shared scope, with the same currentness checks as `flush()`. |
+| `run_analysis(memory, step, scope)` | `StageReport` | Runs one enabled analysis with the same scope and currentness rules as `flush()`. Pass a scope without a conversation. With agents on, graph analyses cover workspace entities and agent statements. |
 | `reclaim(memory)` | `int` | Finishes every pending whole-user forget job and returns how many it finished. |
 
 The [flush guide](docs/modules/ROOT/pages/how-to/flush.adoc) shows the stage functions; the [forget guide](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) explains pending jobs and reclamation.
@@ -250,7 +291,7 @@ The namespaces use the compliance kit's method names. The signatures below give 
 - `search_messages(scope, query, *, limit=10, threshold=None)`
 - `delete_message(scope, message_id, *, reason="user_request", by=None)`, `clear_session(scope)`
 
-`memory.long_term`: entities, relationships, facts and preferences, all user-level.
+`memory.long_term`: entities, relationships, facts and preferences in the spaces accessible to the caller.
 
 - `add_entity(scope, name, entity_type, *, description)`, `get_entity(scope, entity_id)`, `get_entity_by_name(scope, name)`, `search_entities(scope, query, *, limit=10)`
 - `add_relationship(scope, source_id, target_id, relationship_type, *, properties)`, `get_related_entities(scope, entity_id, *, relationship_type, depth=1)`, `merge_duplicate_entities(scope, source_id, target_id, *, canonical_name)`
@@ -271,18 +312,21 @@ The ids and times a caller may supply (`trace_id`, `step_id`, `tool_call_id`, `s
 
 A relationship type on `long_term.allowed_relations` (by default NAMS's eight: `WORKS_AT`, `FOUNDED_BY`, `LIVES_IN`, `LOCATED_IN`, `MEMBER_OF`, `SUBSIDIARY_OF`, `PARTICIPATED_IN`, `KNOWS`) is written as that type; any other is written as `RELATED_TO` with the name in `predicate`.
 
-### Agents and runs
+### Workbench namespaces
 
 Set `agents.enabled` to use the workbench. With the default of `False`, accessing any of these namespaces raises `ConfigError`.
 A program can pass a scope directly. For sessions the same methods use the bound identity and grants and omit the scope argument.
 
 | Namespace | Methods | Access |
 |---|---|---|
-| `memory.agents` | `create`, `update`, `get`, `list`, `criteria`, `delete` | The workspace manages agents. Each criteria change preserves the preceding revision. Retirement reserves the id and returns runs to Unassigned. |
+| `memory.agents` | `create`, `update`, `get`, `list`, `criteria`, `delete` | Workspace share permission manages agents. Reading a record or criteria requires an agent read and a wide user read. Retirement reserves the id and returns runs to Unassigned. |
 | `memory.runs` | `start`, `complete`, `get`, `list`, `assign` | A user records a run in one conversation. The workspace can reassign runs. Agent-wide listings omit user text. |
 | `memory.runs` | `stats`, `daily`, `markers`, `add_marker`, `tool_usage`, `tool_gaps`, `unmet_criteria`, `step_vocabulary`, `similar`, `observations` | A wide agent reader gets numbers, tool names and criteria. Reading actions, run text or observations requires access to the runs' text. |
 | `memory.verdicts` | `record`, `request_judge`, `list`, `effective`, `state` | A human verdict requires share permission on the run's user space. Enable `outcome.runs` for `flush()` to process requested judgements. |
 | `memory.run_sets` | `create`, `list`, `get`, `compare`, `export` | Freeze ids from one agent. A comparison uses the current surviving runs. JSON Lines export requires text access to every member. |
+| `memory.review` | `pending`, `history`, `counts`, `decide`, `decide_many`, `unmerge`, `release` | [Review entity pairs](docs/modules/ROOT/pages/how-to/review-entity-pairs.adoc) with `read` and `share` on `org:`. Releasing a bound statement also requires access to that statement. |
+| `memory.ontologies` | `list`, `get`, `revisions`, `create`, `revise`, `assign`, `set_default` | Workspace reviewers can [manage ontologies](docs/modules/ROOT/pages/how-to/ontologies-per-agent.adoc). Agent-wide readers see assigned revisions. |
+| `memory.skills` | `distill`, `job`, `list`, `get`, `check_drift`, `recall`, `publish`, `unpublish` | [Distill and review skills](docs/modules/ROOT/pages/how-to/distill-skills.adoc). Publication requires read access to the current space and share permission on the destination. Withdrawal requires both on the current space. |
 
 ### Results
 
@@ -290,6 +334,11 @@ All results are frozen dataclasses.
 
 | Type | Returned by | Main fields |
 |---|---|---|
+| `Counts` | `counts` | Nodes, relationships, indexes and totals by label |
+| `LookupResult`, `Provenance` | `lookup` | Memory, origin, revision, parents, conflict and writer |
+| `ReviewItem`, `ReleaseResult` | `review` | Candidate pair and decision, or released and skipped ids |
+| `Ontology`, `OntologyRevision` | `ontologies` | Schema, revision number and author |
+| `DistillJob`, `SkillInfo` | `skills` | Job status or skill version, space, coverage, drift and visible steps |
 | `Run`, `RunSummary`, `TranscriptItem`, `Page` | `runs` | Conversation id and agent, start and completion, transcript, counts, stage states, verdict and continuation cursor |
 | `Agent`, `CriteriaRevision` | `agents` | Status, criteria history and expected tools |
 | `CriterionResult`, `Verdict` | `verdicts` | Source, value, score, rationale and criterion results |
@@ -311,6 +360,8 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 | Error | Raised when |
 |---|---|
 | `ConfigError` (also a `ValueError`) | A configuration value is invalid or unknown, or a stage cannot run with the models given. |
+| `VisibilityError` | The operation requires another permission or a different scope. Exact reads can instead hide unreadable items with `NotFoundError`. |
+| `QuotaError` | An agent exceeds its configured daily limit. |
 | `ScopeError` | A write targets something that belongs to another scope, such as a conversation id another user has. |
 | `IdConflictError` (a `ScopeError`) | A caller-supplied id the scope already holds is given again with other values. Nothing is written. |
 | `NotFoundError` (also a `LookupError`) | A call refers to a trace, step, entity or decision that does not exist in the scope. |
@@ -324,7 +375,7 @@ Store, schema, configuration and processing errors are `AgentMemoryError`s. A ca
 
 ### Configuration
 
-`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `OutcomeConfig`, which is in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
+`MemoryConfig` holds every switch and tuning value, grouped into sections, one frozen dataclass each: `embedding`, `search`, `long_term`, `context`, `forget`, `flush`, the write stages (`distill`, `extract`, `resolve`, `reconcile`, `summarize`, `outcome`), `agents`, `runs`, `skills`, `communities`, `learn`, `procedures`, the analytics sections (`analytics`, `salience`, `structural`, `path_embeddings`, `link_prediction`, `betweenness`) and `retention`. Each section's class is exported (`EmbeddingConfig`, `ContextConfig`, `DistillConfig` and so on), except `ForgetConfig` and `OutcomeConfig`, which are in `neo4j_agent_memory.config`. Every value has a dotted name, which `with_values` and `to_dict` use. An unknown name or an invalid value raises `ConfigError`.
 
 <!-- readme-test -->
 ```python
@@ -579,7 +630,13 @@ with SyncMemory(Memory(RelateStore("./memory.rl"), read_only=True)) as reader:  
         print("refused:", error)
 ```
 
-`forget(Scope(user, conversation))` deletes the conversation and everything recorded in it: its messages, traces, statements and summaries, and whatever any stage derived from it, whether that stage is on now or not. Entities and their relationships are user-level and stay, with their mention counts corrected. `forget(Scope(user))` hides the user's memory from library reads, then erases it in batches. `engine.reclaim(memory)` resumes an interrupted job. Coordinate other processes that write to the same store during erasure. `short_term.delete_message` deletes one message and what was derived only from it; it does not erase the text, which an entity's description or another item may still carry.
+`forget(Scope(user, conversation))` deletes the conversation and its derived records transactionally. A session's `forget()` selects just its conversation. `short_term.delete_message` deletes one message and what depends solely on it. Text copied into other records may remain.
+
+`forget(Scope(user))` hides the user's memory, then erases it in batches. Coordinate other writers and use `engine.reclaim(memory)` to resume interrupted jobs. With agents enabled, omit both `agent_id` and `team_id` when forgetting a user. Whole-team forget is unavailable. Use `forget_memory(Scope(user, team_id=team), identifier, reason="user_request")` to erase an individual team item. A session needs both read and forget permission on that team.
+
+Erasure rechecks support for shared data, including each skill version independently. A version supported only by the erased user loses its content even when another version survives. A wipe keeps store identity, schema and erasure records even with `keep_workbench=False`. See [forget and delete](docs/modules/ROOT/pages/how-to/forget-and-delete.adoc) for what can remain.
+
+When recovering an older graph snapshot, supply the current store or a newer graph snapshot of the same origin as `forgotten` to `restore_graph`. A backup alone cannot know about later erasures. Single-message and conversation deletions leave no individual tombstone. See [snapshot recovery](docs/modules/ROOT/pages/how-to/snapshot-restore.adoc) before restoring.
 
 ## Where to read more
 
@@ -590,11 +647,11 @@ with SyncMemory(Memory(RelateStore("./memory.rl"), read_only=True)) as reader:  
 | [Architecture decisions](docs/adr/README.md) | Numbered records and the Relate vault workflow. |
 | [Conformance](conformance/README.md) | How to run the compliance kit against the core. |
 
-## Not on this branch yet
+## Related documentation
 
-- The TypeScript client is here, in `typescript/`, but its documentation is not: the TypeScript tutorials, how-to guides and API reference are in the documentation on the `main` branch.
+- The TypeScript tutorials, how-to guides and API reference are in the documentation on the `main` branch.
 - The hosted service's documentation (its REST API, MCP server and authentication pages) is on `main` too.
-- Example applications for 1.0 are not written yet; the `examples/` folder on `main` holds 0.8's, which use the 0.8 API.
+- For runnable Python examples, see [the documentation examples](docs/modules/ROOT/examples/).
 
 ## Development
 

@@ -14,7 +14,9 @@ include::partial$generated/api-scope.adoc[tag=Scope.head]
 Pass a `Scope` object: a plain string where a scope is expected raises `AttributeError`.
 
 Use `agent_id` and `team_id` only with agents enabled. They select the acting agent and the destination of a team write.
-A program scope can read the team it names. Session reads depend on grants.
+A program scope naming a user can read the team it names.
+A team write requires both a user and a team. A session reads only teams covered by its grants, which can include teams other than its write destination.
+The xref:explanation/scope-and-isolation.adoc#isolation-table[isolation table] covers personal, agent, team and workspace memory.
 
 include::partial$generated/api-scope.adoc[tag=Scope.agent]
 
@@ -28,8 +30,14 @@ include::partial$generated/api-scope.adoc[tag=Scope.params]
 
 The application passes a `SessionContext` once to `memory.session()` and receives a `MemorySession`.
 It offers the scoped methods on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] with the same arguments and results, except that the session supplies the scope and session id.
-Passing a `Scope` or a keyword named `scope`, `user_id`, `agent_id`, `space`, `team_id`, `session_id` or `by` raises `ValueError` before the store is accessed.
-The session uses its user's conversation. This narrows `flush()` and `forget()` to the conversation and means `learn()` raises `ValueError` because it requires a scope without a conversation.
+Passing a `Scope` or a keyword named `scope`, `user_id`, `space`, `team_id`, `session_id` or `by` raises `ValueError` before the store is accessed.
+The same rule applies to `agent_id` except on workbench methods that declare it as a target.
+For example, `session.runs.assign(ids, agent_id="planner")` selects the agent receiving the runs.
+It leaves the session's identity and grants unchanged.
+
+The session narrows `flush()` and `forget()` to its conversation.
+With agents off, `learn()` requires a scope without a conversation, so a session with write access gets `ValueError`.
+With agents on, `learn()` raises `ConfigError`. Use xref:how-to/distill-skills.adoc[skill distillation].
 The application keeps responsibility for setup and closing the memory.
 
 include::partial$generated/api-scope.adoc[tag=Principal.head]
@@ -42,7 +50,7 @@ include::partial$grant-sets.adoc[]
 
 == What each call does with `conversation_id`
 
-What belongs to a conversation (messages, traces and their steps, decisions recorded in it) and what belongs to the user (entities, relationships, facts, preferences, skills) decides how a call uses the scope.
+The following list describes the default configuration with agents off.
 Each entry on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] states it; in summary:
 
 * *Required* by the calls that write into a conversation or read one: `remember()`, `short_term.add_message()`, `add_messages()`, `get_conversation()`, `clear_session()` and `reasoning.start_trace()`. Without it they raise `ValueError`.
@@ -52,6 +60,11 @@ Each entry on xref:reference/memory.adoc[] and xref:reference/namespaces.adoc[] 
 * *Not used* by the rest, which read or write the user's items: `short_term.list_sessions()`, the entity, fact and preference methods, `reasoning.get_similar_traces()`, `get_precedents()`, `recall_procedures()` and `recall_traces()`.
 
 Every call that writes into a conversation or records one creates it on first use and raises `ScopeError`, before anything is written, for a conversation of another user.
+
+With agents enabled, a conversation also narrows trace search, `get_similar_traces()` and `recall_traces()`.
+A wide read of users' runs can span conversations.
+A session with write access only to an agent or team can store a statement there without creating or attaching a personal conversation.
+See xref:how-to/record-runs.adoc[] for reading and writing runs and xref:how-to/scope-memory.adoc[] for statement placement.
 
 The trace and step methods that take an id (`add_step()`, `record_tool_call()`, `complete_trace()`, `get_trace_with_steps()`) find it among the user's items, whatever the scope's conversation.
 So do the calls that take an id of your own for what they write (`trace_id`, `step_id`, `tool_call_id`, `statement_id`): an id the scope's user holds with the same values returns the stored record, the same id with other values (another conversation among them) raises `IdConflictError`, and an id another user holds raises `ScopeError`.
@@ -67,8 +80,12 @@ Message ids, which callers gave before these rules, are held to the same length 
 == The shared scope
 
 `Scope("")`, with an empty `user_id`, is the shared scope.
-With agents enabled it reads workspace memory only. The remaining examples use the default configuration, with agents off. In this mode only a shared scope reads the shared partition: a search in `Scope("alice")` does not find them, and a search in `Scope("")` finds nothing of Alice's.
-`forget(Scope(""))` deletes every item stored with no user.
+With agents enabled it reads workspace memory only and `forget(Scope(""))` raises `VisibilityError`.
+Use xref:how-to/forget-and-delete.adoc#wipe[workspace wipe] for a deliberate reset.
+
+The remaining examples use the default configuration, with agents off.
+Only a shared scope reads the shared partition in this mode.
+A search in `Scope("alice")` omits shared items, a search in `Scope("")` finds nothing of Alice's, and `forget(Scope(""))` deletes the shared partition.
 Retention never applies to the shared scope, and `memory.retention` refuses it.
 
 The trip-planning memory holds one fact in the shared scope. A search in `Scope("")` finds it; the same search in Alice's scope does not:

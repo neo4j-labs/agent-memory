@@ -74,12 +74,13 @@ This example flushes Alice's conversation while Bob's pending message stays unto
 include::example$flush/flush.py[tags=flush]
 ----
 
-Use `Scope("")` only for the shared partition, not as a substitute for omitting the scope: the former processes shared items, while the latter processes the whole store.
+With agents off, `Scope("")` selects the shared partition. Omit the scope to process the whole store.
 A conversation must exist and belong to the scope's user; missing and cross-user conversations raise `ScopeError`.
 Per-user analyses do not run for a conversation scope, so flush at user scope when those analyses are due.
 
 For a worker that manages progress itself, `neo4j_agent_memory.engine.run_stage()` processes explicit message ids in one conversation without a cursor, and `reset_stage()` clears one stage's cursors in the selected scope.
-`run_analysis()` bounds an enabled after-pass analysis to one user and leaves other users' analysis records untouched:
+With agents off, `run_analysis()` bounds an enabled after-pass analysis to one user and leaves other users' analysis records untouched.
+With agents on, retention still runs per user, but graph analyses cover xref:how-to/graph-legs.adoc#_choose_the_graph[workspace entities and agent statements] even when the call names one user.
 
 [source,python]
 ----

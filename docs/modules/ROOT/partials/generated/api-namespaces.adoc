@@ -161,7 +161,7 @@ A coroutine: call it with `await`.
 |`+messages+`
 |`+Sequence[Mapping[str, Any]]+`
 |required
-|Mappings with `role` and `content`, and optionally `metadata`, `created_at` and `id`, as for `remember()`.
+|Mappings with `role` and `content`, and optionally `after_step_id`, `token_count`, `metadata`, `created_at` and `id`, as for `remember()`.
 
 |`+session_id+` (keyword only)
 |`+str \| None+`
@@ -225,7 +225,7 @@ Reads the scope's conversation with its messages, in the order they were said.
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` is required: without it the call raises `ValueError`. Only a conversation of the scope's user is returned.
+*Scope.* `conversation_id` is required: without it the call raises `ValueError`. Reads the selected conversation only when the caller can read its messages.
 
 .Parameters of `get_conversation()`
 [cols="2,3,2,6",options="header"]
@@ -275,7 +275,7 @@ Lists the user's conversations, the most recently created first, with their mess
 
 A coroutine: call it with `await`.
 
-*Scope.* Lists every conversation of the scope's user; a `conversation_id` in the scope is ignored.
+*Scope.* Lists accessible conversations independently of the selected conversation. A numbers-only grant does not permit reading messages.
 
 .Parameters of `list_sessions()`
 [cols="2,3,2,6",options="header"]
@@ -327,7 +327,7 @@ Searches messages: `search()` with the one kind `message`.
 
 A coroutine: call it with `await`.
 
-*Scope.* Messages in the scope's conversation when it has one, otherwise in all the user's conversations.
+*Scope.* Reads messages in the selected conversation, or across authorized conversations when no conversation filter applies. With agents enabled a session needs a read that includes run text.
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -400,7 +400,7 @@ Deletes one message and what was derived only from it: statements, rules and sum
 
 A coroutine: call it with `await`.
 
-*Scope.* Only a message of the scope's user is deleted, and, when the scope has a `conversation_id`, only one in that conversation.
+*Scope.* Deletes one message of the selected user and, when specified, conversation. A session needs a read covering run text and forget permission on the user space.
 
 .Parameters of `delete_message()`
 [cols="2,3,2,6",options="header"]
@@ -471,7 +471,7 @@ Deletes the scope's conversation and everything recorded in it: `forget()` for a
 
 A coroutine: call it with `await`.
 
-*Scope.* `conversation_id` is required: without it the call raises `ValueError`. As `forget()` with a `conversation_id`.
+*Scope.* `conversation_id` is required: without it the call raises `ValueError`. As `forget()` with a conversation. A session needs a read covering run text and forget permission on the user space.
 
 .Parameters of `clear_session()`
 [cols="2,3,2,6",options="header"]
@@ -523,7 +523,7 @@ A coroutine: call it with `await`.
 
 Class `LongTermMemory`, reached as `memory.long_term`.
 
-Entities, the relationships between them, facts and preferences. Everything here belongs to the scope's user, not to one conversation.
+Entities, relationships, facts and preferences across conversations. With agents on, the caller’s readable spaces determine which items are visible.
 
 // end::LongTermMemory.head[]
 
@@ -543,11 +543,11 @@ async def memory.long_term.add_entity(
 ) -> Entity
 ----
 
-Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias; a new description replaces the old one.
+Stores an entity, or updates the one of the same type whose name normalises to the same text (lower case, without punctuation, a leading article or a company suffix). A different spelling of the name is kept as an alias. With agents off, a new description replaces the old one. With agents on, each agent can contribute a description.
 
 A coroutine: call it with `await`.
 
-*Scope.* The entity belongs to the scope's user; a `conversation_id` is not recorded on it.
+*Scope.* With agents off, writes to the selected partition. With agents on, contributes to a workspace entity. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`. The chosen description can come from another agent.
 
 *Needs.* Nothing. With an embedder, the entity's name and description are embedded.
 
@@ -569,7 +569,7 @@ A coroutine: call it with `await`.
 |`+entity_type+`
 |`+str+`
 |required
-|Its type, such as `person` or `location`, stored as first given; entities of the same user match on the type whatever its case (the key uses the lower-case form), and a match keeps the type already stored.
+|The type, such as `person` or `location`. The key uses the lower-case form. An existing entity keeps the spelling first stored.
 
 |`+description+` (keyword only)
 |`+str \| None+`
@@ -640,7 +640,7 @@ Reads one entity by id, live or merged.
 
 A coroutine: call it with `await`.
 
-*Scope.* Only an entity of the scope's user is returned.
+*Scope.* Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants.
 
 .Parameters of `get_entity()`
 [cols="2,3,2,6",options="header"]
@@ -667,7 +667,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The scope's user has no entity with that id. (`get_entity_by_name()` returns `None` instead.)
+|No entity with that id is visible. `get_entity_by_name()` returns `None` for a missing match.
 
 |===
 
@@ -686,7 +686,7 @@ Finds the live entity whose name, or one of whose aliases, is exactly this text,
 
 A coroutine: call it with `await`.
 
-*Scope.* Only an entity of the scope's user is returned.
+*Scope.* Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants.
 
 .Parameters of `get_entity_by_name()`
 [cols="2,3,2,6",options="header"]
@@ -727,7 +727,7 @@ Searches entities: `search()` with the one kind `entity`.
 
 A coroutine: call it with `await`.
 
-*Scope.* The user's entities.
+*Scope.* Reads entities in the selected partition. With agents enabled this can include both personal and workspace entities, according to the caller’s grants.
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -796,7 +796,7 @@ Stores a relationship from one entity to another. A type listed in `long_term.al
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live entities of the scope's user.
+*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`.
 
 .Parameters of `add_relationship()`
 [cols="2,3,2,6",options="header"]
@@ -878,7 +878,7 @@ Finds the live entities within a number of hops of an entity, over relationships
 
 A coroutine: call it with `await`.
 
-*Scope.* Only the scope user's entities, over relationships between them.
+*Scope.* Follows relationships between readable entities. With agents enabled the same space restrictions apply to each endpoint.
 
 .Parameters of `get_related_entities()`
 [cols="2,3,2,6",options="header"]
@@ -941,7 +941,7 @@ Merges one entity into another: the target gains the source's relationships, and
 
 A coroutine: call it with `await`.
 
-*Scope.* Both entities must be live entities of the scope's user.
+*Scope.* Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. A session without an end user can also use a write grant on `org:`.
 
 .Parameters of `merge_duplicate_entities()`
 [cols="2,3,2,6",options="header"]
@@ -1132,7 +1132,7 @@ async def memory.long_term.add_preference(
 ) -> Preference
 ----
 
-Stores a preference of the user, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written.
+Stores a personal or team preference, in a category. Without `statement_id`, every call writes a new statement with a new id, even for a preference already stored. With an id the scope's user already holds for a preference with the same values, the stored preference is returned and nothing is written.
 
 A coroutine: call it with `await`.
 
@@ -1237,7 +1237,7 @@ Searches preferences: `search()` with the one kind `preference`, optionally in o
 
 A coroutine: call it with `await`.
 
-*Scope.* The user's preferences, across conversations.
+*Scope.* Searches readable preferences across conversations. With agents enabled a session’s grants determine which spaces contribute results.
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -1309,7 +1309,7 @@ Searches facts: `search()` with the one kind `fact`.
 
 A coroutine: call it with `await`.
 
-*Scope.* The user's facts, across conversations.
+*Scope.* Searches readable facts across conversations. With agents enabled a session’s grants determine which spaces contribute results.
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -1795,7 +1795,7 @@ Reads a trace with its steps, in order, and each step's tool calls.
 
 A coroutine: call it with `await`.
 
-*Scope.* Only a trace of the scope's user is returned.
+*Scope.* Reads the trace and its steps only when the caller can read that run’s text.
 
 .Parameters of `get_trace_with_steps()`
 [cols="2,3,2,6",options="header"]
@@ -1831,7 +1831,7 @@ Lists traces, the most recently started first, without their steps.
 
 A coroutine: call it with `await`.
 
-*Scope.* The scope's conversation's traces when it has one, otherwise all the user's.
+*Scope.* Lists readable traces in the selected conversation, or across readable conversations when no conversation filter applies.
 
 .Parameters of `list_traces()`
 [cols="2,3,2,6",options="header"]
@@ -1880,7 +1880,7 @@ Counts the tool calls recorded in the scope's traces, per tool: calls, successes
 
 A coroutine: call it with `await`.
 
-*Scope.* Counts the calls of the user's traces, or only of the conversation's traces when the scope has a `conversation_id`.
+*Scope.* Counts calls in readable traces, restricted to the selected conversation when a conversation filter applies.
 
 .Parameters of `get_tool_stats()`
 [cols="2,3,2,6",options="header"]
@@ -1922,7 +1922,7 @@ Searches traces whose task is near this one: `search()` with the one kind `trace
 
 A coroutine: call it with `await`.
 
-*Scope.* The user's traces, across conversations.
+*Scope.* With agents off, reads traces across conversations. With agents on a conversation limits trace retrieval unless a wide grant permits run text across users. A numbers-only grant cannot read traces.
 
 *Needs.* Traces. An embedder adds vector matches; without one the vector leg is reported as skipped and the fulltext leg still runs.
 
@@ -2231,7 +2231,7 @@ Searches the user's past decisions near a situation, merged as `search()` merges
 
 A coroutine: call it with `await`.
 
-*Scope.* The user's decisions, across conversations.
+*Scope.* Reads decisions across conversations in the caller’s readable spaces. A hidden source or precedent is omitted.
 
 *Needs.* An embedder for the vector leg; without one, only the fulltext leg runs.
 
@@ -3528,7 +3528,7 @@ Queue one draft for the requested agent. Run it with `engine.run_stage()`.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Use `Scope.agent(id)`, a workspace scope with an explicit `agent_id`, or a session with read permission on the target agent. The worker runs the requested job separately with `engine.run_stage()`.
 
 .Parameters of `distill()`
 [cols="2,3,2,6",options="header"]
@@ -3607,7 +3607,7 @@ Read progress without draft text.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Requires a read on the owning agent. The job stays there even after the skill is published to the workspace.
 
 .Parameters of `job()`
 [cols="2,3,2,6",options="header"]
@@ -3659,7 +3659,7 @@ List readable skills newest first.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Read the skill in its current space. An agent read permits draft metadata. Draft text and supporting trace ids also require a wide read of `user:*` covering at least runs.
 
 .Parameters of `list()`
 [cols="2,3,2,6",options="header"]
@@ -3711,7 +3711,7 @@ Read one skill.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Read the skill in its current space. An agent read permits draft metadata. Draft text and supporting trace ids also require a wide read of `user:*` covering at least runs.
 
 .Parameters of `get()`
 [cols="2,3,2,6",options="header"]
@@ -3763,7 +3763,7 @@ Check later tool calls for a change that can break this procedure.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Requires a read on the skill’s current space and on the owning agent. The check writes the drift status and returns no draft text.
 
 .Parameters of `check_drift()`
 [cols="2,3,2,6",options="header"]
@@ -3832,7 +3832,7 @@ Rank published skills using the same skill indexes as procedure recall.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Returns only published skills in readable spaces. Drafts and withdrawn skills stay out of recall.
 
 .Parameters of `recall()`
 [cols="2,3,2,6",options="header"]
@@ -3904,7 +3904,7 @@ Make a skill available for recall, moving it for the workspace audience.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Use `Scope.workspace()` or a session with read access to the current space and share permission on the destination agent or workspace. The session supplies the publisher identity.
 
 .Parameters of `publish()`
 [cols="2,3,2,6",options="header"]
@@ -3983,7 +3983,7 @@ Stop recall and return the skill to its agent.
 
 A coroutine: call it with `await`.
 
-*Scope.* The caller must have access to the target space. Publication requires permission to share there.
+*Scope.* Use `Scope.workspace()` or a session with both read and share on the current publication space. For a workspace publication both permissions must cover `org:`. A share on the owning agent alone does not suffice.
 
 .Parameters of `unpublish()`
 [cols="2,3,2,6",options="header"]
@@ -4007,7 +4007,7 @@ A coroutine: call it with `await`.
 
 |===
 
-*Returns* `+SkillInfo+`. The unpublished skill.
+*Returns* `+SkillInfo+`. The unpublished skill in its owning agent space. A caller without draft text access receives metadata only.
 
 .Errors `unpublish()` raises
 [cols="2,7",options="header"]
@@ -4015,7 +4015,7 @@ A coroutine: call it with `await`.
 |Error |When
 
 |xref:reference/errors.adoc#api-notfounderror[`NotFoundError`]
-|The requested run, skill or job is missing or outside the readable spaces.
+|The skill is missing or the caller cannot read its current space.
 
 |xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
 |The memory or its store is read-only.
@@ -4033,7 +4033,7 @@ A coroutine: call it with `await`.
 |An id, count, audience or other argument is outside the documented range.
 
 |xref:reference/errors.adoc#api-visibilityerror[`VisibilityError`]
-|The caller lacks the required permission for the target space.
+|The program lacks a workspace scope or the session lacks share permission on the current publication space.
 
 |===
 
@@ -6070,7 +6070,7 @@ Looks up one active or retired agent.
 
 A coroutine: call it with `await`.
 
-*Scope.* The workspace or the agent’s own wide reader.
+*Scope.* Use `Scope.workspace()`, the matching `Scope.agent(id)`, or a session with a read on that agent and a read on `user:*`. A numbers-only wide read suffices. The grants of an agent serving a single user do not include that wide read.
 
 .Parameters of `get()`
 [cols="2,3,2,6",options="header"]
@@ -6185,7 +6185,7 @@ Reads an immutable revision of the criteria.
 
 A coroutine: call it with `await`.
 
-*Scope.* The workspace or the agent’s own wide reader.
+*Scope.* Use `Scope.workspace()`, the matching `Scope.agent(id)`, or a session with a read on that agent and a read on `user:*`. A numbers-only wide read suffices. The grants of an agent serving a single user do not include that wide read.
 
 .Parameters of `criteria()`
 [cols="2,3,2,6",options="header"]

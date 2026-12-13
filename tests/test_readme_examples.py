@@ -32,3 +32,16 @@ def test_every_mark_is_followed_by_a_python_block():
 def test_readme_block_runs(line, code, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # the samples open ./memory.rl
     exec(compile(code, f"README.md, block at line {line}", "exec"), {"__name__": "__main__"})
+
+
+def test_readme_covers_workbench_methods():
+    """The workbench overview lists each namespace and every method available on a session."""
+    from neo4j_agent_memory.session import _WORKBENCH
+
+    documented = {}
+    for line in README.read_text(encoding="utf-8").splitlines():
+        row = re.match(r"^\| `memory\.(\w+)` \| ([^|]+)\|", line)
+        if row:
+            documented.setdefault(row[1], set()).update(re.findall(r"`(\w+)`", row[2]))
+    for namespace, methods in _WORKBENCH.items():
+        assert documented.get(namespace, set()) == set(methods), namespace

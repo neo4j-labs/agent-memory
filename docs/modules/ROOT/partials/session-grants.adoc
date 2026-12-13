@@ -20,7 +20,7 @@ Neither restriction permits reading personal statements.
 * `share` permits a review or publication decision. It gives no read or write access.
 
 An agent item bound to one user requires a read of the agent space and a read of that user's space covering at least runs.
-For a draft skill, a read of the agent space covers ids and numbers.
+For a draft skill, a read of the agent space covers ids, numbers and status.
 Its text requires the additional wide read of `user:*` covering at least runs.
 Only a skill listing or explicit skill detail can show a draft.
 Search, context, recall and general lookup exclude drafts.
@@ -28,6 +28,7 @@ Search, context, recall and general lookup exclude drafts.
 A request for a kind the caller cannot read raises `VisibilityError` before the read.
 For example, a session with only a numbers grant on users' spaces cannot search messages.
 An individual item outside the caller's spaces simply does not appear in results.
+For an exact lookup, an unreadable identifier and a missing identifier both raise `NotFoundError`.
 
 === Which permission a call needs
 
@@ -42,13 +43,22 @@ An individual item outside the caller's spaces simply does not appear in results
 |`write` on the session user's space.
 
 |Store a fact, preference or decision, or set its outcome
-|`write` on the destination space. A direct team write uses the team on the session, even if the session can read several teams.
+|`write` on the destination space. A direct team write uses the team on the session, even if the session can read several teams. Linking a decision to personal sources requires a full read on the user's space. Linking workspace entities requires a read of `org:`.
 
 |Contribute an entity, relationship or merge
-|`write` on the user's or the agent's space. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
+|`write` on the user's or the agent's space. A session without an end user can also use `write` on `org:`. With agents on, contributions go into shared workspace memory. This is an exception to the draft's rule that derived memory stays within its narrowest input.
 
 |Register, update, list or retire agents, assign runs or add timeline markers
 |`share` on the workspace. An explicit agent id names a target.
+
+|Read an agent record or its success criteria
+|`read` on that agent and a wide read of `user:*`. A numbers-only wide read suffices. A session serving just one user lacks this wide read.
+
+|Read ontology revisions
+|An agent-wide reader sees the revisions assigned to its agents. A session with `share` on `org:` sees all revisions.
+
+|Create, revise or assign an ontology or set the default
+|`share` on `org:`.
 
 |Start or complete a run
 |`write` on the session user's space.
@@ -74,8 +84,29 @@ An individual item outside the caller's spaces simply does not appear in results
 |Export a run set
 |`read` including run text on every member's user space.
 
+|Review entity pairs, undo a merge or release a statement
+|`read` and `share` on `org:`. A reviewer can release only a statement they can already read.
+
+|Request skill distillation or check the job
+|`read` on the owning agent's space. The program that holds the store runs the job.
+
+|Inspect skills, recall them or check drift
+|`read` on the skill's space, subject to the draft restrictions above. Drift checks also require a read of the owning agent's space.
+
+|Publish or withdraw a skill
+|`read` on its current space. Publication also requires `share` on the destination. Withdrawal requires `share` on the current space.
+
+|Forget a memory or revision by identifier
+|`read` covering the memory and `forget` on its space. This includes individual team memories.
+
 |Forget the conversation, clear it or delete a message
-|`forget` and `read` on the session user's space. Whole-user erasure requires a program holding the store.
+|`forget` and a read covering run text on the session user's space. Whole-user erasure requires a program holding the store.
+
+|Count workspace items
+|`share` on `org:`.
+
+|Wipe the workspace
+|`read` and `forget` on `org:`. See xref:how-to/forget-and-delete.adoc#wipe[what a wipe retains].
 |===
 
 === Who controls an agent space
