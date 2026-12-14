@@ -475,7 +475,7 @@ asyncio.run(main())
 
 ### Adding an embedder and an LLM
 
-Any neo4j-graphrag embedder works (`neo4j_graphrag.embeddings`: `OpenAIEmbeddings`, `SentenceTransformerEmbeddings`, `OllamaEmbeddings` and others). Most write stages need an LLM class that supports structured output (`neo4j_graphrag.llm`: in neo4j-graphrag 1.24, `OpenAILLM`, `AnthropicLLM` and `VertexAILLM` do and `OllamaLLM` does not); such a stage given one that does not is refused when `flush()` starts. The provider classes read their credentials as their SDKs do (for OpenAI, `OPENAI_API_KEY`). The lines after the configuration run inside an async function, as in the quickstart.
+Any neo4j-graphrag embedder works (`neo4j_graphrag.embeddings`: `OpenAIEmbeddings`, `SentenceTransformerEmbeddings`, `OllamaEmbeddings` and others). Most write stages need an LLM class that supports structured output (`neo4j_graphrag.llm`: in neo4j-graphrag 1.24, `OpenAILLM` and `AnthropicLLM` do and `OllamaLLM` does not); such a stage given one that does not is refused when `flush()` starts. The provider classes read their credentials as their SDKs do (for OpenAI, `OPENAI_API_KEY`). The lines after the configuration run inside an async function, as in the quickstart.
 
 ```python
 from neo4j_graphrag.embeddings import OpenAIEmbeddings
