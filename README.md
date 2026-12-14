@@ -54,8 +54,9 @@ Related package: [`@neo4j-labs/nams-ai-provider`](https://www.npmjs.com/package/
 
 The Python SDK lives at the repo root (`src/neo4j_agent_memory/`,
 `examples/`); the TypeScript SDK lives at `typescript/`. The two SDKs are
-versioned and released independently — `python-v*` tags publish to PyPI,
-`typescript-v*` tags publish to npm. Cross-language behavioral conformance
+versioned and released independently. [Python releases](CONTRIBUTING.md#python-releases)
+require a reviewed merge, successful CI on the tagged commit and maintainer
+approval for PyPI. `typescript-v*` tags publish to npm. Cross-language behavioral conformance
 is enforced by the
 [`agent-memory-tck`](https://github.com/neo4j-labs/agent-memory-tck)
 spec suite, which consumes both SDKs as external dependencies.
