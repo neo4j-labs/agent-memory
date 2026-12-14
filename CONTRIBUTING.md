@@ -230,10 +230,13 @@ This project uses GitHub Actions for continuous integration and deployment.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| **Python CI** (`ci-python.yml`) | Push to `main`, PRs touching `src/**`, `tests/**`, `docs/**`, etc. | Linting, type checking, tests, build validation |
+| **Python CI** (`ci-python.yml`) | Filtered pushes and PRs to `main`, dispatch on a release tag | Linting, type checking, tests, build validation |
 | **TypeScript CI** (`ci-typescript.yml`) | Push to `main`, PRs touching TypeScript sources, examples or related docs | Lint, vitest (unit + integration), build, packed-artifact check, per-example type-check matrix |
 | **TypeScript E2E** (`e2e-typescript.yml`) | Push, PR, nightly | Run TypeScript SDK e2e suite against live NAMS sandbox (uses `MEMORY_API_KEY` secret) |
-| **Publish Python** (`publish-python.yml`) | Git tags `python-v*` | Build and publish to PyPI, create GitHub releases |
+| **Prepare Python release** (`prepare-python.yml`) | Manual dispatch on `main` | Open or refresh the release PR |
+| **Tag reviewed Python release** (`merge-python.yml`) | Merged release PR | Create the tag, require exact Python CI and dispatch publication |
+| **Publish Python** (`publish-python.yml`) | Verified dispatch on the release tag | Build, request approval, publish to PyPI and finish the GitHub Release |
+| **Draft Python release docs** (`docs-python.yml`) | Called after verification or dispatched on `main` | Prepare one draft docs and examples PR |
 | **Publish TypeScript** (`publish-typescript.yml`) | Git tags `typescript-v*` | Build and publish to npm with provenance |
 | **Publish NAMS AI provider** (`publish-nams-ai-provider.yml`) | Git tags `nams-ai-provider-v*` | Type-check, test, build and publish `@neo4j-labs/nams-ai-provider` to npm with provenance, then create a GitHub Release |
 | **TypeDoc** (`docs-typedoc.yml`) | Push to `main` (TS docs paths) | Regenerate TypeDoc API reference into `docs/modules/ROOT/attachments/api/typescript/`, commit to `main`, and dispatch the labs-pages docs rebuild |
@@ -248,6 +251,7 @@ This project uses GitHub Actions for continuous integration and deployment.
 4. **Integration Tests** - Neo4j 5.26 via GitHub Actions services, matrix across Python versions
 5. **Example Tests** - Quick validation (no Neo4j) + full validation (with Neo4j)
 6. **Build** - Package build validation, wheel/sdist, install + import check
+7. **Python releases** - Run `uv run pytest -q tests/releases`, including the no-publish rehearsal
 
 ### Running CI Locally
 
@@ -295,37 +299,134 @@ All PRs must pass these checks before merging:
 This repo ships three independently versioned packages. Each has its own
 tag prefix and publish workflow.
 
-### Python (neo4j-agent-memory → PyPI)
+### Python releases
 
-1. Update the version in **both** `pyproject.toml` (`[project] version`) and
-   `src/neo4j_agent_memory/__init__.py` (`__version__`). The two are maintained
-   by hand; `tests/unit/test_version_consistency.py` fails if they drift, and
-   `uv build` takes the `pyproject.toml` value.
-2. Cut the release section in `CHANGELOG.md`: rename `## [Unreleased]` to
-   `## [<version>] - <YYYY-MM-DD>`, open a fresh empty `## [Unreleased]` above
-   it, and add the matching link reference at the bottom of the file.
-3. Merge that to `main` and wait for CI to go green — nothing downstream
-   re-runs the test suite.
-4. Create and push a tag with the **`python-v`** prefix:
-   ```bash
-   git tag python-v0.6.0
-   git push origin python-v0.6.0
-   ```
-5. `publish-python.yml` verifies the tag against the versions from step 1,
-   then builds and publishes to PyPI and creates a GitHub Release. The `pypi`
-   environment has no approval gate, so the push publishes — and a version
-   number, once claimed on PyPI, cannot be reused.
-6. Once the release is on PyPI, move the two financial advisor backends onto
-   it. Both are installed from PyPI in CI, so their pins can only name a
-   published version; every other example pins the release being prepared.
-   - Google Cloud: raise the `neo4j-agent-memory` pin in
-     `examples/financial-services-advisor/google-cloud-financial-advisor/backend/pyproject.toml`,
-     then run `cd backend && uv lock` and `make docker-requirements` there. CI
-     regenerates `requirements-docker.txt` from PyPI (`--no-sources`).
-   - AWS: raise the pin in
-     `examples/financial-services-advisor/aws-financial-services-advisor/backend/pyproject.toml`
-     and run `uv lock` in that `backend/`. The CDK app bundles the Lambda with
-     `pip install .`, and CI runs `npm run synth`.
+Start with the [owner checks](#release-owner-setup) and [rehearsal](#no-publish-rehearsal).
+Merging the release PR authorizes tagging. Approving the protected deployment
+authorizes the PyPI upload. A tag push alone cannot publish a package.
+
+#### Release owner setup
+
+Read-only GitHub checks on 2026-12-14 found public repository
+`neo4j-labs/agent-memory` (ID `1129311820`) with default branch `main`.
+Python CI and Publish Python were active. **The observed environment was
+unprotected. Complete these checks before rollout.**
+
+| Area | Observed | Required owner check |
+| --- | --- | --- |
+| GitHub environment `pypi` | No protection rules, unrestricted refs, admin bypass enabled | Require a reviewer. Include the releasing maintainer directly or via an eligible team. Leave **Prevent self-review** off so the merger can approve. Disable administrator bypass. Select branches and tags, add only a tag rule `python-v*` and allow no branches. |
+| Actions and rules | Actions enabled, all actions allowed, default write, Actions PR creation/approval enabled. Main required a PR with zero ordinary approvals. Only a branch ruleset was observed. | Confirm these workflow revisions are on main and included in the tag. Verify org and repo policy allows the bot to create and refresh PRs and create Python tags, dispatch workflows, read runs and artifacts, and use the referenced actions. Protect tags against updates and deletion. Actual bot operations remain untested. |
+| PyPI | Private registration unverified. Earlier runs reported `invalid-publisher`. | A project owner must check the [Trusted Publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/) on the existing `neo4j-agent-memory` project. Set owner `neo4j-labs`, repository `agent-memory`, filename `publish-python.yml`, environment `pypi`. Keep automatic attestations and grant identity-token write only to Upload. No static PyPI token is needed. |
+| Hosted drafting | Secret, model access and billing unverified | Confirm OpenAI organization authorization, model access and API billing. Configure `OPENAI_API_KEY` as an Actions secret for the read-only Codex drafting steps. Keep the secret out of PR writers and upload jobs. |
+
+#### No-publish rehearsal
+
+From the repository root with Git and uv, run `make release-rehearsal`
+(or `uv run pytest -q -s tests/releases/test_rehearsal.py`). Read the
+previews on stdout. Use `UV_OFFLINE=1` with a populated uv cache to avoid
+dependency downloads. No credentials, model calls or TestPyPI account are needed.
+
+The rehearsal uses synthetic history, a scripted draft and a temporary local
+merge. It prints the release PR and notes, simulates tag creation, exact CI
+and approval, and builds and installs the actual package source as a wheel and
+sdist. Compare their SHA-256 values with the simulated GitHub assets. Inspect
+the proposed README pin diff and major features for the draft docs PR, then
+the separate 0.8.0 preview with fixture files. No remote changes occur.
+The rehearsal cannot verify live publisher acceptance, attestations or the
+full docs build.
+
+#### Prepare and review the release PR
+
+1. In Codex run [`$python-release prepare`](.agents/skills/python-release/SKILL.md)
+   with Git, Python 3.11+ and an authenticated GitHub CLI, or choose **Actions →
+   Prepare Python release → Run workflow** on `main`. Both target one PR from
+   `release/python` into `main`. The local skill presents a preview before submission.
+2. Check the recommended bump against the last reachable published Python tag.
+   Override it with `$python-release prepare --version X.Y.Z` or the workflow's
+   `version` input. Repeat preparation on fresh main after drift, a changed PR
+   or edits. Review the updated single commit. Keep comments outside the
+   generated body or after `<!-- end python-release -->`.
+3. Check both version declarations, root lock, packaged README install pins,
+   dated changelog and fresh Unreleased section. Compare the record and
+   `.github/python-release/notes.md` against the linked diff, sources,
+   omissions, uncertainties, credits and major features. Edit the dated
+   changelog prose and notes above **Install** as needed. Refresh to preserve
+   those edits and regenerate the digests and links. A missing or invalid
+   draft uses Unreleased as a fallback. Manually verify coverage, breaking
+   changes and migration instructions before merging.
+4. For **both** bot PRs, a writer should inspect the changes and approve
+   pending workflow runs if prompted. Require passing Python CI and human
+   review. If CI is missing, investigate the PR event and Actions policies
+   before merging. A release PR CI result cannot authorize publication.
+
+#### First real release checklist
+
+Keep links to the following evidence with the run summary.
+
+- [ ] Merge the reviewed release PR. Check that `python-vX.Y.Z` resolves to
+  the exact merge SHA. Record the original merge workflow run and successful
+  Create job attempt. The merge workflow waits for Python CI on that SHA and
+  dispatches CI on the tag if the push run is missing. Failed, pending or
+  ambiguous checks block publication. Rerun a failed CI run before retrying
+  the original merge workflow. Never move or adopt an existing tag.
+- [ ] In **Publish Python**, check the PR, commit, CI link, reviewed notes,
+  package metadata, both clean installs and both file hashes. Save the original
+  artifact ID, digest, run link and expiration. Approve **pypi** only if
+  these agree. Reject or withhold to leave the tag unpublished. Confirm the
+  reviewer and run in the approval history and retained receipt.
+- [ ] Compare both filenames and SHA-256 values on PyPI with the original
+  record. Inspect each PyPI attestation for the intended workflow and commit.
+- [ ] Check the GitHub Release on the same tag. Compare the exact reviewed
+  text and both asset hashes. GitHub and docs completion run independently
+  after the verified PyPI match.
+- [ ] Find one draft from `docs/python-vX.Y.Z` into main. Review **Version
+  updates** (including advisor locks and Google Docker requirements),
+  **Existing content** and **New material** separately. Empty groups are
+  omitted. Confirm evidence against the installed release, runtime tests,
+  docs build, links and pins. Resolve pending or skipped work before marking
+  ready and merging. If nothing verified, check the run summary for pending
+  items and retry after correcting them. No empty PR is created.
+
+#### Resume a release
+
+Use the original dispatch values from the merge run. Set `TAG` to
+`python-vX.Y.Z`, `SHA` to the full merge SHA, `PR` to the PR number,
+`MERGE_RUN` to the original merge workflow run ID and `TAG_ATTEMPT` to the
+attempt that created the tag. Set `MODE` as described below.
+
+```sh
+gh workflow run publish-python.yml --ref "$TAG" -f tag="$TAG" -f sha="$SHA" \
+  -f pr="$PR" -f merge_run="$MERGE_RUN" -f tag_attempt="$TAG_ATTEMPT" -f mode="$MODE"
+```
+
+- **Confirmed absent** — use `publish` for a fresh dispatch and approval.
+  A job rerun cannot authorize upload. Reuse the original retained bytes.
+- **Both files match an approved upload** — `publish` skips upload and
+  resumes completion. Use `github` or `docs` for only the affected path.
+  Matching assets and completed PRs are preserved. An unedited pending
+  draft may refresh. For a docs-only retry on current main use
+  `gh workflow run docs-python.yml --ref main -f tag="$TAG" -f run_id="$ORIGINAL_PUBLISH_RUN_ID"`.
+- **Timeout, partial, extra or different files, conflicting tag or edited
+  release** — stop and compare expected and observed data. A failed upload
+  step may have transferred bytes. Let verification finish before acting.
+- **Missing or expired evidence** — check the original attempt's
+  `python-release-${TAG}` artifact (record, evidence, notes and both files)
+  and the upload run's `python-approval` receipt. Check their actual expiry
+  dates in Actions. Stop for owner review if unavailable. A rebuild cannot
+  establish the original hashes.
+
+#### Historical 0.8.0 draft
+
+This separate GitHub-only exception requires a full clone with both
+`python-v0.7.0` and `python-v0.8.0` and a `GH_TOKEN` with contents write
+and draft visibility. Preview with
+`uv run python -m scripts.python_release.github_release recover-080`.
+Inspect both tags, tagged changelog, Python commit range, PyPI metadata and
+downloaded file hashes. Only with explicit authorization repeat with
+`--create-draft`. Inspect the draft URL, attachments and provenance caveat.
+Matching published bytes cannot prove which source commit built them.
+Leave latest unchanged. This path creates no tag, rebuild, PyPI upload or
+docs PR and never publishes the draft.
 
 ### TypeScript (@neo4j-labs/agent-memory → npm)
 

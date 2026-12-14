@@ -11,7 +11,7 @@ from scripts.python_release import candidate
 from scripts.python_release import merge_gate as gate
 from scripts.python_release.evidence import git
 
-from .test_candidate import commit, history, repository
+from .test_candidate import commit, history, repository, response
 
 TAG = "python-v0.9.1"
 REPO = {"id": 17}
@@ -36,7 +36,7 @@ def ci(sha, **overrides):
 
 def merged_history(evidence, intervening):
     git("switch", "-qc", "release/python")
-    candidate.prepare(evidence, version=TAG[8:])
+    candidate.prepare(evidence, response(evidence), version=TAG[8:])
     head = commit("Prepare release", {})
     git("switch", "-q", "main")
     commit("Intervening change", {intervening: "changed"})

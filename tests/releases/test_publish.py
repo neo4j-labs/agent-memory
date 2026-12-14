@@ -76,12 +76,21 @@ def test_workflow_boundaries():
 def publisher(tmp_path, monkeypatch, request):
     merge = request.getfixturevalue("remote")
     lookup = request.getfixturevalue("get")
-    monkeypatch.chdir(tmp_path)
     created(merge)
-    Path(pub.candidate.NOTES).parent.mkdir(parents=True)
-    Path(pub.candidate.NOTES).write_text("Approved notes")
-    Path(pub.candidate.RECORD).write_text("prepared")
-    merge.pr["body"] = f"<!-- python-release:{pub.candidate.digest('prepared')} -->"
+    if merge.files:
+        # The rehearsal supplies a real candidate checkout and exercises the dispatch.
+        pub.gate.merge("dispatch", merge.event, 17)
+        assert merge.writes[-1] == (
+            "actions/workflows/publish-python.yml/dispatches",
+            {"ref": TAG, "inputs": merge.inputs},
+        )
+        monkeypatch.setattr(pub.distributions, "ROOT", Path.cwd())
+    else:
+        monkeypatch.chdir(tmp_path)
+        Path(pub.candidate.NOTES).parent.mkdir(parents=True)
+        Path(pub.candidate.NOTES).write_text("Approved notes")
+        Path(pub.candidate.RECORD).write_text("prepared")
+        merge.pr["body"] = f"<!-- python-release:{pub.candidate.digest('prepared')} -->"
     event = {"repository": {"id": 17, "full_name": pub.gate.REPOSITORY}, "inputs": merge.inputs}
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event"))
     monkeypatch.setenv("GITHUB_REPOSITORY_ID", "17")
@@ -161,8 +170,12 @@ def publisher(tmp_path, monkeypatch, request):
         SimpleNamespace(check_output=lambda args: state.archives[int(args[-1].split("/")[-2])]),
     )
 
+    real_build = pub.distributions.build
+
     def build(dist, **identity):
         state.builds.append(identity)
+        if merge.files:
+            return real_build(dist, **identity)
         dist.mkdir(parents=True)
         for f in FILES:
             (dist / f).write_bytes(f.encode())
