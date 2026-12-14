@@ -66,8 +66,9 @@ lose: the notebooks write to it and expect to start from nothing. `00-smoke.ipyn
 ## Running them as tests
 
 `tests/test_examples.py` runs every notebook here top to bottom in a fresh kernel, from a temporary copy
-of this folder, on each engine its metadata names. It removes every model key from the kernel's
-environment, so the notebooks always run on the stand-ins, and it fails when a cell raises (the log shows
+of this folder, on each engine its metadata names. It removes `OPENAI_API_KEY` (which every models
+cell tests) and the `NEO4J_*` and `NAM_EXAMPLES_*` variables from the kernel's environment, so the
+notebooks always run on the stand-ins, and it fails when a cell raises (the log shows
 the cell and its traceback), when the last cell does not print the `USAGE` line, or when an output holds a
 local path. It never compares outputs with the committed ones. From the repository root:
 
@@ -105,3 +106,8 @@ a model key.
   raised the expected error.
 - Print no absolute path, user or host name, secret, model name from the environment or elapsed time.
 - Commit it with the outputs of a run with a model, with the cells' execution timings removed.
+
+The test checks the engines in the metadata, the `USAGE` line and that no output shows a local path.
+The other rules above are conventions that no test checks yet: one `models` cell, no import of
+`neo4j_agent_memory.testing` outside it, no private attribute of the library, and connections only to
+the stores the notebook opens.

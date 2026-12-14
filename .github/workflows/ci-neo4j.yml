@@ -129,4 +129,5 @@ jobs:
         run: .github/scripts/run_suite.sh pydantic-ai neo4j
       - name: Example notebooks (Neo4j and Relate)
         if: ${{ !cancelled() }}
+        timeout-minutes: 20
         run: .github/scripts/run_suite.sh examples neo4j
