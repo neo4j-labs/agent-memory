@@ -223,9 +223,7 @@ def main() -> None:
     repo_id = int(os.environ["GITHUB_REPOSITORY_ID"])
     if event["repository"]["id"] != repo_id or event["repository"]["full_name"] != REPOSITORY:
         raise ValueError("unexpected repository")
-    if command == "validate":
-        print(json.dumps(validate(event["inputs"], repo_id)))
-    elif os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+    if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
         merge(command, event, repo_id)
     else:
         raise ValueError("expected a release PR merge")

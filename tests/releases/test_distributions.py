@@ -3,7 +3,6 @@
 import hashlib
 import json
 import subprocess
-import sys
 import tomllib
 from unittest.mock import Mock
 
@@ -288,27 +287,22 @@ def test_mismatched_packaged_readme():
         )
 
 
-def test_build_and_validate_both_distributions(tmp_path):
+def test_build_and_validate_both_distributions(tmp_path, capfd):
     """Build real archives and install them in separate, disposable environments."""
     version = tomllib.loads((dist.ROOT / "pyproject.toml").read_text())["project"]["version"]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dist.ROOT, text=True).strip()
     identity = dict(IDENTITY, sha=head, tag=f"python-v{version}", version=version)
     directory = tmp_path / "dist"
-    path = tmp_path / "record.json"
-    options = ["--record", path, "--dist", directory]
-    for key, value in identity.items():
-        options.extend(["--" + key.replace("_", "-"), str(value)])
-    module = [sys.executable, "-m", "scripts.python_release.distributions"]
-    result = subprocess.run(
-        [*module, "build", *options], cwd=dist.ROOT, text=True, stderr=subprocess.PIPE
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stderr.count(f"Verified {version} at ") == 2
-    record = json.loads(path.read_text())
-    assert record == dict(identity, files=record["files"])
-    assert record["files"].keys() == dist.filenames(version)
-    subprocess.run([*module, "validate", *options], cwd=dist.ROOT, check=True)
-    record["notes_sha256"] = "c" * 64
-    path.write_text(json.dumps(record))
-    result = subprocess.run([*module, "validate", *options], cwd=dist.ROOT)
-    assert result.returncode != 0
+    record = dist.build(directory, **identity)
+    installs = [
+        line
+        for line in capfd.readouterr().err.splitlines()
+        if line.startswith(f"Verified {version} at ")
+    ]
+    assert len(installs) == len(set(installs)) == 2
+    files = {
+        name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        for name in dist.filenames(version)
+    }
+    assert record == dict(identity, files=files)
+    dist.verify_files(directory, record)

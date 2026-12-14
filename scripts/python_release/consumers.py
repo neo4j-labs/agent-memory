@@ -1,7 +1,5 @@
 """Mechanical Python release updates. Run in a disposable candidate checkout."""
 
-import argparse
-import json
 import os
 import re
 import subprocess
@@ -155,13 +153,3 @@ def update_pins(root: Path, version: str, *, check=False) -> list[str]:
                 if before != export.read_text():
                     changed.append(str(DOCKER))
     return sorted(changed)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version")
-    parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-    paths = update_pins(Path.cwd(), args.version, check=args.check)
-    print(json.dumps(paths))
-    raise SystemExit(int(args.check and bool(paths)))

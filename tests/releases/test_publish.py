@@ -311,6 +311,18 @@ def test_expired_or_changed_original(publisher):
     assert len(p.builds) == 1
 
 
+def test_restore_rejects_mismatched_notes_digest(publisher, monkeypatch):
+    build = pub.distributions.build
+
+    def mismatched_build(dist, **identity):
+        return dict(build(dist, **identity), notes_sha256="c" * 64)
+
+    monkeypatch.setattr(pub.distributions, "build", mismatched_build)
+    publisher.invoke("prepare")
+    with pytest.raises(ValueError, match="in original run"):
+        publisher.invoke("inspect")
+
+
 def test_failed_upload_retry_requires_fresh_approval(publisher):
     p = publisher
     attempt(p)
