@@ -41,30 +41,52 @@ def _cut(text: str, width: int) -> str:
 def static_svg(graph: Any, *, group: str = "community", sized_by: str = "salience", width: int = 1040,
                height: int = 680, labels: int = 12) -> str:
     """A neo4j-viz `VisualizationGraph` as SVG text. The nodes are grouped by their property `group`:
-    the groups sit on one circle in the left 780 pixels, largest first, and each group's members on a
-    small circle around its place. Each node has the colour and size neo4j-viz gave it, the
-    relationships are thin grey lines, the `labels` largest nodes are named (each name outside its group's circle), and a legend on the right
-    gives each group's colour and says what sets the size (`sized_by`). No script, no external font."""
+    each group's members sit on a small circle, sized to the group, and the groups sit on one ring,
+    largest first, scaled to fit the left 780 pixels. Each node has the colour and size neo4j-viz gave
+    it, the relationships are thin grey lines, the `labels` largest nodes are named (each name outside
+    its group's circle), and a legend on the right gives each group's colour and says what sets the
+    size (`sized_by`). No script, no external font."""
     groups: dict[str, list[Any]] = {}
     for node in graph.nodes:
         groups.setdefault(str(node.properties.get(group)), []).append(node)
     order = sorted(groups, key=lambda key: (-len(groups[key]), key))
-    cx, cy = 340.0, height / 2
-    ring = min(680.0, float(height)) / 2 - 120
+    # Each group's own circle: about 34 pixels of circumference per member.
+    inner = {key: 0.0 if len(groups[key]) == 1 else max(24.0, 34.0 * len(groups[key]) / (2 * math.pi))
+             for key in order}
+    gap = 80.0
+    shares = [2 * inner[key] + gap for key in order]
+    angles, start = [], -math.pi / 2
+    for share in shares:
+        angles.append(start + math.pi * share / sum(shares))
+        start += 2 * math.pi * share / sum(shares)
+    ring = sum(shares) / (2 * math.pi) if len(order) > 1 else 0.0
+    neighbours = list(zip(range(len(order)), [*range(1, len(order)), 0])) if len(order) > 1 else []
+    for _ in range(200):  # widen the ring until neighbouring groups no longer overlap
+        if all(2 * ring * abs(math.sin((angles[j] - angles[i]) / 2)) >= inner[order[i]] + inner[order[j]] + gap
+               for i, j in neighbours):
+            break
+        ring *= 1.05
     place: dict[Any, tuple[float, float]] = {}
     outward: dict[Any, tuple[float, float]] = {}  # from the group's centre to the node, for its label
-    for i, key in enumerate(order):
-        angle = 2 * math.pi * i / max(1, len(order)) - math.pi / 2
-        gx, gy = cx + ring * math.cos(angle), cy + ring * math.sin(angle)
+    for key, angle in zip(order, angles):
+        gx, gy = ring * math.cos(angle), ring * math.sin(angle)
         members = sorted(groups[key], key=lambda node: (-(node.size or 0), str(node.caption)))
-        inner = 14 + 9 * len(members)
         for j, node in enumerate(members):
-            a = 2 * math.pi * j / len(members)
+            a = 2 * math.pi * j / len(members) - math.pi / 2
             if len(members) == 1:
                 place[node.id], outward[node.id] = (gx, gy), (0.0, -1.0)
             else:
-                place[node.id] = (gx + inner * math.cos(a), gy + inner * math.sin(a))
+                place[node.id] = (gx + inner[key] * math.cos(a), gy + inner[key] * math.sin(a))
                 outward[node.id] = (math.cos(a), math.sin(a))
+    # Fit the drawing into the left 780 pixels, leaving room for the names.
+    if place:
+        xs = [x for x, _ in place.values()]
+        ys = [y for _, y in place.values()]
+        span_x, span_y = max(xs) - min(xs) or 1.0, max(ys) - min(ys) or 1.0
+        scale = min(2.0, (780 - 2 * 110) / span_x, (height - 2 * 40) / span_y)
+        mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+        place = {key: (390 + (x - mid_x) * scale, height / 2 + (y - mid_y) * scale)
+                 for key, (x, y) in place.items()}
 
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
              f'viewBox="0 0 {width} {height}" font-family="sans-serif" font-size="11">',
