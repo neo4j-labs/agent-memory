@@ -71,13 +71,21 @@ def _metadata(path: Path, version: str) -> str:
     return data.decode("utf-8")
 
 
-def check_metadata(text: str, version: str, readme: str):
+def check_package(text: str, version: str):
     message = Parser().parsestr(text)
-    if message.get_all("Name") != [PROJECT] or message.get_all("Version") != [version]:
+    if (
+        message.defects
+        or message.get_all("Name") != [PROJECT]
+        or message.get_all("Version") != [version]
+    ):
         raise ValueError(
             f"Expected {PROJECT} {version}, got {message['Name']} {message['Version']}"
         )
-    description = message.get_payload().strip()
+    return message
+
+
+def check_metadata(text: str, version: str, readme: str):
+    description = check_package(text, version).get_payload().strip()
     if description != readme.strip():
         raise ValueError("Packaged description differs from README-pypi.md")
     # Check the package callout, pip installs and uvx --from, leaving historical prose alone.
