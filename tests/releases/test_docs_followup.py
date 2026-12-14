@@ -37,11 +37,11 @@ def edit(key, path, before, after, **options):
     }
 
 
-def new_lesson():
-    link = "xref:how-to/version.adoc[Check the version]"
+def new_lesson(key="version", **options):
+    link = f"xref:how-to/{key}.adoc[Check the version]"
     files = [
         (
-            SAMPLE,
+            SAMPLE.replace("version.py", f"{key}.py"),
             "",
             """import neo4j_agent_memory as sdk
 from pathlib import Path
@@ -53,12 +53,12 @@ Path(__file__).with_suffix(".ran").write_text(sdk.__version__)
 """,
         ),
         (
-            PAGE,
+            PAGE.replace("version.adoc", f"{key}.adoc"),
             "",
-            """= Check the version
+            f"""= Check the version
 pip install neo4j-agent-memory==0.9.0
-include::example$version.py[]
-python version.py
+include::example${key}.py[]
+python {key}.py
 Expected output is 0.9.0
 """,
         ),
@@ -66,14 +66,15 @@ Expected output is 0.9.0
         (INDEX, "Guides", "Guides\n* " + link),
     ]
     return edit(
-        "version",
+        key,
         SAMPLE,
         "",
         "",
         group="new",
+        **options,
         feature=FEATURE,
         setup="pip install neo4j-agent-memory==0.9.0",
-        command="python version.py",
+        command=f"python {key}.py",
         outcome="Expected output is 0.9.0",
         files=[{"path": p, "before": b, "after": a} for p, b, a in files],
     )
@@ -277,6 +278,54 @@ def test_failed_program_omits_its_page_and_links(release, monkeypatch):
     assert not Path(PAGE).exists() and not Path(SAMPLE).exists()
     assert "failed at runtime" in prs[0]["body"]
     assert git("diff", "--name-only", TAG).strip() == "README.md"
+
+
+def test_final_lesson_failure_keeps_independent_edits(release, monkeypatch):
+    verified = Path.cwd()
+    lesson = new_lesson()
+    program = lesson["files"][0]
+    program["after"] = program["after"].replace(
+        "print(sdk.__version__)",
+        'if Path(__file__).with_suffix(".ran").exists(): raise RuntimeError("second run failed")',
+    )
+    instructions = new_lesson("instructions", depends_on=["version"])
+    instructions["files"].append(
+        {"path": "README.md", "before": "released API", "after": "run version.py"}
+    )
+    anchored = new_lesson("anchored")
+    anchor = "xref:how-to/version.adoc[Check the version]"
+    anchored["files"][2]["before"] = anchor
+    anchored["files"][2]["after"] = anchor + "\n* xref:how-to/anchored.adoc[Next]"
+    prs, results = run(
+        release,
+        monkeypatch,
+        [
+            edit("clarify", "README.md", "old API", "released API"),
+            lesson,
+            instructions,
+            new_lesson("dependent", depends_on=["instructions"]),
+            new_lesson("independent"),
+            anchored,
+        ],
+    )
+    assert (verified / SAMPLE).with_suffix(".ran").is_file()
+    assert results["version"]["status"] == "failed"
+    assert results["instructions"]["status"] == results["dependent"]["status"] == "unavailable"
+    assert results["anchored"]["status"] == "invalid"
+    assert "second run failed" in prs[0]["body"]
+    assert "second run failed" in (release[0].parent / "summary").read_text()
+    assert "run " + SAMPLE not in results["clarify"]["checks"]
+    assert git("show", "HEAD~2:README.md") == "pip install neo4j-agent-memory==0.9.0\nold API\n"
+    assert git("show", "HEAD:README.md") == "pip install neo4j-agent-memory==0.9.0\nreleased API\n"
+    for part in new_lesson("independent")["files"]:
+        path = part["path"]
+        assert git("show", f"HEAD:{path}") == (verified / path).read_text()
+    assert (verified / "README.md").read_text() == git("show", "HEAD:README.md")
+    for root in (verified, Path.cwd()):
+        assert not (root / PAGE).exists() and not (root / SAMPLE).exists()
+        for path in (INDEX, docs.NAV):
+            text = (root / path).read_text()
+            assert text.count("xref:") == 1 and "how-to/independent.adoc" in text
 
 
 def test_no_model_keeps_pins(release, monkeypatch):
