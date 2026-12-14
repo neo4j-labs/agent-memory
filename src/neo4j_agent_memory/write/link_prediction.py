@@ -61,12 +61,10 @@ class LinkPredictionStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             rows = await suggestions(memory, user, self.config)
-            outcome = await run.write_for_user(user, suggestion_ops(memory, user, rows, config, size))
-            if outcome:
-                run.count("suggestions", len(rows))
-            return analyse.AnalysisResult(outcome.value)
+            return analyse.AnalysisWrite(suggestion_ops(memory, user, rows, config, size),
+                                         {"suggestions": len(rows)})
 
         await analyse.each_user(run, LINK_PREDICTION, config, self.config.rerun_fraction, one)
 

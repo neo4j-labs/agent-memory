@@ -28,7 +28,7 @@ from contextlib import aclosing
 import hashlib
 import json
 import weakref
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, AsyncIterator, Mapping, Sequence
 
@@ -178,11 +178,16 @@ class _Progress:
     skip_reflection: bool = False
     swept: bool = False
     through_index: int | None = None
+    through_id: str | None = None
+    through_count: int | None = None
 
     def encode(self) -> str:
-        return json.dumps(dict(generation=self.generation, finalize=self.finalize,
-                               close_request=self.close_request, skip_reflection=self.skip_reflection,
-                               swept=self.swept, through_index=self.through_index))
+        return json.dumps(asdict(self))
+
+    def bounds(self, default: tuple[int, str]) -> tuple[int, str]:
+        if self.through_index is None or self.through_id is None:
+            return default
+        return self.through_index, self.through_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +294,9 @@ class SummarizeStage:
     async def resolve_unit(self, run: StageRun, unit: Unit, after: tuple[int, str] | None,
                            through: tuple[int, str]) -> bool:
         memory, conversation = run.memory, unit.conversation
-        progress = _Progress(**json.loads(unit.state)) if unit.state else _Progress(new_id() if after is None else None)
+        progress = (_Progress(**json.loads(unit.state)) if unit.state else
+                    _Progress(new_id() if after is None else None, through_index=through[0],
+                              through_id=through[1], through_count=unit.through_count))
         placement = await _placement(memory, conversation)
         if progress.finalize:
             return await self._finish_conversation(run, unit, after, progress, placement)
@@ -297,7 +304,11 @@ class SummarizeStage:
         changed = False
         memo = _EMPTY.setdefault(memory, set())
         position = after
+        through = progress.bounds(through)
         request = await _close_request(memory, conversation.id)
+        if not unit.state:
+            progress = replace(progress, close_request=request.isoformat() if request is not None else None)
+        checkpointed = unit.state is not None
         async with aclosing(self._stretch_batches(run, unit, after, through, closing=request is not None)) as batches:
             batch = await anext(batches, None)
             while batch is not None:
@@ -312,11 +323,15 @@ class SummarizeStage:
                 if (not work and position == after and unit.state is None and following is None
                         and all(stretch.open for stretch in batch)):
                     return await self._finish_conversation(
-                        run, unit, position, _Progress(None, through_index=through[0]), placement,
-                        unchanged_open=[oid for _, oid in indexed] if after is None else [],
+                        run, unit, position, replace(progress, generation=None, close_request=None), placement,
+                        checkpointed=False, expected=tuple(oid for _, oid in indexed) if after is None else (),
                     )
                 if work and not run.checkpoint():
                     return changed
+                if work and not checkpointed:
+                    if not await unit.commit([], UnitState(progress.encode())):
+                        return changed
+                    checkpointed = True
                 written, deleted, empty = await self._observe(run, work, existing, placement)
                 ops = self._observation_ops(run, conversation.id, written, deleted)
                 if progress.generation:
@@ -331,18 +346,19 @@ class SummarizeStage:
                 if following is None:
                     open_stretch = batch[-1].open
                     close_request = request.isoformat() if request is not None and not open_stretch else None
-                    progress = _Progress(progress.generation, finalize=True, close_request=close_request,
-                                         through_index=through[0])
+                    progress = replace(progress, finalize=True, close_request=close_request)
                 checkpoint = (UnitAdvance(position, count, progress.encode()) if count is not None else
                               UnitState(progress.encode()))
                 if not await unit.commit(ops, checkpoint):
                     return changed
+                checkpointed = True
                 memo.update(empty)
                 run.count("observations", len(written))
                 changed |= bool(written or deleted)
                 batch = following
 
-        finished = await self._finish_conversation(run, unit, position, progress, placement)
+        finished = await self._finish_conversation(run, unit, position, progress, placement,
+                                                   checkpointed=checkpointed)
         return changed or finished
 
     @staticmethod
@@ -350,9 +366,11 @@ class SummarizeStage:
         progress = _Progress(**json.loads(state))
         if progress.finalize:
             return UnitState(replace(progress, skip_reflection=True).encode())
-        cleanup = _Progress(progress.generation, finalize=True, close_request=progress.close_request,
-                            skip_reflection=True, through_index=unit.last.index).encode()
-        return UnitAdvance((unit.last.index, unit.last.id), unit.through_count, cleanup)
+        through = progress.bounds((unit.last.index, unit.last.id))
+        count = progress.through_count if progress.through_count is not None else unit.through_count
+        cleanup = replace(progress, finalize=True, skip_reflection=True, through_index=through[0],
+                          through_id=through[1], through_count=count)
+        return UnitAdvance(through, count, cleanup.encode())
 
     def _needs_summary(self, stretch: _Stretch, oid: str, existing: dict, memo: set) -> bool:
         targets = len(stretch.window.target_ids)
@@ -397,39 +415,39 @@ class SummarizeStage:
 
     async def _finish_conversation(self, run: StageRun, unit: Unit, position: tuple[int, str] | None,
                                    progress: _Progress, placement: dict, *,
-                                   unchanged_open: list[str] | None = None) -> bool:
+                                   checkpointed: bool = True, expected: tuple[str, ...] = ()) -> bool:
         memory, cid = run.memory, unit.conversation.id
 
-        async def commit(ops, *, finished=False, condition=None):
-            if unchanged_open is not None:
-                return (await run.write_in_scope(run.scope(unit.conversation), ops, condition=condition)
-                        if ops else WriteOutcome.COMMITTED)
-            return await unit.commit(ops, UnitState(None if finished else progress.encode()), condition)
+        async def commit(ops, transition: UnitState | None, condition=None):
+            if transition is not None:
+                return await unit.commit(ops, transition, condition)
+            if ops:
+                return await run.write_in_scope(run.scope(unit.conversation), ops, condition=condition)
+            return WriteOutcome.COMMITTED
 
         after = None
         changed = False
-        if not progress.swept and (progress.generation or unchanged_open):
-            through_index = progress.through_index
-            if through_index is None and position is not None:
-                through_index = position[0]
+        if not progress.swept and (progress.generation or expected):
+            through_index = progress.through_index if progress.through_index is not None else (
+                position[0] if position is not None else None)
             while run.checkpoint():
                 rows = await memory._read(Q.OBSERVATION_SWEEP_PAGE, {
                     "conversationId": cid, "generation": progress.generation, "after": after, "limit": OBSERVATION_PAGE,
-                    "expected": unchanged_open or [], "throughIndex": through_index,
+                    "expected": list(expected), "throughIndex": through_index, "throughId": progress.through_id,
                 })
                 if not rows:
                     break
                 ids = [row["id"] for row in rows]
                 ops = self._observation_ops(run, cid, [], ids)
-                if not await commit(ops):
+                if not await commit(ops, None):
                     return changed
                 after = ids[-1]
                 changed = True
             else:
                 return changed
-            if unchanged_open is None:
+            if checkpointed:
                 progress = replace(progress, swept=True)
-                if not await commit([]):
+                if not await commit([], UnitState(progress.encode())):
                     return changed
 
         ops = []
@@ -442,14 +460,12 @@ class SummarizeStage:
         if progress.skip_reflection:
             ops.append((Q.REFLECTION_DROP_STALE, {"conversationId": cid}))
         elif "conversation" in self.config.levels:
-            reflection = await self._reflection(run, cid)
+            reflection = await self._reflection(run, cid, placement)
             if reflection is None:  # the observation batches used the remaining budget
                 return changed
-            if reflection.ops:
-                reflection.ops[0][1]["props"].update(placement)
-                ops.extend(reflection.ops)
-        outcome = await commit(ops, finished=True, condition=reflection.condition)
-        if outcome is WriteOutcome.STALE_INPUT:
+            ops.extend(reflection.ops)
+        outcome = await commit(ops, UnitState() if checkpointed else None, reflection.condition)
+        if outcome is WriteOutcome.PRECONDITION_FAILED:
             return True  # retry finalization without accepting stale provenance
         if not outcome:
             return changed
@@ -467,15 +483,15 @@ class SummarizeStage:
     def _observation_id(self, conversation_id: str, stretch: _Stretch) -> str:
         return derived_id("observation", self.prompt, conversation_id, stretch.id_part)
 
-    async def _reflection(self, run: StageRun, conversation_id: str) -> _Reflection | None:
+    async def _reflection(self, run: StageRun, conversation_id: str, placement: dict) -> _Reflection | None:
         """Page the input and retain only the observation texts used in the prompt."""
         config = self.config
         version = await run.memory._read(Q.REFLECTION_INPUT_VERSION, {"conversationId": conversation_id})
         if not version:
             return None
         condition = CommitCondition((Q.REFLECTION_INPUT_GUARD, {
-            "conversationId": conversation_id, "inputVersion": version[0]["version"],
-        }), WriteOutcome.STALE_INPUT)
+            "conversationId": conversation_id, "inputVersion": version[0]["version"], "sliceId": version[0]["slice"],
+        }), WriteOutcome.PRECONDITION_FAILED)
         live = await run.memory._read(Q.REFLECTION_INPUT_STATE, {"conversationId": conversation_id})
         earlier = live[0] if live and live[0].get("content") else None
         last_covered = None
@@ -519,7 +535,7 @@ class SummarizeStage:
             return _Reflection([], condition)
         vector = (await run.embed([text]))[0]
         rid = derived_id("reflection", "conversation", self.prompt, conversation_id, key)
-        props = {"content": text, "embedding": vector, "inputKey": key,
+        props = {**placement, "content": text, "embedding": vector, "inputKey": key,
                  "startTime": start, "endTime": end}
         params = {**mint("summarize", self.prompt, run.model), "conversationId": conversation_id,
                   "reflectionId": rid, "props": props, "now": run.memory._now()}

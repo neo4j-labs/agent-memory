@@ -14,6 +14,27 @@ from neo4j_agent_memory.write.windows import WindowSpec
 from support.recording import RecordingStore
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_guard_refusal_preserves_reason_and_rejects_invalid_cardinality(store, wrapped):
+    from neo4j_agent_memory.errors import StoreError
+    from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
+
+    target = RecordingStore(store) if wrapped else store
+    await Memory(target).setup()
+    reasons = ("erased", "superseded", "changed")
+    ops = [("CREATE (:Message {id:'guarded'})", {})]
+    for reason in reasons:
+        with pytest.raises(GuardRefused) as error:
+            await write_guarded(target, [("WITH $reason AS outcome RETURN outcome", {"reason": reason})],
+                                ops, reasons=reasons)
+        assert error.value.reason == reason
+    for rows in ([], ["committed", "committed"], [None]):
+        with pytest.raises(StoreError, match="Invalid write guard result"):
+            await write_guarded(target, [("UNWIND $rows AS outcome RETURN outcome", {"rows": rows})],
+                                ops, reasons=reasons)
+    assert await store.read("MATCH (m:Message {id:'guarded'}) RETURN m.id AS id", {}) == []
+
+
 class DelayedStage:
     name = "distill"
     model = None

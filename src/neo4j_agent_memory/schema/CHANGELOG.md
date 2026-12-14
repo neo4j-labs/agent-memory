@@ -374,3 +374,9 @@ Refused writes leave no guard nodes behind.
 
 Conversation records track `summaryInputs` once their observations change.
 Conversation reflections check that version when committing their provenance.
+
+Additional rollback keys on `WriteGuardAbort` preserve the refusal reason
+for a store using the batch protocol. Pending erase jobs carry `erasePage`
+to guard the selected page and write its progress with deletion evidence.
+Observations and conversation reflections carry an internal
+`summaryInputVersion` to detect changed text under an existing source ID.

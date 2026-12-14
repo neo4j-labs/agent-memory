@@ -11,6 +11,7 @@ from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeEr
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from support.recording import RecordingStore
 from neo4j_agent_memory.stores.base import abort_on_refusal
 
@@ -18,8 +19,9 @@ from neo4j_agent_memory.stores.base import abort_on_refusal
 class BatchStore:
     """A store wrapper that counts bounded delete transactions and can fail after one commits."""
 
-    def __init__(self, inner: Any, fail_after: int | None = None) -> None:
+    def __init__(self, inner: Any, user: str, fail_after: int | None = None) -> None:
         self.inner = inner
+        self.user = user
         self.fail_after = fail_after
         self.batches = 0
         self.largest_message_batch = 0
@@ -31,22 +33,18 @@ class BatchStore:
         await self.inner.write(cypher, params)
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        params = next((params for query, params in ops if "$batchNodes" in query or "$batchRows" in query), None)
-        bounded = params is not None
-        before = 0
-        if bounded:
-            before = await self._messages(params)
+        bounded = any("batchNodes" in params and query in {step.bounded for step in Q.user_forget_steps()}
+                      for query, params in ops)
+        before = await self._messages()
         await self.inner.write_batch(ops)
+        self.largest_message_batch = max(self.largest_message_batch, before - await self._messages())
         if bounded:
             self.batches += 1
-            self.largest_message_batch = max(self.largest_message_batch, before - await self._messages(params))
             if self.fail_after == self.batches:
                 raise RuntimeError("crash after the batch committed")
 
-    async def _messages(self, params: Mapping[str, Any]) -> int:
-        if "userId" not in params:
-            return 0
-        rows = await self.inner.read("MATCH (m:Message {userId: $userId}) RETURN count(m) AS n", params)
+    async def _messages(self) -> int:
+        rows = await self.inner.read("MATCH (m:Message {userId: $userId}) RETURN count(m) AS n", {"userId": self.user})
         return int(rows[0]["n"])
 
     async def close(self) -> None:
@@ -67,7 +65,7 @@ async def seed_messages(store: Any, user: str, count: int) -> None:
 @pytest.mark.w0_exit
 async def test_forgets_50000_messages_in_bounded_transactions(store):
     await seed_messages(store, "u-large", 50_000)
-    wrapped = BatchStore(store)
+    wrapped = BatchStore(store, "u-large")
     memory = Memory(wrapped, None, MemoryConfig().with_values({"forget.batch_nodes": 1000}))
 
     await memory.forget(Scope("u-large"))
@@ -82,7 +80,7 @@ async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(sto
     await seed_messages(store, "u-crash", 2500)
     await seed_messages(store, "u-reclaim", 1500)
     config = MemoryConfig().with_values({"forget.batch_nodes": 1000})
-    crashed = BatchStore(store, fail_after=1)
+    crashed = BatchStore(store, "u-crash", fail_after=1)
     with pytest.raises(RuntimeError, match="crash after"):
         await Memory(crashed, None, config).forget(Scope("u-crash"))
     assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"})
@@ -91,7 +89,7 @@ async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(sto
     assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"}) == []
 
     # Leave the second user's job at its first committed batch too, then finish every job at once.
-    crashed = BatchStore(store, fail_after=1)
+    crashed = BatchStore(store, "u-reclaim", fail_after=1)
     with pytest.raises(RuntimeError, match="crash after"):
         await Memory(crashed, None, config).forget(Scope("u-reclaim"))
     assert await engine.reclaim(Memory(store, None, config)) == 1
@@ -144,7 +142,7 @@ async def test_pending_job_hides_reads_and_refuses_writes(store):
 
 async def test_failed_forget_outside_flush_leaves_only_the_pending_job(store):
     await seed_messages(store, "u-failed", 2)
-    memory = Memory(BatchStore(store, fail_after=1), config=MemoryConfig().with_values({"forget.batch_nodes": 1}))
+    memory = Memory(BatchStore(store, "u-failed", fail_after=1), config=MemoryConfig().with_values({"forget.batch_nodes": 1}))
 
     with pytest.raises(RuntimeError, match="crash after"):
         await memory.forget(Scope("u-failed"))
@@ -237,8 +235,8 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
     assert len(writes) == 2 and writes[1][0] == "write_batch"
     assert [query for query, _ in writes[1][1]] == [
-        abort_on_refusal(Q.FORGET_JOB_GUARD), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
-        *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
+        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE, Q.FORGET_JOB_ADVANCE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
 
@@ -304,7 +302,7 @@ async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, mo
     user = "admitted-before-erase"
     await seed_messages(store, user, 1)
     config = MemoryConfig().with_values({"forget.batch_nodes": None})
-    writer_store = BatchStore(store) if wrapped else store
+    writer_store = BatchStore(store, user) if wrapped else store
     writer, eraser = Memory(writer_store, config=config), Memory(store, config=config)
     entered, continue_write = asyncio.Event(), asyncio.Event()
     original = store._write_guarded
@@ -319,7 +317,7 @@ async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, mo
         send = writer_store.write_batch
 
         async def pause_batch(ops):
-            if ops and ops[0][0] == abort_on_refusal(Q.FORGET_WRITE_GUARD):
+            if ops and ops[0][0] == abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS):
                 entered.set()
                 await continue_write.wait()
             await send(ops)
@@ -366,7 +364,8 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
     assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
-        abort_on_refusal(Q.FORGET_WRITE_GUARD), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(scope)]
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        *Q.forget_statements(scope)]
 
 
 async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(store, monkeypatch):
@@ -408,5 +407,7 @@ async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(sto
     await first.forget(scope)
     assert interleaved
     assert await read("MATCH (s:Statement {userId:$user}) RETURN s.id AS id", {"user": user}) == []
+    assert not await read("MATCH (r:MemoryRevision {identifier:$identifier, rev:'historical'}) RETURN r.id AS id",
+                          {"identifier": head.identifier})
     rows = await read("MATCH (t:Tombstone) RETURN t.identifier AS id", {})
     assert {fact.identifier for fact in facts} <= {row["id"] for row in rows}

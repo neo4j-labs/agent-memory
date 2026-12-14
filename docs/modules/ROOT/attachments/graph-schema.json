@@ -97,9 +97,9 @@
         {
           "name": "summaryInputs",
           "type": "INTEGER",
-          "present": "after observation changes",
+          "present": "after summary changes",
           "always": false,
-          "about": "Version checked when committing a reflection over the conversation’s observations."
+          "about": "Version checked when committing reflection provenance or deleting a message and its derived summaries."
         },
         {
           "name": "summarizeRequestedAt",
@@ -910,6 +910,13 @@
           "present": "after a whole-partition erasure starts",
           "always": false,
           "about": "Generation that fences erasure recovery and writes admitted before erasure."
+        },
+        {
+          "name": "erasePage",
+          "type": "INTEGER",
+          "present": "while batched erasure is pending",
+          "always": false,
+          "about": "Version that binds page selection to its guarded deletion, audit evidence, and progress update."
         },
         {
           "name": "eraseRequestedAt",
@@ -1816,6 +1823,13 @@
       "extends": null,
       "properties": [
         {
+          "name": "summaryInputVersion",
+          "type": "INTEGER",
+          "present": "after the observation text changes",
+          "always": false,
+          "about": "Conversation version when this observation’s text was written."
+        },
+        {
           "name": "summaryGeneration",
           "type": "STRING",
           "present": "on core observations reconciled by the summary stage",
@@ -2091,6 +2105,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "summaryInputVersion",
+          "type": "INTEGER",
+          "present": "on new conversation reflections",
+          "always": false,
+          "about": "Conversation version when the reflection’s observation provenance was assembled."
+        },
         {
           "name": "curated",
           "type": "BOOLEAN",
@@ -5556,6 +5577,27 @@
           "present": "during a refused transaction",
           "always": false,
           "about": "The reserved refusal key checked by the uniqueness constraint."
+        },
+        {
+          "name": "second",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for the second refusal reason."
+        },
+        {
+          "name": "third",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for the third refusal reason."
+        },
+        {
+          "name": "invalid",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for an invalid guard result."
         }
       ]
     }
@@ -9027,6 +9069,33 @@
       "on": "WriteGuardAbort",
       "properties": [
         "id"
+      ]
+    },
+    {
+      "name": "write_guard_abort_second_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "second"
+      ]
+    },
+    {
+      "name": "write_guard_abort_third_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "third"
+      ]
+    },
+    {
+      "name": "write_guard_abort_invalid_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "invalid"
       ]
     }
   ],

@@ -58,12 +58,10 @@ class EntityStructureStep:
         if memory.embedder is None:
             run.notes.append(NO_EMBEDDER)
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             vectors = await compute(memory, user, self.config)
-            outcome = await run.write_for_user(user, neighbourhood_ops(memory, user, vectors, config, size))
-            if outcome:
-                run.count("vectors", len(vectors))
-            return analyse.AnalysisResult(outcome.value)
+            return analyse.AnalysisWrite(neighbourhood_ops(memory, user, vectors, config, size),
+                                         {"vectors": len(vectors)})
 
         await analyse.each_user(run, ENTITY_STRUCTURE, config, self.config.structure_rerun_fraction, one)
 

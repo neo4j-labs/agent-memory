@@ -15,7 +15,6 @@ The recording includes the complete summary and distill statement sequences."""
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -28,7 +27,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
 from support.recording_flush import before_leases, stage_claims
-from support.recording_compatibility import assert_as_recorded
+from support.recording_compatibility import assert_as_recorded, raw_recording
 
 pytestmark = pytest.mark.w0_exit
 
@@ -231,12 +230,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 
 async def test_with_the_outcome_stage_off_everything_is_byte_identical_to_the_recording(store, monkeypatch):
     recording = await record(store, monkeypatch)
-    backend = type(store).__name__
-    fixtures = json.loads(FIXTURE.read_text())
-    if os.environ.get("NAM_RECORD_OUTCOME_FIXTURE") == "1":
-        fixtures[backend] = recording
-        FIXTURE.write_text(json.dumps(fixtures, indent=1, sort_keys=True) + "\n")
-    expected = fixtures[backend]
+    expected = raw_recording(FIXTURE, recording, "NAM_RECORD_OUTCOME_FIXTURE", type(store).__name__)
     assert_as_recorded(recording, expected)
     # The script exercises what it claims: model calls were made, and every kind of trace line shown.
     assert expected["flush-stages"]["requests"]

@@ -615,10 +615,14 @@ class Memory:
                 scope.user_id, intent, supplied, guarded=not self.config.local.enabled,
             ))
 
-            async def commit(ops: Sequence[Op], *, effects: WriteEffects | None = None) -> None:
+            async def commit(ops: Sequence[Op], *, effects: WriteEffects | None = None,
+                             condition: CommitCondition | None = None) -> WriteOutcome:
                 batch = await self._prepare_batch(ops, "direct", effects)
-                admitted = await self._commit_for_user(scope.user_id, batch, delayed=False, intent=intent)
-                self._check_write_admitted(admitted)
+                outcome = await self._commit_for_user(scope.user_id, batch, delayed=False, intent=intent,
+                                                      condition=condition)
+                if outcome is not WriteOutcome.PRECONDITION_FAILED:
+                    self._check_write_admitted(outcome)
+                return outcome
 
             yield commit
 

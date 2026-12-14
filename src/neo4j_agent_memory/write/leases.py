@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from uuid import uuid4
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
-from neo4j_agent_memory.stores.base import GuardRefused
+from neo4j_agent_memory._forget import ErasureVersion
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
+from neo4j_agent_memory.schema.erasure_records import erasure_id
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
 from neo4j_agent_memory.write.cursors import cursor_id, cursor_queries
 
 if TYPE_CHECKING:
@@ -21,8 +23,7 @@ class LeaseClaim:
     record: str
     key: tuple[str, str]
     user: str
-    prior_erasure: Any
-    generation: int
+    version: ErasureVersion
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ class FlushLeases:
         self.held: dict[tuple[str, str], None] = {}
         self._claimed: set[str] = set()
         self._claims: dict[str, LeaseClaim] = {}
-        self._admitted: dict[str, tuple[Any, int]] = {}
+        self._admitted: dict[str, ErasureVersion] = {}
 
     async def conversation(self, stage: str, row: Mapping[str, Any]) -> Mapping[str, Any] | None:
         cid = row["id"]
@@ -66,7 +67,7 @@ class FlushLeases:
         now = self.memory._forget.now()
         params = {"recordId": record, "identity": identity, "leaseHolder": self.holder,
                   "now": now, "leaseUntil": now + timedelta(seconds=self.memory.config.flush.lease_seconds)}
-        params.update(self.memory._forget._key(identity["userId"] or ""))
+        params["jobId"] = erasure_id(identity["userId"] or "")
         store = self.memory.store
         if not self._claimed:
             await self.memory._prepare_write([(Q.FLUSH_CLAIM, params)])
@@ -84,8 +85,8 @@ class FlushLeases:
             if rows[0]["erasing"] is not None:
                 return None
             user = identity["userId"] or ""
-            admitted = self._admitted.setdefault(user, (rows[0]["erasedAt"], rows[0].get("generation", 0)))
-            self._claims[record] = LeaseClaim(record, key, user, *admitted)
+            admitted = self._admitted.setdefault(user, ErasureVersion.from_row(rows[0]))
+            self._claims[record] = LeaseClaim(record, key, user, admitted)
             return rows[0]
         self._claimed.discard(record)
         self.held[key] = None
@@ -106,38 +107,18 @@ class FlushLeases:
     async def commit(self, claims: Sequence[LeaseClaim], ops: Sequence[tuple[str, Mapping[str, Any]]],
                      condition: CommitCondition | None = None) -> WriteOutcome:
         """Fence delayed output by the item's claims and any source claims."""
-        jobs = self.memory._forget
-        params = [{"recordId": claim.record, "leaseHolder": self.holder,
-                   "priorErasure": claim.prior_erasure, "jobGeneration": claim.generation,
-                   **jobs._key(claim.user)} for claim in claims]
-        guards = [(Q.FLUSH_GUARD_RESULT, values) for values in params]
+        guards = [(Q.FLUSH_GUARD_RESULT, {"recordId": claim.record, "leaseHolder": self.holder,
+                                         **claim.version.params(claim.user)}) for claim in claims]
         if condition is not None:
             guards.append(condition.op)
         try:
-            await jobs.guarded_write(guards, ops)
+            await write_guarded(self.memory.store, guards, ops, reasons=WRITE_GUARD_REASONS)
         except GuardRefused as refusal:
-            if refusal.index >= 0:
-                if refusal.index < len(claims):
-                    self.held[claims[refusal.index].key] = None
-                return WriteOutcome(refusal.reason)
-            # Only the dedicated refusal constraint reaches this path. A
-            # subsequent read can refine the reason without hiding a write error.
-            for claim in claims:
-                key = jobs._key(claim.user)
-                job = await self.memory.store.read(Q.FORGET_WRITE_ADMISSION, key)
-                current = job[0] if job else {}
-                if (jobs.interrupted(claim.user) or current.get("nextStatement") is not None
-                        or current.get("generation", 0) != claim.generation):
-                    self.held[claim.key] = None
-                    return WriteOutcome.ERASED
-            if condition is not None:
-                for claim, values in zip(claims, params):
-                    if not await self.memory.store.read(Q.FLUSH_CLAIM_READ, values):
-                        self.held[claim.key] = None
-                        return WriteOutcome.SUPERSEDED
+            if refusal.reason == "changed" and condition is not None:
                 return condition.refused
-            self.held.update((claim.key, None) for claim in claims)
-            return WriteOutcome.SUPERSEDED
+            if refusal.index is not None and refusal.index < len(claims):
+                self.held[claims[refusal.index].key] = None
+            return WriteOutcome(refusal.reason)
         return WriteOutcome.COMMITTED
 
     async def release(self) -> None:

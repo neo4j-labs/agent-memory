@@ -227,6 +227,34 @@ async def test_reflection_retries_when_peer_observations_change_during_its_model
     assert len((await reflections(store))[0]["sourceObsIds"]) == 4
 
 
+async def test_reflection_retries_when_peer_forgets_one_of_its_sources(store, monkeypatch):
+    settings = ON.with_values({"flush.max_passes": 1, "summarize.stretch_targets": 2,
+                               "summarize.levels": ["observation", "conversation"]})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 6, word="original")
+    invoke = llm.ainvoke
+    forgotten = None
+
+    async def remove_source(messages, **kwargs):
+        nonlocal forgotten
+        if messages[0]["content"] == REFLECT_V1 and forgotten is None:
+            first, *_ = await store.read(
+                "MATCH (:Conversation {id:'c'})-[:HAS_OBSERVATION]->(o) "
+                "RETURN o.identifier AS identifier, o.id AS id ORDER BY o.startIndex", {},
+            )
+            forgotten = first["id"]
+            await peer.forget_memory(Scope("u", "c"), first["identifier"], reason="user_request")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", remove_source)
+    await memory.flush()
+    assert forgotten and await reflections(store) == []
+    await memory.flush()
+    assert forgotten not in (await reflections(store))[0]["sourceObsIds"]
+
+
 async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
     settings = ON.with_values({
         "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,
@@ -262,6 +290,12 @@ async def test_empty_deferred_reflection_keeps_the_flush_running_for_new_message
     await memory.runs.complete(scope)
     for _ in range(2):
         assert (await memory.flush()).deferred
+    rows = await store.read(
+        "MATCH (p:PipelineMeta {id:'stage:summarize:c', workspaceId:''}) "
+        "MATCH (:Conversation {id:'c'})-[:HAS_OBSERVATION]->(o) "
+        "RETURN p.unitState AS progress, count(o) AS observations", {},
+    )
+    assert rows[0]["observations"] == 2 and json.loads(rows[0]["progress"])["finalize"]
 
     await memory.short_term.add_message(scope, "user", "new tail")
     await memory.runs.complete(scope)
@@ -269,6 +303,7 @@ async def test_empty_deferred_reflection_keeps_the_flush_running_for_new_message
     resumed = Memory(store, config=settings.with_values({"flush.max_model_calls": None}), llm=llm,
                      clock=lambda: CLOCK)
     assert (await resumed.flush()).complete
+    assert llm.calls[0][0]["content"] == REFLECT_V1
     assert "new tail" in calls(llm, OBSERVE_V1)[-1]
 
 

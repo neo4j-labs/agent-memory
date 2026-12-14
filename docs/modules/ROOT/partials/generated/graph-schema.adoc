@@ -6,8 +6,8 @@
 :schema-written-label-count: 37
 :schema-relationship-type-count: 54
 :schema-index-count: 72
-:schema-constraint-count: 51
-:schema-statement-count: 123
+:schema-constraint-count: 54
+:schema-statement-count: 126
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -242,8 +242,8 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 
 |`summaryInputs`
 |INTEGER
-|after observation changes
-|Version checked when committing a reflection over the conversation’s observations.
+|after summary changes
+|Version checked when committing reflection provenance or deleting a message and its derived summaries.
 
 |`summarizeRequestedAt`
 |ZONED DATETIME
@@ -846,6 +846,11 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |INTEGER
 |after a whole-partition erasure starts
 |Generation that fences erasure recovery and writes admitted before erasure.
+
+|`erasePage`
+|INTEGER
+|while batched erasure is pending
+|Version that binds page selection to its guarded deletion, audit evidence, and progress update.
 
 |`eraseRequestedAt`
 |ZONED DATETIME
@@ -1522,6 +1527,11 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`summaryInputVersion`
+|INTEGER
+|after the observation text changes
+|Conversation version when this observation’s text was written.
+
 |`summaryGeneration`
 |STRING
 |on core observations reconciled by the summary stage
@@ -1724,6 +1734,11 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`summaryInputVersion`
+|INTEGER
+|on new conversation reflections
+|Conversation version when the reflection’s observation provenance was assembled.
 
 |`curated`
 |BOOLEAN
@@ -4361,6 +4376,21 @@ Written: A refused guarded write attempts duplicate keys. The transaction rolls 
 |during a refused transaction
 |The reserved refusal key checked by the uniqueness constraint.
 
+|`second`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for the second refusal reason.
+
+|`third`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for the third refusal reason.
+
+|`invalid`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for an invalid guard result.
+
 |===
 
 // end::properties[]
@@ -5649,6 +5679,18 @@ A run selected when the set was created.
 |`write_guard_abort_key`
 |`WriteGuardAbort`
 |`id`
+
+|`write_guard_abort_second_key`
+|`WriteGuardAbort`
+|`second`
+
+|`write_guard_abort_third_key`
+|`WriteGuardAbort`
+|`third`
+
+|`write_guard_abort_invalid_key`
+|`WriteGuardAbort`
+|`invalid`
 
 |===
 // end::constraints[]

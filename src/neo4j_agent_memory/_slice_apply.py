@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Any, Sequence, TypedDict
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
@@ -328,6 +328,22 @@ class _Endpoint:
     local: bool = False
 
 
+class _LinkFields(TypedDict):
+    source: list[str]
+    lid: str
+    target: list[str]
+    pid: str
+    identifier: str | None
+    space: str | None
+    rev: str | None
+    kind: str
+    props: dict[str, Any]
+
+
+class _DeferredLink(_LinkFields):
+    outgoing: bool
+
+
 @dataclass(frozen=True)
 class _HeldLink:
     source: _Endpoint
@@ -336,11 +352,12 @@ class _HeldLink:
     props: dict
 
     @classmethod
-    def from_local(cls, row: dict, outgoing: bool) -> _LocalLink:
+    def from_local(cls, row: _LinkFields, outgoing: bool) -> _LocalLink:
         local = _Endpoint((Q.primary_label(row["source"]), row["lid"]), local=True)
-        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row.get("space"), row["rev"])
+        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row["space"], row["rev"])
         source, target = (local, held) if outgoing else (held, local)
-        return _LocalLink(source, target, row["kind"], row["props"], local.key, dict(row, outgoing=outgoing))
+        deferred: _DeferredLink = {**row, "outgoing": outgoing}
+        return _LocalLink(source, target, row["kind"], row["props"], local.key, deferred)
 
     @classmethod
     def between_held_entities(cls, row: dict) -> _HeldLink:
@@ -352,7 +369,7 @@ class _HeldLink:
 @dataclass(frozen=True)
 class _LocalLink(_HeldLink):
     owner: _NodeKey
-    deferred: dict
+    deferred: _DeferredLink
 
 
 async def _held_links(memory, local, accepted, *, relationships: bool):
@@ -491,6 +508,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
         raise LocalStoreError("invalid slice field") from exc
     ops += before
+    ops.append((Q.SUMMARY_INVALIDATE_CACHE, {}))
     ops.append(("MATCH (n) WHERE n.syncState IN ['pulled','derived'] DETACH DELETE n", {}))
     ops.append((EVICT_UNOWNED_HISTORY, {}))
     ops.append((RESET_CURSORS, {}))

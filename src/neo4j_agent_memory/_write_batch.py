@@ -18,7 +18,7 @@ class WriteOutcome(Enum):
     COMMITTED = "committed"
     SUPERSEDED = "superseded"
     ERASED = "erased"
-    STALE_INPUT = "stale_input"
+    PRECONDITION_FAILED = "precondition_failed"
 
     def __bool__(self) -> bool:
         return self is WriteOutcome.COMMITTED
@@ -28,6 +28,9 @@ class WriteOutcome(Enum):
 class CommitCondition:
     op: Op
     refused: WriteOutcome
+
+
+WRITE_GUARD_REASONS = ("erased", "superseded", "changed")
 
 
 RevisionKind = Literal["Entity", "Fact", "Preference", "Decision"]
@@ -85,7 +88,8 @@ class WriteEffects:
 
 
 class Commit(Protocol):
-    async def __call__(self, ops: Sequence[Op], *, effects: WriteEffects | None = None) -> None: ...
+    async def __call__(self, ops: Sequence[Op], *, effects: WriteEffects | None = None,
+                       condition: CommitCondition | None = None) -> WriteOutcome: ...
 
 
 async def augment(memory: Memory, ops: Sequence[Op], purpose: Purpose, effects: WriteEffects | None = None) -> Sequence[Op]:

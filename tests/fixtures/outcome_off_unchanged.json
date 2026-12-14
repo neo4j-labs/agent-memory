@@ -2814,7 +2814,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -2823,12 +2823,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -2842,7 +2843,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -2853,7 +2854,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -2919,7 +2920,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -2928,12 +2929,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -2947,7 +2949,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -2958,7 +2960,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -3024,7 +3026,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -3033,12 +3035,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -3052,7 +3055,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -3063,7 +3066,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -3188,7 +3191,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "147bca5d-1366-4ec3-a2a8-6469ab8141ad",
+          "identifier": "295b1ac4-97c1-4e0e-bb67-322147a121d8",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3212,7 +3215,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "16d831a79772455180397c98bc8c1e2a",
+          "rev": "09c171a1831243cfa8bed426a5d4e71e",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3223,7 +3226,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "588cf06a-c5fd-4268-af60-c14f1baafce6",
+          "identifier": "737a0424-352a-4575-94a6-04880822fe09",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3247,7 +3250,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "b6928d201d96456694e63db846f2a619",
+          "rev": "672fd531308d4070902d38611f8f68cb",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3340,7 +3343,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "9d00a4d5-c002-4691-b87e-b1e49c79ce4c",
+          "identifier": "7a847ab6-5b57-4e5e-9f02-df302da2ca56",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -3364,7 +3367,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "6199f3d7f61c4e0898c49ae4da562020",
+          "rev": "fee1f23721ee4d0fabb46c5995f368f3",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3453,7 +3456,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "449ab246-ea0d-47a3-b8bf-f24308cab648",
+          "identifier": "110a6ddc-2e50-40ce-9e37-37e0a1ee1c31",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -3477,7 +3480,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "d4a31cc78bb6401e9df3fd17e4834b23",
+          "rev": "9c6a537621dd40e8b697e4a7c98d561a",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3601,16 +3604,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:00+00:00"
+         },
+         "conversationId": "c1",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:37+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c1"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
-         "$datetime": "2026-03-02T09:00:37+00:00"
+         "$datetime": "2026-03-02T09:00:38+00:00"
         },
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "8c460977-28c7-40ba-9ab3-de66de7c67f1",
+          "identifier": "e06200d6-8ada-404b-a903-99c9f236eb04",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -3637,7 +3677,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "3a1d1c3bcb83464a810dc07fcdfce1e9",
+          "rev": "f2096a8fad434fe9ba7174face74fa35",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3675,9 +3715,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:38+00:00"
+          "$datetime": "2026-03-02T09:00:39+00:00"
          },
          "userId": "u1"
         },
@@ -3688,13 +3728,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
       "expected": [],
       "generation": "generation-0000",
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
@@ -3724,9 +3765,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:39+00:00"
+          "$datetime": "2026-03-02T09:00:40+00:00"
          },
          "userId": "u1"
         },
@@ -3737,7 +3778,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -3751,7 +3792,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -3762,7 +3803,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -3782,10 +3823,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c1",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -3806,7 +3848,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:40+00:00"
+          "$datetime": "2026-03-02T09:00:41+00:00"
          },
          "userId": "u1"
         },
@@ -3881,16 +3923,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:01+00:00"
+         },
+         "conversationId": "c2",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:42+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c2"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
-         "$datetime": "2026-03-02T09:00:41+00:00"
+         "$datetime": "2026-03-02T09:00:43+00:00"
         },
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "eba80efa-d7ce-483d-9812-cd2ba548537c",
+          "identifier": "fbad83f0-f06d-4464-ab5c-cd4fd159bc9d",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -3916,7 +3995,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "456d060040444d86a0f6abe0decf5b06",
+          "rev": "d5e13bf505154ae0adad04949c67e51e",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3954,9 +4033,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:42+00:00"
+          "$datetime": "2026-03-02T09:00:44+00:00"
          },
          "userId": "u1"
         },
@@ -3967,13 +4046,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
       "expected": [],
       "generation": "generation-0001",
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
@@ -4003,9 +4083,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:43+00:00"
+          "$datetime": "2026-03-02T09:00:45+00:00"
          },
          "userId": "u1"
         },
@@ -4016,7 +4096,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -4030,7 +4110,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -4041,7 +4121,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -4061,10 +4141,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c2",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -4085,7 +4166,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:44+00:00"
+          "$datetime": "2026-03-02T09:00:46+00:00"
          },
          "userId": "u1"
         },
@@ -4160,16 +4241,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:02+00:00"
+         },
+         "conversationId": "c9",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:47+00:00"
+         },
+         "userId": null
+        },
+        "cursorId": "stage:summarize:c9"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "35d5515c-7317-41bb-973e-745ca2cc19da",
+          "identifier": "62f022d6-4d7b-4b1a-bd64-a7a1203ad179",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -4194,7 +4312,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "b3fb758d707e4c07ba3da5267d9d5683",
+          "rev": "e13d7b1915f44b81a027d98474464250",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -4232,9 +4350,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:46+00:00"
+          "$datetime": "2026-03-02T09:00:49+00:00"
          },
          "userId": null
         },
@@ -4245,13 +4363,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
       "expected": [],
       "generation": "generation-0002",
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
@@ -4281,9 +4400,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:47+00:00"
+          "$datetime": "2026-03-02T09:00:50+00:00"
          },
          "userId": null
         },
@@ -4294,7 +4413,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -4308,7 +4427,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -4319,7 +4438,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -4339,10 +4458,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c9",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -4363,7 +4483,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:48+00:00"
+          "$datetime": "2026-03-02T09:00:51+00:00"
          },
          "userId": null
         },
@@ -4453,7 +4573,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -4462,12 +4582,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -4481,7 +4602,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -4492,7 +4613,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -4558,7 +4679,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -4567,12 +4688,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -4586,7 +4708,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -4597,7 +4719,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -4663,7 +4785,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -4672,12 +4794,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -4691,7 +4814,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -4702,7 +4825,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -4738,7 +4861,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:48+00:00"
+         "$datetime": "2026-03-02T09:00:51+00:00"
         },
         "id": "evidence:summarize",
         "model": "fake-model"
@@ -4748,7 +4871,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:48+00:00"
+         "$datetime": "2026-03-02T09:00:51+00:00"
         },
         "id": "evidence:summarize:embedder",
         "model": "fixed-embedder"
@@ -9196,7 +9319,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -9205,12 +9328,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -9224,7 +9348,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -9235,7 +9359,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -9301,7 +9425,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -9310,12 +9434,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -9329,7 +9454,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -9340,7 +9465,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -9406,7 +9531,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -9415,12 +9540,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -9434,7 +9560,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -9445,7 +9571,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -9570,7 +9696,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "1e76acd4-409f-42f1-a23f-12443525c550",
+          "identifier": "8584638d-3e6a-40fb-9e6a-3977680c00bd",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9594,7 +9720,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "98647d4851194fd4bb36b77cacb6a164",
+          "rev": "00d8eed3f3fb41e6ae84a594bdf5baa6",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9605,7 +9731,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "ef4fe6da-3ba6-4b3d-a7ea-842d21ceeddd",
+          "identifier": "459736de-1b9f-46df-aece-357d491aab1c",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9629,7 +9755,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "790f12cc1bf5494ea50248e2e116c654",
+          "rev": "8e9b6904b5bf458fbb7b2725a7559c85",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9722,7 +9848,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "96020d16-7a60-4884-a76a-3dc1010397c7",
+          "identifier": "3c702fb0-4014-4a20-aaf3-2a85262a90c4",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -9746,7 +9872,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "b25a8a322de543d8b67a67fbefadfa66",
+          "rev": "b1980ca3c6d34d58baede25417abec4c",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9835,7 +9961,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "1e252398-17bd-4b1b-be76-d238df5e2692",
+          "identifier": "7d754286-d6ee-429b-a057-16f260f88526",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -9859,7 +9985,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "0b0bdbd03b4d4b6c8aa13ae7fdb92595",
+          "rev": "ac5ea486592e49a988807ea5951728e3",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9983,16 +10109,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:00+00:00"
+         },
+         "conversationId": "c1",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:37+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c1"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
-         "$datetime": "2026-03-02T09:00:37+00:00"
+         "$datetime": "2026-03-02T09:00:38+00:00"
         },
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "3ab1cb3a-04c3-4991-b662-a62be05d1d50",
+          "identifier": "e46f7b0f-60ea-41e9-b9af-af2c4b0ab61e",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -10019,7 +10182,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "3000ea96265347a9a055a9cde196f745",
+          "rev": "36c263c1fca0461eae491f97fa8fd4a1",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10057,9 +10220,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:38+00:00"
+          "$datetime": "2026-03-02T09:00:39+00:00"
          },
          "userId": "u1"
         },
@@ -10070,13 +10233,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
       "expected": [],
       "generation": "generation-0000",
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
@@ -10106,9 +10270,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2, \"through_id\": \"c1-m2\", \"through_count\": 3}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:39+00:00"
+          "$datetime": "2026-03-02T09:00:40+00:00"
          },
          "userId": "u1"
         },
@@ -10119,7 +10283,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -10133,7 +10297,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -10144,7 +10308,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -10164,10 +10328,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c1",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -10188,7 +10353,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:40+00:00"
+          "$datetime": "2026-03-02T09:00:41+00:00"
          },
          "userId": "u1"
         },
@@ -10263,16 +10428,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:01+00:00"
+         },
+         "conversationId": "c2",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:42+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c2"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
-         "$datetime": "2026-03-02T09:00:41+00:00"
+         "$datetime": "2026-03-02T09:00:43+00:00"
         },
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "6da554b8-780e-4699-9f7b-d4f316c09d4c",
+          "identifier": "5d4f882a-032f-4b75-9599-b84ef8221b5b",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -10298,7 +10500,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "8a6a49fa44134800a9ae3511361958b7",
+          "rev": "cacdb28e1c944a95bdbff7cf26b412d6",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10336,9 +10538,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:42+00:00"
+          "$datetime": "2026-03-02T09:00:44+00:00"
          },
          "userId": "u1"
         },
@@ -10349,13 +10551,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
       "expected": [],
       "generation": "generation-0001",
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
@@ -10385,9 +10588,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1, \"through_id\": \"c2-m4\", \"through_count\": 2}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:43+00:00"
+          "$datetime": "2026-03-02T09:00:45+00:00"
          },
          "userId": "u1"
         },
@@ -10398,7 +10601,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -10412,7 +10615,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -10423,7 +10626,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -10443,10 +10646,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c2",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -10467,7 +10671,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:44+00:00"
+          "$datetime": "2026-03-02T09:00:46+00:00"
          },
          "userId": "u1"
         },
@@ -10542,16 +10746,53 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:02+00:00"
+         },
+         "conversationId": "c9",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": false, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:47+00:00"
+         },
+         "userId": null
+        },
+        "cursorId": "stage:summarize:c9"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | SET o.summaryInputVersion = c.summaryInputs) SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "111df413-c9cc-498f-b767-f90fa6a4c808",
+          "identifier": "8358d042-9e6d-4a05-8348-333f3317f297",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -10576,7 +10817,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "6ddeefc91826461ba789f02021924d09",
+          "rev": "89a05d67e25b46b797982c15af01b2b7",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10614,9 +10855,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:46+00:00"
+          "$datetime": "2026-03-02T09:00:49+00:00"
          },
          "userId": null
         },
@@ -10627,13 +10868,14 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
       "expected": [],
       "generation": "generation-0002",
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
@@ -10663,9 +10905,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0, \"through_id\": \"c9-m5\", \"through_count\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:47+00:00"
+          "$datetime": "2026-03-02T09:00:50+00:00"
          },
          "userId": null
         },
@@ -10676,7 +10918,7 @@
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -10690,7 +10932,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -10701,7 +10943,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -10721,10 +10963,11 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c9",
-        "inputVersion": 1
+        "inputVersion": 1,
+        "sliceId": null
        }
       ],
       [
@@ -10745,7 +10988,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:48+00:00"
+          "$datetime": "2026-03-02T09:00:51+00:00"
          },
          "userId": null
         },
@@ -10835,7 +11078,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -10844,12 +11087,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c1-m2",
       "throughIndex": 2
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c1"
      }
@@ -10863,7 +11107,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -10874,7 +11118,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
       "afterIndex": 0,
@@ -10940,7 +11184,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -10949,12 +11193,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c2-m4",
       "throughIndex": 1
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c2"
      }
@@ -10968,7 +11213,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -10979,7 +11224,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
       "afterIndex": 0,
@@ -11045,7 +11290,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND ($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -11054,12 +11299,13 @@
       ],
       "generation": null,
       "limit": 1000,
+      "throughId": "c9-m5",
       "throughIndex": 0
      }
     ],
     [
      "read",
-     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice",
      {
       "conversationId": "c9"
      }
@@ -11073,7 +11319,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": null,
       "afterIndex": null,
@@ -11084,7 +11330,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered ORDER BY position, id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.content IS NOT NULL AND o.content <> '' WITH o, coalesce(o.startIndex, -1) AS position WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) OPTIONAL MATCH (r:Reflection {id:$previousReflection}) RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) AS lastCovered ORDER BY position, id LIMIT $limit",
      {
       "afterId": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
       "afterIndex": 0,
@@ -11120,7 +11366,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:48+00:00"
+         "$datetime": "2026-03-02T09:00:51+00:00"
         },
         "id": "evidence:summarize",
         "model": "fake-model"
@@ -11130,7 +11376,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:48+00:00"
+         "$datetime": "2026-03-02T09:00:51+00:00"
         },
         "id": "evidence:summarize:embedder",
         "model": "fixed-embedder"

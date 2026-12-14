@@ -57,12 +57,10 @@ class BetweennessStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             scores = await compute(memory, user, self.config)
-            outcome = await run.write_for_user(user, betweenness_ops(memory, user, scores, config, size))
-            if outcome:
-                run.count("entities", len(scores))
-            return analyse.AnalysisResult(outcome.value)
+            return analyse.AnalysisWrite(betweenness_ops(memory, user, scores, config, size),
+                                         {"entities": len(scores)})
 
         await analyse.each_user(run, BETWEENNESS, config, self.config.rerun_fraction, one)
 

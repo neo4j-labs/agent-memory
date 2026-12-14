@@ -32,7 +32,7 @@ from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.shared import (
     BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, grounding_id, index_names, statements_of, through_id,
 )
-from neo4j_agent_memory.stores.base import GUARD_ABORT_KEY, GUARD_ABORT_LABEL
+from neo4j_agent_memory.stores.base import GUARD_ABORT_KEYS, GUARD_ABORT_LABEL
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
@@ -80,7 +80,8 @@ for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentS
     ADDED_PROPERTIES[_label] += ("agentId",)
 ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
-ADDED_PROPERTIES["Observation"] += ("summaryGeneration",)
+ADDED_PROPERTIES["Observation"] += ("summaryGeneration", "summaryInputVersion")
+ADDED_PROPERTIES["Reflection"] += ("summaryInputVersion",)
 
 for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", "SkillVersion", "SkillStep", "SkillComponent"):
     ADDED_PROPERTIES[_label] += ("agentId",)
@@ -96,7 +97,7 @@ ADDED_PROPERTIES["JournalEntry"] = (
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
     "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "unitState",
-    "eraseGeneration", "eraseRequestedAt", "eraseRequestedReason", "eraseRequestedBy", "eraseRequestedByKind",
+    "eraseGeneration", "erasePage", "eraseRequestedAt", "eraseRequestedReason", "eraseRequestedBy", "eraseRequestedByKind",
 )
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
@@ -231,7 +232,7 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     *(_relationship_key(kind) for kind in REPEATABLE_RELATIONS),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
-    _key(GUARD_ABORT_KEY, GUARD_ABORT_LABEL, "id", "g"),
+    *(_key(name, GUARD_ABORT_LABEL, prop, "g") for name, prop in GUARD_ABORT_KEYS),
 )
 
 # What each key's constraint replaces: NAMS's range index on the same label and property, by the

@@ -54,8 +54,7 @@ async def forgotten(memory: Memory, refs: Iterable[Ref]) -> set[Ref]:
 
 
 def erasure_op(user: str, at: datetime, reason: str) -> Op:
-    return ("MERGE (n:PipelineMeta {id:$id, workspaceId:''}) SET n.erasedAt=$at, n.erasureReason=$reason",
-            {"id": erasure_id(user), "at": at, "reason": reason})
+    return Q.FORGET_IMPORT_EVIDENCE, {"jobId": erasure_id(user), "at": at, "reason": reason}
 
 
 async def erasure_evidence(memory: Memory, user_ids: Iterable[str]) -> list[dict]:
@@ -135,6 +134,9 @@ def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]
         raise ValueError("unknown memory label")
     base = f"MATCH (n:{label} {{identifier:$identifier}})"
     statements = []
+    summary_touch = {"Observation": Q.SUMMARY_TOUCH_OBSERVATION, "Reflection": Q.SUMMARY_TOUCH_REFLECTION}
+    if label in summary_touch:
+        statements.append(summary_touch[label])
     if label == "Entity":
         statements.append(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x")
     if label == "Skill":
@@ -355,6 +357,13 @@ async def transaction_records(memory: Memory, ops: list, context: dict) -> list[
         refs = await memory._read(query, params)
         records.extend(r for r in refs if r["identifier"])
     return [record_op(records, **context)] if records else []
+
+
+async def message_deletion(memory: Memory, scope: Scope, params: dict, context: dict,
+                           extra: list[Op], *, touch_inputs: bool) -> list[Op]:
+    deletes = [(statement, params) for statement in Q.delete_message_statements(scope)]
+    version = [(Q.DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS, params)] if touch_inputs else []
+    return [*version, *extra, *deletes, *await transaction_records(memory, deletes, context)]
 
 
 def completed(user: str, context: dict) -> Op:

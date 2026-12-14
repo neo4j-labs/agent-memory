@@ -62,7 +62,7 @@ class StructuralStep:
         if self.config.text_features and memory.embedder is None and self.config.algorithm != "node2vec":
             run.notes.append("no embedder: the structural embeddings are computed from the graph alone")
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             nodes = 0
             for label in LABELS:
                 nodes += int((await memory._read(Q.STRUCT_NODE_COUNT[label], {"userId": user}))[0]["n"])
@@ -72,12 +72,8 @@ class StructuralStep:
                 vectors, edges = {}, []
             else:
                 vectors, edges = await compute(memory, user, self.config, self.features(memory))
-            outcome = await run.write_for_user(user, structure_ops(memory, user, vectors, edges, config, size))
-            if outcome:
-                run.count("users_too_large", int(too_large))
-                run.count("vectors", len(vectors))
-                run.count("neighbours", len(edges))
-            return analyse.AnalysisResult(outcome.value)
+            return analyse.AnalysisWrite(structure_ops(memory, user, vectors, edges, config, size),
+                                         {"users_too_large": int(too_large), "vectors": len(vectors), "neighbours": len(edges)})
 
         await analyse.each_user(run, STRUCTURAL, config, self.config.rerun_fraction, one)
 

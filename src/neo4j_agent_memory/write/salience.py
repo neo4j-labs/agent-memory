@@ -70,16 +70,13 @@ class SalienceStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             if self.config.method == "degree":
                 scores = await degree_scores(memory, user)
             else:
                 scores = await rank_scores(memory, user, self.config)
-            outcome = await run.write_for_user(user, score_ops(memory, user, scores, config, size))
-            if outcome:
-                for label, rows in scores.items():
-                    run.count(label, len(rows))
-            return analyse.AnalysisResult(outcome.value)
+            return analyse.AnalysisWrite(score_ops(memory, user, scores, config, size),
+                                         {label: len(rows) for label, rows in scores.items()})
 
         await analyse.each_user(run, SALIENCE, config, self.config.rerun_fraction, one)
 

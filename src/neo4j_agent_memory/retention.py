@@ -13,13 +13,14 @@ package exports it without importing this module (a star-import included).
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.models import Context, Hit, LegReport, Retained  # Retained: defined there, exported eagerly
 from neo4j_agent_memory.scope import Scope
 
 if TYPE_CHECKING:
+    from neo4j_agent_memory._forget import ErasureVersion
     from neo4j_agent_memory.memory import Memory, _Commit
     from neo4j_agent_memory.stores.base import GraphStore
 
@@ -228,7 +229,20 @@ def recording(memory: Memory) -> bool:
     return config.record_retrievals and config.enabled and not memory.read_only
 
 
-def record(memory: Memory, scope: Scope, context: Context, generation: int) -> None:
+async def capture(memory: Memory, scope: Scope, read: Callable[[], Awaitable[Context]], hidden: Context) -> Context:
+    if scope.shared or not recording(memory):
+        return await read()
+    version = await memory._forget.version(scope.user_id)
+    if version is None:
+        return hidden
+    context = await read()
+    if await memory._forget.version(scope.user_id) != version:
+        return hidden
+    record(memory, scope, context, version)
+    return context
+
+
+def record(memory: Memory, scope: Scope, context: Context, version: ErasureVersion) -> None:
     """Add the returned context's line sources to the in-process buffer (no store call)."""
     if scope.shared:
         return  # the shared scope is never subject to retention
@@ -236,8 +250,8 @@ def record(memory: Memory, scope: Scope, context: Context, generation: int) -> N
         memory._retrievals = {}
     buffer = memory._retrievals
     entry = buffer.get(scope.user_id)
-    if entry is None or entry.get("generation", 0) != generation:
-        entry = buffer[scope.user_id] = {"generation": generation, "reads": 0, "ids": {}}
+    if entry is None or entry["version"] != version:
+        entry = buffer[scope.user_id] = {"version": version, "reads": 0, "ids": {}}
     entry["reads"] += 1
     at = memory._now() if memory.config.retention.reference == "clock" else None
     cap = memory.config.retention.buffer_ids

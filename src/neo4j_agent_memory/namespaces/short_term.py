@@ -267,22 +267,30 @@ class ShortTermMemory:
         self._m._writable()
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
+        from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
         forgetting.actor(scope, by, reason)
-        params: dict[str, Any] = {**scope.params(), "messageId": message_id}
+        find_params: dict[str, Any] = {**scope.params(), "messageId": message_id}
         async with self._m._flush_lock(), self._m._scoped_write(scope) as commit:
-            found = await self._m._read(Q.DELETE_MESSAGE_FIND, params)
-            if not found:
-                return False
-            context = await forgetting.deletion_context(self._m, scope, reason, by)
-            row = found[0]
-            params = {**params, "conversationId": row["conversationId"], "messageIndex": row["index"],
-                      "conversationFound": True, **await self._drawn_summaries(scope, row)}
-            ops = [(statement, params) for statement in Q.delete_message_statements(scope)]
-            batches = await across_levels(self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]))
-            # Fence reflection commits before deleting any of their inputs.
-            summary_inputs = [(Q.DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS, params)] if params["drawnObservations"] else []
-            extra = [op for batch in batches for op in batch]
-            await commit(summary_inputs + extra + ops + await forgetting.transaction_records(self._m, ops, context))
+            while True:
+                found = await self._m._read(Q.DELETE_MESSAGE_FIND, find_params)
+                if not found:
+                    return False
+                context = await forgetting.deletion_context(self._m, scope, reason, by)
+                row = found[0]
+                params = {**find_params, "conversationId": row["conversationId"], "messageIndex": row["index"],
+                          "conversationFound": True, **await self._drawn_summaries(scope, row)}
+                batches = await across_levels(
+                    self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]),
+                )
+                ops = await forgetting.message_deletion(
+                    self._m, scope, params, context, [op for batch in batches for op in batch],
+                    touch_inputs=bool(row["summarySources"]),
+                )
+                condition = (CommitCondition((Q.REFLECTION_INPUT_GUARD, {
+                    "conversationId": row["conversationId"], "inputVersion": row["inputVersion"], "sliceId": row["slice"],
+                }), WriteOutcome.PRECONDITION_FAILED) if row["inputVersion"] is not None else None)
+                if await commit(ops, condition=condition):
+                    break
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)

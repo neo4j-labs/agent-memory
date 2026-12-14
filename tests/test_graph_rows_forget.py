@@ -80,7 +80,7 @@ async def test_forget_with_every_value_off_on_a_store_the_graph_analytics_never_
     assert tuple(recording.writes[0][1][-len(Q.ANALYSIS_FORGET):]) == Q.ANALYSIS_FORGET
     recording.reset()
     await off.forget(Scope("u1"))
-    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    positions = [sent.index(bounded_forget_statement(statement)) for statement in Q.ANALYSIS_FORGET]
+    reads = [call[1] for call in recording.calls if call[0] == "read"]
+    positions = [reads.index(bounded_forget_statement(statement, remaining=True)) for statement in Q.ANALYSIS_FORGET]
     assert positions == sorted(positions)
     assert await store.read("MATCH (n) WHERE n.userId = 'u1' RETURN count(n) AS n", {}) == [{"n": 0}]

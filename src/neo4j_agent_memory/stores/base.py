@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import reprlib
 from typing import Any, Callable, Mapping, Protocol, Sequence, runtime_checkable
 
@@ -14,7 +15,7 @@ _PLAIN = (str, int, float, bool, bytes, type(None))
 class GuardRefused(Exception):
     """An in-transaction guard declined a batch before its writes started."""
 
-    def __init__(self, index: int, reason: str) -> None:
+    def __init__(self, index: int | None, reason: str) -> None:
         super().__init__(reason)
         self.index = index
         self.reason = reason
@@ -65,30 +66,70 @@ class GraphStore(Protocol):
 
 
 # Only a refused guard can violate this constraint. The two nodes are rolled back.
-GUARD_ABORT_KEY = "write_guard_abort_key"
 GUARD_ABORT_LABEL = "WriteGuardAbort"
-ENSURE_GUARD_ABORT = (
-    f"CREATE CONSTRAINT {GUARD_ABORT_KEY} IF NOT EXISTS FOR (g:{GUARD_ABORT_LABEL}) REQUIRE g.id IS UNIQUE"
+GUARD_ABORT_KEYS = (
+    ("write_guard_abort_key", "id"),
+    ("write_guard_abort_second_key", "second"),
+    ("write_guard_abort_third_key", "third"),
+    ("write_guard_abort_invalid_key", "invalid"),
 )
+_INVALID_GUARD = len(GUARD_ABORT_KEYS) - 1
 
 
-def abort_on_refusal(query: str) -> str:
+def abort_on_refusal(query: str, reasons: tuple[str, ...]) -> str:
     prefix, outcome = query.rsplit(" RETURN outcome", 1)
     if outcome:
         raise ValueError("A batch guard must return its outcome")
-    return prefix + (
-        " FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | "
-        f"CREATE (:{GUARD_ABORT_LABEL} {{id:'refused'}}), (:{GUARD_ABORT_LABEL} {{id:'refused'}}))"
+    if len(reasons) > _INVALID_GUARD or len(set(reasons)) != len(reasons):
+        raise ValueError("Invalid batch guard reason slots")
+    slots = " ".join(f"WHEN {json.dumps(reason)} THEN {index}" for index, reason in enumerate(reasons))
+    aborts = "".join(
+        f" FOREACH (_ IN CASE WHEN slot = {index} THEN [1] ELSE [] END | "
+        f"CREATE (:{GUARD_ABORT_LABEL} {{{field}:'refused'}}), (:{GUARD_ABORT_LABEL} {{{field}:'refused'}}))"
+        for index, (_, field) in enumerate(GUARD_ABORT_KEYS)
     )
+    return (prefix + " WITH count(*) AS rows, collect(outcome) AS outcomes "
+            "WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN "
+            f"CASE head(outcomes) WHEN 'committed' THEN -1 {slots} ELSE {_INVALID_GUARD} END "
+            f"ELSE {_INVALID_GUARD} END AS slot" + aborts)
 
 
-def guard_aborted(error: Exception) -> bool:
+def _guard_abort_slot(error: Exception) -> int | None:
     if getattr(error, "committed", False):
-        return False
+        return None
     message = str(error).lower()
-    return "constraintvalidationfailed" in message and (
-        GUARD_ABORT_KEY in message or (GUARD_ABORT_LABEL.lower() in message and "refused" in message)
-    )
+    if "constraintvalidationfailed" not in message:
+        return None
+    for index, (key, field) in enumerate(GUARD_ABORT_KEYS):
+        if key in message or (GUARD_ABORT_LABEL.lower() in message and f"`{field}` = 'refused'" in message):
+            return index
+    return None
+
+
+async def write_guarded(store: GraphStore, guards: Sequence[tuple[str, Mapping[str, Any]]],
+                        ops: Sequence[tuple[str, Mapping[str, Any]]], *, reasons: tuple[str, ...]) -> None:
+    """Run every guard before the writes, reporting a refusal from the transaction itself."""
+    guarded = getattr(store, "write_guarded", None)
+    if guarded is not None:
+        try:
+            await guarded(guards, ops)
+        except GuardRefused as refusal:
+            if refusal.reason not in reasons:
+                raise StoreError("Invalid write guard result") from refusal
+            raise
+        return
+    from neo4j_agent_memory.schema.manager import ensure_batch_guard
+
+    await ensure_batch_guard(store)
+    try:
+        await store.write_batch([*((abort_on_refusal(query, reasons), params) for query, params in guards), *ops])
+    except Exception as error:
+        slot = _guard_abort_slot(error)
+        if slot is None:
+            raise
+        if slot >= len(reasons):
+            raise StoreError("Invalid write guard result") from error
+        raise GuardRefused(None, reasons[slot]) from error
 
 
 # What a store that does not declare `fulltext_limits` is held to: FULLTEXT_CLAUSES terms, repeats

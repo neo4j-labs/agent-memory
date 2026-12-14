@@ -27,7 +27,8 @@ from __future__ import annotations
 import re
 
 from neo4j_agent_memory import _identity as identity
-from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
+from neo4j_agent_memory._forget_queries import ForgetStep, RevisionOwner, delete_with_revisions
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
@@ -341,7 +342,8 @@ _DELETE_SCOPE_MESSAGES = ForgetStep(
 DELETE_SCOPE_MESSAGES = _DELETE_SCOPE_MESSAGES.statement
 _DELETE_SCOPE_STATEMENTS = ForgetStep(
     f"MATCH (s:Statement) WHERE {_in_user('s')} AND {_in_conversation('s')}",
-    "s", "DETACH DELETE s", scoped_match=True, revisions=True,
+    "s", "DETACH DELETE s", scoped_match=True,
+    owners=(RevisionOwner("Statement", f"{_in_user('owner')} AND {_in_conversation('owner')}"),),
 )
 DELETE_SCOPE_STATEMENTS = _DELETE_SCOPE_STATEMENTS.statement
 # Forgetting a user removes every alias of one of the user's entities, whatever the alias's own
@@ -362,7 +364,8 @@ _DELETE_USER_ALIASES = ForgetStep(
 DELETE_USER_ALIASES = _DELETE_USER_ALIASES.statement
 _DELETE_SCOPE_ENTITIES = ForgetStep(
     f"MATCH (e:Entity) WHERE $conversationId IS NULL AND {_in_user('e')}",
-    "e", "DETACH DELETE e", scoped_match=True, revisions=True,
+    "e", "DETACH DELETE e", scoped_match=True,
+    owners=(RevisionOwner("Entity", f"$conversationId IS NULL AND {_in_user('owner')}"),),
 )
 DELETE_SCOPE_ENTITIES = _DELETE_SCOPE_ENTITIES.statement
 _DELETE_SCOPE_CONVERSATIONS = ForgetStep(
@@ -1188,7 +1191,6 @@ _GENERATION_GUARD = (
     "WITH j, CASE WHEN j.nextStatement IS NULL AND coalesce(j.eraseGeneration,0)=$jobGeneration"
 )
 _GENERATION_OUTCOME = " THEN 'committed' ELSE 'erased' END AS outcome " + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
-FORGET_GENERATION_GUARD = _GENERATION_GUARD + _GENERATION_OUTCOME
 FORGET_WRITE_GUARD = _GENERATION_GUARD + f" AND {_FLUSH_ERASURE_UNCHANGED}" + _GENERATION_OUTCOME
 FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     "WITH j, CASE "
@@ -1197,7 +1199,7 @@ FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     "WHEN p.leaseHolder = $leaseHolder THEN 'committed' ELSE 'superseded' END AS outcome "
     + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
 )
-FLUSH_GUARD = abort_on_refusal(FLUSH_GUARD_RESULT)
+FLUSH_GUARD = abort_on_refusal(FLUSH_GUARD_RESULT, WRITE_GUARD_REASONS)
 FLUSH_RELEASE = (
     "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
     "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
@@ -1991,13 +1993,16 @@ class ReconcileGds:
 # side: while `context.outline` is on).
 
 # $observations rows: {id, props}. An id that belongs to another conversation matches no row.
+_TOUCH_SUMMARY_INPUTS = "SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 "
 OBSERVATION_WRITE = _stage(
     "MATCH (c:Conversation {id: $conversationId}) "
     "UNWIND $observations AS row "
     "MERGE (o:Observation {id: row.id}) "
     "ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now "
     "WITH c, o, row WHERE <<derived_observation>>o.conversationId = c.id "
-    "SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 "
+    + _TOUCH_SUMMARY_INPUTS
+    + "FOREACH (_ IN CASE WHEN o.content IS NULL OR o.content <> row.props.content THEN [1] ELSE [] END | "
+    "SET o.summaryInputVersion = c.summaryInputs) "
     f"{identity.update('o', 'Observation', row=True)}"
     "SET o += row.props "
     "MERGE (c)-[:HAS_OBSERVATION]->(o)", write=True
@@ -2006,7 +2011,24 @@ OBSERVATION_WRITE = _stage(
 OBSERVATIONS_DELETE = _stage(
     "MATCH (c:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
     "WHERE <<derived_observation>>o.id IN $observationIds "
-    "SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH o " + delete_with_revisions("o"), write=True
+    + _TOUCH_SUMMARY_INPUTS + "WITH o " + delete_with_revisions("o"), write=True
+)
+SUMMARY_INVALIDATE_LOCAL_RUNS = (
+    "MATCH (c:Conversation) WHERE c.id IN $runs AND EXISTS { "
+    "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE x.syncState = 'derived' } "
+    + _TOUCH_SUMMARY_INPUTS.rstrip()
+)
+SUMMARY_INVALIDATE_CACHE = (
+    "MATCH (c:Conversation) WHERE EXISTS { MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) "
+    "WHERE x.syncState IN ['pulled','derived'] } " + _TOUCH_SUMMARY_INPUTS.rstrip()
+)
+SUMMARY_TOUCH_OBSERVATION = (
+    "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(:Observation {identifier:$identifier}) WITH DISTINCT c "
+    + _TOUCH_SUMMARY_INPUTS.rstrip()
+)
+SUMMARY_TOUCH_REFLECTION = (
+    "MATCH (c:Conversation)-[:HAS_REFLECTION]->(:Reflection {identifier:$identifier}) WITH DISTINCT c "
+    + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
 
 _SUMMARY_FIELDS = (
@@ -2031,7 +2053,8 @@ OBSERVATION_SWEEP_PAGE = _stage(
     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
     "WHERE <<derived_observation>>o.startIndex IS NOT NULL AND NOT o.id IN $expected "
     "AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) "
-    "AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) "
+    "AND ($throughIndex IS NULL OR o.startIndex < $throughIndex OR (o.startIndex = $throughIndex AND "
+    "($throughId IS NULL OR head(o.sourceMsgIds) IS NULL OR head(o.sourceMsgIds) <= $throughId))) "
     "AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit"
 )
 REFLECTION_OBSERVATIONS_PAGE = (
@@ -2041,7 +2064,9 @@ REFLECTION_OBSERVATIONS_PAGE = (
     "WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) "
     "OPTIONAL MATCH (r:Reflection {id:$previousReflection}) "
     "RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, "
-    "o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered "
+    "o.id IN coalesce(r.sourceObsIds,[]) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) "
+    "AS covered, o.id = last(r.sourceObsIds) AND coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) "
+    "AS lastCovered "
     "ORDER BY position, id LIMIT $limit"
 )
 REFLECTION_INPUT_STATE = (
@@ -2054,22 +2079,25 @@ REFLECTION_SET_OBSERVATIONS = _stage(
     "WHERE o.content IS NOT NULL AND o.content <> '' "
     "WITH o ORDER BY coalesce(o.startIndex,-1), o.id "
     "WITH collect(o.id) AS ids "
-    "MATCH (:Conversation {id:$conversationId})-[:HAS_REFLECTION]->(r:Reflection {id:$reflectionId}) "
-    "WHERE <<derived_reflection>>true SET r.sourceObsIds=ids", write=True,
+    "MATCH (c:Conversation {id:$conversationId})-[:HAS_REFLECTION]->(r:Reflection {id:$reflectionId}) "
+    "WHERE <<derived_reflection>>true SET r.sourceObsIds=ids, r.summaryInputVersion=c.summaryInputs", write=True,
 )
 REFLECTION_INPUT_VERSION = (
-    "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version"
+    "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version, c.sliceId AS slice"
 )
 REFLECTION_INPUT_GUARD = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
     "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
     "WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion "
-    "THEN 'committed' ELSE 'stale_input' END AS outcome RETURN outcome"
+    "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) "
+    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
 )
 REFLECTION_DROP_STALE = _stage(
-    "MATCH (c:Conversation {id:$conversationId})-[:HAS_REFLECTION]->(r:Reflection) "
+    "MATCH (c:Conversation {id:$conversationId}) SET c.summaryInputs=c.summaryInputs WITH c "
+    "MATCH (c)-[:HAS_REFLECTION]->(r:Reflection) "
     "WHERE <<derived_reflection>>r.supersededById IS NULL AND any(id IN r.sourceObsIds WHERE "
-    "NOT EXISTS { MATCH (c)-[:HAS_OBSERVATION]->(:Observation {id:id}) }) " + delete_with_revisions("r"),
+    "NOT EXISTS { MATCH (c)-[:HAS_OBSERVATION]->(o:Observation {id:id}) "
+    "WHERE coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) }) " + delete_with_revisions("r"),
     write=True,
 )
 SUMMARY_CLOSE_REQUEST = "MATCH (c:Conversation {id:$id}) RETURN c.summarizeRequestedAt AS requested"
@@ -2093,7 +2121,8 @@ REFLECTION_WRITE = _stage(
     "MERGE (r:Reflection {id: $reflectionId}) "
     "ON CREATE SET r.conversationId = c.id, r.space = c.space, r.createdAt = $now "
     "WITH c, r WHERE <<derived_reflection>>r.conversationId = c.id "
-    f"{identity.update('r', 'Reflection', changed='false')}"
+    + _TOUCH_SUMMARY_INPUTS
+    + f"{identity.update('r', 'Reflection', changed='false')}"
     "SET r += $props, r.supersededById = null "
     "MERGE (c)-[:HAS_REFLECTION]->(r)", write=True
 )
@@ -2163,14 +2192,21 @@ USER_REFLECTIONS_DELETE = _stage(
 # forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
 # the scope's conversations' observations and reflections, every version; for a whole user
 # also the user-level reflections.
+_SUMMARY_OWNER_SCOPE = (
+    "EXISTS { MATCH (owner)<-[:HAS_OBSERVATION|HAS_REFLECTION]-(c:Conversation) "
+    f"WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} }}"
+)
 _DELETE_SCOPE_SUMMARIES = ForgetStep(
     _SCOPE_CONVERSATIONS + "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WITH DISTINCT x",
-    "x", "DETACH DELETE x", scoped_match=True, revisions=True,
+    "x", "DETACH DELETE x", scoped_match=True,
+    owners=(RevisionOwner("Observation", _SUMMARY_OWNER_SCOPE), RevisionOwner("Reflection", _SUMMARY_OWNER_SCOPE)),
 )
 DELETE_SCOPE_SUMMARIES = _DELETE_SCOPE_SUMMARIES.statement
 _DELETE_SCOPE_USER_REFLECTIONS = ForgetStep(
     "MATCH (r:Reflection) WHERE $conversationId IS NULL AND r.conversationId IS NULL AND r.userId = $userId",
-    "r", "DETACH DELETE r", revisions=True,
+    "r", "DETACH DELETE r",
+    owners=(RevisionOwner("Reflection",
+                          "$conversationId IS NULL AND owner.conversationId IS NULL AND owner.userId = $userId"),),
 )
 DELETE_SCOPE_USER_REFLECTIONS = _DELETE_SCOPE_USER_REFLECTIONS.statement
 
@@ -2247,7 +2283,8 @@ DELETE_USER_COMMUNITIES = "MATCH (c:Community) WHERE c.userId = $userId " + dele
 # forget(): a whole user's communities; a conversation's forgetting drops the user's summaries.
 _DELETE_SCOPE_COMMUNITIES = ForgetStep(
     f"MATCH (c:Community) WHERE $conversationId IS NULL AND {_in_user('c')}",
-    "c", "DETACH DELETE c", scoped_match=True, revisions=True,
+    "c", "DETACH DELETE c", scoped_match=True,
+    owners=(RevisionOwner("Community", f"$conversationId IS NULL AND {_in_user('owner')}"),),
 )
 DELETE_SCOPE_COMMUNITIES = _DELETE_SCOPE_COMMUNITIES.statement
 CLEAR_SCOPE_COMMUNITY_SUMMARIES = scoped(
@@ -3133,7 +3170,9 @@ _DELETE_SCOPE_SKILLS = ForgetStep(
     f"MATCH (sk:Skill) WHERE {_FORGET_SKILL} "
     "OPTIONAL MATCH (sk)-[:HAS_VERSION]->(sv:SkillVersion) "
     "WITH collect(DISTINCT sk) + collect(DISTINCT sv) AS doomed UNWIND doomed AS n",
-    "n", "DETACH DELETE n", scoped_match=True, revisions=True, versions=True,
+    "n", "DETACH DELETE n", scoped_match=True,
+    owners=(RevisionOwner("Skill", _FORGET_SKILL.replace("sk.", "owner.").replace("(sk)", "(owner)"), versions=True),
+            RevisionOwner("SkillVersion", f"EXISTS {{ MATCH (sk:Skill)-[:HAS_VERSION]->(owner) WHERE {_FORGET_SKILL} }}")),
 )
 DELETE_SCOPE_SKILLS = _DELETE_SCOPE_SKILLS.statement
 
@@ -3235,12 +3274,27 @@ FORGET_JOB_REQUEST = (
     "j.eraseRequestedBy AS by, j.eraseRequestedByKind AS by_kind"
 )
 FORGET_JOB_ADVANCE = (
-    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
+    "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL "
+    "SET j.erasePage = coalesce(j.erasePage, 0) + 1, "
+    "j.nextStatement = CASE WHEN $nextStatement > j.nextStatement THEN $nextStatement ELSE j.nextStatement END"
+)
+FORGET_JOB_PAGE = (
+    "MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) WHERE j.nextStatement IS NOT NULL "
+    "AND coalesce(j.eraseGeneration,0)=$jobGeneration RETURN coalesce(j.erasePage,0) AS page"
+)
+FORGET_JOB_PAGE_GUARD = (
+    "OPTIONAL MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) "
+    "WITH CASE WHEN j IS NOT NULL AND coalesce(j.erasePage,0)=$erasePage "
+    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+FORGET_IMPORT_EVIDENCE = (
+    "MERGE (j:PipelineMeta {id:$jobId, workspaceId:''}) SET j.id=j.id WITH j "
+    "WHERE j.erasedAt IS NULL OR j.erasedAt < $at SET j.erasedAt=$at, j.erasureReason=$reason"
 )
 _FINISH_ERASURE = (
     "SET j.erasedAt=CASE WHEN j.erasedAt > at THEN j.erasedAt ELSE at END, "
     "j.erasureReason=reason, j.erasedBy=actor, j.erasedByKind=actorKind "
-    "REMOVE j.nextStatement, j.eraseRequestedAt, j.eraseRequestedReason, j.eraseRequestedBy, j.eraseRequestedByKind"
+    "REMOVE j.nextStatement, j.erasePage, j.eraseRequestedAt, j.eraseRequestedReason, j.eraseRequestedBy, j.eraseRequestedByKind"
 )
 FORGET_JOB_DELETE = (
     "MERGE (j:PipelineMeta {id:$jobId, workspaceId:''}) "
@@ -3840,11 +3894,14 @@ RESOLVE_USER_ENTITIES = scoped(
 # The scope's message, and the observations of its conversation that list it and no other message.
 DELETE_MESSAGE_FIND = scoped(
     f"MATCH (m:Message {{id: $messageId}}) WHERE {_in_user('m')} AND {_in_conversation('m')} "
-    "OPTIONAL MATCH (c:Conversation {id: m.conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "OPTIONAL MATCH (c:Conversation {id: m.conversationId}) "
+    "OPTIONAL MATCH (c)-[:HAS_OBSERVATION]->(o:Observation) "
     "WHERE $messageId IN coalesce(o.sourceMsgIds, []) "
-    "WITH m, collect(CASE WHEN size([x IN coalesce(o.sourceMsgIds, []) WHERE x <> $messageId]) = 0 "
-    "THEN o.id ELSE null END) AS drawn "
-    "RETURN m.id AS id, m.conversationId AS conversationId, m.index AS index, drawn"
+    "WITH m, c, collect(CASE WHEN size([x IN coalesce(o.sourceMsgIds, []) WHERE x <> $messageId]) = 0 "
+    "THEN o.id ELSE null END) AS drawn, count(o) AS summarySources "
+    "RETURN m.id AS id, m.conversationId AS conversationId, m.index AS index, drawn, c.sliceId AS slice, "
+    "summarySources, "
+    "CASE WHEN c IS NOT NULL THEN coalesce(c.summaryInputs, 0) END AS inputVersion"
 )
 # Read only when such an observation exists: the conversation's reflections (every version), and
 # the user-level reflections grounded, in one or two steps, in what $ids names, with their targets.
@@ -3904,7 +3961,7 @@ DELETE_MESSAGE_STATEMENTS = scoped(
 # 5. The summaries drawn only from the message, by the lists worked out from the reads above.
 DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
-    "SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1"
+    + _TOUCH_SUMMARY_INPUTS.rstrip()
 )
 DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
     "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "

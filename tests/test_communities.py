@@ -367,17 +367,17 @@ async def test_forget_user_removes_communities(store):
     await C.write_partition(memory, "u2", [[u2[n] for n in g] for g in TWO_GROUPS])
     recording.reset()
     await memory.forget(Scope("u1"))
-    # Followed by the graph-analytics statements (ADR 0105), each bounded in its own transaction.
-    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
+    # The plan checks communities before the graph-analytics pages (ADR 0105).
+    reads = [call[1] for call in recording.calls if call[0] == "read"]
     expected = [Q.DELETE_SCOPE_COMMUNITIES, *Q.ANALYSIS_FORGET]
-    positions = [sent.index(bounded_forget_statement(statement)) for statement in expected]
+    positions = [reads.index(bounded_forget_statement(statement, remaining=True)) for statement in expected]
     assert positions == sorted(positions)
     left = await store.read("MATCH (c:Community) RETURN DISTINCT c.userId AS u", {})
     assert left == [{"u": "u2"}]
     # With the switches off, forget() still takes the user's communities (ADR 0100), then the graph deletes.
     recording.reset()
     await Memory(recording, config=CONFIG).forget(Scope("u2"))
-    sent = [c for call in recording.writes for c in (call[1] if isinstance(call[1], list) else [call[1]])]
-    positions = [sent.index(bounded_forget_statement(statement)) for statement in expected]
+    reads = [call[1] for call in recording.calls if call[0] == "read"]
+    positions = [reads.index(bounded_forget_statement(statement, remaining=True)) for statement in expected]
     assert positions == sorted(positions)
     assert await store.read("MATCH (c:Community) RETURN c.id AS id", {}) == []

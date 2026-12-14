@@ -71,7 +71,7 @@ class PathEmbeddingsStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> analyse.AnalysisResult:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             return await user_paths(run, user, self.config, config, size)
 
         await analyse.each_user(run, PATH_EMBEDDINGS, config, self.config.rerun_fraction, one)
@@ -143,8 +143,8 @@ def _recent(row: Mapping[str, Any]) -> tuple:
     return (stamp is None, -(stamp or 0.0), row["type"])
 
 
-async def user_paths(run: StageRun, user: str, config: PathEmbeddingsConfig, fingerprint: str, size: int) -> analyse.AnalysisResult:
-    """Sample, embed, and commit one user’s paths under its analysis claim."""
+async def user_paths(run: StageRun, user: str, config: PathEmbeddingsConfig, fingerprint: str, size: int) -> analyse.AnalysisWrite:
+    """Sample and embed one user's paths under its analysis claim."""
     memory = run.memory
     params = {"userId": user, "relationTypes": relation_types(memory)}
     entities, mentions, about, relations = await asyncio.gather(*(memory._read(query, params) for query in (
@@ -191,11 +191,7 @@ async def user_paths(run: StageRun, user: str, config: PathEmbeddingsConfig, fin
         if rows:
             ops.append((Q.PATHS_WRITE, {"userId": user, "paths": rows, "runHash": digest, "now": memory._now()}))
     ops.append(analyse.record_op(memory, PATH_EMBEDDINGS, user, fingerprint, size, digest))
-    outcome = await run.write_for_user(user, ops)
-    if outcome:
-        run.count("paths", len(rows))
-        run.count("embedded", len(fresh))
-    return analyse.AnalysisResult(outcome.value)
+    return analyse.AnalysisWrite(ops, {"paths": len(rows), "embedded": len(fresh)})
 
 
 async def _walks(memory: Memory, nodes: Sequence[str], edges: Sequence[Sequence[float]], config: PathEmbeddingsConfig) -> list[list[str]]:

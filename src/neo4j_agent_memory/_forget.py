@@ -10,12 +10,12 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.stores.base import GraphStore, GuardRefused, abort_on_refusal, guard_aborted
+from neo4j_agent_memory.stores.base import GraphStore, GuardRefused, write_guarded
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.write.leases import FlushLeases, LeaseFence
@@ -24,12 +24,26 @@ _JOB_PAGE = 100
 _T = TypeVar("_T")
 
 
+@dataclass(frozen=True)
+class ErasureVersion:
+    cutoff: datetime | None = None
+    generation: int = 0
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, Any]) -> ErasureVersion:
+        return cls(row.get("erasedAt"), row.get("generation", 0))
+
+    def params(self, user: str) -> dict[str, Any]:
+        return {"jobId": erasure_id(user), "priorErasure": self.cutoff, "jobGeneration": self.generation}
+
+    def condition(self, user: str) -> CommitCondition:
+        return CommitCondition((Q.FORGET_WRITE_GUARD, self.params(user)), WriteOutcome.ERASED)
+
+
 @dataclass(eq=False)
 class _WriteIntent:
     forgotten: bool = False
-    prior_erasure: datetime | None = None
-    generation: int = 0
-    guarded: bool = False
+    version: ErasureVersion | None = None
 
 
 @dataclass(frozen=True)
@@ -81,12 +95,12 @@ class ForgetJobs:
         """Whether already-discovered work must be skipped, even after a job completes."""
         return self.interrupted(user) or await self.hidden(user)
 
-    async def generation(self, user: str) -> int | None:
+    async def version(self, user: str) -> ErasureVersion | None:
         rows = await self.store.read(Q.FORGET_WRITE_ADMISSION, self._key(user))
         row = rows[0] if rows else {}
         if self.interrupted(user) or row.get("nextStatement") is not None:
             return None
-        return row.get("generation", 0)
+        return ErasureVersion.from_row(row)
 
     async def excluded_users(self) -> set[str]:
         rows = await self.store.read(Q.FORGET_JOBS, {})
@@ -124,12 +138,10 @@ class ForgetJobs:
             return False
         if not guarded:
             return not await self.hidden(user, supplied)
-        intent.guarded = True
         rows = await self.store.read(Q.FORGET_WRITE_ADMISSION, self._key(user))
         row = rows[0] if rows else {}
-        intent.prior_erasure = row.get("erasedAt")
-        intent.generation = row.get("generation", 0)
-        if supplied is not None and intent.prior_erasure is not None and supplied < intent.prior_erasure:
+        intent.version = ErasureVersion.from_row(row)
+        if supplied is not None and intent.version.cutoff is not None and supplied < intent.version.cutoff:
             raise ScopeError("this user was erased; data dated before the erasure is not accepted")
         return not intent.forgotten and row.get("nextStatement") is None
 
@@ -140,14 +152,17 @@ class ForgetJobs:
         writers = self._writers.setdefault(user, set())
         writers.add(finished)
         try:
-            if intent is not None and intent.guarded:
+            if intent is not None and intent.version is not None:
                 if intent.forgotten or user in self._active_jobs:
                     return WriteOutcome.ERASED
-                guard = (Q.FORGET_WRITE_GUARD, {**self._key(user), "priorErasure": intent.prior_erasure,
-                                               "jobGeneration": intent.generation})
+                guards = [intent.version.condition(user).op]
+                if condition is not None:
+                    guards.append(condition.op)
                 try:
-                    await self.guarded_write([guard], ops)
-                except GuardRefused:
+                    await write_guarded(self.store, guards, ops, reasons=WRITE_GUARD_REASONS)
+                except GuardRefused as refusal:
+                    if condition is not None and refusal.reason == "changed":
+                        return condition.refused
                     return WriteOutcome.ERASED
                 return WriteOutcome.COMMITTED
             hidden = await (self.blocked(user) if delayed else self.hidden(user))
@@ -159,7 +174,7 @@ class ForgetJobs:
                 await self.store.write_batch(ops)
             else:
                 try:
-                    await self.guarded_write([condition.op], ops)
+                    await write_guarded(self.store, [condition.op], ops, reasons=WRITE_GUARD_REASONS)
                 except GuardRefused:
                     return condition.refused
             return WriteOutcome.COMMITTED
@@ -233,23 +248,14 @@ class ForgetJobs:
     def _job_params(job: EraseJob) -> dict:
         return {**job.key, "jobGeneration": job.generation}
 
-    async def write_erasure(self, job: EraseJob, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        await self.guarded_write([(Q.FORGET_JOB_GUARD, self._job_params(job))], ops)
-
-    async def guarded_write(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
-                            ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        store = self.store
-        guarded = getattr(store, "write_guarded", None)
-        if guarded is not None:
-            await guarded(guards, ops)
-            return
-        await schema.ensure_batch_guard(store)
-        try:
-            await store.write_batch([*((abort_on_refusal(query), params) for query, params in guards), *ops])
-        except Exception as error:
-            if guard_aborted(error):
-                raise GuardRefused(-1, "refused") from error
-            raise
+    async def write_erasure(self, job: EraseJob, ops: Sequence[tuple[str, Mapping[str, Any]]],
+                            *, page: int | None = None, advance: int | None = None) -> None:
+        params = self._job_params(job)
+        guards = [(Q.FORGET_JOB_GUARD, params)]
+        if page is not None:
+            guards.append((Q.FORGET_JOB_PAGE_GUARD, {**params, "erasePage": page}))
+        progress = (Q.FORGET_JOB_ADVANCE, {**job.key, "nextStatement": advance})
+        await write_guarded(self.store, guards, [*ops, progress], reasons=WRITE_GUARD_REASONS)
 
     async def wait_for_leases(self, user: str) -> None:
         """Local work is already cancelled by the in-process write barrier."""
@@ -285,18 +291,29 @@ class ForgetJobs:
         for index in range(start, len(steps)):
             step = steps[index]
             while True:
+                selected_page = await self.store.read(Q.FORGET_JOB_PAGE, self._job_params(job))
+                if not selected_page:
+                    raise GuardRefused(None, "superseded")
                 batch = (await self.store.read(step.remaining, params))[0]
                 found = bool(batch["n"])
-                changed = changed or found
                 selected = {**params, "batchRows": batch["batchRows"]} if step.revisions else params
-                ops = [(step.bounded, selected)]
-                if batch.get("refs"):
-                    from neo4j_agent_memory.forgetting import record_op
-                    ops.append(record_op(batch["refs"], **context))
-                await self.write_erasure(job, ops)
+                ops = []
+                if found:
+                    ops.append((step.bounded, selected))
+                    if batch.get("refs"):
+                        from neo4j_agent_memory.forgetting import record_op
+
+                        ops.append(record_op(batch["refs"], **context))
+                try:
+                    await self.write_erasure(job, ops, page=selected_page[0]["page"],
+                                             advance=None if found else index + 1)
+                except GuardRefused as refusal:
+                    if refusal.reason != "changed":
+                        raise
+                    continue
+                changed |= found
                 if not found:
                     break
-            await self.write_erasure(job, [(Q.FORGET_JOB_ADVANCE, {**job.key, "nextStatement": index + 1})])
         return changed
 
     async def reclaim(self, erase: Callable[[Scope, int], Awaitable[bool]]) -> int:

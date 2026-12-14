@@ -25,7 +25,7 @@ from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, Sch
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
 from neo4j_agent_memory.schema.shared import SchemaKind
-from neo4j_agent_memory.stores.base import ENSURE_GUARD_ABORT, GUARD_ABORT_KEY, GraphStore, is_read_only
+from neo4j_agent_memory.stores.base import GUARD_ABORT_KEYS, GUARD_ABORT_LABEL, GraphStore, is_read_only
 
 if TYPE_CHECKING:  # config imports schema.v1, so a runtime import here would be circular
     from neo4j_agent_memory.config import MemoryConfig
@@ -86,8 +86,11 @@ async def ensure_batch_guard(store: GraphStore, names: frozenset[str] | None = N
         return
     if names is None:
         names = frozenset(row["name"] for row in await store.read(Q.SHOW_CONSTRAINTS, {}))
-    if GUARD_ABORT_KEY not in names:
-        await store.write(ENSURE_GUARD_ABORT, {})
+    for name, field in GUARD_ABORT_KEYS:
+        if name not in names:
+            await store.write(
+                f"CREATE CONSTRAINT {name} IF NOT EXISTS FOR (g:{GUARD_ABORT_LABEL}) REQUIRE g.{field} IS UNIQUE", {},
+            )
     _BATCH_GUARDS.add(store)
 
 
@@ -498,7 +501,8 @@ async def _check_declared(store: GraphStore, state: _StoreState, timeout: float)
     """Raise SchemaError, changing nothing, when an index or constraint the current schema version
     declares is missing or failed; wait for one Neo4j is still building."""
     gaps = state.schema_gaps()
-    missing_constraints = tuple(name for name in gaps.missing_constraints if name != GUARD_ABORT_KEY)
+    guard_names = {name for name, _ in GUARD_ABORT_KEYS}
+    missing_constraints = tuple(name for name in gaps.missing_constraints if name not in guard_names)
     named = (("missing indexes", gaps.missing_indexes), ("missing constraints", missing_constraints),
              ("indexes that failed to build", gaps.failed_indexes))
     phrases = [f"{what}: {', '.join(names)}" for what, names in named if names]
