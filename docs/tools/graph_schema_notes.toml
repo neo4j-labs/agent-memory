@@ -613,6 +613,11 @@ default = true
 
 [label.PipelineMeta.properties]
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
+eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
+eraseRequestedAt = { type = "ZONED DATETIME", present = "while an erasure with explicit requester or reason is pending", about = "Time of the original erasure request." }
+eraseRequestedReason = { type = "STRING", present = "while an erasure with explicit requester or reason is pending", about = "The original reason code carried into recovery." }
+eraseRequestedBy = { type = "STRING", present = "while an erasure with known requester is pending", about = "The original requester, retained through recovery." }
+eraseRequestedByKind = { type = "STRING", present = "while an erasure with known requester kind is pending", about = "The kind of requester retained through recovery." }
 sliceId = { type = "STRING", present = "after a refresh", about = "Identifier of the most recent slice." }
 issuedAt = { type = "ZONED DATETIME", present = "after a refresh", about = "Server time of issue. A replacement must be newer." }
 expiresAt = { type = "ZONED DATETIME", present = "after a refresh", about = "At this instant the cache stops serving reads and writes until refreshed." }

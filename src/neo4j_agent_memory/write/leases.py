@@ -52,14 +52,15 @@ class FlushLeases:
         cid = row["id"]
         identity = {"stage": stage, "conversationId": cid, "userId": row.get("userId"),
                     "conversationCreatedAt": row.get("createdAt")}
-        return await self._claim((stage, cid), cursor_id(stage, cid), identity)
+        return await self._claim((stage, cid), cursor_id(stage, cid), identity, unit_state=stage == "summarize")
 
     async def analysis(self, step: str, user: str) -> Mapping[str, Any] | None:
         from neo4j_agent_memory.write.analyse import record_id
 
         return await self._claim((step, user), record_id(step, user), {"step": step, "userId": user or None})
 
-    async def _claim(self, key: tuple[str, str], record: str, identity: dict[str, Any]) -> Mapping[str, Any] | None:
+    async def _claim(self, key: tuple[str, str], record: str, identity: dict[str, Any], *,
+                     unit_state: bool = False) -> Mapping[str, Any] | None:
         if key in self.held:
             return None
         now = self.memory._forget.now()
@@ -74,10 +75,10 @@ class FlushLeases:
         returning = getattr(store, "_write_returning", None)
         if returning is None:  # third-party GraphStore with only the public methods
             await store.write(Q.FLUSH_CLAIM, params)
-            rows = await store.read(Q.FLUSH_CLAIM_READ, {"recordId": record, "leaseHolder": self.holder,
-                                                         "jobId": params["jobId"]})
+            query = Q.FLUSH_UNIT_CLAIM_READ if unit_state else Q.FLUSH_CLAIM_READ
+            rows = await store.read(query, {"recordId": record, "leaseHolder": self.holder, "jobId": params["jobId"]})
         else:
-            rows = await returning(Q.FLUSH_CLAIM, params)
+            rows = await returning(Q.FLUSH_UNIT_CLAIM if unit_state else Q.FLUSH_CLAIM, params)
         if rows and rows[0]["leaseHolder"] == self.holder:
             if rows[0]["erasing"] is not None:
                 return None

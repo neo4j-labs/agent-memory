@@ -19,7 +19,7 @@ from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
-from neo4j_agent_memory.write.relationships import relationship_batch, relationship_row
+from neo4j_agent_memory._relationships import relationship_batch, relationship_row
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory, _Commit

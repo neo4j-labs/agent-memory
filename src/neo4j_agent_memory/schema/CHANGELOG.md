@@ -362,5 +362,8 @@ step references and reconstruct the projection from older entries as needed.
 Summary stage cursors carry `unitState` during resumable work. Observations
 carry the corresponding `summaryGeneration` during reconciliation so stale
 observations can be removed safely after a rebuild. All fields are optional.
-They require no DDL, workspace migration, or change to NAMS. See ADRs 0360
-and 0361.
+Whole-partition erasure records keep an `eraseGeneration` and optional
+`eraseRequested*` fields. Recovery uses the generation to finish the selected
+job and preserves the original explicit deletion reason and requester. These
+additions require no DDL, workspace migration, or change to NAMS. See ADRs
+0359, 0360 and 0361.

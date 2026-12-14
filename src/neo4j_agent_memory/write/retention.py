@@ -318,7 +318,15 @@ class RetentionStep:
             recorded = buffer.pop(user, None) if buffer is not None else None
 
             async def restore() -> None:
-                if recorded is not None and buffer is not None and await run.admits(user):
+                if recorded is None or buffer is None:
+                    return
+                try:
+                    admitted = await run.admits(user)
+                except Exception:
+                    # The failed batch may have taken the store offline.
+                    # Retain uncommitted reads unless erasure is already known.
+                    admitted = not memory._forget.interrupted(user)
+                if admitted:
                     _merge_back(buffer, user, recorded)
 
             try:

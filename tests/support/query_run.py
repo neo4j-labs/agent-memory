@@ -15,7 +15,9 @@ from support.query_catalog import QUERY_NAMES, sample_params
 
 
 def is_read(cypher: str) -> bool:
-    return cypher != Q.FLUSH_CLAIM and re.search(r"\bRETURN\b", cypher) is not None
+    returning_writes = (Q.FLUSH_CLAIM, Q.FLUSH_UNIT_CLAIM, Q.FLUSH_GUARD_RESULT,
+                        Q.FORGET_WRITE_GUARD, Q.FORGET_JOB_GUARD)
+    return cypher not in returning_writes and re.search(r"\bRETURN\b", cypher) is not None
 
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=timezone.utc)

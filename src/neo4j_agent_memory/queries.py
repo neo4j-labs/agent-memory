@@ -1096,23 +1096,21 @@ UNINDEXED_MESSAGES_IN_SCOPE = _stage(
     "RETURN count(m) AS n", bound=True
 )
 
-STAGE_CURSORS = (
-    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "
-    "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
+_CURSOR_COLUMNS = (
+    "p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.prompt AS prompt, p.unitState AS unitState ORDER BY conversationId"
+    "p.prompt AS prompt"
 )
-# The selected scope's cursors, including one whose Conversation was deleted after a racing flush
-# wrote it. The stage-cursor id prefix uses PipelineMeta's (id, workspaceId) key on both engines.
-STAGE_CURSORS_IN_SCOPE = scoped(
-    f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "
-    f"AND {_in_user('p')} AND {_in_conversation('p')} "
-    "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
-    "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
-    "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.prompt AS prompt, p.unitState AS unitState ORDER BY conversationId"
-)
+_STAGE_CURSORS = f"MATCH (p:PipelineMeta) WHERE {_CURSOR} AND p.stage = $stage "
+_STAGE_CURSORS_SCOPE = f"AND {_in_user('p')} AND {_in_conversation('p')} "
+_CURSOR_ORDER = " ORDER BY conversationId"
+STAGE_CURSORS = _STAGE_CURSORS + "RETURN " + _CURSOR_COLUMNS + _CURSOR_ORDER
+# Include cursors left by a conversation deleted during a racing flush.
+STAGE_CURSORS_IN_SCOPE = scoped(_STAGE_CURSORS + _STAGE_CURSORS_SCOPE + "RETURN " + _CURSOR_COLUMNS + _CURSOR_ORDER)
+_SUMMARY_CURSOR_COLUMNS = _CURSOR_COLUMNS + ", p.unitState AS unitState"
+SUMMARY_CURSORS = _STAGE_CURSORS + "RETURN " + _SUMMARY_CURSOR_COLUMNS + _CURSOR_ORDER
+SUMMARY_CURSORS_IN_SCOPE = scoped(_STAGE_CURSORS + _STAGE_CURSORS_SCOPE + "RETURN " + _SUMMARY_CURSOR_COLUMNS + _CURSOR_ORDER)
 
 _AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $afterIndex AND m.id > $afterId))"
 
@@ -1152,7 +1150,7 @@ _LEASE_ROW = (
     "p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash, p.unitState AS unitState"
+    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
 )
 FLUSH_CLAIM = (
     "MERGE (p:PipelineMeta {id: $recordId, workspaceId: ''}) ON CREATE SET p += $identity "
@@ -1164,6 +1162,8 @@ FLUSH_CLAIM = (
 FLUSH_CLAIM_READ = (
     "MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) WHERE p.leaseHolder = $leaseHolder " + _LEASE_ROW
 )
+FLUSH_UNIT_CLAIM = FLUSH_CLAIM + ", p.unitState AS unitState"
+FLUSH_UNIT_CLAIM_READ = FLUSH_CLAIM_READ + ", p.unitState AS unitState"
 # Lock the same job key as whole-user forget, then the claimed cursor. A
 # failed predicate must abort *all* subsequent statements in write_batch.
 # The existing PipelineMeta unique key provides the same transaction abort
@@ -1174,9 +1174,17 @@ _FLUSH_GUARD_LOCKS = (
     "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
     "WITH j, p "
 )
-_FLUSH_ERASURE_UNCHANGED = "(j.erasedAt = $priorErasure OR (j.erasedAt IS NULL AND $priorErasure IS NULL))"
+_FLUSH_ERASURE_UNCHANGED = (
+    "((j.erasedAt.epochSeconds = $priorErasure.epochSeconds AND "
+    "j.erasedAt.nanosecond = $priorErasure.nanosecond) OR (j.erasedAt IS NULL AND $priorErasure IS NULL))"
+)
 _FLUSH_GUARD_CLEANUP = (
     "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
+)
+FORGET_WRITE_GUARD = (
+    "MERGE (j:PipelineMeta {id:$jobId, workspaceId:''}) SET j.id=j.id WITH j "
+    f"WITH j, CASE WHEN j.nextStatement IS NULL AND coalesce(j.eraseGeneration,0)=$jobGeneration AND {_FLUSH_ERASURE_UNCHANGED} "
+    "THEN 'committed' ELSE 'erased' END AS outcome " + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
 )
 FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     "WITH j, CASE "
@@ -2020,7 +2028,8 @@ OBSERVATION_SWEEP_MARK = _stage(
 )
 OBSERVATION_SWEEP_PAGE = _stage(
     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
-    "WHERE <<derived_observation>>o.startIndex IS NOT NULL AND coalesce(o.summaryGeneration,'') <> $generation "
+    "WHERE <<derived_observation>>o.startIndex IS NOT NULL AND NOT o.id IN $expected "
+    "AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) "
     "AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit"
 )
 REFLECTION_OBSERVATIONS_PAGE = (
@@ -3155,6 +3164,7 @@ FORGET_ADMISSION = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) "
     "RETURN j.nextStatement AS nextStatement, j.erasedAt AS erasedAt"
 )
+FORGET_WRITE_ADMISSION = FORGET_ADMISSION + ", coalesce(j.eraseGeneration,0) AS generation"
 FORGET_JOB = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement"
 )
@@ -3166,14 +3176,27 @@ _FORGET_LOCK = (
     "WITH origin "
 )
 FORGET_JOB_START = _FORGET_LOCK + (
-    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = coalesce(j.nextStatement, 0)"
+    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) "
+    "SET j.eraseGeneration=coalesce(j.eraseGeneration,0) + CASE WHEN j.nextStatement IS NULL THEN 1 ELSE 0 END, "
+    "j.nextStatement = coalesce(j.nextStatement, 0)"
+)
+FORGET_JOB_START_REQUEST = FORGET_JOB_START + (
+    " WITH j FOREACH (_ IN CASE WHEN j.eraseRequestedAt IS NULL THEN [1] ELSE [] END | "
+    "SET j.eraseRequestedAt=$at, j.eraseRequestedReason=$reason, "
+    "j.eraseRequestedBy=$by, j.eraseRequestedByKind=$byKind)"
+)
+FORGET_JOB_REQUEST = (
+    "MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) WHERE j.nextStatement IS NOT NULL "
+    "AND j.eraseRequestedAt IS NOT NULL RETURN j.eraseRequestedAt AS at, j.eraseRequestedReason AS reason, "
+    "j.eraseRequestedBy AS by, j.eraseRequestedByKind AS byKind"
 )
 FORGET_JOB_ADVANCE = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
 )
 FORGET_JOB_DELETE = (
     "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.erasedAt=$at, j.erasureReason=$reason, "
-    "j.erasedBy=$by, j.erasedByKind=$byKind REMOVE j.nextStatement"
+    "j.erasedBy=$by, j.erasedByKind=$byKind "
+    "REMOVE j.nextStatement, j.eraseRequestedAt, j.eraseRequestedReason, j.eraseRequestedBy, j.eraseRequestedByKind"
 )
 FORGET_JOBS = (
     f"MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH '{_ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL RETURN j.id AS id"
@@ -3182,7 +3205,14 @@ FORGET_JOBS = (
 
 FORGET_JOBS_PAGE = (
     f"MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH '{_ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL "
-    "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id ORDER BY id LIMIT $limit"
+    "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id, coalesce(j.eraseGeneration,0) AS generation "
+    "ORDER BY id LIMIT $limit"
+)
+FORGET_JOB_GUARD = (
+    "OPTIONAL MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) "
+    "FOREACH (_ IN CASE WHEN j IS NULL THEN [] ELSE [1] END | SET j.id=j.id) "
+    "RETURN CASE WHEN j.nextStatement IS NOT NULL AND coalesce(j.eraseGeneration,0)=$jobGeneration "
+    "THEN 'committed' ELSE 'superseded' END AS outcome"
 )
 
 

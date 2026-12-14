@@ -616,6 +616,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
 class UnitProgress:
     position: tuple[int, str] | None
     state: str | None = None
+    through_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -629,6 +630,7 @@ class Unit:
     through_count: int
     state: str | None = None
     commit: Callable[[Sequence[Op], UnitProgress], Awaitable[WriteOutcome]] | None = None
+    after_count: int = 0
 
     def describe(self) -> str:
         return f"{self.first.position} to {self.last.position}"
@@ -708,10 +710,11 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         async def commit(ops: Sequence[Op], progress: UnitProgress) -> WriteOutcome:
             nonlocal state, committed, worked
             position = progress.position
-            count = 0
-            if position:
-                params = {"conversationId": conversation.id, "throughIndex": position[0], "throughId": position[1]}
-                count = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
+            count = progress.through_count
+            if count is None:
+                if position != state.position:
+                    raise ValueError("Advancing a unit requires its processed message count")
+                count = state.through_count
             moved = replace(state, position=position, through_count=count, failures=0, last_error=None,
                             unit_state=progress.state)
             cursor = _cursor_op(memory, stage, moved)
@@ -726,7 +729,8 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
             return outcome
 
         last = WindowMessage(end[1], end[0], "", "", None)
-        unit = Unit(conversation, first[0] if first else last, last, through, state.unit_state, commit)
+        unit = Unit(conversation, first[0] if first else last, last, through, state.unit_state, commit,
+                    after_count=state.through_count)
         if not run.checkpoint():  # this unit, and every later one, waits for the next flush
             return worked
         try:

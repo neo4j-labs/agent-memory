@@ -94,7 +94,8 @@ def before_leases(calls: list[Any], expected: list[str]) -> list[Any]:
             assert params["leaseUntil"] == params["now"] + timedelta(seconds=300)
             job = "forget:" + (identity["userId"] or "")
             assert params["jobId"] == job
-            assert next(iterator) == ["read", Q.FLUSH_CLAIM_READ,
+            read = Q.FLUSH_UNIT_CLAIM_READ if identity["stage"] == "summarize" else Q.FLUSH_CLAIM_READ
+            assert next(iterator) == ["read", read,
                                       {"recordId": record, "leaseHolder": holder, "jobId": job}]
             claimed.append(record)
         elif call[0] == "write_batch" and call[1] and call[1][0][0] == Q.FLUSH_GUARD:

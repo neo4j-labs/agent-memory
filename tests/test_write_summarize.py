@@ -170,6 +170,61 @@ async def test_summary_pages_stop_at_the_selected_message_during_a_model_call(st
     assert any("later" in prompt for prompt in calls(llm, OBSERVE_V1))
 
 
+async def test_summary_cursor_does_not_count_a_late_message_it_never_read(store, monkeypatch):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_passes": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 4)
+    invoke = llm.ainvoke
+    inserted = False
+
+    async def insert_behind_cursor(*args, **kwargs):
+        nonlocal inserted
+        if not inserted:
+            inserted = True
+            await store.write(
+                "MATCH (c:Conversation {id:'c'}) CREATE (c)-[:HAS_MESSAGE]->"
+                "(:Message {id:'!late', conversationId:'c', userId:'u', role:'user', "
+                "content:'late arrival', index:0, createdAt:$at})", {"at": T0},
+            )
+        return await invoke(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "PAGE", 2)
+    monkeypatch.setattr(llm, "ainvoke", insert_behind_cursor)
+    await memory.flush()
+    assert all("late arrival" not in prompt for prompt in calls(llm, OBSERVE_V1))
+    result = await memory.flush()
+    assert any("late arrival" in prompt for prompt in calls(llm, OBSERVE_V1))
+    assert any("arrived behind" in note for note in stage(result).notes)
+
+
+async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
+    settings = ON.with_values({
+        "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation", "conversation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    scope = Scope("u", "c", agent_id="desk")
+    await memory.remember(scope, [{"role": "user", "content": f"original {i}"} for i in range(4)])
+    await memory.runs.complete(scope)
+    for _ in range(2):
+        assert (await memory.flush()).deferred
+    assert not calls(llm, REFLECT_V1)
+    await memory.short_term.add_message(scope, "user", "tail")
+    await memory.runs.complete(scope)  # The fixture uses the same fixed timestamp.
+    await memory.flush()
+    assert len(calls(llm, REFLECT_V1)) == 1
+    assert (await store.read(
+        "MATCH (c:Conversation {id:'c'}) RETURN c.summarizeRequestedAt AS request", {},
+    ))[0]["request"] == CLOCK
+    await memory.flush()
+    assert "tail" in calls(llm, OBSERVE_V1)[-1]
+
+
 async def test_open_stretch_is_rewritten_not_added(store, tmp_path):
     llm = model()
     memory = await make(store, llm)

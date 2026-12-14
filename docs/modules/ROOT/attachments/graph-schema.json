@@ -898,6 +898,41 @@
           "about": "Internal state for resuming observation reconciliation or conversation reflection."
         },
         {
+          "name": "eraseGeneration",
+          "type": "INTEGER",
+          "present": "after a whole-partition erasure starts",
+          "always": false,
+          "about": "Generation that fences erasure recovery and writes admitted before erasure."
+        },
+        {
+          "name": "eraseRequestedAt",
+          "type": "ZONED DATETIME",
+          "present": "while an erasure with explicit requester or reason is pending",
+          "always": false,
+          "about": "Time of the original erasure request."
+        },
+        {
+          "name": "eraseRequestedReason",
+          "type": "STRING",
+          "present": "while an erasure with explicit requester or reason is pending",
+          "always": false,
+          "about": "The original reason code carried into recovery."
+        },
+        {
+          "name": "eraseRequestedBy",
+          "type": "STRING",
+          "present": "while an erasure with known requester is pending",
+          "always": false,
+          "about": "The original requester, retained through recovery."
+        },
+        {
+          "name": "eraseRequestedByKind",
+          "type": "STRING",
+          "present": "while an erasure with known requester kind is pending",
+          "always": false,
+          "about": "The kind of requester retained through recovery."
+        },
+        {
           "name": "sliceId",
           "type": "STRING",
           "present": "after a refresh",

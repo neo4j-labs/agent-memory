@@ -148,7 +148,9 @@ def test_slice_vocabulary_tracks_schema():
 
     graph = Path(__file__).parents[1] / "docs/modules/ROOT/attachments/graph-schema.json"
     data = json.loads(graph.read_text())
-    excluded = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
+    from neo4j_agent_memory._slice_format import RESERVED
+
+    excluded = RESERVED
     for group, allowed in (("labels", LABELS), ("relationshipTypes", RELATIONSHIPS)):
         for item in data[group]:
             if item["name"] in allowed:

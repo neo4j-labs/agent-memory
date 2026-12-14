@@ -161,10 +161,10 @@ class _Stretch:
 class _Progress:
     generation: str | None
     finalize: bool = False
-    close: bool = False
+    close_request: str | None = None
 
     def encode(self) -> str:
-        return json.dumps(dict(generation=self.generation, finalize=self.finalize, close=self.close))
+        return json.dumps(dict(generation=self.generation, finalize=self.finalize, close_request=self.close_request))
 
 
 async def _placement(memory: Memory, conversation: ConversationRef) -> dict:
@@ -174,6 +174,15 @@ async def _placement(memory: Memory, conversation: ConversationRef) -> dict:
 
     agent = await agent_of(memory, conversation.id)
     return {"space": "agent:" + agent, "agentId": agent, "userId": conversation.user_id}
+
+
+async def _close_request(memory: Memory, conversation: str) -> datetime | None:
+    if not memory.config.agents.enabled:
+        return None
+    rows = await memory._read(
+        "MATCH (c:Conversation {id:$id}) RETURN c.summarizeRequestedAt AS requested", {"id": conversation},
+    )
+    return rows[0]["requested"] if rows else None
 
 
 class SummarizeStage:
@@ -219,25 +228,18 @@ class SummarizeStage:
     # --- A unit: one conversation's observations and its reflection ---------------------
 
     async def _stretches(self, run: StageRun, conversation: ConversationRef,
-                         after: tuple[int, str] | None, through: tuple[int, str]) -> AsyncIterator[_Stretch]:
+                         after: tuple[int, str] | None, through: tuple[int, str],
+                         *, after_count: int = 0, closing: bool = False) -> AsyncIterator[_Stretch]:
         from neo4j_agent_memory.write.runner import PAGE, _pending
 
         memory = run.memory
         page = await _pending(memory, conversation.id, after, through)
         lead: list[WindowMessage] = []
-        base = 0
-        if after is not None and page:
-            params = {"conversationId": conversation.id, "throughIndex": after[0], "throughId": after[1]}
-            base = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
-            if self.windows.overlap:
-                rows = await memory._read(Q.MESSAGES_BEFORE, {"conversationId": conversation.id, "beforeIndex": page[0].index,
-                                                              "beforeId": page[0].id, "limit": self.windows.overlap})
-                lead = [WindowMessage.from_row(row) for row in rows]
-        builder = WindowBuilder(self.name, conversation, self.windows, lead, base)
-        close = memory.config.agents.enabled and await memory._read(
-            "MATCH (c:Conversation {id: $conversationId}) WHERE c.summarizeRequestedAt IS NOT NULL RETURN c.id AS id",
-            {"conversationId": conversation.id},
-        )
+        if after is not None and page and self.windows.overlap:
+            rows = await memory._read(Q.MESSAGES_BEFORE, {"conversationId": conversation.id, "beforeIndex": page[0].index,
+                                                          "beforeId": page[0].id, "limit": self.windows.overlap})
+            lead = [WindowMessage.from_row(row) for row in rows]
+        builder = WindowBuilder(self.name, conversation, self.windows, lead, after_count)
         while page:
             for message in page:
                 for window in builder.add(message):
@@ -246,12 +248,14 @@ class SummarizeStage:
                 break
             page = await _pending(memory, conversation.id, (page[-1].index, page[-1].id), through)
         for window in builder.finish():
-            yield _Stretch(window, not close)
+            yield _Stretch(window, not closing)
 
-    async def _stretch_batches(self, run: StageRun, conversation: ConversationRef,
-                               after: tuple[int, str] | None, through: tuple[int, str]) -> AsyncIterator[list[_Stretch]]:
+    async def _stretch_batches(self, run: StageRun, unit: Unit,
+                               after: tuple[int, str] | None, through: tuple[int, str], *,
+                               closing: bool) -> AsyncIterator[list[_Stretch]]:
         batch: list[_Stretch] = []
-        async for stretch in self._stretches(run, conversation, after, through):
+        async for stretch in self._stretches(run, unit.conversation, after, through,
+                                             after_count=unit.after_count, closing=closing):
             batch.append(stretch)
             if len(batch) == run.memory.config.flush.batch_windows:
                 yield batch
@@ -274,7 +278,8 @@ class SummarizeStage:
         changed = False
         memo = _EMPTY.setdefault(memory, set())
         position = after
-        async with aclosing(self._stretch_batches(run, conversation, after, through)) as batches:
+        request = await _close_request(memory, conversation.id)
+        async with aclosing(self._stretch_batches(run, unit, after, through, closing=request is not None)) as batches:
             batch = await anext(batches, None)
             while batch is not None:
                 if not run.checkpoint():
@@ -285,20 +290,33 @@ class SummarizeStage:
                 existing = {row["id"]: row["sourceMsgIds"] or [] for row in await memory._read(
                     Q.OBSERVATIONS_FOR_BATCH, {**params, "ids": [oid for _, oid in indexed]})}
                 work = [(stretch, oid) for stretch, oid in indexed if self._needs_summary(stretch, oid, existing, memo)]
+                if (not work and position == after and unit.state is None and following is None
+                        and all(stretch.open for stretch in batch)):
+                    return await self._finish_conversation(
+                        run, unit, position, _Progress(None), placement,
+                        unchanged_open=[oid for _, oid in indexed] if after is None else [],
+                    )
+                if work and not run.checkpoint():
+                    return changed
                 written, deleted, empty = await self._observe(run, work, existing, placement)
                 ops = self._observation_ops(run, conversation.id, written, deleted)
                 if progress.generation:
                     ops.append((Q.OBSERVATION_SWEEP_MARK, {
                         **params, "ids": [oid for _, oid in indexed], "generation": progress.generation,
                     }))
-                if closed := [stretch.window.last for stretch in batch if not stretch.open]:
-                    position = (closed[-1].index, closed[-1].id)
+                count = None
+                if closed := [stretch.window for stretch in batch if not stretch.open]:
+                    last = closed[-1]
+                    position = (last.last.index, last.last.id)
+                    count = last.through_count
                 if following is None:
                     open_stretch = batch[-1].open
                     if not open_stretch:
                         position = through
-                    progress = _Progress(progress.generation, finalize=True, close=not open_stretch)
-                if not await unit.commit(ops, UnitProgress(position, progress.encode())):
+                        count = unit.through_count
+                    close_request = request.isoformat() if request is not None and not open_stretch else None
+                    progress = _Progress(progress.generation, finalize=True, close_request=close_request)
+                if not await unit.commit(ops, UnitProgress(position, progress.encode(), count)):
                     return changed
                 memo.update(empty)
                 run.count("observations", len(written))
@@ -350,7 +368,8 @@ class SummarizeStage:
         return ops
 
     async def _finish_conversation(self, run: StageRun, unit: Unit, position: tuple[int, str] | None,
-                                   progress: _Progress, placement: dict) -> bool:
+                                   progress: _Progress, placement: dict, *,
+                                   unchanged_open: list[str] | None = None) -> bool:
         from neo4j_agent_memory.write.runner import PAGE, UnitProgress
 
         assert unit.commit is not None
@@ -358,24 +377,33 @@ class SummarizeStage:
         pending = UnitProgress(position, progress.encode())
         after = None
         changed = False
-        if progress.generation:
+        if progress.generation or unchanged_open:
             while True:
                 rows = await memory._read(Q.OBSERVATION_SWEEP_PAGE, {
                     "conversationId": cid, "generation": progress.generation, "after": after, "limit": PAGE,
+                    "expected": unchanged_open or [],
                 })
                 if not rows:
                     break
                 ids = [row["id"] for row in rows]
                 ops = self._observation_ops(run, cid, [], ids)
-                if not await unit.commit(ops, pending):
+                outcome = (await unit.commit(ops, pending) if unchanged_open is None else
+                           await run.write_in_scope(run.scope(unit.conversation), ops))
+                if not outcome:
                     return changed
                 after = ids[-1]
                 changed = True
 
         ops = []
-        if progress.close and memory.config.agents.enabled:
-            ops.append(("MATCH (c:Conversation {id: $conversationId}) REMOVE c.summarizeRequestedAt",
-                        {"conversationId": cid}))
+        if progress.close_request is not None and position is not None:
+            ops.append((
+                "MATCH (c:Conversation {id:$id}) "
+                "WHERE c.summarizeRequestedAt.epochSeconds=$request.epochSeconds "
+                "AND c.summarizeRequestedAt.nanosecond=$request.nanosecond "
+                "AND NOT EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
+                "WHERE m.index > $idx OR (m.index=$idx AND m.id>$last) } REMOVE c.summarizeRequestedAt",
+                {"id": cid, "request": datetime.fromisoformat(progress.close_request), "idx": position[0], "last": position[1]},
+            ))
         reflection = []
         if "conversation" in self.config.levels:
             reflection = await self._reflection(run, cid)
@@ -384,7 +412,13 @@ class SummarizeStage:
             if reflection:
                 reflection[0][1]["props"].update(placement)
                 ops.extend(reflection)
-        if not await unit.commit(ops, UnitProgress(position)):
+        if unchanged_open is not None:
+            if not ops:
+                return changed
+            outcome = await run.write_in_scope(run.scope(unit.conversation), ops)
+        else:
+            outcome = await unit.commit(ops, UnitProgress(position))
+        if not outcome:
             return changed
         if reflection:
             run.count("reflections")
@@ -471,7 +505,8 @@ class SummarizeStage:
             return
         through = (last[0]["index"], last[0]["id"])
         placement = await _placement(memory, conversation)
-        chosen = [s async for s in self._stretches(run, conversation, None, through)
+        request = await _close_request(memory, conversation.id)
+        chosen = [s async for s in self._stretches(run, conversation, None, through, closing=request is not None)
                   if wanted & {m.id for m in s.window.messages} and s.window.target_ids]
         replies = [self._kept(run, await self._ask(run, self.prompts["observe"], "Messages:\n\n" + s.window.render()))
                    for s in chosen]

@@ -931,7 +931,8 @@ RECORDING_STORE: tuple[StoredNode, ...] = (
         ("key_scope", "properties/judge-on/after_forget", "2026-04-06T09:00:15+00:00", "user:u1"),
     ) for _ in range(2)),
     *(StoredNode("erasure", name, ("after_user_delete", "nodes"), {
-         "erasedAt": {"$datetime": at}, "erasureReason": "user_request", "id": "forget:alice", "workspaceId": "",
+         "erasedAt": {"$datetime": at}, "eraseGeneration": 1, "erasureReason": "user_request",
+         "id": "forget:alice", "workspaceId": "",
     }) for name, at in (("default", "2026-11-26T09:00:09+00:00"), ("reasoning", "2026-11-26T09:00:10+00:00"))),
     StoredNode("identity", "default", ('after_conversation_delete', 'nodes'), _ORIGIN),
     StoredNode("identity", "default", ('after_user_delete', 'nodes'), _ORIGIN),

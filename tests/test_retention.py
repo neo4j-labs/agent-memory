@@ -412,6 +412,32 @@ async def test_low_salience_demotes(store):
     assert found[lone] == ("demoted", "low_salience") and linked not in found and fresh not in found
 
 
+async def test_retention_preserves_retrievals_and_the_original_error_during_an_outage(store, monkeypatch):
+    import asyncio
+
+    from neo4j_agent_memory.write.stage_run import StageRun
+
+    memory = memory_of(store, {**AGE, "retention.record_retrievals": True})
+    await memory.setup()
+    mid = await message(memory, "u", "Read before outage", LAST)
+    buffered = {"ids": {mid: (1, LAST)}, "reads": 1}
+    memory._retrievals = {"u": buffered}
+    step = W.RetentionStep(memory)
+    run = StageRun(memory, step, asyncio.Semaphore(1))
+
+    async def write_failure(*args, **kwargs):
+        raise RuntimeError("original retention write failure")
+
+    async def admission_failure(user):
+        raise ConnectionError("store unavailable")
+
+    monkeypatch.setattr(step, "_one", write_failure)
+    monkeypatch.setattr(run, "admits", admission_failure)
+    await step.run(run, None)
+    assert run.failed == ["user u: RuntimeError: original retention write failure"]
+    assert memory._retrievals == {"u": buffered}
+
+
 async def test_retrievals_buffered_never_retrieved_and_refresh(store):
     values = {**REL, "retention.relevance_rules": ["never_retrieved"], "retention.record_retrievals": True,
               "retention.min_reads": 2, "retention.kinds": ["message"], "context.assemble": True}

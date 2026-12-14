@@ -833,6 +833,31 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 |during a resumable summary unit
 |Internal state for resuming observation reconciliation or conversation reflection.
 
+|`eraseGeneration`
+|INTEGER
+|after a whole-partition erasure starts
+|Generation that fences erasure recovery and writes admitted before erasure.
+
+|`eraseRequestedAt`
+|ZONED DATETIME
+|while an erasure with explicit requester or reason is pending
+|Time of the original erasure request.
+
+|`eraseRequestedReason`
+|STRING
+|while an erasure with explicit requester or reason is pending
+|The original reason code carried into recovery.
+
+|`eraseRequestedBy`
+|STRING
+|while an erasure with known requester is pending
+|The original requester, retained through recovery.
+
+|`eraseRequestedByKind`
+|STRING
+|while an erasure with known requester kind is pending
+|The kind of requester retained through recovery.
+
 |`sliceId`
 |STRING
 |after a refresh

@@ -19,7 +19,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, T
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import search as _search
-from neo4j_agent_memory._forget import ForgetJobs
+from neo4j_agent_memory._forget import EraseJob, ForgetJobs
 from neo4j_agent_memory._local_policy import (
     check_conversation, local_messages, local_maintenance, local_read, local_unsupported, local_write,
 )
@@ -456,32 +456,39 @@ class Memory:
         if self._retrievals is not None:
             self._retrievals.pop(user, None)
 
-    async def _erase_user(self, scope: Scope, context: dict | None = None) -> None:
+    async def _erase_user(self, scope: Scope, context: dict | None = None, *, generation: int | None = None) -> bool:
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
         from neo4j_agent_memory.schema.erasure_records import erasure_id
+        recovering = context is None
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
 
-        async def delete_batches(job: dict[str, str]) -> None:
-            for ops in await across_levels(self, scope, context):
-                await self._write_metadata(ops)
-            await self._forget.delete_batches(scope, job, context)
+        async def delete_batches(job: EraseJob) -> None:
+            deletion = {**context, **(job.request or {})}
+            for ops in await across_levels(self, scope, deletion):
+                await self._forget.write_erasure(job, await self._prepare_batch(ops, "metadata"))
+            await self._forget.delete_batches(scope, job, deletion)
 
-        async def delete_transaction(_job: dict[str, str]) -> None:
+        async def delete_transaction(job: EraseJob) -> None:
             await self._forget.drain_writers(scope.user_id)
-            ops = await self._forget_transaction_ops(scope, context)
-            await self._write_metadata([*ops, forgetting.completed(scope.user_id, context)])
+            deletion = {**context, **(job.request or {})}
+            ops = await self._forget_transaction_ops(scope, deletion)
+            batch = await self._prepare_batch([*ops, forgetting.completed(scope.user_id, deletion)], "metadata")
+            await self._forget.write_erasure(job, batch)
 
-        async def erase(delete) -> None:
+        async def erase(delete) -> bool:
+            nonlocal context
             async with self._serial(erasure_id(scope.user_id)):
-                await self._forget.erase(scope.user_id, lambda: self._clear_retrievals(scope.user_id), delete)
+                if recovering:
+                    context = await self._forget.recover_request(scope.user_id, context)
+                return await self._forget.erase(scope.user_id, context, lambda: self._clear_retrievals(scope.user_id),
+                                                delete, generation=generation)
 
         if self._forget.batch_nodes is None:
             async with self._flush_lock():
-                await erase(delete_transaction)
-        else:
-            await erase(delete_batches)
+                return await erase(delete_transaction)
+        return await erase(delete_batches)
 
     async def _forget_transaction_ops(self, scope: Scope, context: dict | None = None) -> list[tuple[str, Mapping[str, Any]]]:
         params: dict[str, Any] = dict(scope.params())
@@ -617,7 +624,9 @@ class Memory:
 
             await check_agent(self._read, scope, Q.CONVERSATION_AGENT, scope.params())
         with self._forget.intent(scope.user_id) as intent:
-            await self._refuse_forgetting(scope, supplied)
+            self._check_write_admitted(await self._forget.admit(
+                scope.user_id, intent, supplied, guarded=not self.config.local.enabled,
+            ))
 
             async def commit(ops: Sequence[Op], *, effects: WriteEffects | None = None) -> None:
                 batch = await self._prepare_batch(ops, "direct", effects)

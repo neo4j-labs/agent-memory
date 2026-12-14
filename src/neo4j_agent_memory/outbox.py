@@ -97,7 +97,8 @@ async def _page_dependencies(memory: Memory, page: Sequence[dict], agent: str):
     traces = await _step_traces(memory, [entry.to_dict() for entry in entries], agent)
     missing = set()
     for entry, record in zip(entries, records):
-        if entry.op == "reasoning.record_tool_call" and (step := entry.args.get("step_id")) not in traces:
+        step = entry.args.get("step_id")
+        if entry.op == "reasoning.record_tool_call" and isinstance(step, str) and step not in traces:
             if (trace := record.get("traceId")) is not None:
                 traces[step] = trace
             else:
@@ -174,7 +175,7 @@ _HIDE_EDGES = "MATCH ()-[r]->() WHERE r.syncState='local' AND r.journalId IN $id
 async def _restore_edges(memory: Memory, batch: Sequence[JournalEntry], accepted: set[str]) -> list:
     """Restore accepted offline edges unless refresh installed authoritative content."""
     from neo4j_agent_memory import keys
-    from neo4j_agent_memory.write.relationships import relationship_batch, relationship_row
+    from neo4j_agent_memory._relationships import relationship_batch, relationship_row
     from neo4j_agent_memory.scope import Scope
 
     rows = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Mapping, Sequence
 
 import pytest
@@ -239,26 +240,83 @@ async def test_transactional_erasure_is_hidden_and_reclaimed_after_interruption(
     user = "stopped-erasure"
     await seed_messages(store, user, 2)
     config = MemoryConfig().with_values({"forget.batch_nodes": None})
-    original = store.write_batch
+    original = store._write_guarded
 
-    async def interrupt(ops):
+    async def interrupt(guards, ops):
         if any(query == Q.FORGET_JOB_DELETE for query, _ in ops):
             raise RuntimeError("interrupted before erasure committed")
-        await original(ops)
+        await original(guards, ops)
 
     eraser = Memory(store, config=config)
     with monkeypatch.context() as patch:
-        patch.setattr(store, "write_batch", interrupt)
+        patch.setattr(store, "_write_guarded", interrupt)
         with pytest.raises(RuntimeError, match="interrupted"):
-            await eraser.forget(Scope(user))
+            await eraser.forget(Scope(user), reason="legal", by="officer")
     peer = Memory(store, config=config)
     with pytest.raises(ScopeError, match="being forgotten"):
         await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "wait")
     assert await engine.reclaim(peer) == 1
     assert not await store.read(Q.FORGET_JOBS, {})
     assert not await store.read("MATCH (m:Message {userId:$user}) RETURN m.id AS id", {"user": user})
+    assert await store.read(
+        "MATCH (j:PipelineMeta {id:$id}) RETURN j.erasureReason AS reason, j.erasedBy AS requester, "
+        "j.eraseRequestedAt AS pending", {"id": "forget:" + user},
+    ) == [{"reason": "legal", "requester": "officer", "pending": None}]
     assert await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "after")
 
+
+@pytest.mark.parametrize("batch_nodes", [None, 2])
+async def test_stale_reclaim_does_not_start_another_erasure(store, monkeypatch, batch_nodes):
+    user = "resume-once"
+    await seed_messages(store, user, 2)
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:" + user})
+    config = MemoryConfig().with_values({"forget.batch_nodes": batch_nodes})
+    first, second = Memory(store, config=config), Memory(store, config=config)
+    selected, continue_recovery = asyncio.Event(), asyncio.Event()
+    erase = second._erase_user
+
+    async def pause(scope, *, generation):
+        selected.set()
+        await continue_recovery.wait()
+        return await erase(scope, generation=generation)
+
+    monkeypatch.setattr(second, "_erase_user", pause)
+    recovery = asyncio.create_task(engine.reclaim(second))
+    try:
+        await asyncio.wait_for(selected.wait(), timeout=5)
+        assert await engine.reclaim(first) == 1
+        kept = await first.short_term.add_message(Scope(user, "fresh"), "user", "keep this")
+    finally:
+        continue_recovery.set()
+        result = await asyncio.wait_for(recovery, timeout=5)
+    assert result == 0
+    assert await store.read("MATCH (m:Message {id:$id}) RETURN m.id AS id", {"id": kept.id}) == [{"id": kept.id}]
+
+
+async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, monkeypatch):
+    user = "admitted-before-erase"
+    await seed_messages(store, user, 1)
+    config = MemoryConfig().with_values({"forget.batch_nodes": None})
+    writer, eraser = Memory(store, config=config), Memory(store, config=config)
+    entered, continue_write = asyncio.Event(), asyncio.Event()
+    original = store._write_guarded
+
+    async def pause(guards, ops):
+        if guards and guards[0][0] == Q.FORGET_WRITE_GUARD:
+            entered.set()
+            await continue_write.wait()
+        await original(guards, ops)
+
+    monkeypatch.setattr(store, "_write_guarded", pause)
+    pending = asyncio.create_task(writer.short_term.add_message(Scope(user, "stale"), "user", "old"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        await eraser.forget(Scope(user))
+    finally:
+        continue_write.set()
+        with pytest.raises(ScopeError, match="being forgotten"):
+            await asyncio.wait_for(pending, timeout=5)
+    assert not await store.read("MATCH (m:Message {userId:$user}) RETURN m.id AS id", {"user": user})
 
 
 async def test_reclaim_advances_through_bounded_pages(store, monkeypatch):
