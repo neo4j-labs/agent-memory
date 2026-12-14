@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `neo4j_agent_memory.testing`: deterministic stand-in models for tests and
+  examples (`ScriptedEmbedder`, `scripted_embedding`, `ScriptedLLM`), with a
+  default reply for every structured output a write stage asks for. Not for
+  production use.
+
 - The optional `nams` HTTP client and `server` reference sync service target
   `/v1` revision `1.0`. Tests use the in-process reference server and mock
   HTTP responses. No live hosted service was exercised. New fields and
