@@ -79,8 +79,8 @@ jobs:
         with:
           name: junit-library-relate-shard-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/junit-library-relate.xml
-            ${{ runner.temp }}/library-relate-shard.json
+            ${{ runner.temp }}/library-relate-shard-${{ matrix.shard }}/junit-library-relate.xml
+            ${{ runner.temp }}/library-relate-shard-${{ matrix.shard }}/library-relate-shard.json
           if-no-files-found: error
           overwrite: true
           retention-days: 14
