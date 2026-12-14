@@ -15,7 +15,7 @@ wheels/
 .env.*.local
 .env.production
 .env.development
-# Per-example .env files (every example ships a tracked .env.example instead)
+# A .env beside a notebook is never committed
 examples/**/.env
 typescript/examples/**/.env
 # Cloudflare Workers local secrets
@@ -47,6 +47,8 @@ coverage.xml
 
 # Jupyter notebooks
 .ipynb_checkpoints/
+# Example notebooks: the model-call cache (examples/README.md)
+examples/.cache/
 
 # Node.js (for frontend examples)
 node_modules/
