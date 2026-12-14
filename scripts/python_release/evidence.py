@@ -7,6 +7,7 @@ import shlex
 import subprocess
 from collections.abc import Callable, Iterator
 from itertools import groupby
+from os.path import basename
 
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
@@ -87,30 +88,32 @@ def rewrite_current(text: str, update: Callable[[str], str]) -> str:
     return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
 
 
-def _install_arguments(line: str) -> Iterator[tuple[int, int]]:
-    """Yield argument spans after pip install or as the value of uvx --from."""
+def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
+    """Yield decoded install arguments with their original source tokens."""
     for boundary, tokens in groupby(TOKEN.finditer(line), lambda t: t.lastgroup):
         if boundary:
             continue
+        # Decode adjacent quoted and unquoted segments before comparing any words.
+        words = (
+            (shlex.split(token[0])[0], token) for token in tokens if token[0] not in {"'", '"'}
+        )
         # This also covers python -m pip and Markdown prose before a command.
-        words = iter(tokens)
-        tool = next((t[0] for t in words if t[0] in {"pip", "uvx"}), None)
+        executables = (basename(word) for word, _ in words)
+        tool = next((name for name in executables if name in {"pip", "uvx"}), None)
         if tool == "pip":
             # Global options and their values precede the install subcommand.
-            if any(t[0] == "install" for t in words):
-                for arg in words:
-                    yield arg.span()
+            if any(word == "install" for word, _ in words):
+                yield from words
         elif tool == "uvx":
-            for arg in words:
-                word = arg[0]
+            for word, token in words:
                 if word == "--" or not word.startswith("-"):
                     break  # The launched command owns all remaining arguments.
                 if word == "--from":
                     value = next(words, None)
                     if value:
-                        yield value.span()
+                        yield value
                 elif word.startswith("--from="):
-                    yield arg.start() + len("--from="), arg.end()
+                    yield word.removeprefix("--from="), token
                 elif word in UVX_TAKES_VALUE:
                     next(words, None)
 
@@ -132,15 +135,11 @@ def pin_readme(text: str, version: str) -> str:
         nonlocal has_install
         line = RELEASE_PIN.sub(replace, line)
         # Work from the end so changes in version length never shift later offsets.
-        for start, end in reversed(list(_install_arguments(line))):
-            source = line[start:end]
-            if source in {"", "'", '"'}:
-                continue
-            # Adjacent quoted and unquoted segments form one shell argument.
-            (word,) = shlex.split(source)
+        for word, token in reversed(list(_install_arguments(line))):
             if match := REQUIREMENT.fullmatch(word):
                 has_install = True
-                line = line[:start] + replace(match, source) + line[end:]
+                start, end = token.span()
+                line = line[:start] + replace(match, token[0]) + line[end:]
         return line
 
     result = rewrite_current(text, update)

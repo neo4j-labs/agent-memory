@@ -12,6 +12,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
 @pytest.mark.parametrize(
     "command",
     [
+        'pip "install" neo4j-agent-memory{pin}',
+        ".venv/bin/pip install neo4j-agent-memory{pin}",
+        ".venv/bin/uvx --from neo4j-agent-memory{pin} tool",
+        '"my venv/bin/uvx" "--python" 3.12 "--from=neo4j-agent-memory{pin}" tool',
         "python -m pip --quiet install neo4j-agent-memory{pin}",
         "pip --timeout 30 --quiet install -U 'neo4j-agent-memory[nams]{pin}'",
         "pip install --index-url https://example.org/simple#mirror neo4j-agent-memory{pin}",
@@ -23,6 +27,10 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
     ids=[
+        "quoted-install",
+        "pip-path",
+        "uvx-path",
+        "quoted-uvx-path-and-options",
         "python-quiet",
         "pip-timeout",
         "fragment",
