@@ -83,7 +83,13 @@ Expected output is 0.9.0
 @pytest.fixture
 def service():
     return SimpleNamespace(
-        head=None, pushes=[], writes=[], fail=False, workflow=docs.publish.WORKFLOW
+        head=None,
+        pushes=[],
+        writes=[],
+        fail=False,
+        expired=False,
+        duplicates=1,
+        workflow=docs.publish.WORKFLOW,
     )
 
 
@@ -146,7 +152,9 @@ def release(package, tmp_path, monkeypatch, service):
                 path.endswith("docs-intent-" + str(service.head))
                 and (tmp_path / "intent.zip").exists()
             ):
-                items.append({"expired": False, "workflow_run": {"id": 789}})
+                items = [
+                    {"expired": service.expired, "workflow_run": {"id": 789}}
+                ] * service.duplicates
             return {"total_count": len(items), "artifacts": items}
         if path in ("actions/runs/123", "actions/runs/789"):
             return {
@@ -187,6 +195,19 @@ def release(package, tmp_path, monkeypatch, service):
         assert run_id == 789 and name == "docs-intent-" + service.head
         return {}, zipfile.ZipFile(tmp_path / "intent.zip")
 
+    original = docs.subprocess.run
+
+    def patch(command, *args, **kwargs):
+        if command[0] != "gh":
+            return original(command, *args, **kwargs)
+        assert "PATCH" in command and command[-3].endswith("/pulls/123")
+        description = command[-1].removeprefix("body=")
+        service.writes.append(("PATCH", description))
+        if service.fail:
+            raise RuntimeError("API failure")
+        prs[0]["body"] = description
+
+    monkeypatch.setattr(docs.subprocess, "run", patch)
     monkeypatch.setattr(docs.publish, "artifact", artifact)
     monkeypatch.setattr(docs, "git", local_git)
     monkeypatch.setattr(docs, "api", remote)
@@ -371,41 +392,38 @@ def test_preserve_human_edits_and_merged_pr(release, changed):
     assert not (directory / "context.json").exists()
 
 
-def test_refresh_unedited_pending_pr(release, monkeypatch):
+def published_draft(release, service, monkeypatch, edits):
+    """Start again from main with only the pushed commits, PR and retained artifact."""
     directory, prs = release
-    prs.append(pending())
-    patch = []
-    original = docs.subprocess.run
+    runner = Path.cwd()
+    run(release, monkeypatch, edits)
+    (pr,) = prs
+    pr.update(number=123, state="open", head={"sha": service.head}, html_url=URL)
+    assert "## Pending" in pr["body"]
+    service.writes.clear()
+    service.pushes.clear()
+    writer = Path.cwd()
+    runner.rename(directory.parent / "initial")
+    shutil.copytree(directory.parent / "fresh", runner)
+    monkeypatch.chdir(runner)
+    git("fetch", str(writer), f"HEAD:refs/remotes/origin/docs/{TAG}")
+    writer.rename(directory.parent / "published")
+    shutil.copytree(directory.parent / "fresh", writer)
+    fresh_directory(directory)
+    return pr
 
-    def fake(command, *args, **kwargs):
-        if command[0] == "gh":
-            patch.append(command)
-            return
-        return original(command, *args, **kwargs)
 
-    monkeypatch.setattr(docs.subprocess, "run", fake)
+def test_refresh_unedited_pending_pr(release, service, monkeypatch):
+    pr = published_draft(release, service, monkeypatch, [])
     run(release, monkeypatch, [new_lesson()])
-    assert len(prs) == 1 and len(patch) == 1 and "PATCH" in patch[0]
-    assert "New material" in patch[0][-1] and "## Pending" not in patch[0][-1]
+    assert service.writes == [("PATCH", pr["body"])]
+    assert "New material" in pr["body"] and "## Pending" not in pr["body"]
 
 
 def interrupt(release, service, monkeypatch, update):
-    directory, prs = release
+    directory, _ = release
     if update:
-        prs.append(pending())
-    original = docs.subprocess.run
-
-    def patch(command, *args, **kwargs):
-        if command[0] != "gh":
-            return original(command, *args, **kwargs)
-        assert "PATCH" in command and command[-3].endswith("/pulls/123")
-        description = command[-1].removeprefix("body=")
-        service.writes.append(("PATCH", description))
-        if service.fail:
-            raise RuntimeError("API failure")
-        prs[0]["body"] = description
-
-    monkeypatch.setattr(docs.subprocess, "run", patch)
+        published_draft(release, service, monkeypatch, [])
     service.fail = True
     with pytest.raises(RuntimeError, match="API failure"):
         run(release, monkeypatch, [new_lesson()])
@@ -414,12 +432,16 @@ def interrupt(release, service, monkeypatch, update):
     monkeypatch.chdir(directory.parent / "fresh")
 
 
-def retry(release, monkeypatch):
-    directory, _ = release
+def fresh_directory(directory):
     # A new runner sees only the publisher record, remote PR/ref and uploaded artifact.
     record = (directory / "publisher/record.json").read_text()
     shutil.rmtree(directory)
     write(directory / "publisher/record.json", record)
+
+
+def retry(release, monkeypatch):
+    directory, _ = release
+    fresh_directory(directory)
     docs.prepare(directory)
     assert not (directory / "context.json").exists()
     if (directory / "intent.json").exists():
@@ -487,14 +509,70 @@ def test_preserve_edit_between_recovery_and_write(release, service, monkeypatch)
     assert len(service.writes) == len(service.pushes) == 1
 
 
-def test_preserve_more_verified_work(release, service, monkeypatch):
-    pr = pending()
-    body = "- `repair` — Passed\n\n## Pending\n\nRetry"
-    pr["body"] = docs.marker(pr["head"]["sha"], body) + "\n" + body
-    release[1].append(pr)
-    run(release, monkeypatch, None)
+def setup_fix(key):
+    return edit(key, "README.md", "old API", "Run setup before the released API")
+
+
+@pytest.mark.parametrize(
+    "proposals",
+    [None, [edit("repair", "README.md", "old API", "Unrelated prose")]],
+    ids=["missing", "replaced"],
+)
+def test_preserve_more_verified_work(release, service, monkeypatch, proposals):
+    pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
+    before = docs.snapshot(pr)
+    _, results = run(release, monkeypatch, proposals)
+    if proposals:
+        assert results["repair"]["status"] == "passed"
+    assert docs.snapshot(pr) == before and service.head == before["head"]
     assert not service.pushes and not service.writes
     assert not (release[0] / "intent.json").exists()
+    assert "drop verified changes" in (release[0].parent / "summary").read_text()
+
+
+def test_refresh_renamed_fix_with_more_material(release, service, monkeypatch):
+    pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
+    run(
+        release,
+        monkeypatch,
+        [
+            setup_fix("setup"),
+            edit("more", "README.md", "released API", "released API\nSee the new lesson."),
+            new_lesson(),
+        ],
+    )
+    assert service.pushes == [pr["head"]["sha"]]
+    assert service.writes == [("PATCH", pr["body"])]
+    assert "`setup`" in pr["body"] and "`repair`" not in pr["body"]
+    assert "Run setup before the released API\nSee the new lesson." in git("show", "HEAD:README.md")
+    assert Path(PAGE).exists()
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "expired", "duplicate", "head", "release", "base", "title"]
+)
+def test_preserve_unverifiable_draft(release, service, monkeypatch, change):
+    directory, _ = release
+    pr = published_draft(release, service, monkeypatch, [setup_fix("repair")])
+    archive = directory.parent / "intent.zip"
+    if change == "missing":
+        archive.unlink()
+    elif change == "expired":
+        service.expired = True
+    elif change == "duplicate":
+        service.duplicates = 2
+    elif change == "title":
+        pr["title"] = "Reviewer title"
+    else:
+        with zipfile.ZipFile(archive) as prior:
+            intent = json.loads(prior.read("intent.json"))
+        intent[change] = "a" * 40
+        with zipfile.ZipFile(archive, "w") as revised:
+            revised.writestr("intent.json", json.dumps(intent))
+    docs.prepare(directory)
+    assert "Cannot verify publisher intent" in (directory.parent / "summary").read_text()
+    assert not (directory / "context.json").exists() and not (directory / "intent.json").exists()
+    assert not service.pushes and not service.writes
 
 
 def test_wrong_release_fails_before_drafting(release, monkeypatch):
