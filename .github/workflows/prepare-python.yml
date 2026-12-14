@@ -1,0 +1,83 @@
+name: Prepare Python release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional X.Y.Z override (blank keeps the current candidate or suggestion)
+        type: string
+        required: false
+
+permissions: {}
+concurrency:
+  group: prepare-python
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact-id }}
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Collect Python evidence and schema
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.python_release.prepare prompt "$RUNNER_TEMP/python-release"
+      - uses: openai/codex-action@v1
+        if: env.HAS_KEY == 'true'
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: read-only
+          prompt-file: ${{ runner.temp }}/python-release/prompt.txt
+          output-schema-file: ${{ runner.temp }}/python-release/schema.json
+          output-file: ${{ runner.temp }}/python-release/draft.json
+      - uses: actions/upload-artifact@v7
+        if: env.HAS_KEY == 'true'
+        id: save
+        with:
+          name: python-draft-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/python-release/draft.json
+          if-no-files-found: error
+
+  prepare:
+    needs: draft
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        if: needs.draft.outputs.artifact != ''
+        continue-on-error: true
+        with:
+          artifact-ids: ${{ needs.draft.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/python-release
+      - name: Recollect evidence on main, validate prose and paths, and update the release PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          work="$RUNNER_TEMP/python-release"
+          python -m scripts.python_release.prepare review "$work" --version "$VERSION" > /dev/null
+          cat "$work/preview.md" >> "$GITHUB_STEP_SUMMARY"
+          python -m scripts.python_release.prepare submit "$work" | tee -a "$GITHUB_STEP_SUMMARY"
