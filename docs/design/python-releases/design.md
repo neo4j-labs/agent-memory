@@ -28,8 +28,29 @@ The [release investigation](research.md) records the four recent runs, the publi
 4. Create the GitHub Release on the existing tag with the reviewed notes and those same files. A failure here should be recoverable without another PyPI upload.
 5. Update consumers that require the published version after it becomes available. Keep the production upload out of any retry of that work.
 
+## Automation options for review
+
+Today the tag starts automation. Maintainers still prepare the release, check CI, push the tag and update examples. The [0.8.0 pin update](https://github.com/neo4j-labs/agent-memory/commit/5ccaf1aacff2f29b25a68174f4a3a25839d48105) touched 95 files. The following division of work would let a maintainer choose a version and review two PRs.
+
+| Stage | Scripts and Actions | Optional AI assistance | Maintainer |
+| --- | --- | --- | --- |
+| Prepare | Collect merged changes since the preceding reachable Python tag, including mixed-language PRs touching Python. Update version fields, root lock, packaged README and changelog links. Open or refresh one release PR. | Compare the diff, PRs and Unreleased section. Draft highlights, migration steps and missing entries. Cite a PR or commit per claim and flag uncertainty. | Choose version, check breaking changes, edit notes and approve. |
+| Publish | Validate CI and metadata, test artifacts, upload, check hashes and create the GitHub Release using the exact reviewed notes. | None. | Push the tag unless automatic tagging is selected. |
+| Follow up | After verifying PyPI, update known install pins and ranges, regenerate dependent locks and Docker requirements and run affected checks. Open one draft PR per version. | Compare the tagged API with the examples and docs. Propose targeted changes for outdated calls and prose, identifying the evidence for each. | Review the diff and unresolved items, then merge. |
+
+### One workflow with two entry points
+
+A [repository skill](https://learn.chatgpt.com/docs/build-skills) such as `$python-release prepare X.Y.Z` could run locally for an interactive preview, edits and retries. A maintainer could also start preparation from the Actions UI. Both should use the same version logic, evidence collection, notes template and checks. A local skill alone requires someone to invoke it. An Actions job can start the follow-up automatically after successful publication.
+
+For hosted drafts, the [Codex GitHub Action](https://learn.chatgpt.com/docs/github-action) can return structured output using an OpenAI API key configured for the job. An alternative is [GitHub Agentic Workflows](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-github-agentic-workflows) with a supported provider and declared PR outputs. Confirm organization access and billing before selecting a provider.
+
+Keep drafting separate from jobs with write or publishing permissions. Treat PR text as data. Validate proposed paths, citations and changes in a separate job before committing to a PR branch. Restrict edits to reviewed targets, protect historical references and avoid silently changing tests to fit a draft. Surface failed checks to reviewers. A rerun should preserve maintainer edits and avoid duplicate PRs. If AI is unavailable, keep the changelog-based preview, mechanical updates and a review checklist. A failed follow-up can be retried independently.
+
+If merge triggers tagging, explicitly dispatch publication against the verified tag or coordinate it in the same run. [GitHub's event rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) suppress push triggers from the default workflow token. PRs opened with that token may also require a maintainer to approve CI.
+
 ## Open decisions
 
+- Should AI drafting run through a local skill, in GitHub Actions, or both? Which provider can this organization use for hosted runs?
 - Should a maintainer push the tag after a generated release PR, should merging that PR trigger publication, or should preparation stay manual?
 - Should notes use curated highlights, a filtered list of Python PRs and contributors, or both?
 - Is the authorized release action sufficient, or should a reviewer also approve the PyPI deployment?
