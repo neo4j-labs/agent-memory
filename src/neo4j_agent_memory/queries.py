@@ -1993,11 +1993,11 @@ class ReconcileGds:
 # $observations rows: {id, props}. An id that belongs to another conversation matches no row.
 OBSERVATION_WRITE = _stage(
     "MATCH (c:Conversation {id: $conversationId}) "
-    "SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c "
     "UNWIND $observations AS row "
     "MERGE (o:Observation {id: row.id}) "
     "ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now "
     "WITH c, o, row WHERE <<derived_observation>>o.conversationId = c.id "
+    "SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 "
     f"{identity.update('o', 'Observation', row=True)}"
     "SET o += row.props "
     "MERGE (c)-[:HAS_OBSERVATION]->(o)", write=True

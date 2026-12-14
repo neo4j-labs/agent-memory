@@ -24,7 +24,7 @@ COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "re
 GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
-            "leaderTraceId", "provenanceJson", "summaryGeneration"}
+            "leaderTraceId", "provenanceJson", "summaryGeneration", "summaryInputs"}
 
 
 def require(test: Any, detail: str) -> None:
