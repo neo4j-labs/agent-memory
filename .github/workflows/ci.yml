@@ -1,4 +1,4 @@
-# The suites on embedded Relate, one job per suite, in parallel. No Neo4j: each
+# The suites on embedded Relate run in parallel, with two shards for the library. No Neo4j: each
 # job points NAM_TEST_NEO4J_URI at a closed port, so the Neo4j half of a suite
 # skips by design, and check_junit.py fails the job on any other skip or when
 # the Relate half did not run (see .github/scripts/run_suite.sh). The langchain
@@ -24,19 +24,29 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to a pull request cancels the older run; runs on main are never cancelled.
-  group: ci-relate-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Keep only the newest run for each PR and for pushes to the development branch.
+  group: >-
+    ci-relate-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
+    || (github.event_name == 'push' && github.ref == 'refs/heads/v1.0-graphrag-gds' && 'v1.0-graphrag-gds')
+    || github.run_id }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request'
+    || (github.event_name == 'push' && github.ref == 'refs/heads/v1.0-graphrag-gds') }}
 
 jobs:
   relate:
-    name: relate / ${{ matrix.suite }}
+    name: relate / ${{ matrix.shard && format('library (shard {0})', matrix.shard) || matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: [library, tck, langchain, pydantic-ai, examples]
+        suite: [tck, langchain, pydantic-ai, examples]
+        include:
+          - suite: library
+            shard: 1
+          - suite: library
+            shard: 2
     env:
       UV_PYTHON: "3.13"
     steps:
@@ -53,9 +63,44 @@ jobs:
           enable-cache: true
           cache-suffix: relate-${{ matrix.suite }}
       - name: ${{ matrix.suite }} on embedded Relate
+        if: matrix.suite != 'library'
         env:
           SUITE: ${{ matrix.suite }}
         run: .github/scripts/run_suite.sh "$SUITE" relate
+      - name: Library shard on embedded Relate
+        if: matrix.suite == 'library'
+        env:
+          NAM_CI_SHARD_INDEX: ${{ matrix.shard }}
+          NAM_CI_SHARD_COUNT: "2"
+        run: .github/scripts/run_suite.sh library relate
+      - name: Upload library shard results
+        if: ${{ !cancelled() && matrix.suite == 'library' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-library-relate-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/junit-library-relate.xml
+            ${{ runner.temp }}/library-relate-shard.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  relate-library-coverage:
+    name: relate / library coverage
+    needs: relate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-library-relate-shard-*
+          path: ${{ runner.temp }}/relate-library-shards
+      - name: Check every library test was reported exactly once
+        run: python3 .github/scripts/library_shards.py relate 2 "$RUNNER_TEMP/relate-library-shards"
 
   # The documentation site (docs/, built with Antora; docs/README.md). Builds it as a reader
   # would get it, failing on any Antora warning or broken cross-reference, checks the built
