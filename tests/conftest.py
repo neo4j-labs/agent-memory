@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -108,12 +109,14 @@ async def open_neo4j(*, reuse_schema: _Neo4jSchema | None = None) -> Neo4jStore:
 
 @asynccontextmanager
 async def open_store(
-    backend_name: str, tmp_path: Path, *, reuse_schema: _Neo4jSchema | None = None,
+    backend_name: Literal["neo4j", "relate"], tmp_path: Path, *, reuse_schema: _Neo4jSchema | None = None,
 ) -> AsyncIterator[Neo4jStore | RelateStore]:
     if backend_name == "neo4j":
         backend = await open_neo4j(reuse_schema=reuse_schema)
-    else:
+    elif backend_name == "relate":
         backend = await RelateStore.open(tmp_path / "store.rl")
+    else:
+        raise ValueError(f"unsupported test backend: {backend_name!r}")
     try:
         yield backend
     finally:

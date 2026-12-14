@@ -1,8 +1,22 @@
-"""The opt-in fixture resets graph data and falls back to a full wipe after schema changes."""
+"""The test store fixtures select a backend and safely reuse a compatible Neo4j schema."""
 
-from conftest import _neo4j_schema, open_neo4j
+import pytest
+
+import conftest
+from conftest import _neo4j_schema, open_neo4j, open_store
 from neo4j_agent_memory import setup
 from neo4j_agent_memory.schema.manager import _await_indexes
+
+
+async def test_open_store_rejects_unknown_backend(tmp_path, monkeypatch):
+    async def fail_if_opened(*args, **kwargs):
+        pytest.fail("an unsupported backend must be rejected before opening a store")
+
+    monkeypatch.setattr(conftest, "open_neo4j", fail_if_opened)
+    monkeypatch.setattr(conftest.RelateStore, "open", fail_if_opened)
+    with pytest.raises(ValueError, match="unsupported test backend: 'ne04j'"):
+        async with open_store("ne04j", tmp_path):
+            pytest.fail("an unsupported backend must not yield a store")
 
 
 async def test_schema_reuse_clears_data_and_refuses_drift(neo4j_store, config):
