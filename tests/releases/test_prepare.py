@@ -155,7 +155,13 @@ def test_actions_fallback(history, github, monkeypatch, tmp_path, draft):
 
 @pytest.mark.parametrize(
     "retry, edited",
-    [(None, False), ("not JSON", False), ("not JSON", True), ("{}", True)],
+    [
+        pytest.param(None, (), id="missing"),
+        pytest.param("not JSON", (), id="neither"),
+        pytest.param("not JSON", (NOTES,), id="notes-only"),
+        pytest.param("{}", (CHANGELOG,), id="changelog-only"),
+        pytest.param(None, (CHANGELOG, NOTES), id="both"),
+    ],
 )
 def test_failed_redraft_updates_existing_pr(history, github, monkeypatch, tmp_path, retry, edited):
     first = tmp_path / "first"
@@ -167,7 +173,11 @@ def test_failed_redraft_updates_existing_pr(history, github, monkeypatch, tmp_pa
     assert "New parser." in read(CHANGELOG)
 
     if edited:
-        commit("Edit highlights", {NOTES: read(NOTES).replace("Parse files.", "Parse CSV.")})
+        edits = {
+            NOTES: read(NOTES).replace("Parse files.", "Parse CSV."),
+            CHANGELOG: read(CHANGELOG).replace("New parser.", "New CSV parser."),
+        }
+        commit("Edit release prose", {path: edits[path] for path in edited})
         git("push", "origin", f"HEAD:{prepare.REF}")
     if retry is not None:
         (tmp_path / "draft.json").write_text(retry)
@@ -176,16 +186,42 @@ def test_failed_redraft_updates_existing_pr(history, github, monkeypatch, tmp_pa
     record = json.loads(read(RECORD))
     assert record["base_sha"] == history["base_sha"]
     assert record["draft"] is None
-    assert history["unreleased"] in read(CHANGELOG)
+    assert record["manual_notes"] == (NOTES in edited)
+    assert record["manual_changelog"] == (CHANGELOG in edited)
+    assert ("New CSV parser." if CHANGELOG in edited else history["unreleased"]) in read(CHANGELOG)
+    assert ("Parse CSV." if NOTES in edited else "Feature 0") in read(NOTES)
     preview = (tmp_path / "preview.md").read_text()
     assert "Fallback" in preview
-    if edited:
-        assert "Parse CSV." in preview and "Maintainer edits preserved" in preview
-    else:
-        assert "Feature 0" in preview and "Parse files." not in preview
+    assert ("Maintainer edits preserved" in preview) == bool(edited)
     run(monkeypatch, "submit", tmp_path)
     assert len(github) == 2
     assert preview in github[1]["body"] and "- [ ] Check breaking changes" in github[1]["body"]
+
+    git("switch", "--detach", history["base_sha"])
+    recovered = tmp_path / "recovered"
+    run(monkeypatch, "prompt", recovered)
+    draft = response(history)
+    draft["changelog"][0]["text"] = "Added a file parser."
+    draft["highlights"][0]["text"] = "Read files."
+    source = history["changes"][1]["url"]
+    draft["major_features"] = [{"text": "Document parsing fixes.", "evidence": [source]}]
+    (recovered / "draft.json").write_text(json.dumps(draft))
+    run(monkeypatch, "review", recovered, "--version", "1.0.0")
+    record = json.loads(read(RECORD))
+    assert record["base_sha"] == history["base_sha"]
+    assert record["draft"] == draft
+    assert ("New CSV parser." if CHANGELOG in edited else "Added a file parser.") in read(CHANGELOG)
+    assert ("Parse CSV." if NOTES in edited else "Read files.") in read(NOTES)
+    assert "Feature 0" not in read(CHANGELOG) and "Feature 0" not in read(NOTES)
+    assert "==1.0.0" in read(NOTES) and "Ada, Grace" in read(NOTES)
+    preview = (recovered / "preview.md").read_text()
+    assert "Fallback" not in preview
+    assert ("Maintainer edits preserved" in preview) == bool(edited)
+    assert f"Document parsing fixes. [source]({source})" in preview
+    run(monkeypatch, "submit", recovered)
+    assert len(github) == 3
+    assert preview in github[-1]["body"]
+    assert github[-1]["title"] == "Release Python 1.0.0"
 
 
 def test_reject_changed_paths_and_concurrent_updates(github, monkeypatch, tmp_path):
