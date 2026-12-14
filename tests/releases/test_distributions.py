@@ -1,0 +1,177 @@
+"""Distribution and PyPI gates. All index responses are fixtures."""
+
+import hashlib
+import json
+import subprocess
+import sys
+import tomllib
+from unittest.mock import Mock
+
+import pytest
+
+from scripts.python_release import distributions as dist
+from scripts.python_release import pypi
+
+VERSION = "1.2.3"
+IDENTITY = {
+    "version": VERSION,
+    "tag": f"python-v{VERSION}",
+    "sha": "a" * 40,
+    "pr": 14,
+    "notes_sha256": "b" * 64,
+    "run_id": "15",
+}
+FILES = {name: hashlib.sha256(name.encode()).hexdigest() for name in dist.filenames(VERSION)}
+PARTIAL = dict(list(FILES.items())[:1])
+RECORD = dict(IDENTITY, files=FILES)
+ABSENT = (404, b'{"message": "Not Found"}')
+
+
+def index(files=FILES, *, project=dist.PROJECT, version=VERSION):
+    urls = [
+        {
+            "filename": name,
+            "digests": {"sha256": digest},
+            "url": f"https://files.pythonhosted.org/packages/{name}",
+        }
+        for name, digest in files.items()
+    ]
+    return 200, json.dumps({"info": {"name": project, "version": version}, "urls": urls}).encode()
+
+
+@pytest.fixture
+def get(monkeypatch):
+    stub = Mock()
+    monkeypatch.setattr(pypi, "_get", stub)
+    monkeypatch.setattr(pypi.time, "sleep", Mock())
+    return stub
+
+
+@pytest.mark.parametrize(
+    ("response", "state"),
+    [
+        (ABSENT, "absent"),
+        (index(), "match"),
+        (index(PARTIAL), "partial"),
+        (index({}), "partial"),
+        (index(dict.fromkeys(FILES, "1" * 64)), "conflict"),
+        (index(dict(FILES, extra="c" * 64)), "conflict"),
+        (index(project="other"), "unknown"),
+        (index(version="0.0.1"), "unknown"),
+        ((404, b"<html>not found</html>"), "unknown"),
+        ((200, b"{}"), "unknown"),
+        ((200, b"broken"), "unknown"),
+        ((503, b"busy"), "unknown"),
+    ],
+)
+def test_index_states(get, response, state):
+    get.return_value = response
+    result = pypi.reconcile(RECORD)
+    assert result["state"] == state
+    assert result["expected"] == FILES
+    assert get.call_args.args == ("pypi.org", "/pypi/neo4j-agent-memory/1.2.3/json")
+    if state == "match":
+        assert result["observed"] == FILES
+
+
+def test_missing_original_digest_stops_before_lookup(get):
+    with pytest.raises(ValueError, match="record"):
+        pypi.reconcile(dict(RECORD, files=PARTIAL))
+    get.assert_not_called()
+
+
+def test_timeout_never_authorizes_upload(get):
+    get.side_effect = TimeoutError("slow")
+    assert pypi.reconcile(RECORD)["state"] == "unknown"
+    assert get.call_count == 4
+
+
+def test_wait_for_propagation(get):
+    get.side_effect = [TimeoutError(), ABSENT, index(PARTIAL), index()]
+    assert pypi.reconcile(RECORD, after_upload=True)["state"] == "match"
+    assert get.call_count == 4
+
+
+def test_missing_after_upload_never_authorizes_another_upload(get):
+    get.return_value = ABSENT
+    assert pypi.reconcile(RECORD, after_upload=True)["state"] == "unknown"
+    assert get.call_count == 4
+
+
+def test_download_rejects_substituted_metadata_before_fetch(get, tmp_path):
+    get.return_value = index(dict.fromkeys(FILES, "1" * 64))
+    with pytest.raises(ValueError, match="Expected"):
+        pypi.download_verified(VERSION, FILES, tmp_path)
+    assert get.call_count == 1
+
+
+def test_download_only_original_bytes(get, tmp_path):
+    get.side_effect = [index(), (200, b"changed")]
+    with pytest.raises(ValueError, match="received"):
+        pypi.download_verified(VERSION, FILES, tmp_path)
+    assert not list(tmp_path.iterdir())
+    get.side_effect = [index(), *((200, name.encode()) for name in FILES)]
+    pypi.download_verified(VERSION, FILES, tmp_path)
+    dist.verify_files(tmp_path, RECORD)
+
+
+@pytest.mark.parametrize("change", ["changed", "missing", "extra", "symlink"])
+def test_verify_exact_artifacts(tmp_path, change):
+    for name in FILES:
+        (tmp_path / name).write_bytes(name.encode())
+    path = tmp_path / next(iter(FILES))
+    if change == "changed":
+        path.write_bytes(b"changed")
+    elif change == "missing":
+        path.unlink()
+    elif change == "extra":
+        (tmp_path / "extra").touch()
+    else:
+        path.unlink()
+        path.symlink_to(tmp_path / path.name)
+    with pytest.raises(ValueError, match="Expected"):
+        dist.verify_files(tmp_path, RECORD)
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "pin"),
+    [
+        ("other", VERSION, "==1.2.3"),
+        (dist.PROJECT, "0.0.1", "==1.2.3"),
+        (dist.PROJECT, VERSION, "==1.2.2"),
+        (dist.PROJECT, VERSION, ""),
+    ],
+)
+def test_bad_packaged_metadata(name, version, pin):
+    readme = (
+        "pip install neo4j-agent-memory==1.2.3\n"
+        f"uvx --from 'neo4j-agent-memory[mcp,openai]{pin}' neo4j-agent-memory mcp"
+    )
+    with pytest.raises(ValueError):
+        dist.check_metadata(f"Name: {name}\nVersion: {version}\n\n{readme}", VERSION, readme)
+
+
+def test_build_and_validate_both_distributions(tmp_path):
+    """Build real archives and install them in separate, disposable environments."""
+    version = tomllib.loads((dist.ROOT / "pyproject.toml").read_text())["project"]["version"]
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dist.ROOT, text=True).strip()
+    identity = dict(IDENTITY, sha=head, tag=f"python-v{version}", version=version)
+    directory = tmp_path / "dist"
+    path = tmp_path / "record.json"
+    options = ["--record", path, "--dist", directory]
+    for key, value in identity.items():
+        options.extend(["--" + key.replace("_", "-"), str(value)])
+    module = [sys.executable, "-m", "scripts.python_release.distributions"]
+    result = subprocess.run(
+        [*module, "build", *options], cwd=dist.ROOT, text=True, stderr=subprocess.PIPE
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count(f"Verified {version} at ") == 2
+    record = json.loads(path.read_text())
+    assert record == dict(identity, files=record["files"])
+    assert record["files"].keys() == dist.filenames(version)
+    subprocess.run([*module, "validate", *options], cwd=dist.ROOT, check=True)
+    record["notes_sha256"] = "c" * 64
+    path.write_text(json.dumps(record))
+    result = subprocess.run([*module, "validate", *options], cwd=dist.ROOT)
+    assert result.returncode != 0
