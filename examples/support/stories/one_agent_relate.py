@@ -1,7 +1,7 @@
 """The story of `01-one-agent-relate.ipynb`: an Acme Cloud support agent helps Dana (user id `dana`),
-platform lead at Northwind Labs, over three conversations three weeks apart. Northwind Labs' database
+platform lead at Northwind Labs, over three conversations in three weeks. Northwind Labs' database
 plan changes between the first and the second. The agent diagnoses connection problems four times with
-the same three tools, and those runs become a skill.
+up to three tools, and those runs become a skill.
 
 - `USER`, `START` and `day()`: the user id and the story's clock (2026-11-02 09:00 UTC is day 0).
 - `CONVERSATIONS`: the three support tickets, each a `Ticket` whose messages are two minutes apart.
@@ -109,13 +109,15 @@ class RunStep:
 
 @dataclass(frozen=True)
 class Run:
-    """One run of a task by the support agent, filed under the conversation it served."""
+    """One run of a task by the support agent, filed under the conversation it served, at the time
+    `at` it ran."""
 
     conversation_id: str
     task: str
     steps: tuple[RunStep, ...]
     outcome: str
     success: bool
+    at: datetime
 
 
 def _plan(customer: str, result: Any, status: str = "success") -> RunStep:
@@ -134,22 +136,22 @@ RUNS: tuple[Run, ...] = (
         _metrics("northwind", {"connections": 100, "pooler": False}),
         RunStep("Find the fix", "search the knowledge base", "search_kb", {"q": "too many connections"},
                 ["KB-221 Enable PgBouncer"], "success"),
-    ), "Enabled PgBouncer; the errors stopped", True),
+    ), "Enabled PgBouncer; the errors stopped", True, day(0, 9, 15)),
     Run("ticket-117", "Diagnose connection timeouts on Acme Postgres for Northwind Labs", (
         _plan("northwind", {"plan": "Premium", "max_connections": 500}),
         _metrics("northwind", {"connections": 180, "pooler": True, "peak": "02:00"}),
         RunStep("Find guidance on pool size", "search the knowledge base", "search_kb",
                 {"q": "pgbouncer pool size timeouts"}, ["KB-305 Sizing PgBouncer pools"], "success"),
-    ), "Raised the pool size to 200; the timeouts are resolved", True),
+    ), "Raised the pool size to 200; the timeouts are resolved", True, day(9, 9, 15)),
     Run("ticket-118", "Diagnose connection errors on Acme Postgres for Contoso", (
         _plan("contoso", {"plan": "Standard", "max_connections": 100}),
         _metrics("contoso", {"connections": 97}),
         RunStep("Find the fix", "search the knowledge base", "search_kb", {"q": "too many connections"},
                 ["KB-221 Enable PgBouncer"], "success"),
-    ), "Enabled PgBouncer for Contoso", True),
+    ), "Enabled PgBouncer for Contoso", True, day(9, 14)),
     Run("ticket-119", "Diagnose connection errors on Acme Postgres for Fabrikam", (
         _plan("fabrikam", None, "error"),
-    ), "Could not read the plan; escalated", False),
+    ), "Could not read the plan; escalated", False, day(10, 11)),
 )
 
 QUESTION = "Northwind Labs has connection errors again on Acme Postgres. What should I check?"

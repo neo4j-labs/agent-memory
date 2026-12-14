@@ -166,3 +166,4 @@ Or go further on your own:
 * See what a fuller memory looks like as a graph, and query it yourself: xref:how-to/query-with-cypher.adoc[].
 * Learn why only this much is on by default: xref:explanation/defaults.adoc[].
 * Look up every value you can configure: xref:reference/configuration.adoc[].
+* Follow one support agent's memory from its messages to facts that change, recorded runs, a skill and context at several budgets: the notebook `examples/01-one-agent-relate.ipynb` in your checkout of the repository runs on embedded Relate, with stand-in models and no key.
