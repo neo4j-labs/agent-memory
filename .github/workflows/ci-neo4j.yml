@@ -1,16 +1,10 @@
-# The Neo4j-with-GDS half: every suite that has a Neo4j half, in sequence, against
-# one throwaway Neo4j 2026.10.2 with GDS in a service container, with
-# NAM_TEST_REQUIRE_NEO4J=1 so an unreachable database fails instead of skipping.
-# Suites run one after another: two suites sharing one database corrupt each
-# other's results.
-# The last step runs the notebooks in examples/ on the stand-in models, the
-# Neo4j ones against this database.
+# Each library shard gets its own Neo4j with GDS service. The compliance kit,
+# adapters and example notebooks run in sequence on a fourth service. All jobs
+# set NAM_TEST_REQUIRE_NEO4J=1 so an unreachable database fails the tests.
 #
-# Runs on every push to main or v1.0-graphrag-gds, from nightly.yml (nightly and
-# on demand), and on a pull request into either branch that carries the label
-# `ci:neo4j` (pull requests run on embedded
-# Relate only unless opted in). On a pull request without the label the job is
-# skipped. CI is advisory: no branch protection requires it.
+# Runs on pushes to main or v1.0-graphrag-gds, from nightly.yml, and on pull
+# requests into either branch carrying the `ci:neo4j` label. Without the
+# label, the Neo4j jobs are skipped. CI is advisory.
 name: CI Neo4j
 
 on:
@@ -27,18 +21,24 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to a pull request cancels the older run; runs on main are never cancelled.
-  group: ci-neo4j-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Supersede older runs for this PR or development branch.
+  group: >-
+    ci-neo4j-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
+    || (github.event_name == 'push' && github.ref == 'refs/heads/v1.0-graphrag-gds' && 'v1.0-graphrag-gds')
+    || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/v1.0-graphrag-gds') }}
 
 jobs:
   neo4j:
-    name: neo4j-gds (suites in sequence)
+    name: neo4j-gds / ${{ matrix.shard != 0 && format('library shard {0}/3', matrix.shard) || 'compliance kit, adapters and notebooks' }}
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:neo4j')
     runs-on: ubuntu-24.04
-    # The four suites already took 75 minutes before curation, sync and
-    # CLI transfers. The library recreates the schema for each Neo4j case.
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Zero runs the other suites on a separate service.
+        shard: [1, 2, 3, 0]
     services:
       neo4j:
         image: neo4j:2026.10.2-community
@@ -103,6 +103,7 @@ jobs:
       # The two transfer tests exercise the published command against
       # this job's Query API. The Python wheel alone has no CLI.
       - name: Install the pinned Relate CLI for direct transfer tests
+        if: matrix.shard != 0
         timeout-minutes: 4
         shell: bash
         run: |
@@ -116,18 +117,49 @@ jobs:
           chmod +x relate
           ./relate --version
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Library suite (Neo4j and Relate)
+      - name: Library shard (Neo4j and Relate)
+        if: matrix.shard != 0
+        env:
+          NAM_CI_SHARD_INDEX: ${{ matrix.shard }}
+          NAM_CI_SHARD_COUNT: "3"
         run: .github/scripts/run_suite.sh library neo4j
+      - name: Upload library shard results
+        if: ${{ !cancelled() && matrix.shard != 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-library-neo4j-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/junit-library-neo4j.xml
+            ${{ runner.temp }}/library-neo4j-shard.json
+          if-no-files-found: error
+          overwrite: true
       - name: Compliance kit on Neo4j
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 0 }}
         run: .github/scripts/run_suite.sh tck neo4j
       - name: LangChain adapter (Neo4j and Relate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 0 }}
         run: .github/scripts/run_suite.sh langchain neo4j
       - name: Pydantic AI adapter (Neo4j and Relate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 0 }}
         run: .github/scripts/run_suite.sh pydantic-ai neo4j
       - name: Example notebooks (Neo4j and Relate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 0 }}
         timeout-minutes: 20
         run: .github/scripts/run_suite.sh examples neo4j
+
+  library-coverage:
+    name: neo4j-gds / library coverage
+    needs: neo4j
+    if: ${{ !cancelled() && needs.neo4j.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-library-neo4j-shard-*
+          path: ${{ runner.temp }}/neo4j-library-shards
+      - name: Check that all library tests reported exactly once
+        run: python3 .github/scripts/library_shards.py neo4j 3 "$RUNNER_TEMP/neo4j-library-shards"
