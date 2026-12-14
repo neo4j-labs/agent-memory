@@ -3601,7 +3601,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
@@ -3881,7 +3881,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
@@ -4160,7 +4160,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
@@ -9983,7 +9983,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
@@ -10263,7 +10263,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
@@ -10542,7 +10542,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1 SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
