@@ -46,14 +46,22 @@ def test_release_pins(tmp_path, monkeypatch, version, cap):
         "examples/demo/package.json",
     ):
         write(root / path, "neo4j-agent-memory==0.8.0")
-    for path in (
+    expectations = {
         "tests/docs/test_core_python_tutorials.py",
         "tests/examples/_manifests.py",
-        "tests/examples/test_manifest_pins.py",
         "tests/examples/test_claude_code_team_memory_example.py",
         "tests/examples/test_support_desk_agent_example.py",
-    ):
+    }
+    for path in expectations:
         write(root / path, (ROOT / path).read_text())
+    # Start from the fixture release even when the checkout already pins the target.
+    update_pins(root, "0.8.0")
+
+    samples = "tests/examples/test_manifest_pins.py"
+    original = (ROOT / samples).read_bytes()
+    renamed = original.replace(b"test_rejects_a_stale_floor", b"test_rejects_an_old_pin")
+    assert renamed != original
+    (root / samples).write_bytes(renamed)
     for advisor in (AWS, GOOGLE):
         backend = root / advisor / "backend"
         write(
@@ -76,8 +84,22 @@ neo4j-agent-memory={path="../../../..",editable=true}
     )
 
     stale = update_pins(root, version, check=True)
+    assert set(stale) == {
+        *expectations,
+        "README.md",
+        "examples/demo/main.py",
+        "docs/modules/ROOT/pages/tutorials/demo.adoc",
+        str(DOCKER),
+        *(
+            str(advisor / "backend" / name)
+            for advisor in (AWS, GOOGLE)
+            for name in ("pyproject.toml", "uv.lock")
+        ),
+    }
     assert "0.8.0" in example.read_text()
+    assert (root / samples).read_bytes() == renamed
     assert update_pins(root, version) == stale
+    assert (root / samples).read_bytes() == renamed
     assert (root / "README.md").read_text() == f"pip install neo4j-agent-memory=={version}\n"
     assert (
         guide.read_text()
@@ -85,10 +107,9 @@ neo4j-agent-memory={path="../../../..",editable=true}
         + f"assert version('neo4j-agent-memory') == '{version}'\nSDK {version} import verified\n"
     )
     assert f">={version},<{cap}" in example.read_text()
-    assert len([p for p in stale if p.startswith("tests/")]) == 5
-    assert all(
-        "README-pypi" not in p and "index.html" not in p and "package.json" not in p for p in stale
-    )
+    helper = (root / "tests/examples/_manifests.py").read_text()
+    assert f'MIN_EXAMPLE_PIN = "{version}"' in helper
+    assert f'EXPECTED_CAP_HINT = "<{cap}"' in helper
     for advisor in (AWS, GOOGLE):
         lock = (root / advisor / "backend/uv.lock").read_text()
         assert f'name = "neo4j-agent-memory"\nversion = "{version}"' in lock
@@ -99,14 +120,16 @@ neo4j-agent-memory={path="../../../..",editable=true}
     assert not update_pins(root, version)
     for path in ("tests/__init__.py", "tests/examples/__init__.py"):
         write(root / path, "")
-    write(
-        root / "examples/nams-quickstart/requirements.txt", f"neo4j-agent-memory>={version},<{cap}"
-    )
-    subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "tests/examples/test_manifest_pins.py"],
-        cwd=root,
-        check=True,
-    )
+    manifest = root / "examples/nams-quickstart/requirements.txt"
+    write(manifest, f"neo4j-agent-memory>={version},<{cap}")
+    sweep = [sys.executable, "-m", "pytest", "-q", samples]
+    subprocess.run(sweep, cwd=root, check=True)
+    write(manifest, f"neo4j-agent-memory>=0.8.0,<{cap}")
+    rejected = subprocess.run(sweep, cwd=root, capture_output=True, text=True)
+    assert rejected.returncode == 1, rejected.stdout + rejected.stderr
+    assert "examples/nams-quickstart/requirements.txt" in rejected.stdout
+    assert f"below the current floor {version}" in rejected.stdout
+    assert update_pins(root, version) == ["examples/nams-quickstart/requirements.txt"]
     write(example, "neo4j-agent-memory>=0.8.0,<0.9")
     assert update_pins(root, version, check=True) == ["examples/demo/main.py"]
     lock = AWS / "backend/uv.lock"
