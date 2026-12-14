@@ -217,6 +217,46 @@ def test_reject_mixed_install_options(pin):
             pin_readme(readme, "0.9.1")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        'pip install --upgrade \\\n  "neo4j-agent-memory[nams]{pin}" other==0.7.0',
+        "uvx --from='neo4j-agent-memory[mcp,openai]{pin}' neo4j-agent-memory mcp",
+        'uvx --isolated  --from "neo4j-agent-memory{pin}" neo4j-agent-memory mcp',
+    ],
+    ids=["continued-pip", "uvx-equals", "uvx-options"],
+)
+def test_logical_install_pins(command):
+    valid = "pip install neo4j-agent-memory==0.9.1\n"
+    headers = f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n"
+    stale = valid + command.format(pin="==0.7.0")
+    with pytest.raises(ValueError, match="current install"):
+        dist.check_metadata(headers + stale, "0.9.1", stale)
+
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == valid + command.format(pin="==0.9.1")
+    assert pin_readme(prepared, "0.9.1") == prepared
+    dist.check_metadata(headers + prepared, "0.9.1", prepared)
+
+    for pin in ("", ">=0.7.0"):
+        invalid = valid + command.format(pin=pin)
+        with pytest.raises(ValueError, match="exact"):
+            pin_readme(invalid, "0.9.1")
+        with pytest.raises(ValueError, match="exact"):
+            dist.check_metadata(headers + invalid, "0.9.1", invalid)
+
+
+def test_historical_continued_install():
+    command = "uvx --isolated \\\n  --from neo4j-agent-memory==0.7.0 neo4j-agent-memory"
+    history = "Previously \\\n  " + command + "\n"
+    unrelated = "uvx --from other==0.7.0 neo4j-agent-memory\n"
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(history + unrelated, "0.9.1")
+    assert pin_readme(history + unrelated + command, "0.9.1") == (
+        history + unrelated + command.replace("0.7.0", "0.9.1")
+    )
+
+
 def test_previously_is_not_a_current_install():
     history = "Previously `pip install neo4j-agent-memory==0.9.1`"
     with pytest.raises(ValueError, match="Missing current install"):

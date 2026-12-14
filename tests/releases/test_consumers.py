@@ -30,8 +30,23 @@ def test_historical_install_commands(tmp_path, prefix):
     history = f"{prefix} `{command}`\n"
     readme = tmp_path / "README.md"
     readme.write_text(history + command)
+    guide = tmp_path / "docs/modules/ROOT/pages/setup.adoc"
+    instructions = [
+        "Install Python 0.7.0",
+        "Use the published Python 0.7.0 package",
+        "assert version('neo4j-agent-memory') == '0.7.0'",
+        "SDK 0.7.0 import verified",
+        'pip install --upgrade \\\n  "neo4j-agent-memory[nams]==0.7.0"',
+    ]
+    historical = "".join(f"{prefix} {line}\n" for line in instructions)
+    historical = historical.replace("\n", "\r\n")
+    current = "\n".join(instructions)
+    write(guide, historical + current)
+
     update_pins(tmp_path, "0.9.1")
     assert readme.read_text() == history + command.replace("0.7.0", "0.9.1")
+    assert guide.read_bytes() == (historical + current.replace("0.7.0", "0.9.1")).encode()
+    assert not update_pins(tmp_path, "0.9.1")
 
 
 @pytest.mark.parametrize(("version", "cap"), [("0.9.0", "0.10"), ("0.8.1", "0.9")])
