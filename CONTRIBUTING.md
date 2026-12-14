@@ -235,8 +235,8 @@ This project uses GitHub Actions for continuous integration and deployment.
 | **TypeScript E2E** (`e2e-typescript.yml`) | Push, PR, nightly | Run TypeScript SDK e2e suite against live NAMS sandbox (uses `MEMORY_API_KEY` secret) |
 | **Prepare Python release** (`prepare-python.yml`) | Manual dispatch on `main` | Open or refresh the release PR |
 | **Tag reviewed Python release** (`merge-python.yml`) | Merged release PR | Create the tag, require exact Python CI and dispatch publication |
-| **Publish Python** (`publish-python.yml`) | Verified dispatch on the release tag | Build, request approval, publish to PyPI and finish the GitHub Release |
-| **Draft Python release docs** (`docs-python.yml`) | Called after verification or dispatched on `main` | Prepare one draft docs and examples PR |
+| **Publish Python** (`publish-python.yml`) | Verified dispatch on the release tag | Build, request approval, publish to PyPI and verify the upload before GitHub and docs completion |
+| **Draft Python release docs** (`docs-python.yml`) | Called only by Publish Python after verification | Prepare one draft docs and examples PR against current `main` |
 | **Publish TypeScript** (`publish-typescript.yml`) | Git tags `typescript-v*` | Build and publish to npm with provenance |
 | **Publish NAMS AI provider** (`publish-nams-ai-provider.yml`) | Git tags `nams-ai-provider-v*` | Type-check, test, build and publish `@neo4j-labs/nams-ai-provider` to npm with provenance, then create a GitHub Release |
 | **TypeDoc** (`docs-typedoc.yml`) | Push to `main` (TS docs paths) | Regenerate TypeDoc API reference into `docs/modules/ROOT/attachments/api/typescript/`, commit to `main`, and dispatch the labs-pages docs rebuild |
@@ -401,11 +401,12 @@ gh workflow run publish-python.yml --ref "$TAG" -f tag="$TAG" -f sha="$SHA" \
 
 - **Confirmed absent** — use `publish` for a fresh dispatch and approval.
   A job rerun cannot authorize upload. Reuse the original retained bytes.
-- **Both files match an approved upload** — `publish` skips upload and
-  resumes completion. Use `github` or `docs` for only the affected path.
+- **Both files match an approved upload** — use `MODE=publish` to resume
+  both jobs, `MODE=github` for the GitHub Release alone or `MODE=docs` for
+  the draft PR against current `main`. All three modes skip upload and
+  verify the original files and approval receipt before making changes.
   Matching assets and completed PRs are preserved. An unedited pending
-  draft may refresh. For a docs-only retry on current main use
-  `gh workflow run docs-python.yml --ref main -f tag="$TAG" -f run_id="$ORIGINAL_PUBLISH_RUN_ID"`.
+  draft may refresh.
 - **Timeout, partial, extra or different files, conflicting tag or edited
   release** — stop and compare expected and observed data. A failed upload
   step may have transferred bytes. Let verification finish before acting.

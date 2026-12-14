@@ -67,8 +67,9 @@ def test_workflow_boundaries():
         ("github-release", "docs", "docs"),
     ):
         assert "verify" in jobs[job]["needs"] and other not in jobs[job]["needs"]
-        assert "needs.verify.result == 'success'" in jobs[job]["if"]
-        assert f"inputs.mode != '{excluded}'" in jobs[job]["if"]
+        assert jobs[job]["if"] == (
+            f"!cancelled() && needs.verify.result == 'success' && inputs.mode != '{excluded}'"
+        )
     assert jobs["docs"]["with"]["run_id"] == "${{ needs.prepare.outputs.original }}"
 
 
@@ -369,6 +370,35 @@ def test_match_without_evidence_stops(publisher):
     p.jobs["10"][1]["steps"][0]["conclusion"] = "skipped"
     with pytest.raises(ValueError, match="approved upload step"):
         p.invoke("verify")
+
+
+@pytest.mark.parametrize("mode", ["github", "docs"])
+def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
+    p = publisher
+    attempt(p, conclusion="success")
+    p.inputs["mode"] = mode
+    p.get.return_value = index()
+    assert p.invoke("prepare", "11") == {"original": "10", "previous": "10"}
+    monkeypatch.setattr(github_release, "finish", lambda *_: pytest.fail("premature write"))
+    commands = ["inspect", "verify"]
+    if mode == "github":
+        commands.append("github")
+
+    receipt = p.artifacts.pop(("10", pub.RECEIPT))
+    for command in commands:
+        with pytest.raises(ValueError, match="Expected one python-approval"):
+            p.invoke(command, "11")
+
+    p.artifacts["10", pub.RECEIPT] = receipt
+    p.reviews["10"] = [dict(REVIEW, user=dict(REVIEW["user"], id=99))]
+    for command in commands:
+        with pytest.raises(ValueError, match="Expected approval receipt"):
+            p.invoke(command, "11")
+
+    p.reviews["10"] = [REVIEW]
+    assert p.invoke("inspect", "11") == {"upload_run": "10"}
+    p.invoke("verify", "11")
+    assert len(p.builds) == 1
 
 
 def test_interrupted_upload_and_independent_completion(publisher, monkeypatch):

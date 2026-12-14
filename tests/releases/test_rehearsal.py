@@ -94,6 +94,7 @@ def test_release_rehearsal(remote, publisher, monkeypatch, tmp_path):
     print("Simulated GitHub Release with reviewed text and assets", release["assets"])
 
     server.writes.clear()
+    p.inputs["mode"] = "github"
     assert p.invoke("prepare", "11") == {"original": "10", "previous": "10"}
     assert p.invoke("inspect", "11") == {"upload_run": "10"}
     p.invoke("verify", "11")
@@ -102,7 +103,11 @@ def test_release_rehearsal(remote, publisher, monkeypatch, tmp_path):
     assert [j["name"] for jobs in p.jobs.values() for j in jobs] == ["Prepare", "Upload"]
     print("Retry skipped upload and preserved the GitHub Release")
 
-    # Preview real pin edits using the same reviewed evidence and simulated PyPI bytes.
+    # Retry docs independently with the same approved build.
+    p.inputs["mode"] = "docs"
+    assert p.invoke("prepare", "12") == {"original": "10", "previous": "10"}
+    assert p.invoke("inspect", "12") == {"upload_run": "10"}
+    p.invoke("verify", "12")
     git("tag", TAG, remote.sha)
     monkeypatch.setenv("RELEASE_TAG", TAG)
     monkeypatch.setenv("RELEASE_RUN", record["run_id"])
@@ -231,10 +236,11 @@ def test_workflow_connections():
         assert "id-token" not in job["permissions"]
     call = jobs["docs"]
     assert call["uses"] == "./.github/workflows/docs-python.yml"
-    for trigger in ("workflow_call", "workflow_dispatch"):
-        expected = triggers["docs"][trigger]["inputs"]
-        assert expected.keys() == call["with"].keys() == {"tag", "run_id"}
-        assert all(v["required"] and v["type"] == "string" for v in expected.values())
+    assert list(triggers["docs"]) == ["workflow_call"]
+    expected = triggers["docs"]["workflow_call"]["inputs"]
+    assert expected.keys() == call["with"].keys() == {"tag", "run_id"}
+    assert all(v["required"] and v["type"] == "string" for v in expected.values())
+    assert flows["docs"]["jobs"]["prepare"]["steps"][0]["with"]["ref"] == "main"
     assert call["with"]["run_id"] == "${{ needs.prepare.outputs.original }}"
     assert call["permissions"] == {"actions": "read", "contents": "write", "pull-requests": "write"}
     assert jobs["github-release"]["permissions"]["contents"] == "write"
