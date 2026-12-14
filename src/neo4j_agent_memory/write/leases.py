@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from uuid import uuid4
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.stores.base import GuardRefused
 from neo4j_agent_memory.write.cursors import cursor_id, cursor_queries
 
@@ -30,8 +30,8 @@ class LeaseFence:
     leases: FlushLeases
     claims: tuple[LeaseClaim, ...]
 
-    async def write(self, ops) -> WriteOutcome:
-        return await self.leases.commit(self.claims, ops)
+    async def write(self, ops, condition: CommitCondition | None = None) -> WriteOutcome:
+        return await self.leases.commit(self.claims, ops, condition)
 
 
 class FlushLeases:
@@ -103,17 +103,22 @@ class FlushLeases:
         claims[user] = primary
         return LeaseFence(self, tuple(claims[key] for key in sorted(claims)))
 
-    async def commit(self, claims: Sequence[LeaseClaim], ops: Sequence[tuple[str, Mapping[str, Any]]]) -> WriteOutcome:
+    async def commit(self, claims: Sequence[LeaseClaim], ops: Sequence[tuple[str, Mapping[str, Any]]],
+                     condition: CommitCondition | None = None) -> WriteOutcome:
         """Fence delayed output by the item's claims and any source claims."""
         jobs = self.memory._forget
         params = [{"recordId": claim.record, "leaseHolder": self.holder,
                    "priorErasure": claim.prior_erasure, "jobGeneration": claim.generation,
                    **jobs._key(claim.user)} for claim in claims]
+        guards = [(Q.FLUSH_GUARD_RESULT, values) for values in params]
+        if condition is not None:
+            guards.append(condition.op)
         try:
-            await jobs.guarded_write([(Q.FLUSH_GUARD_RESULT, values) for values in params], ops)
+            await jobs.guarded_write(guards, ops)
         except GuardRefused as refusal:
             if refusal.index >= 0:
-                self.held[claims[refusal.index].key] = None
+                if refusal.index < len(claims):
+                    self.held[claims[refusal.index].key] = None
                 return WriteOutcome(refusal.reason)
             # Only the dedicated refusal constraint reaches this path. A
             # subsequent read can refine the reason without hiding a write error.
@@ -125,6 +130,12 @@ class FlushLeases:
                         or current.get("generation", 0) != claim.generation):
                     self.held[claim.key] = None
                     return WriteOutcome.ERASED
+            if condition is not None:
+                for claim, values in zip(claims, params):
+                    if not await self.memory.store.read(Q.FLUSH_CLAIM_READ, values):
+                        self.held[claim.key] = None
+                        return WriteOutcome.SUPERSEDED
+                return condition.refused
             self.held.update((claim.key, None) for claim in claims)
             return WriteOutcome.SUPERSEDED
         return WriteOutcome.COMMITTED

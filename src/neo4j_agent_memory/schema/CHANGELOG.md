@@ -371,3 +371,6 @@ additions require no DDL, workspace migration, or change to NAMS. See ADRs
 Version 2 installs `write_guard_abort_key` on `WriteGuardAbort(id)`. A
 protocol-only store can use that constraint to abort an entire guarded batch.
 Refused writes leave no guard nodes behind.
+
+Conversation records track `summaryInputs` once their observations change.
+Conversation reflections check that version when committing their provenance.

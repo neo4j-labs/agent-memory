@@ -235,7 +235,7 @@ def generation_guards(calls: list[Any], recording: str) -> list[Any]:
                     ids = []
                     if recording == "default" and query == entity_batch and any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
                         ids = ["6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca", "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058"]
-                    params = {**params, "batchIds": ids}
+                    params = {**params, "batchRows": [dict(id=id_, labels=["Entity"], identifier=None, rev=None) for id_ in ids]}
                 exact.append([query, params])
             out.append(["write_batch", [[guarded, job], *exact]])
             if any(query == Q.FORGET_JOB_DELETE for query, _ in ops):

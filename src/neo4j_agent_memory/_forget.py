@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
@@ -134,7 +134,8 @@ class ForgetJobs:
         return not intent.forgotten and row.get("nextStatement") is None
 
     async def write(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *, delayed: bool,
-                    intent: _WriteIntent | None = None, fence: LeaseFence | None = None) -> WriteOutcome:
+                    intent: _WriteIntent | None = None, fence: LeaseFence | None = None,
+                    condition: CommitCondition | None = None) -> WriteOutcome:
         finished = asyncio.get_running_loop().create_future()
         writers = self._writers.setdefault(user, set())
         writers.add(finished)
@@ -153,8 +154,14 @@ class ForgetJobs:
             if hidden or user in self._active_jobs or (intent is not None and intent.forgotten):
                 return WriteOutcome.ERASED
             if fence is not None:
-                return await fence.write(ops)
-            await self.store.write_batch(ops)
+                return await fence.write(ops, condition)
+            if condition is None:
+                await self.store.write_batch(ops)
+            else:
+                try:
+                    await self.guarded_write([condition.op], ops)
+                except GuardRefused:
+                    return condition.refused
             return WriteOutcome.COMMITTED
         finally:
             writers.remove(finished)
@@ -162,9 +169,12 @@ class ForgetJobs:
             if not writers:
                 del self._writers[user]
 
-    async def erase(self, user: str, context: dict, hide_retrievals: Callable[[], None],
-                    delete: Callable[[EraseJob, dict], Awaitable[None]], *, generation: int | None = None) -> bool:
-        """Hide the user before erasing its data in resumable transactions."""
+    async def erase(self, scope: Scope, context: dict, hide_retrievals: Callable[[], None],
+                    transaction_ops, level_batches, prepare, *, generation: int | None = None) -> bool:
+        """Hide the partition, resume its selected generation, and own completion."""
+        from neo4j_agent_memory.forgetting import completed
+
+        user = scope.user_id
         self._active_jobs.add(user)
         try:
             def hide():
@@ -181,10 +191,21 @@ class ForgetJobs:
                 return False
             hide()
             await self.wait_for_leases(user)
-            request = rows[0]
-            deletion = {**context, **request} if request["at"] is not None else context
+            if rows[0]["at"] is None:
+                await self._open_job(job, context)
+                rows = await self.store.read(Q.FORGET_JOB_REQUEST, self._job_params(job))
+                if not rows:
+                    return False
+            deletion = {**context, **rows[0]}
             try:
-                await delete(job, deletion)
+                if self.batch_nodes is None:
+                    await self.drain_writers(user)
+                    ops = await transaction_ops(scope, deletion)
+                    await self.write_erasure(job, await prepare([*ops, completed(user, deletion)]))
+                else:
+                    for ops in await level_batches(scope, deletion):
+                        await self.write_erasure(job, await prepare(ops))
+                    await self.delete_batches(scope, job, deletion)
             except GuardRefused:
                 return False
             return True
@@ -199,11 +220,14 @@ class ForgetJobs:
         current = rows[0] if rows else {}
         generation = current.get("generation", 0) + (current.get("nextStatement") is None)
         job = EraseJob(key, generation)
+        await self._open_job(job, context)
+        return job
+
+    async def _open_job(self, job: EraseJob, context: dict) -> None:
         await self.store.write_batch([(Q.FORGET_JOB_START_REQUEST, {
             **self._job_params(job), "at": context["at"], "reason": context["reason"],
             "by": context["by"], "byKind": context["by_kind"],
         })])
-        return job
 
     @staticmethod
     def _job_params(job: EraseJob) -> dict:
@@ -264,7 +288,7 @@ class ForgetJobs:
                 batch = (await self.store.read(step.remaining, params))[0]
                 found = bool(batch["n"])
                 changed = changed or found
-                selected = {**params, "batchIds": batch["batchIds"]} if step.revisions else params
+                selected = {**params, "batchRows": batch["batchRows"]} if step.revisions else params
                 ops = [(step.bounded, selected)]
                 if batch.get("refs"):
                     from neo4j_agent_memory.forgetting import record_op

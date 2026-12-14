@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import Op, WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.write.failures import ERROR_CHARS
 from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowMessage
@@ -67,6 +67,11 @@ class UnitAdvance:
 UnitProgress = UnitState | UnitAdvance
 
 
+class UnitWriter(Protocol):
+    async def __call__(self, ops: Sequence[Op], progress: UnitProgress,
+                       condition: CommitCondition | None = None) -> WriteOutcome: ...
+
+
 def advance_unit(cursor: _Cursor, progress: UnitProgress) -> _Cursor:
     if isinstance(progress, UnitAdvance):
         cursor = replace(cursor, position=progress.position, through_count=progress.through_count)
@@ -82,7 +87,7 @@ class Unit:
     last: WindowMessage
     through_count: int
     state: str | None
-    commit: Callable[[Sequence[Op], UnitProgress], Awaitable[WriteOutcome]]
+    commit: UnitWriter
     after_count: int
 
     def describe(self) -> str:

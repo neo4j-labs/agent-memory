@@ -95,6 +95,13 @@
           "about": "Total message tokens."
         },
         {
+          "name": "summaryInputs",
+          "type": "INTEGER",
+          "present": "after observation changes",
+          "always": false,
+          "about": "Version checked when committing a reflection over the conversation’s observations."
+        },
+        {
           "name": "summarizeRequestedAt",
           "type": "ZONED DATETIME",
           "present": "when recorded",

@@ -28,13 +28,14 @@ from contextlib import aclosing
 import hashlib
 import json
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, AsyncIterator, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id, mint, new_id
 from neo4j_agent_memory.scope import Scope
@@ -175,10 +176,19 @@ class _Progress:
     close_request: str | None = None
 
     skip_reflection: bool = False
+    swept: bool = False
+    through_index: int | None = None
 
     def encode(self) -> str:
         return json.dumps(dict(generation=self.generation, finalize=self.finalize,
-                               close_request=self.close_request, skip_reflection=self.skip_reflection))
+                               close_request=self.close_request, skip_reflection=self.skip_reflection,
+                               swept=self.swept, through_index=self.through_index))
+
+
+@dataclass(frozen=True, slots=True)
+class _Reflection:
+    ops: list[Op]
+    condition: CommitCondition | None = None
 
 
 async def _placement(memory: Memory, conversation: ConversationRef) -> dict:
@@ -302,7 +312,7 @@ class SummarizeStage:
                 if (not work and position == after and unit.state is None and following is None
                         and all(stretch.open for stretch in batch)):
                     return await self._finish_conversation(
-                        run, unit, position, _Progress(None), placement,
+                        run, unit, position, _Progress(None, through_index=through[0]), placement,
                         unchanged_open=[oid for _, oid in indexed] if after is None else [],
                     )
                 if work and not run.checkpoint():
@@ -321,7 +331,8 @@ class SummarizeStage:
                 if following is None:
                     open_stretch = batch[-1].open
                     close_request = request.isoformat() if request is not None and not open_stretch else None
-                    progress = _Progress(progress.generation, finalize=True, close_request=close_request)
+                    progress = _Progress(progress.generation, finalize=True, close_request=close_request,
+                                         through_index=through[0])
                 checkpoint = (UnitAdvance(position, count, progress.encode()) if count is not None else
                               UnitState(progress.encode()))
                 if not await unit.commit(ops, checkpoint):
@@ -337,10 +348,10 @@ class SummarizeStage:
     @staticmethod
     def abandon_progress(unit: Unit, state: str) -> UnitState | UnitAdvance:
         progress = _Progress(**json.loads(state))
-        cleanup = _Progress(progress.generation, finalize=True, close_request=progress.close_request,
-                            skip_reflection=True).encode()
         if progress.finalize:
-            return UnitState(cleanup)
+            return UnitState(replace(progress, skip_reflection=True).encode())
+        cleanup = _Progress(progress.generation, finalize=True, close_request=progress.close_request,
+                            skip_reflection=True, through_index=unit.last.index).encode()
         return UnitAdvance((unit.last.index, unit.last.id), unit.through_count, cleanup)
 
     def _needs_summary(self, stretch: _Stretch, oid: str, existing: dict, memo: set) -> bool:
@@ -389,18 +400,22 @@ class SummarizeStage:
                                    unchanged_open: list[str] | None = None) -> bool:
         memory, cid = run.memory, unit.conversation.id
 
-        async def commit(ops, *, finished=False):
+        async def commit(ops, *, finished=False, condition=None):
             if unchanged_open is not None:
-                return not ops or await run.write_in_scope(run.scope(unit.conversation), ops)
-            return await unit.commit(ops, UnitState(None if finished else progress.encode()))
+                return (await run.write_in_scope(run.scope(unit.conversation), ops, condition=condition)
+                        if ops else WriteOutcome.COMMITTED)
+            return await unit.commit(ops, UnitState(None if finished else progress.encode()), condition)
 
         after = None
         changed = False
-        if progress.generation or unchanged_open:
+        if not progress.swept and (progress.generation or unchanged_open):
+            through_index = progress.through_index
+            if through_index is None and position is not None:
+                through_index = position[0]
             while run.checkpoint():
                 rows = await memory._read(Q.OBSERVATION_SWEEP_PAGE, {
                     "conversationId": cid, "generation": progress.generation, "after": after, "limit": OBSERVATION_PAGE,
-                    "expected": unchanged_open or [],
+                    "expected": unchanged_open or [], "throughIndex": through_index,
                 })
                 if not rows:
                     break
@@ -412,6 +427,10 @@ class SummarizeStage:
                 changed = True
             else:
                 return changed
+            if unchanged_open is None:
+                progress = replace(progress, swept=True)
+                if not await commit([]):
+                    return changed
 
         ops = []
         if progress.close_request is not None and position is not None:
@@ -419,19 +438,22 @@ class SummarizeStage:
                 Q.SUMMARY_COMPLETE_REQUEST,
                 {"id": cid, "request": datetime.fromisoformat(progress.close_request), "idx": position[0], "last": position[1]},
             ))
-        reflection = []
+        reflection = _Reflection([])
         if progress.skip_reflection:
             ops.append((Q.REFLECTION_DROP_STALE, {"conversationId": cid}))
         elif "conversation" in self.config.levels:
             reflection = await self._reflection(run, cid)
             if reflection is None:  # the observation batches used the remaining budget
                 return changed
-            if reflection:
-                reflection[0][1]["props"].update(placement)
-                ops.extend(reflection)
-        if not await commit(ops, finished=True):
+            if reflection.ops:
+                reflection.ops[0][1]["props"].update(placement)
+                ops.extend(reflection.ops)
+        outcome = await commit(ops, finished=True, condition=reflection.condition)
+        if outcome is WriteOutcome.STALE_INPUT:
+            return True  # retry finalization without accepting stale provenance
+        if not outcome:
             return changed
-        if reflection:
+        if reflection.ops:
             run.count("reflections")
         return changed or bool(ops)
 
@@ -445,9 +467,15 @@ class SummarizeStage:
     def _observation_id(self, conversation_id: str, stretch: _Stretch) -> str:
         return derived_id("observation", self.prompt, conversation_id, stretch.id_part)
 
-    async def _reflection(self, run: StageRun, conversation_id: str) -> list[tuple[str, dict]] | None:
+    async def _reflection(self, run: StageRun, conversation_id: str) -> _Reflection | None:
         """Page the input and retain only the observation texts used in the prompt."""
         config = self.config
+        version = await run.memory._read(Q.REFLECTION_INPUT_VERSION, {"conversationId": conversation_id})
+        if not version:
+            return None
+        condition = CommitCondition((Q.REFLECTION_INPUT_GUARD, {
+            "conversationId": conversation_id, "inputVersion": version[0]["version"],
+        }), WriteOutcome.STALE_INPUT)
         live = await run.memory._read(Q.REFLECTION_INPUT_STATE, {"conversationId": conversation_id})
         earlier = live[0] if live and live[0].get("content") else None
         last_covered = None
@@ -479,7 +507,7 @@ class SummarizeStage:
             return None
         key = digest.hexdigest()
         if count < config.reflect_min_observations or any(row.get("inputKey") == key for row in live):
-            return []
+            return _Reflection([], condition)
         if not run.checkpoint():
             return None
         if last_covered is not None and len(shown) < shown.maxlen:
@@ -488,14 +516,15 @@ class SummarizeStage:
         text = self._kept(run, await self._ask(run, self.prompts["reflect"],
                                                head + "STRETCHES:\n\n" + render_items(list(shown), config.input_chars)))
         if not text:
-            return []
+            return _Reflection([], condition)
         vector = (await run.embed([text]))[0]
         rid = derived_id("reflection", "conversation", self.prompt, conversation_id, key)
         props = {"content": text, "embedding": vector, "inputKey": key,
                  "startTime": start, "endTime": end}
         params = {**mint("summarize", self.prompt, run.model), "conversationId": conversation_id,
                   "reflectionId": rid, "props": props, "now": run.memory._now()}
-        return [(Q.REFLECTION_WRITE, params), (Q.REFLECTION_SET_OBSERVATIONS, params), (Q.REFLECTIONS_SUPERSEDE, params)]
+        return _Reflection([(Q.REFLECTION_WRITE, params), (Q.REFLECTION_SET_OBSERVATIONS, params),
+                            (Q.REFLECTIONS_SUPERSEDE, params)], condition)
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
         """For `run_stage`: the stretches that hold these messages, formed from the conversation's

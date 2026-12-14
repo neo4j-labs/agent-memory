@@ -47,6 +47,7 @@ startedAt = { type = "ZONED DATETIME", present = "when recorded", about = "Run s
 completedAt = { type = "ZONED DATETIME", present = "when recorded", about = "Latest completion time." }
 durationMs = { type = "INTEGER", present = "when recorded", about = "Elapsed milliseconds." }
 tokenCount = { type = "INTEGER", present = "when recorded", about = "Total message tokens." }
+summaryInputs = { type = "INTEGER", present = "after observation changes", about = "Version checked when committing a reflection over the conversation’s observations." }
 summarizeRequestedAt = { type = "ZONED DATETIME", present = "when recorded", about = "Close the open summary window after completion." }
 formerAgentId = { type = "STRING", present = "when recorded", about = "Agent retired from this run." }
 space = { type = "STRING", present = "always", about = "The stored space key for this item." }

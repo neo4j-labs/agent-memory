@@ -201,6 +201,32 @@ async def test_summary_cursor_does_not_count_a_late_message_it_never_read(store,
     assert any("arrived behind" in note for note in stage(result).notes)
 
 
+async def test_reflection_retries_when_peer_observations_change_during_its_model_call(store, monkeypatch):
+    settings = ON.with_values({"flush.max_passes": 1, "summarize.stretch_targets": 2,
+                               "summarize.levels": ["observation", "conversation"]})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, llm=model(), clock=lambda: CLOCK)
+    await say(memory, "u", "c", 4, word="original")
+    invoke = llm.ainvoke
+    changed = False
+
+    async def add_observations(messages, **kwargs):
+        nonlocal changed
+        if messages[0]["content"] == REFLECT_V1 and not changed:
+            changed = True
+            await say(peer, "u", "c", 4, start=4, word="peer")
+            await engine.run_stage(peer, "summarize", Scope("u", "c"), ["c-u004", "c-u006"])
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", add_observations)
+    await memory.flush()
+    assert changed and await reflections(store) == []
+    await memory.flush()
+    assert "peer" in calls(llm, REFLECT_V1)[-1]
+    assert len((await reflections(store))[0]["sourceObsIds"]) == 4
+
+
 async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
     settings = ON.with_values({
         "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,

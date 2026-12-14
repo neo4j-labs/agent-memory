@@ -31,7 +31,7 @@ class BatchStore:
         await self.inner.write(cypher, params)
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        params = next((params for query, params in ops if "$batchNodes" in query or "$batchIds" in query), None)
+        params = next((params for query, params in ops if "$batchNodes" in query or "$batchRows" in query), None)
         bounded = params is not None
         before = 0
         if bounded:
@@ -378,7 +378,15 @@ async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(sto
     config = MemoryConfig().with_values({"forget.batch_nodes": 1})
     first, second = Memory(store, config=config), Memory(store, config=config)
     scope = Scope(user)
-    facts = [await first.long_term.add_fact(scope, "user", "HAS_NOTE", text) for text in ("one", "two")]
+    head = await first.long_term.add_fact(scope, "user", "HAS_NOTE", "one", statement_id="head-a")
+    revision_id = head.identifier + ":historical"
+    other = await first.long_term.add_fact(scope, "user", "HAS_NOTE", "two", statement_id=revision_id)
+    await store.write(
+        "MATCH (s:Statement {id:'head-a'}) CREATE (s)-[:EARLIER_REVISION]->"
+        "(:MemoryRevision {id:$id, identifier:$identifier, rev:'historical', kind:'Fact', head:false})",
+        {"id": revision_id, "identifier": head.identifier},
+    )
+    facts = [head, other]
     step = next(step for step in Q.user_forget_steps() if step.statement == Q.DELETE_SCOPE_STATEMENTS)
     read = store.read
     interleaved = False
@@ -391,7 +399,7 @@ async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(sto
             selected = rows[0]
             context = await forgetting.deletion_context(second, scope, "user_request", None)
             await second._forget.write_erasure(EraseJob({"jobId": "forget:" + user}, 1), [
-                (step.bounded, {**params, "batchIds": selected["batchIds"]}),
+                (step.bounded, {**params, "batchRows": selected["batchRows"]}),
                 forgetting.record_op(selected["refs"], **context),
             ])
         return rows

@@ -25,7 +25,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import normalise_name
 from neo4j_agent_memory.write import analyse
@@ -447,7 +447,10 @@ class RetentionStep:
         if recorded is None:
             outcome = await run.write_for_user(user, ops)
         else:
-            commit = asyncio.create_task(run.write_for_user(user, ops))
+            condition = (CommitCondition((Q.FORGET_GENERATION_GUARD, {
+                **memory._forget._key(user), "jobGeneration": recorded.get("generation", 0),
+            }), WriteOutcome.ERASED) if run.budget is None else None)
+            commit = asyncio.create_task(run.write_for_user(user, ops, condition=condition))
             try:
                 outcome = await asyncio.shield(commit)
             except asyncio.CancelledError as cancelled:

@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Protocol, Sequence
 
-from neo4j_agent_memory._write_batch import Op, WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.embedding import _embedding_name, embed_texts
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.model_calls import Usage
@@ -31,7 +31,7 @@ _ABANDONED: ContextVar[Callable[[], bool] | None] = ContextVar("abandoned", defa
 
 
 class StageWriter(Protocol):
-    async def __call__(self, ops: Sequence[Op], *, n: int = 1) -> WriteOutcome: ...
+    async def __call__(self, ops: Sequence[Op], *, n: int = 1, condition: CommitCondition | None = None) -> WriteOutcome: ...
 
 
 class StageRun:
@@ -188,13 +188,15 @@ class StageRun:
 
     async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
                              n: int = 1, conversation: str | None = None,
-                             sources: tuple[str, ...] = ()) -> WriteOutcome:
+                             sources: tuple[str, ...] = (),
+                             condition: CommitCondition | None = None) -> WriteOutcome:
         """Commit delayed output through the selected work claim."""
-        return await self.writer_for(user_id, conversation=conversation, sources=sources)(ops, n=n)
+        return await self.writer_for(user_id, conversation=conversation, sources=sources)(ops, n=n, condition=condition)
 
     async def _commit(self, user_id: str, fence: LeaseFence | None, ops: Sequence[tuple[str, Mapping[str, Any]]],
-                      *, n: int = 1) -> WriteOutcome:
-        outcome = await self.memory._write_for_user(user_id, ops, fence=fence)
+                      *, n: int = 1, condition: CommitCondition | None = None) -> WriteOutcome:
+        extra = {"condition": condition} if condition is not None else {}
+        outcome = await self.memory._write_for_user(user_id, ops, fence=fence, **extra)
         if outcome is WriteOutcome.SUPERSEDED:
             self.drop("the flush claim was lost", n)
         elif outcome is WriteOutcome.ERASED:
@@ -208,12 +210,12 @@ class StageRun:
             yield
 
     async def write_in_scope(self, scope: Scope, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
-                             n: int = 1) -> WriteOutcome:
+                             n: int = 1, condition: CommitCondition | None = None) -> WriteOutcome:
         """Commit scoped operations through their work claim, or the direct caller's scope."""
         writer = self._writer.get()
         if writer is None:
             writer = self.writer_for(scope.user_id)
-        return await writer(ops, n=n)
+        return await writer(ops, n=n, condition=condition) if condition is not None else await writer(ops, n=n)
 
     def report(self) -> StageReport:
         return StageReport(

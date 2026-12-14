@@ -49,7 +49,10 @@ class ForgetStep:
     def bounded(self) -> str:
         if self.revisions:
             return self._statement(
-                self._before_limit() + f"WITH DISTINCT {self.target} WHERE {self.target}.id IN $batchIds " + self.action
+                self._before_limit() + f"WITH DISTINCT {self.target} WHERE any(row IN $batchRows WHERE "
+                f"size(labels({self.target})) = size(row.labels) AND all(label IN row.labels WHERE label IN labels({self.target})) "
+                f"AND CASE WHEN {self.target}:MemoryRevision THEN {self.target}.identifier = row.identifier "
+                f"AND {self.target}.rev = row.rev ELSE {self.target}.id = row.id END) " + self.action
             )
         return self._statement(self._batch() + self.action)
 
@@ -58,7 +61,9 @@ class ForgetStep:
         refs = ""
         if self.revisions:
             v = self.target
-            refs = (f", collect({v}.id) AS batchIds, "
+            refs = (f", collect({{id:{v}.id, labels:labels({v}), "
+                    f"identifier:CASE WHEN {v}:MemoryRevision THEN {v}.identifier END, "
+                    f"rev:CASE WHEN {v}:MemoryRevision THEN {v}.rev END}}) AS batchRows, "
                     f"collect(CASE WHEN {v}.identifier IS NOT NULL AND NOT {v}:MemoryRevision THEN "
                     f"{{identifier: {v}.identifier, space: {v}.space}} END) AS refs")
         return self._statement(self._batch() + f"RETURN count({self.target}) AS n" + refs)

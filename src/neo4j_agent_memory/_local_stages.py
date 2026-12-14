@@ -45,6 +45,8 @@ def invalidate(failures: Sequence[JournalEntry]) -> list[tuple[str, dict]]:
         params = {"runs": sorted(messages)}
         ops.extend([
             (_CURSORS + "AND p.conversationId IN $runs DETACH DELETE p", params),
+            ("MATCH (c:Conversation) WHERE c.id IN $runs AND c.summaryInputs IS NOT NULL "
+             "SET c.summaryInputs = c.summaryInputs + 1", params),
             ("MATCH (c:Conversation) WHERE c.id IN $runs SET c += $empty",
              {**params, "empty": dict.fromkeys(v1.OUTCOME_CONVERSATION_PROPERTIES)}),
             ("MATCH (r:Reflection {syncState:'derived'})-[:GROUNDED_IN*1..2]->(source) "

@@ -39,7 +39,8 @@ class Recorder:
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         # First check whether the store holds anything of the conversation.
         if cypher == Q.FORGET_JOB_REQUEST:
-            return [{"at": None}]
+            return [{"at": None, "reason": "user_request", "by": None, "by_kind": None,
+                     **next(params for batch in self.batches for query, params in batch if query == Q.FORGET_JOB_START_REQUEST)}]
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write

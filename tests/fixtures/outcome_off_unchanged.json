@@ -2814,7 +2814,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -2822,7 +2822,15 @@
        "497d2b2e-ecfd-500e-860b-5c1cd49f3f46"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -2911,7 +2919,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -2919,7 +2927,15 @@
        "a3fd74d9-553e-58df-94cc-0ddb5841d8a8"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -3008,7 +3024,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -3016,7 +3032,15 @@
        "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -3155,11 +3179,6 @@
      }
     ],
     [
-     "write",
-     "CREATE CONSTRAINT write_guard_abort_key IF NOT EXISTS FOR (g:WriteGuardAbort) REQUIRE g.id IS UNIQUE",
-     {}
-    ],
-    [
      "write_batch",
      [
       [
@@ -3169,7 +3188,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "5b34680c-6d05-43f2-81a4-fd83b6c31651",
+          "identifier": "147bca5d-1366-4ec3-a2a8-6469ab8141ad",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3193,7 +3212,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "17bcc5651b354e83815e95b4c60626ed",
+          "rev": "16d831a79772455180397c98bc8c1e2a",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3204,7 +3223,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "8fb93dde-9319-4a66-9ffd-7f8abe0e1689",
+          "identifier": "588cf06a-c5fd-4268-af60-c14f1baafce6",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3228,7 +3247,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "91a056c449dd4c61aa0397f31a579988",
+          "rev": "b6928d201d96456694e63db846f2a619",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3321,7 +3340,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "14844882-b8a3-481e-94c3-c8e8bac52c7d",
+          "identifier": "9d00a4d5-c002-4691-b87e-b1e49c79ce4c",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -3345,7 +3364,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "ec7198156076474099450bc3509d5c43",
+          "rev": "6199f3d7f61c4e0898c49ae4da562020",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3434,7 +3453,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "f7cbcabe-1973-483b-aac5-f8b5f15cae0d",
+          "identifier": "449ab246-ea0d-47a3-b8bf-f24308cab648",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -3458,7 +3477,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "322b94c8ac004bf0b96683a8aee91825",
+          "rev": "d4a31cc78bb6401e9df3fd17e4834b23",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3582,7 +3601,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
@@ -3591,7 +3610,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "090c51b8-3462-4985-922f-c8fddd2632d1",
+          "identifier": "8c460977-28c7-40ba-9ab3-de66de7c67f1",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -3618,7 +3637,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "88204e8a85994f629942b55c04f85483",
+          "rev": "3a1d1c3bcb83464a810dc07fcdfce1e9",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3656,7 +3675,7 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2}",
          "updatedAt": {
           "$datetime": "2026-03-02T09:00:38+00:00"
          },
@@ -3669,13 +3688,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
       "expected": [],
       "generation": "generation-0000",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:00+00:00"
+         },
+         "conversationId": "c1",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:39+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c1"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -3718,6 +3782,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c1",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -3735,7 +3806,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:39+00:00"
+          "$datetime": "2026-03-02T09:00:40+00:00"
          },
          "userId": "u1"
         },
@@ -3810,16 +3881,16 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
-         "$datetime": "2026-03-02T09:00:40+00:00"
+         "$datetime": "2026-03-02T09:00:41+00:00"
         },
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "3f3ba029-a0c8-483f-a989-d1b82ad375a7",
+          "identifier": "eba80efa-d7ce-483d-9812-cd2ba548537c",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -3845,7 +3916,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "03349e85e71e467d9543fdbf6d5d678a",
+          "rev": "456d060040444d86a0f6abe0decf5b06",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3883,9 +3954,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:41+00:00"
+          "$datetime": "2026-03-02T09:00:42+00:00"
          },
          "userId": "u1"
         },
@@ -3896,13 +3967,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
       "expected": [],
       "generation": "generation-0001",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:01+00:00"
+         },
+         "conversationId": "c2",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:43+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c2"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -3945,6 +4061,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c2",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -3962,7 +4085,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:42+00:00"
+          "$datetime": "2026-03-02T09:00:44+00:00"
          },
          "userId": "u1"
         },
@@ -4037,16 +4160,16 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
-         "$datetime": "2026-03-02T09:00:43+00:00"
+         "$datetime": "2026-03-02T09:00:45+00:00"
         },
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "0ba84bde-95aa-455b-9ec1-a9999888e5c2",
+          "identifier": "35d5515c-7317-41bb-973e-745ca2cc19da",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -4071,7 +4194,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "96f9bc941b7f459f9601af97fc96912b",
+          "rev": "b3fb758d707e4c07ba3da5267d9d5683",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -4109,9 +4232,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:44+00:00"
+          "$datetime": "2026-03-02T09:00:46+00:00"
          },
          "userId": null
         },
@@ -4122,13 +4245,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
       "expected": [],
       "generation": "generation-0002",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:02+00:00"
+         },
+         "conversationId": "c9",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:47+00:00"
+         },
+         "userId": null
+        },
+        "cursorId": "stage:summarize:c9"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -4171,6 +4339,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c9",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -4188,7 +4363,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:45+00:00"
+          "$datetime": "2026-03-02T09:00:48+00:00"
          },
          "userId": null
         },
@@ -4278,7 +4453,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -4286,7 +4461,15 @@
        "497d2b2e-ecfd-500e-860b-5c1cd49f3f46"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -4375,7 +4558,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -4383,7 +4566,15 @@
        "a3fd74d9-553e-58df-94cc-0ddb5841d8a8"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -4472,7 +4663,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -4480,7 +4671,15 @@
        "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -4539,7 +4738,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "id": "evidence:summarize",
         "model": "fake-model"
@@ -4549,7 +4748,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "id": "evidence:summarize:embedder",
         "model": "fixed-embedder"
@@ -8997,7 +9196,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -9005,7 +9204,15 @@
        "497d2b2e-ecfd-500e-860b-5c1cd49f3f46"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -9094,7 +9301,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -9102,7 +9309,15 @@
        "a3fd74d9-553e-58df-94cc-0ddb5841d8a8"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -9191,7 +9406,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -9199,7 +9414,15 @@
        "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -9338,11 +9561,6 @@
      }
     ],
     [
-     "write",
-     "CREATE CONSTRAINT write_guard_abort_key IF NOT EXISTS FOR (g:WriteGuardAbort) REQUIRE g.id IS UNIQUE",
-     {}
-    ],
-    [
      "write_batch",
      [
       [
@@ -9352,7 +9570,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "07a19f84-756a-4340-89ec-1d8cce0e0e93",
+          "identifier": "1e76acd4-409f-42f1-a23f-12443525c550",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9376,7 +9594,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "f0cb4c52c6de49dca62cc2e9d6dfd394",
+          "rev": "98647d4851194fd4bb36b77cacb6a164",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9387,7 +9605,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "1e7118cb-ad66-4e29-8f78-b6c1d4e97c7a",
+          "identifier": "ef4fe6da-3ba6-4b3d-a7ea-842d21ceeddd",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9411,7 +9629,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "1af81a3d707840b79dbbe06d58c2124a",
+          "rev": "790f12cc1bf5494ea50248e2e116c654",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9504,7 +9722,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "9171edb0-c60f-46cf-84a0-b6688381d104",
+          "identifier": "96020d16-7a60-4884-a76a-3dc1010397c7",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -9528,7 +9746,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "c52b2d4044654541b22e90af62c5689b",
+          "rev": "b25a8a322de543d8b67a67fbefadfa66",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9617,7 +9835,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "a1864700-3af5-48d6-86c7-adcddf62b54d",
+          "identifier": "1e252398-17bd-4b1b-be76-d238df5e2692",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -9641,7 +9859,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "72802f66378a45d5966f0eeb8c0e7513",
+          "rev": "0b0bdbd03b4d4b6c8aa13ae7fdb92595",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9765,7 +9983,7 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c1",
         "now": {
@@ -9774,7 +9992,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "f2d21976-440d-4e85-867e-1e7620e40ddc",
+          "identifier": "3ab1cb3a-04c3-4991-b662-a62be05d1d50",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -9801,7 +10019,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "2d4be6b270af493bbfde0c5854dcdaec",
+          "rev": "3000ea96265347a9a055a9cde196f745",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9839,7 +10057,7 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 2}",
          "updatedAt": {
           "$datetime": "2026-03-02T09:00:38+00:00"
          },
@@ -9852,13 +10070,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
       "expected": [],
       "generation": "generation-0000",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:00+00:00"
+         },
+         "conversationId": "c1",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0000\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 2}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:39+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c1"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -9901,6 +10164,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c1",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -9918,7 +10188,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:39+00:00"
+          "$datetime": "2026-03-02T09:00:40+00:00"
          },
          "userId": "u1"
         },
@@ -9993,16 +10263,16 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c2",
         "now": {
-         "$datetime": "2026-03-02T09:00:40+00:00"
+         "$datetime": "2026-03-02T09:00:41+00:00"
         },
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "7a542cb5-b822-4f33-88c9-c0561d7cba7f",
+          "identifier": "6da554b8-780e-4699-9f7b-d4f316c09d4c",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -10028,7 +10298,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "a9a9bc74b88948bdb535c33fd6389094",
+          "rev": "8a6a49fa44134800a9ae3511361958b7",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10066,9 +10336,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 1}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:41+00:00"
+          "$datetime": "2026-03-02T09:00:42+00:00"
          },
          "userId": "u1"
         },
@@ -10079,13 +10349,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
       "expected": [],
       "generation": "generation-0001",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:u1"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:01+00:00"
+         },
+         "conversationId": "c2",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0001\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 1}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:43+00:00"
+         },
+         "userId": "u1"
+        },
+        "cursorId": "stage:summarize:c2"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -10128,6 +10443,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c2",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -10145,7 +10467,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:42+00:00"
+          "$datetime": "2026-03-02T09:00:44+00:00"
          },
          "userId": "u1"
         },
@@ -10220,16 +10542,16 @@
      "write_batch",
      [
       [
-       "MATCH (c:Conversation {id: $conversationId}) UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
+       "MATCH (c:Conversation {id: $conversationId}) SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH c UNWIND $observations AS row MERGE (o:Observation {id: row.id}) ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now WITH c, o, row WHERE o.conversationId = c.id SET o.identifier = coalesce(o.identifier, row.identifier) WITH *, o.rev AS previousRev, (o.rev IS NULL OR (('content' IN keys(row.props) AND coalesce(o.content <> row.props.content, (o.content IS NULL) <> (row.props.content IS NULL))))) AS mint  FOREACH (_ IN CASE WHEN mint THEN [1] ELSE [] END | SET o += coalesce(row.stamp, {}), o.rev = row.rev, o.revAt = $now, o.parentRevs = CASE WHEN previousRev IS NULL THEN null ELSE [previousRev] END) SET o += row.props MERGE (c)-[:HAS_OBSERVATION]->(o)",
        {
         "conversationId": "c9",
         "now": {
-         "$datetime": "2026-03-02T09:00:43+00:00"
+         "$datetime": "2026-03-02T09:00:45+00:00"
         },
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "c4c0175f-36d4-4673-a5ae-2df9e197a8fd",
+          "identifier": "111df413-c9cc-498f-b767-f90fa6a4c808",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -10254,7 +10576,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "b46cfc3de0c34b17a5c9b8c4ea102288",
+          "rev": "6ddeefc91826461ba789f02021924d09",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10292,9 +10614,9 @@
          "throughCount": 0,
          "throughId": null,
          "throughIndex": null,
-         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false}",
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": false, \"through_index\": 0}",
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:44+00:00"
+          "$datetime": "2026-03-02T09:00:46+00:00"
          },
          "userId": null
         },
@@ -10305,13 +10627,58 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
       "expected": [],
       "generation": "generation-0002",
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) WHERE j.nextStatement IS NOT NULL RETURN j.nextStatement AS nextStatement",
+     {
+      "jobId": "forget:"
+     }
+    ],
+    [
+     "write_batch",
+     [
+      [
+       "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
+       {
+        "cursor": {
+         "conversationCreatedAt": {
+          "$datetime": "2026-03-02T09:00:02+00:00"
+         },
+         "conversationId": "c9",
+         "failures": 0,
+         "lastError": null,
+         "prompt": "summarize-v1",
+         "skipped": null,
+         "stage": "summarize",
+         "throughCount": 0,
+         "throughId": null,
+         "throughIndex": null,
+         "unitState": "{\"generation\": \"generation-0002\", \"finalize\": true, \"close_request\": null, \"skip_reflection\": false, \"swept\": true, \"through_index\": 0}",
+         "updatedAt": {
+          "$datetime": "2026-03-02T09:00:47+00:00"
+         },
+         "userId": null
+        },
+        "cursorId": "stage:summarize:c9"
+       }
+      ]
+     ]
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -10354,6 +10721,13 @@
      "write_batch",
      [
       [
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND coalesce(c.summaryInputs,0)=$inputVersion THEN 'committed' ELSE 'stale_input' END AS outcome FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'}))",
+       {
+        "conversationId": "c9",
+        "inputVersion": 1
+       }
+      ],
+      [
        "MERGE (p:PipelineMeta {id: $cursorId, workspaceId: ''}) SET p += $cursor",
        {
         "cursor": {
@@ -10371,7 +10745,7 @@
          "throughIndex": null,
          "unitState": null,
          "updatedAt": {
-          "$datetime": "2026-03-02T09:00:45+00:00"
+          "$datetime": "2026-03-02T09:00:48+00:00"
          },
          "userId": null
         },
@@ -10461,7 +10835,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c1",
@@ -10469,7 +10843,15 @@
        "497d2b2e-ecfd-500e-860b-5c1cd49f3f46"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 2
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c1"
      }
     ],
     [
@@ -10558,7 +10940,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c2",
@@ -10566,7 +10948,15 @@
        "a3fd74d9-553e-58df-94cc-0ddb5841d8a8"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 1
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c2"
      }
     ],
     [
@@ -10655,7 +11045,7 @@
     ],
     [
      "read",
-     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
+     "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) WHERE o.startIndex IS NOT NULL AND NOT o.id IN $expected AND ($generation IS NULL OR coalesce(o.summaryGeneration,'') <> $generation) AND ($throughIndex IS NULL OR o.startIndex <= $throughIndex) AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit",
      {
       "after": null,
       "conversationId": "c9",
@@ -10663,7 +11053,15 @@
        "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247"
       ],
       "generation": null,
-      "limit": 1000
+      "limit": 1000,
+      "throughIndex": 0
+     }
+    ],
+    [
+     "read",
+     "MATCH (c:Conversation {id:$conversationId}) RETURN coalesce(c.summaryInputs,0) AS version",
+     {
+      "conversationId": "c9"
      }
     ],
     [
@@ -10722,7 +11120,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "id": "evidence:summarize",
         "model": "fake-model"
@@ -10732,7 +11130,7 @@
        "MERGE (p:PipelineMeta {id: $id, workspaceId: ''}) SET p.answeredAt = CASE WHEN p.answeredAt IS NULL OR p.answeredAt < $at OR NOT coalesce(p.model = $model, p.model IS NULL AND $model IS NULL) THEN $at ELSE p.answeredAt END, p.model = $model, p.updatedAt = $at",
        {
         "at": {
-         "$datetime": "2026-03-02T09:00:45+00:00"
+         "$datetime": "2026-03-02T09:00:48+00:00"
         },
         "id": "evidence:summarize:embedder",
         "model": "fixed-embedder"

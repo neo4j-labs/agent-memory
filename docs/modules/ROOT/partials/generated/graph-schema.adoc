@@ -240,6 +240,11 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 |when recorded
 |Total message tokens.
 
+|`summaryInputs`
+|INTEGER
+|after observation changes
+|Version checked when committing a reflection over the conversation’s observations.
+
 |`summarizeRequestedAt`
 |ZONED DATETIME
 |when recorded

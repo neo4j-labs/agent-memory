@@ -18,9 +18,16 @@ class WriteOutcome(Enum):
     COMMITTED = "committed"
     SUPERSEDED = "superseded"
     ERASED = "erased"
+    STALE_INPUT = "stale_input"
 
     def __bool__(self) -> bool:
         return self is WriteOutcome.COMMITTED
+
+
+@dataclass(frozen=True)
+class CommitCondition:
+    op: Op
+    refused: WriteOutcome
 
 
 RevisionKind = Literal["Entity", "Fact", "Preference", "Decision"]

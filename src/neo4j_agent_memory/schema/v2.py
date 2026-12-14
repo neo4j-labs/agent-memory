@@ -49,6 +49,7 @@ EARLIER_REVISION = "EARLIER_REVISION"
 ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
     "Alias": ("id", "userId"),
     "PipelineMeta": ("origin", "levelEntityKeys"),
+    "Conversation": ("summaryInputs",),
     "SkillVersion": ("rev", "parentRevs", "revAt"),
     **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
     MEMORY_REVISION_LABEL: (

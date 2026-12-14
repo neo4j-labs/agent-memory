@@ -54,7 +54,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import Op, WriteOutcome
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.config import WRITE_STAGES, any_analysis_enabled
 from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
 from neo4j_agent_memory.models import FlushResult, StageReport
@@ -674,11 +674,12 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         writer = run.writer_for(scope.user_id, conversation=conversation.id)
         committed = False
 
-        async def commit(ops: Sequence[Op], progress: UnitProgress) -> WriteOutcome:
+        async def commit(ops: Sequence[Op], progress: UnitProgress,
+                         condition: CommitCondition | None = None) -> WriteOutcome:
             nonlocal state, committed, worked
             moved = advance_unit(replace(state, failures=0, last_error=None), progress)
             cursor = _cursor_op(memory, stage, moved)
-            outcome = await writer([*ops, cursor.op])
+            outcome = await writer([*ops, cursor.op], condition=condition)
             if outcome:
                 worked |= moved.position != state.position or moved.unit_state != state.unit_state
                 state = moved
