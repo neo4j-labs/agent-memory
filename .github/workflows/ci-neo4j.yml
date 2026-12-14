@@ -129,8 +129,8 @@ jobs:
         with:
           name: junit-library-neo4j-shard-${{ matrix.shard }}
           path: |
-            ${{ runner.temp }}/junit-library-neo4j.xml
-            ${{ runner.temp }}/library-neo4j-shard.json
+            ${{ runner.temp }}/library-neo4j-shard-${{ matrix.shard }}/junit-library-neo4j.xml
+            ${{ runner.temp }}/library-neo4j-shard-${{ matrix.shard }}/library-neo4j-shard.json
           if-no-files-found: error
           overwrite: true
       - name: Compliance kit on Neo4j

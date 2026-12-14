@@ -32,7 +32,7 @@
 # check_junit.py makes the check; test_check_junit.py, which runs first, checks it.
 # nam_ci_backends.py, a pytest plugin, records which half each test belongs to.
 # Library jobs can set NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT (both one-based).
-# Each shard keeps the same JUnit checks and records its selection for library_shards.py.
+# Each shard keeps the same JUnit checks and writes its reports under library-MODE-shard-INDEX.
 #
 # Every model endpoint points at a closed local port and no key is real.
 # Python is whatever UV_PYTHON names (CI sets 3.13). Dependencies come from each
@@ -44,15 +44,6 @@ set -euo pipefail
 suite=${1:?usage: run_suite.sh SUITE MODE}
 mode=${2:?usage: run_suite.sh SUITE MODE}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-
-sharded=
-if [[ -n ${NAM_CI_SHARD_INDEX+x}${NAM_CI_SHARD_COUNT+x} ]]; then
-  if [[ $suite != library ]]; then
-    echo 'NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT are only for the library suite' >&2
-    exit 2
-  fi
-  sharded=1
-fi
 
 export OPENAI_API_KEY=stub-not-a-key OPENAI_BASE_URL=http://127.0.0.1:18765/v1
 export AZURE_OPENAI_API_KEY=stub-not-a-key AZURE_OPENAI_ENDPOINT=http://127.0.0.1:18765
@@ -136,18 +127,30 @@ case $suite in
   *) echo "unknown suite: $suite" >&2; exit 2 ;;
 esac
 
+out="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+if [[ -n ${NAM_CI_SHARD_INDEX+x}${NAM_CI_SHARD_COUNT+x} ]]; then
+  if [[ $suite != library ]]; then
+    echo 'NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT are only for the library suite' >&2
+    exit 2
+  fi
+  # Check the index before using it in a directory name. Pytest validates the selection.
+  if [[ ! ${NAM_CI_SHARD_INDEX:-} =~ ^[1-9][0-9]*$ || -z ${NAM_CI_SHARD_COUNT:-} ]]; then
+    echo 'Set NAM_CI_SHARD_INDEX to a positive integer and supply NAM_CI_SHARD_COUNT' >&2
+    exit 2
+  fi
+  out="$out/library-$mode-shard-$NAM_CI_SHARD_INDEX"
+  mkdir -p "$out"
+  manifest="$out/library-$mode-shard.json"
+  rm -f "$manifest"
+  args+=(--nam-ci-shard "$mode" "$NAM_CI_SHARD_INDEX" "$NAM_CI_SHARD_COUNT" "$manifest")
+fi
+
 # Check the JUnit and shard coverage guards before running pytest.
 python3 -m unittest discover -s "$root/.github/scripts"
 
-out="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 junit="$out/junit-$suite-$mode.xml"
 backends="$out/backends-$suite-$mode.json"
 rm -f "$junit" "$backends"
-shard=
-if [[ -n $sharded ]]; then
-  shard="$out/library-$mode-shard.json"
-  rm -f "$shard"
-fi
 cd "$root/$dir"
 echo "== $suite ($mode) in $dir, Python ${UV_PYTHON:-default}, NAM_TEST_NEO4J_URI=$NAM_TEST_NEO4J_URI"
 uv sync --locked ${sync[@]+"${sync[@]}"}
@@ -160,7 +163,6 @@ fi
 
 status=0
 PYTHONPATH="$root/.github/scripts" NAM_CI_BACKENDS_FILE="$backends" \
-  NAM_CI_LIBRARY_MODE="$mode" NAM_CI_SHARD_FILE="$shard" \
   uv run --no-sync python -m pytest -p nam_ci_backends -rfE --durations=10 --junitxml="$junit" "${args[@]}" || status=$?
 
 python3 "$root/.github/scripts/check_junit.py" "$junit" --suite "$suite ($mode, Python $python)" \
