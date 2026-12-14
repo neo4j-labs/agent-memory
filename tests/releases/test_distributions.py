@@ -151,6 +151,31 @@ def test_bad_packaged_metadata(name, version, pin):
         dist.check_metadata(f"Name: {name}\nVersion: {version}\n\n{readme}", VERSION, readme)
 
 
+@pytest.mark.parametrize(
+    "readme",
+    [
+        'pip install "neo4j-agent-memory[nams]==1.2.2"\nuvx --from neo4j-agent-memory==1.2.3',
+        'pip install "neo4j-agent-memory[nams]"\nuvx --from neo4j-agent-memory==1.2.3',
+        "> **Python release:** Use `neo4j-agent-memory==1.2.2`\npip install neo4j-agent-memory==1.2.3",
+        "Python release: neo4j-agent-memory==1.2.3\npip install other==1.2.3",
+        "Historical neo4j-agent-memory==1.2.3",
+    ],
+)
+def test_invalid_current_instructions(readme):
+    with pytest.raises(ValueError, match="pin|install examples"):
+        dist.check_metadata(
+            f"Name: {dist.PROJECT}\nVersion: {VERSION}\n\n{readme}", VERSION, readme
+        )
+
+
+def test_mismatched_packaged_readme():
+    readme = "pip install neo4j-agent-memory==1.2.3"
+    with pytest.raises(ValueError, match="description differs"):
+        dist.check_metadata(
+            f"Name: {dist.PROJECT}\nVersion: {VERSION}\n\n{readme}\nExtra text", VERSION, readme
+        )
+
+
 def test_build_and_validate_both_distributions(tmp_path):
     """Build real archives and install them in separate, disposable environments."""
     version = tomllib.loads((dist.ROOT / "pyproject.toml").read_text())["project"]["version"]

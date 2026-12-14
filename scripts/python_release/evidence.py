@@ -9,11 +9,32 @@ REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 README_PIN = re.compile(
-    rf"(^.*?(?:Python release:|pip install|uvx --from).*?(?<![\w.-]){PACKAGE}(?:\[[^\]\n]+\])?==)({VERSION})\b",
+    r"(?P<prefix>(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
+    r"(?P<install>\b(?:pip install|uvx --from))[ \t]+['\"]?)"
+    rf"{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?)"
+    r"(?P<pin>[^\s'\"\x60]*)",
     re.M,
 )
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
+
+
+def pin_readme(text: str, version: str) -> str:
+    """Update current instructions only. Require an install example and exact pins."""
+    has_install = False
+
+    def replace(match: re.Match) -> str:
+        nonlocal has_install
+        if match["install"]:
+            has_install = True
+        if not re.fullmatch("==" + VERSION, match["pin"]):
+            raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
+        return f"{match['prefix']}=={version}"
+
+    result = README_PIN.sub(replace, text)
+    if not has_install:
+        raise ValueError("Missing current install examples in README-pypi.md")
+    return result
 
 
 def git(*args: str) -> str:

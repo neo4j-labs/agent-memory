@@ -14,12 +14,12 @@ from .evidence import (
     CHANGELOG,
     PACKAGE,
     PYTHON,
-    README_PIN,
     REPO,
     VERSION,
     change_url,
     collect,
     git,
+    pin_readme,
     previous_tag,
     require_sha,
     split_changelog,
@@ -48,12 +48,13 @@ def metadata(base: str, version: str) -> dict[str, str]:
         "uv.lock": rf'(^\[\[package\]\]\nname = "{PACKAGE}"\nversion = ")',
     }
     files = {}
-    for path, pattern in {**patterns, "README-pypi.md": None}.items():
+    for path, pattern in patterns.items():
         source = git("show", f"{base}:{path}")
-        matcher = README_PIN if pattern is None else re.compile(pattern + VERSION + '(?=")', re.M)
+        matcher = re.compile(pattern + VERSION + '(?=")', re.M)
         files[path], count = matcher.subn(rf"\g<1>{version}", source)
-        if not count or (path != "README-pypi.md" and count != 1):
+        if count != 1:
             raise ValueError(f"missing or ambiguous version in {path}")
+    files["README-pypi.md"] = pin_readme(git("show", f"{base}:README-pypi.md"), version)
     return files
 
 
