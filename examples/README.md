@@ -9,7 +9,7 @@ so a notebook that stops working fails the build.
 | Notebook | What it shows | Engines |
 |---|---|---|
 | [`00-smoke.ipynb`](00-smoke.ipynb) | The template: the models cell, a memory, `remember`, `flush`, `context` and the closing cell | Relate, Neo4j |
-| `01-one-agent-relate.ipynb` | One agent's memory on embedded Relate | Relate |
+| [`01-one-agent-relate.ipynb`](01-one-agent-relate.ipynb) | One agent's memory on embedded Relate | Relate |
 | `02-one-agent-neo4j-gds.ipynb` | The same agent on Neo4j with Graph Data Science | Neo4j |
 | `03-organisational-memory.ipynb` | Neo4j as the organisation's memory for several agents that keep their own on Relate | Neo4j |
 
