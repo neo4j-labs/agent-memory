@@ -77,17 +77,23 @@ def receipt(run, source, environment):
     }
 
 
+def matches_publisher(run, release):
+    return (
+        run["path"] == WORKFLOW
+        and run["event"] == "workflow_dispatch"
+        and run["head_branch"] == release["tag"]
+        and run["head_sha"] == release["sha"]
+        and gate.same_repository(run, int(os.environ["GITHUB_REPOSITORY_ID"]))
+    )
+
+
 def jobs(run, release):
     path = f"actions/runs/{run}/attempts/1"
     attempt = gate.api(path)
     if (
         str(attempt["id"]) != run
         or attempt["run_attempt"] != 1
-        or attempt["path"] != WORKFLOW
-        or attempt["event"] != "workflow_dispatch"
-        or not gate.same_repository(attempt, int(os.environ["GITHUB_REPOSITORY_ID"]))
-        or attempt["head_branch"] != release["tag"]
-        or attempt["head_sha"] != release["sha"]
+        or not matches_publisher(attempt, release)
     ):
         raise ValueError(f"Expected original {WORKFLOW} dispatch at {release['tag']}, found {run}")
     return gate.api(path + "/jobs")["jobs"]
