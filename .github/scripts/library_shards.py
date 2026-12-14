@@ -45,7 +45,7 @@ def read_ids(manifest: dict, key: str, path: Path) -> Counter[str]:
     if not isinstance(ids, list) or not ids or any(not isinstance(test, str) or not test for test in ids):
         raise ValueError(f"{path}: {key} must be a nonempty list of test IDs")
     counts = Counter(ids)
-    if counts.total() != len(counts):
+    if len(ids) != len(counts):
         raise ValueError(f"{path}: {key} contains duplicate test IDs")
     return counts
 
@@ -88,7 +88,7 @@ def check(mode: str, count: int, directory: Path) -> int:
         selected.update(shard)
 
     compare_ids(selected, collection, "combined shard assignments")
-    return selected.total()
+    return sum(selected.values())
 
 
 def main(argv: list[str] | None = None) -> int:
