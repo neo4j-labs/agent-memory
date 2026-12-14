@@ -120,6 +120,12 @@ def usage_line(nb: Any, name: str = "the notebook") -> dict[str, int]:
     return counts
 
 
+async def reset_neo4j_for_notebook() -> None:
+    """Wipe the test database and close its driver on the same event loop."""
+    store = await open_neo4j()
+    await store.close()
+
+
 @pytest.mark.parametrize(("engine", "path"), cases())
 def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
@@ -131,8 +137,7 @@ def test_notebook_runs_top_to_bottom(engine: str, path: Path, tmp_path: Path, mo
     if engine == "neo4j":
         if "NAM_TEST_NEO4J_URI" not in os.environ:
             pytest.skip(NO_NEO4J)
-        store = asyncio.run(open_neo4j())  # skips when unreachable (fails under NAM_TEST_REQUIRE_NEO4J); wipes
-        asyncio.run(store.close())
+        asyncio.run(reset_neo4j_for_notebook())
         monkeypatch.setenv("NEO4J_URI", NEO4J_URI)
         monkeypatch.setenv("NEO4J_USERNAME", NEO4J_AUTH[0])
         monkeypatch.setenv("NEO4J_PASSWORD", NEO4J_AUTH[1])
