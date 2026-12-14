@@ -1,0 +1,71 @@
+name: Tag reviewed Python release
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  inspect:
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.ref == 'release/python' &&
+      startsWith(github.event.pull_request.body, '<!-- python-release:')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      tag: ${{ steps.inspect.outputs.tag }}
+      create: ${{ steps.inspect.outputs.create }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: inspect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.merge_gate inspect
+
+  create:
+    name: Create ${{ needs.inspect.outputs.tag }} for PR ${{ github.event.number }} at ${{ github.event.pull_request.merge_commit_sha }}
+    needs: inspect
+    if: needs.inspect.outputs.create == 'true'
+    concurrency: &serialize
+      group: python-merge-${{ needs.inspect.outputs.tag }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: read
+    steps:
+      - *checkout
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.merge_gate create
+
+  dispatch:
+    needs: [inspect, create]
+    if: >-
+      !cancelled() && needs.inspect.result == 'success' && needs.inspect.outputs.tag != '' &&
+      (needs.create.result == 'success' || needs.inspect.outputs.create == 'false')
+    concurrency: *serialize
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - *checkout
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.merge_gate dispatch
