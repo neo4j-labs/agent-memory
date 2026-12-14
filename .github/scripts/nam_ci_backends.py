@@ -1,6 +1,7 @@
 """A pytest plugin for CI: records which backend each collected test belongs to, so that
 check_junit.py can tell a Relate test from a Neo4j test (run_suite.sh loads it with
-`-p nam_ci_backends`; it changes nothing about how tests run).
+`-p nam_ci_backends`). For a sharded library run it also selects this job's files
+and records the full collection and the selection for the aggregate check.
 
 It writes JSON to the file NAM_CI_BACKENDS_FILE names, mapping each test's JUnit id
 (`classname::name`, as pytest's JUnit report writes it) to one of
@@ -13,9 +14,16 @@ It writes JSON to the file NAM_CI_BACKENDS_FILE names, mapping each test's JUnit
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
+from pathlib import Path
+import re
 from typing import Any
+
+import pytest
+
+from library_shards import assign
 
 try:
     from _pytest.junitxml import mangle_test_address
@@ -49,13 +57,45 @@ def backend(item: Any) -> str:
     return "neutral"
 
 
-def pytest_collection_modifyitems(session: Any, config: Any, items: list[Any]) -> None:
+def junit_id(item: pytest.Item) -> str:
+    names = mangle_test_address(item.nodeid)
+    return "::".join([".".join(names[:-1]), names[-1]])
+
+
+def select_shard(config: pytest.Config, items: list[pytest.Item], path: str) -> None:
+    raw_index = os.environ.get("NAM_CI_SHARD_INDEX", "")
+    raw_count = os.environ.get("NAM_CI_SHARD_COUNT", "")
+    if not re.fullmatch(r"[1-9][0-9]*", raw_index) or not re.fullmatch(r"[1-9][0-9]*", raw_count):
+        raise pytest.UsageError("NAM_CI_SHARD_INDEX and NAM_CI_SHARD_COUNT must both be positive integers")
+    index, count = int(raw_index), int(raw_count)
+    if index > count:
+        raise pytest.UsageError("NAM_CI_SHARD_INDEX cannot exceed NAM_CI_SHARD_COUNT")
+
+    mode = os.environ["NAM_CI_LIBRARY_MODE"]
+    weights = json.loads(Path(__file__).with_name("library_timings.json").read_text(encoding="utf-8"))
+    files = [item.nodeid.partition("::")[0] for item in items]
+    if count > len(set(files)):
+        raise pytest.UsageError("NAM_CI_SHARD_COUNT cannot exceed the number of collected test files")
+    assignment = assign(Counter(files), weights[mode]["file_seconds"], count)
+    selected, deselected = [], []
+    for item, file in zip(items, files, strict=True):
+        (selected if assignment[file] == index else deselected).append(item)
+    manifest = {
+        "mode": mode, "index": index, "count": count,
+        "collected": [junit_id(item) for item in items],
+        "selected": [junit_id(item) for item in selected],
+    }
+    Path(path).write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+    items[:] = selected
+    config.hook.pytest_deselected(items=deselected)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if shard := os.environ.get("NAM_CI_SHARD_FILE"):
+        select_shard(config, items, shard)
     path = os.environ.get("NAM_CI_BACKENDS_FILE")
     if not path:
         return
-    out = {}
-    for item in items:
-        names = mangle_test_address(item.nodeid)
-        out["::".join([".".join(names[:-1]), names[-1]])] = backend(item)
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump(out, handle, indent=0, sort_keys=True)
+        json.dump({junit_id(item): backend(item) for item in items}, handle, indent=0, sort_keys=True)
