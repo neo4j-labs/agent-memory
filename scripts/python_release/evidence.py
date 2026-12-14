@@ -8,9 +8,16 @@ import subprocess
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+HISTORY = re.compile(
+    r"^\s*[>*_-]*\s*(?:since|formerly|previous(?:ly)?|historical(?:ly)?|before|"
+    r"verified against|in (?:python )?v?\d+\.\d+)\b",
+    re.I,
+)
 README_PIN = re.compile(
     r"(?P<prefix>(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
-    r"(?P<install>\b(?:pip install|uvx --from))[ \t]+['\"]?)"
+    # Limit pip option values to the same command or inline code span.
+    r"(?P<install>\b(?:pip[ \t]+install(?:[ \t]+-[^`#;&|\r\n]*?)?|uvx --from))"
+    r"[ \t]+['\"]?)"
     rf"{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?)"
     r"(?P<pin>[^\s'\"\x60]*)",
     re.M,
@@ -31,7 +38,10 @@ def pin_readme(text: str, version: str) -> str:
             raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
         return f"{match['prefix']}=={version}"
 
-    result = README_PIN.sub(replace, text)
+    result = "".join(
+        line if HISTORY.match(line) else README_PIN.sub(replace, line)
+        for line in text.splitlines(keepends=True)
+    )
     if not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
     return result

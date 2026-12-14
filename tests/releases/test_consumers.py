@@ -21,6 +21,18 @@ def write(path, text):
     path.write_text(text)
 
 
+@pytest.mark.parametrize(
+    "prefix", ["Previously", "> Historical", "- Verified against", "In Python v0.7"]
+)
+def test_historical_install_commands(tmp_path, prefix):
+    command = 'pip install --upgrade "neo4j-agent-memory[nams]==0.7.0"'
+    history = f"{prefix} `{command}`\n"
+    readme = tmp_path / "README.md"
+    readme.write_text(history + command)
+    update_pins(tmp_path, "0.9.1")
+    assert readme.read_text() == history + command.replace("0.7.0", "0.9.1")
+
+
 @pytest.mark.parametrize(("version", "cap"), [("0.9.0", "0.10"), ("0.8.1", "0.9")])
 def test_release_pins(tmp_path, monkeypatch, version, cap):
     monkeypatch.setenv("UV_OFFLINE", "1")
