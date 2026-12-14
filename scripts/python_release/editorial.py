@@ -152,7 +152,7 @@ def preview(record: dict, notes: str) -> str:
             1,
             "> **Fallback draft from Unreleased.** Check coverage, breaking changes and migration steps manually.",
         )
-    if record["manual"]:
+    if record["manual_changelog"] or record["manual_notes"]:
         lines.append(
             "**Maintainer edits preserved.** Compare the edited text against the original evidence below."
         )

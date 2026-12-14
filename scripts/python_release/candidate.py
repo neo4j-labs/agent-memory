@@ -88,9 +88,7 @@ def validate_version(version: str, tag: str, published: list[str]) -> None:
         raise ValueError("version must be newer and unpublished")
 
 
-def prepare(
-    evidence: dict, draft: dict | None = None, version: str | None = None, *, redraft: bool = False
-) -> dict:
+def prepare(evidence: dict, draft: dict | None = None, version: str | None = None) -> dict:
     """Run on a disposable checkout at the reviewed base, or refresh its release PR."""
     ensure_paths()
     base, tag = evidence["base_sha"], evidence["previous_tag"]
@@ -107,7 +105,7 @@ def prepare(
         editorial.validate(draft, urls)
     except ValueError:
         draft = None
-    manual = False
+    manual_changelog = manual_notes = False
     body, highlights = editorial.render(evidence["unreleased"], draft)
     if refresh:
         old_body = current_body(old)
@@ -115,23 +113,14 @@ def prepare(
         old_tail = editorial.notes_tail(old["version"], old["changes"])
         if old_notes.count(old_tail) != 1:
             raise ValueError("restore the generated installation links and credits before refresh")
-        manual = old["manual"] or any(
-            digest(read(p)) != old["sha256"][p] for p in (CHANGELOG, NOTES)
+        manual_changelog = (
+            old["manual_changelog"] or digest(read(CHANGELOG)) != old["sha256"][CHANGELOG]
         )
-        old_highlights = old_notes.replace(old_tail, "").rstrip()
-        if redraft and draft is None and old["draft"]:
-            # A failed new attempt uses the fallback for each unedited file.
-            if manual:
-                generated_body, generated_highlights = editorial.render("", old["draft"])
-                if old_body != generated_body:
-                    body = old_body
-                if old_highlights != generated_highlights:
-                    highlights = old_highlights
-        elif manual or (draft is None and base == old["base_sha"]):
-            body, highlights = old_body, old_highlights
-            draft = old["draft"]
-            if draft:
-                editorial.validate(draft, urls)
+        manual_notes = old["manual_notes"] or digest(old_notes) != old["sha256"][NOTES]
+        if manual_changelog:
+            body = old_body
+        if manual_notes:
+            highlights = old_notes.replace(old_tail, "").rstrip()
     files = metadata(base, version)
     files[CHANGELOG] = changelog(base, version, day, body)
     files[NOTES] = highlights + "\n\n" + editorial.notes_tail(version, changes)
@@ -144,7 +133,8 @@ def prepare(
         "published": evidence["published"],
         "changes": changes,
         "draft": draft,
-        "manual": manual,
+        "manual_changelog": manual_changelog,
+        "manual_notes": manual_notes,
         "notes_path": NOTES,
         "sha256": {p: digest(text) for p, text in files.items()},
     }

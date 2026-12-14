@@ -164,9 +164,10 @@ def test_prepare_and_override(history):
     Path(NOTES).write_text(read(NOTES) + "Additional review guidance.\n")
     prepare(history, response(history), version="1.0.0")
     saved = read(RECORD)
-    prepare(history)
+    prepare(history, response(history), version="1.0.0")
     assert saved == read(RECORD)
-    assert check(base, "1.0.0")["manual"]
+    record = check(base, "1.0.0")
+    assert record["manual_changelog"] and record["manual_notes"]
     assert "Additional review guidance." in read(NOTES)
     for path in (NOTES, CHANGELOG):
         assert "Maintainer wording." in read(path)
@@ -194,7 +195,7 @@ def test_fallback(history, invalid):
     assert "Fallback" in editorial.preview(record, read(NOTES))
     assert history["unreleased"] in read(CHANGELOG)
     assert "Feature 0" in read(NOTES) and "Feature 699" not in read(NOTES)
-    assert prepare(history) == check(history["base_sha"]) == record
+    assert prepare(history, draft) == check(history["base_sha"]) == record
 
 
 def test_drift_and_paths(history):
