@@ -39,6 +39,7 @@ EXAMPLES = ROOT / "examples"
 ENGINES = ("relate", "neo4j")
 CELL_TIMEOUT = 600  # seconds, per cell
 NO_NEO4J = "NAM_TEST_NEO4J_URI is not set: notebooks that use Neo4j run only against a database that may be wiped"
+NUMBERED = re.compile(r"^(\d\d)-[^/]+\.ipynb$")
 LOCAL_PATH = re.compile(r"(/Users/|/home/|/private/|/var/folders/|/tmp/|[A-Za-z]:\\)")
 USAGE_KEYS = ("chat_requests", "chat_input_tokens", "chat_output_tokens", "embedding_requests",
               "embedding_input_tokens", "embedding_output_tokens", "cached_requests")
@@ -59,11 +60,23 @@ def notebooks() -> list[Path]:
     return sorted(EXAMPLES.glob("*.ipynb"))
 
 
+def number(path: Path) -> str:
+    """The two digits a notebook's file name starts with (`02` for `02-one-agent-neo4j-gds.ipynb`)."""
+    match = NUMBERED.match(path.name)
+    if not match:
+        raise ValueError(f"{path.name}: a notebook's file name starts with two digits and a hyphen")
+    return match[1]
+
+
 def cases() -> list[Any]:
+    """One case per notebook and engine, with the id `<engine>-<number>`. The id leaves out the rest
+    of the file name: CI tells a Neo4j case from a Relate one by the word `neo4j` in its id
+    (`.github/scripts/nam_ci_backends.py`), so a name such as `02-one-agent-neo4j-gds` must not
+    put a Relate case in the Neo4j half."""
     out = []
     for path in notebooks():
         for engine in engines(nbformat.read(path, as_version=4), path.name):
-            out.append(pytest.param(engine, path, id=f"{engine}-{path.stem}"))
+            out.append(pytest.param(engine, path, id=f"{engine}-{number(path)}"))
     return out
 
 
@@ -183,6 +196,13 @@ def test_unknown_engines_are_refused() -> None:
         nb.metadata["agent_memory"] = {"engines": named}
         with pytest.raises(ValueError, match="agent_memory.engines"):
             engines(nb, "x.ipynb")
+
+
+def test_notebooks_are_numbered_once_each() -> None:
+    numbers = [number(path) for path in notebooks()]
+    assert len(numbers) == len(set(numbers)), f"two notebooks share a number: {numbers}"
+    with pytest.raises(ValueError, match="two digits"):
+        number(Path("smoke.ipynb"))
 
 
 def test_committed_outputs_hold_no_local_path() -> None:
