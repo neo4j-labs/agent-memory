@@ -5,9 +5,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from conftest import DIM, axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory.context import ContextConfig, render_trace, steps_that_mattered
+
+pytestmark = pytest.mark.reuse_store_schema
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
 BASE = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimensions=DIM))
