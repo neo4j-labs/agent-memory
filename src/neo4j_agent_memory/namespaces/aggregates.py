@@ -18,6 +18,7 @@ from neo4j_agent_memory.context import excerpt
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservation, RunSummary, ToolGap, ToolUsage, UnmetCriterion
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
+from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs, user_reads
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
@@ -107,7 +108,35 @@ class _Usage:
     failed: int = 0
     duration_total: float = 0
     durations: int = 0
-    agents: set[str] = field(default_factory=set)
+    expected: bool = True
+
+
+async def _entity_words(memory: Memory, ids: list[str]) -> AsyncIterator[tuple[str, set[str]]]:
+    """Read distinct names by run and retain only the current run's token set."""
+    from neo4j_agent_memory.write.linking import tokens
+
+    after_run = after_name = ""
+    current = None
+    words = set()
+    while True:
+        rows = await memory._read(
+            "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
+            "(e:Entity {space:'org:'}) WHERE m.space=c.space "
+            "AND (c.id > $run OR (c.id=$run AND e.name > $name)) "
+            "RETURN DISTINCT c.id AS runId, e.name AS name ORDER BY runId, name LIMIT $limit",
+            {"ids": ids, "run": after_run, "name": after_name, "limit": _PAGE_SIZE},
+        )
+        if not rows:
+            break
+        for row in rows:
+            if current != row["runId"]:
+                if current is not None:
+                    yield current, words
+                current, words = row["runId"], set()
+            words.update(tokens(row["name"]))
+        after_run, after_name = rows[-1]["runId"], rows[-1]["name"]
+    if current is not None:
+        yield current, words
 
 
 @dataclass
@@ -131,11 +160,11 @@ class RunAggregates:
     _m: Memory
 
     async def _runs(self, scope: Scope, agent_id: str | None, *, text: bool = False) -> list[RunSummary]:
-        from neo4j_agent_memory.namespaces.runs import _select, _summaries
+        from neo4j_agent_memory.namespaces.runs import _summaries
 
         agent = target(scope, agent_id)
-        rows = await _select(self._m, scope, agent_id=agent, aggregate=True, text_only=text)
-        return await _summaries(self._m, scope, rows)
+        selection = await select_runs(self._m, scope, agent_id=agent, aggregate=True, text_only=text)
+        return await _summaries(self._m, scope, selection.rows)
 
     @local_read
     async def stats(self, scope: Scope, *, agent_id: str | None = None) -> AgentStats:
@@ -180,9 +209,7 @@ class RunAggregates:
     @local_read
     async def markers(self, scope: Scope, *, agent_id: str | None = None) -> list[Marker]:
         """The publication, ontology and criteria milestones on an agent's timeline."""
-        from neo4j_agent_memory.namespaces.runs import _user_reads
-
-        _user_reads(scope, numbers=True)
+        user_reads(scope, numbers=True)
         agent = target(scope, agent_id)
         rows = await self._m._read(
             "MATCH (m:Marker) WHERE $agentId IS NULL OR m.agentId = $agentId "
@@ -207,21 +234,16 @@ class RunAggregates:
         return marker
 
     async def _run_pages(self, scope: Scope, agent_id: str | None, *, text: bool = False) -> AsyncIterator[list[dict]]:
-        from neo4j_agent_memory.namespaces.runs import _select
-
         agent = target(scope, agent_id)
         after = None
         while True:
-            page = await _select(self._m, scope, agent_id=agent, aggregate=True, text_only=text, paged=True,
-                                 limit=_PAGE_SIZE, after=after)
-            if not page:
+            selection = await select_runs(self._m, scope, RunPage(_PAGE_SIZE, after),
+                                          agent_id=agent, aggregate=True, text_only=text)
+            if selection.rows:
+                yield selection.rows
+            if selection.next_cursor is None:
                 return
-            yield page
-            if len(page) < _PAGE_SIZE:
-                return
-            last = page[-1]
-            start = last.get("startedAt") or last["createdAt"]
-            after = f"{start.isoformat()}|{last['id']}"
+            after = selection.next_cursor
 
     @local_read
     async def tool_usage(self, scope: Scope, *, agent_id: str | None = None) -> list[ToolUsage]:
@@ -229,9 +251,11 @@ class RunAggregates:
         groups: dict[str, _Usage] = defaultdict(_Usage)
         async for page in self._run_pages(scope, agent_id):
             rows = await self._m._read(
-                _CALLS + "RETURN t.toolName AS name, coalesce(c.agentId, '') AS agent, count(t) AS calls, "
+                _CALLS + "OPTIONAL MATCH (a:Agent {id:c.agentId}) RETURN t.toolName AS name, count(t) AS calls, "
                 "sum(CASE WHEN t.status = 'success' THEN 0 ELSE 1 END) AS failed, "
-                "sum(t.durationMs) AS duration, count(t.durationMs) AS durations", {"ids": [r["id"] for r in page]},
+                "sum(t.durationMs) AS duration, count(t.durationMs) AS durations, "
+                "min(CASE WHEN coalesce(c.agentId,'')='' OR t.toolName IN coalesce(a.expectedTools,[]) "
+                "THEN 1 ELSE 0 END) AS expected", {"ids": [r["id"] for r in page]},
             )
             for row in rows:
                 usage = groups[row["name"]]
@@ -239,16 +263,11 @@ class RunAggregates:
                 usage.failed += row["failed"]
                 usage.duration_total += row["duration"] or 0
                 usage.durations += row["durations"]
-                if row["agent"]:
-                    usage.agents.add(row["agent"])
-        agents = set().union(*(usage.agents for usage in groups.values()))
-        rows = await self._m._read("UNWIND $ids AS id MATCH (a:Agent {id: id}) "
-                                   "RETURN a.id AS id, a.expectedTools AS tools", {"ids": sorted(agents)})
-        expected = {row["id"]: row["tools"] or [] for row in rows}
+                usage.expected &= bool(row["expected"])
         return [
             ToolUsage(name, group.calls, group.failed, group.failed / group.calls,
                       group.duration_total / group.durations if group.durations else None,
-                      all(name in expected.get(agent, ()) for agent in group.agents))
+                      group.expected)
             for name, group in sorted(groups.items())
         ]
 
@@ -271,9 +290,7 @@ class RunAggregates:
     @local_read
     async def tool_gaps(self, scope: Scope, *, agent_id: str | None = None) -> list[ToolGap]:
         """Diagnose problem tools and include up to 20 short excerpts per tool on a readable text grant."""
-        from neo4j_agent_memory.namespaces.runs import _user_reads
-
-        users = _user_reads(scope, numbers=True)
+        users = user_reads(scope, numbers=True)
         empty_keys = self._m.config.runs.empty_answer_keys
         groups: dict[str, _Gap] = defaultdict(_Gap)
         async for runs in self._run_pages(scope, agent_id):
@@ -344,20 +361,18 @@ class RunAggregates:
         terms = set(tokens(query))
         with_entities = any(s.space == "org:" for s in readable(scope))
         best: list[tuple[float, str, RunSummary]] = []
+
+        def ranked(run: RunSummary, entities: set[str]) -> tuple[float, str, RunSummary]:
+            words = set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) | entities
+            score = -len(terms & words) / max(1, len(terms | words))
+            return score, run.id, run
+
         async for page in self._run_pages(scope, agent, text=True):
-            runs = await _summaries(self._m, scope, page)
-            entities = defaultdict(set)
+            runs = {run.id: run for run in await _summaries(self._m, scope, page)}
             if with_entities:
-                for row in await self._m._read(
-                    "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
-                    "(e:Entity {space: 'org:'}) WHERE m.space = c.space RETURN c.id AS id, e.name AS name",
-                    {"ids": [r.id for r in runs]},
-                ):
-                    entities[row["id"]].update(tokens(row["name"]))
-            for run in runs:
-                words = set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) | entities[run.id]
-                score = -len(terms & words) / max(1, len(terms | words))
-                best.append((score, run.id, run))
+                async for run_id, entities in _entity_words(self._m, list(runs)):
+                    best.append(ranked(runs.pop(run_id), entities))
+            best.extend(ranked(run, set()) for run in runs.values())
             best = nsmallest(k, best, key=lambda item: item[:2])
         return [run for _, _, run in best]
 

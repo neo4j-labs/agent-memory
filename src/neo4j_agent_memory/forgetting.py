@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.spaces import check
 
 if TYPE_CHECKING:
@@ -50,10 +51,6 @@ async def forgotten(memory: Memory, refs: Iterable[Ref]) -> set[Ref]:
     )
     held = {(r["identifier"], r["rev"]) for r in rows}
     return {(i, rev) for i, rev in requested if (i, None) in held or (i, rev) in held}
-
-
-def erasure_id(user: str) -> str:
-    return "forget:" + user
 
 
 def erasure_op(user: str, at: datetime, reason: str) -> Op:
@@ -361,5 +358,5 @@ async def transaction_records(memory: Memory, ops: list, context: dict) -> list[
 
 
 def completed(user: str, context: dict) -> Op:
-    return Q.FORGET_JOB_DELETE, {"jobId": "forget:" + user, "at": context["at"], "reason": context["reason"],
+    return Q.FORGET_JOB_DELETE, {"jobId": erasure_id(user), "at": context["at"], "reason": context["reason"],
                                  "by": context["by"], "byKind": context["by_kind"]}

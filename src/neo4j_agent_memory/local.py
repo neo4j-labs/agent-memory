@@ -10,7 +10,6 @@ from functools import wraps
 from types import MethodType
 from typing import TYPE_CHECKING
 
-from neo4j_agent_memory import keys
 from neo4j_agent_memory._local_policy import LocalOperation
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.scope import _SessionScope
@@ -48,47 +47,15 @@ async def authorize(memory: Memory, operation: LocalOperation, supplied: dict) -
     scope = supplied["scope"]
     if not scope.user_id or scope._wide or supplied.get("level") in ("workspace", "team"):
         raise LocalStoreError("local writes require an authorized user and agent, at user or agent level")
-    if operation.check == "forget" and scope.conversation_id is None:
-        raise LocalStoreError("local forget requires one conversation")
     state = await record(memory)
     if not state or scope.user_id not in state["users"] or scope.agent_id != state["agent"]:
         raise LocalStoreError("the local slice does not cover this user and agent")
-    if operation.check == "add_entity":
-        key = keys.entity_key(scope, supplied["entity_type"], supplied["name"], level="workspace")
-        existing = await memory.store.read(
-            "MATCH (e:Entity {key:$key}) RETURN e.syncState AS state, e.space AS space", {"key": key})
-        if any(e["state"] == "pulled" or e["space"] == "quarantine:" for e in existing):
-            raise LocalStoreError("a pulled or quarantined entity may not be changed")
-    if operation.check == "add_relationship":
-        source, target = supplied["source_id"], supplied["target_id"]
-        if {"journalId", "syncState", "sliceId", "pulledAt", "priorSpace", "pendingLinks"}.intersection(
-                supplied.get("properties") or {}):
-            raise LocalStoreError("local relationship metadata is reserved")
-        if await memory.store.read(
-            "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'quarantine:'}) RETURN e.id AS id LIMIT 1",
-            {"ids": [source, target]}):
-            raise LocalStoreError("a relationship cannot reference a quarantined entity")
-        kind, predicate = keys.relation_type(supplied["relationship_type"], memory.config.long_term.allowed_relations)
-        if await memory.store.read(
-            "MATCH (s:Entity {id:$source})-[r]->(t:Entity {id:$target}) "
-            "WHERE type(r)=$kind AND coalesce(r.predicate,'')=$predicate "
-            "AND coalesce(r.syncState,'')<>'local' RETURN r.id AS id LIMIT 1",
-            {"source": source, "target": target, "kind": kind, "predicate": predicate or ""}):
-            raise LocalStoreError("a pulled relationship may not be changed")
-    label, ids = None, []
-    if operation.message or operation.message_batch:
-        messages = supplied["messages"] if operation.message_batch else [supplied]
-        if any(m.get("role") not in ("user", "assistant", "tool") for m in messages):
-            raise LocalStoreError("local messages require role user, assistant or tool")
-        label = "Message"
-        key = "id" if operation.message_batch else "message_id"
-        ids = [m[key] for m in messages if m.get(key) is not None]
-        if any(not isinstance(i, str) or not i.strip() for i in ids):
-            raise LocalStoreError("local message ids must be non-empty strings")
-    elif operation.target:
-        label, arg = operation.target
-        key = scope.conversation_id if arg == "conversation_id" else supplied.get(arg)
-        ids = [key] if key else []
+    if operation.check is not None:
+        await operation.check(memory, supplied)
+    if operation.target is None:
+        return
+    label = operation.target.label
+    ids = operation.target.ids(scope, supplied)
     if ids and await memory.store.read(
             f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) "
             "WHERE n.syncState='pulled' OR n.space='quarantine:' RETURN n.id AS id LIMIT 1",

@@ -123,6 +123,53 @@ async def test_stretches_and_ids(store):
     assert cursor == [{"id": "c-u039"}]  # the end of the last closed stretch
 
 
+async def test_observation_batches_and_reflection_resume_at_the_model_ceiling(store):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_model_calls": 1, "summarize.stretch_targets": 2,
+        "summarize.levels": ["observation", "conversation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 5)
+    for expected in (1, 2, 3):
+        result = await memory.flush()
+        assert result.deferred
+        assert len(calls(llm, OBSERVE_V1)) == expected
+        assert len(await observations(store)) == expected
+        assert not calls(llm, REFLECT_V1)
+    reopened = await make(store, llm, cfg=settings)
+    await reopened.flush()
+    assert len(calls(llm, OBSERVE_V1)) == 3
+    assert len(calls(llm, REFLECT_V1)) == 1
+    assert len(await reflections(store)) == 1
+
+
+async def test_summary_pages_stop_at_the_selected_message_during_a_model_call(store, monkeypatch):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_passes": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 5)
+    invoke = llm.ainvoke
+    appended = False
+
+    async def append_on_first_call(*args, **kwargs):
+        nonlocal appended
+        if not appended:
+            appended = True
+            await say(memory, "u", "c", 3, start=5, word="later")
+        return await invoke(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "PAGE", 2)
+    monkeypatch.setattr(llm, "ainvoke", append_on_first_call)
+    await memory.flush()
+    assert all("later" not in prompt for prompt in calls(llm, OBSERVE_V1))
+    await memory.flush()
+    assert any("later" in prompt for prompt in calls(llm, OBSERVE_V1))
+
+
 async def test_open_stretch_is_rewritten_not_added(store, tmp_path):
     llm = model()
     memory = await make(store, llm)

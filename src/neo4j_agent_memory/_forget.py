@@ -13,13 +13,13 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.schema import manager as schema
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GraphStore
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.write.leases import FlushLeases, LeaseFence
 
-_FORGET_PREFIX = "forget:"
 _JOB_PAGE = 100
 _T = TypeVar("_T")
 
@@ -47,13 +47,11 @@ class ForgetJobs:
 
     @staticmethod
     def _key(user: str) -> dict[str, str]:
-        return {"jobId": _FORGET_PREFIX + user}
+        return {"jobId": erasure_id(user)}
 
     async def hidden(self, user: str, supplied: datetime | None = None) -> bool:
         if user in self._active_jobs:
             return True
-        if self.batch_nodes is None and supplied is None:
-            return False
         rows = await self.store.read(Q.FORGET_JOB if supplied is None else Q.FORGET_ADMISSION, self._key(user))
         if not rows:
             return False
@@ -75,10 +73,8 @@ class ForgetJobs:
         return self.interrupted(user) or await self.hidden(user)
 
     async def excluded_users(self) -> set[str]:
-        if self.batch_nodes is None:
-            return set()
         rows = await self.store.read(Q.FORGET_JOBS, {})
-        return self._active_jobs | self._during_flush | {row["id"][len(_FORGET_PREFIX):] for row in rows}
+        return self._active_jobs | self._during_flush | {row["id"][len(ERASURE_PREFIX):] for row in rows}
 
     @asynccontextmanager
     async def flush(self, leases: FlushLeases | None = None) -> AsyncIterator[None]:
@@ -108,11 +104,7 @@ class ForgetJobs:
                 del self._intents[user]
 
     async def write(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *, delayed: bool,
-                    intent: _WriteIntent | None = None, fence: LeaseFence | None = None,
-                    cleanup: bool = False) -> WriteOutcome:
-        if self.batch_nodes is None and fence is None and not cleanup:
-            await self.store.write_batch(ops)
-            return WriteOutcome.COMMITTED
+                    intent: _WriteIntent | None = None, fence: LeaseFence | None = None) -> WriteOutcome:
         finished = asyncio.get_running_loop().create_future()
         writers = self._writers.setdefault(user, set())
         writers.add(finished)
@@ -130,9 +122,9 @@ class ForgetJobs:
             if not writers:
                 del self._writers[user]
 
-    async def erase(self, scope: Scope, hide_retrievals: Callable[[], None], context: dict, prepare: Callable) -> None:
+    async def erase(self, user: str, hide_retrievals: Callable[[], None],
+                    delete: Callable[[dict[str, str]], Awaitable[None]]) -> None:
         """Hide the user before erasing its data in resumable transactions."""
-        user = scope.user_id
         self._active_jobs.add(user)
         try:
             def hide():
@@ -143,8 +135,7 @@ class ForgetJobs:
                 hide_retrievals()
 
             job = await self.start_erasure(user, on_start=hide)
-            await prepare()
-            await self._finish(scope, job, context)
+            await delete(job)
         finally:
             self._active_jobs.remove(user)
 
@@ -167,7 +158,12 @@ class ForgetJobs:
                 return
             await asyncio.sleep(0.05)
 
-    async def _finish(self, scope: Scope, job: dict[str, str], context: dict) -> None:
+    async def drain_writers(self, user: str) -> None:
+        writers = self._writers.get(user)
+        if writers:
+            await asyncio.wait(tuple(writers))
+
+    async def delete_batches(self, scope: Scope, job: dict[str, str], context: dict) -> None:
         steps = Q.user_forget_steps()
         params = {**scope.params(), "conversationFound": True, "batchNodes": self.batch_nodes}
         rows = await self.store.read(Q.FORGET_JOB, job)
@@ -175,9 +171,7 @@ class ForgetJobs:
         await self._pass(steps, start, params, job, context)
         while True:
             # Wait for every admitted write for this user, with model calls outside the barrier.
-            writers = self._writers.get(scope.user_id)
-            if writers:
-                await asyncio.wait(tuple(writers))
+            await self.drain_writers(scope.user_id)
             if not await self._pass(steps, 0, params, job, context):
                 break
         from neo4j_agent_memory.forgetting import completed
@@ -203,15 +197,13 @@ class ForgetJobs:
         return changed
 
     async def reclaim(self, erase: Callable[[Scope], Awaitable[None]]) -> int:
-        if self.batch_nodes is None:
-            return 0
         finished = 0
         after = None
         while True:
             rows = await self.store.read(Q.FORGET_JOBS_PAGE, {"after": after, "limit": _JOB_PAGE})
             for row in rows:
                 after = row["id"]
-                await erase(Scope(after[len(_FORGET_PREFIX):]))
+                await erase(Scope(after[len(ERASURE_PREFIX):]))
             finished += len(rows)
             if len(rows) < _JOB_PAGE:
                 return finished

@@ -19,6 +19,7 @@ import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory.write.salience import analysis_types
 
@@ -58,12 +59,12 @@ class EntityStructureStep:
         if memory.embedder is None:
             run.notes.append(NO_EMBEDDER)
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> WriteOutcome:
             vectors = await compute(memory, user, self.config)
-            if not await write_neighbourhoods(memory, user, vectors, config=config, size=size, fence=run.lease_fence(user)):
-                return False
-            run.count("vectors", len(vectors))
-            return True
+            outcome = await run.write_for_user(user, neighbourhood_ops(memory, user, vectors, config, size))
+            if outcome:
+                run.count("vectors", len(vectors))
+            return outcome
 
         await analyse.each_user(run, ENTITY_STRUCTURE, config, self.config.structure_rerun_fraction, one)
 
@@ -91,11 +92,14 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, list[floa
 
 
 async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]], *,
-                               config: str = "given", size: int = 0, fence=None) -> bool:
-    """One transaction for the user: the lock, the vectors set, the stale ones cleared, and the
-    record. Also the internal writer the decisions' tests use on both backends. False when a
-    whole-user forget won the race."""
-    memory._writable()
+                               config: str = "given", size: int = 0) -> bool:
+    """Seed neighbourhood vectors outside a scheduled analysis run."""
+    return bool(await memory._write_for_user(user, neighbourhood_ops(memory, user, vectors, config, size)))
+
+
+def neighbourhood_ops(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]],
+                      config: str, size: int) -> list:
+    """Replace neighbourhood vectors and analysis evidence together."""
     rows = [{"id": i, "v": [float(x) for x in v]} for i, v in sorted(vectors.items())]
     digest = hashlib.sha256(json.dumps({"config": config, "rows": [[r["id"], [round(x, 6) for x in r["v"]]] for r in rows]},
                                        sort_keys=True).encode()).hexdigest()
@@ -104,4 +108,4 @@ async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, 
         ops.append((Q.NEIGHBOURHOOD_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.NEIGHBOURHOOD_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, ENTITY_STRUCTURE, user, config, size, digest))
-    return bool(await memory._write_for_user(user, ops, fence=fence))
+    return ops

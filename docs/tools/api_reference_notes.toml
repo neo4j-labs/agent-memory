@@ -538,6 +538,7 @@ ValueError = "`properties` names a property the library sets, an entity was merg
 NotFoundError = "An entity is not in the scope."
 ReadOnlyError = "The `Memory` is read-only."
 ["LongTermMemory.add_relationship".ignore]
+TypeError = "A local operation's declaration checks its parameter names when the library loads. This check does not run during a call."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and relationships carry no embedding"
@@ -774,6 +775,7 @@ ValueError = "`completed_at` is not timezone-aware, or the clock returned a naiv
 IdConflictError = "With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.complete_trace".ignore]
+TypeError = "A local operation's declaration checks its parameter names when the library loads. This check does not run during a call."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"

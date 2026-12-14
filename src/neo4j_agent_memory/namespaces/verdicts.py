@@ -13,7 +13,8 @@ from neo4j_agent_memory.errors import IdConflictError, NotFoundError, Visibility
 from neo4j_agent_memory.models import Verdict
 from neo4j_agent_memory.namespaces._args import _text_arg
 from neo4j_agent_memory.namespaces._ids import caller_id, required_id
-from neo4j_agent_memory.namespaces.runs import _user_reads, run_id
+from neo4j_agent_memory.namespaces.runs import run_id
+from neo4j_agent_memory.namespaces._run_read import user_reads
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
@@ -62,7 +63,7 @@ def judge_op(cid: str, request: str, props: dict[str, Any]) -> tuple[str, dict[s
 
 async def _run(memory: Memory, scope: Scope, cid: str | None, *, action: str) -> dict:
     numbers = action == "state"
-    users = _user_reads(scope, numbers=numbers)
+    users = user_reads(scope, numbers=numbers)
     if isinstance(scope, _SessionScope):
         if action in ("share", "write") and not any(
             g.permission == action and g.space.startswith("user:") for g in scope._session.grants

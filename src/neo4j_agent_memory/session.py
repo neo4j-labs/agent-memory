@@ -220,12 +220,16 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
     return call
 
 
+def _check_session_identity(memory: Memory, agent_id: str, origin: str) -> None:
+    if memory.config.agents.enabled and agent_id in memory._retired_agents:
+        raise ScopeError("the agent is retired")
+    if origin != memory.origin:
+        raise ScopeError("session origin does not match this store")
+
+
 def _session_scope(memory: Memory, context: SessionContext, conversation: str | None) -> _SessionScope:
     enabled = memory.config.agents.enabled
-    if enabled and context.agent_id in memory._retired_agents:
-        raise ScopeError("the agent is retired")
-    if context.origin != memory.origin:
-        raise ScopeError("session origin does not match this store")
+    _check_session_identity(memory, context.agent_id, context.origin)
     return _SessionScope(
         context.user_id, conversation,
         agent_id=(context.agent_id or None) if enabled else None,
@@ -237,11 +241,11 @@ def _session_scope(memory: Memory, context: SessionContext, conversation: str | 
 class MemorySession:
     """The scoped operations of one memory. The owner retains its store and lifecycle."""
 
-    def __init__(self, memory: Memory, context: SessionContext, *, _scope: _SessionScope | None = None) -> None:
-        self._context = context
+    def __init__(self, memory: Memory, scope: _SessionScope) -> None:
+        self._context = scope._session
         self._memory = memory
         config = memory.config
-        scope = self._scope = _scope or _session_scope(memory, context, context.session_id)
+        self._scope = scope
         for name in _VERBS:
             setattr(self, name, _bind(getattr(memory, name), scope, config))
         for namespace, names in _NAMESPACES.items():

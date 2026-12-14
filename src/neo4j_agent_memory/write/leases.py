@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import WriteOutcome
+from neo4j_agent_memory.stores.base import GuardRefused
 from neo4j_agent_memory.write.cursors import cursor_id
 
 if TYPE_CHECKING:
@@ -103,14 +104,24 @@ class FlushLeases:
     async def commit(self, claims: Sequence[LeaseClaim], ops: Sequence[tuple[str, Mapping[str, Any]]]) -> WriteOutcome:
         """Fence delayed output by the item's claims and any source claims."""
         jobs = self.memory._forget
-        guards = [(Q.FLUSH_GUARD, {"recordId": claim.record, "leaseHolder": self.holder,
-                                   "priorErasure": claim.prior_erasure, **jobs._key(claim.user)})
-                  for claim in claims]
+        params = [{"recordId": claim.record, "leaseHolder": self.holder,
+                   "priorErasure": claim.prior_erasure, **jobs._key(claim.user)} for claim in claims]
+        store = self.memory.store
+        guarded = getattr(store, "_write_guarded", None)
+        if guarded is not None:
+            try:
+                await guarded([(Q.FLUSH_GUARD_RESULT, values) for values in params], ops)
+            except GuardRefused as refusal:
+                self.held[claims[refusal.index].key] = None
+                return WriteOutcome(refusal.reason)
+            return WriteOutcome.COMMITTED
+
+        # The public GraphStore protocol cannot return rows inside a batch.
+        # Its guard aborts against the permanent schema key on refusal.
         try:
-            await self.memory.store.write_batch([*guards, *ops])
+            await store.write_batch([*((Q.FLUSH_GUARD, values) for values in params), *ops])
         except Exception as error:
-            # Classify only a rolled back write whose claim really was lost.
-            if getattr(error, "committed", False):
+            if not _legacy_guard_error(error):
                 raise
             outcome = None
             for claim in claims:
@@ -134,3 +145,12 @@ class FlushLeases:
     async def release(self) -> None:
         if self._claimed:
             await self.memory.store.write(Q.FLUSH_RELEASE, {"ids": sorted(self._claimed), "leaseHolder": self.holder})
+
+
+def _legacy_guard_error(error: Exception) -> bool:
+    if getattr(error, "committed", False):
+        return False
+    message = str(error).lower()
+    if "constraintvalidationfailed: `pipeline_meta_key` uniqueness" in message:
+        return True
+    return ("constraint" in message or "unique" in message) and "pipelinemeta" in message and "schema" in message

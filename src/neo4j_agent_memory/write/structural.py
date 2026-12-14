@@ -19,6 +19,7 @@ import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.queries import primary_label
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory.write.salience import analysis_types
@@ -62,22 +63,22 @@ class StructuralStep:
         if self.config.text_features and memory.embedder is None and self.config.algorithm != "node2vec":
             run.notes.append("no embedder: the structural embeddings are computed from the graph alone")
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> WriteOutcome:
             nodes = 0
             for label in LABELS:
                 nodes += int((await memory._read(Q.STRUCT_NODE_COUNT[label], {"userId": user}))[0]["n"])
-            if nodes > self.config.max_nodes:
+            too_large = nodes > self.config.max_nodes
+            if too_large:
                 run.notes.append(f"user {user}: {nodes:,} nodes, above structural.max_nodes")
-                if not await write_structure(memory, user, {}, [], config=config, size=size, fence=run.lease_fence(user)):
-                    return False
-                run.count("users_too_large")
-                return True
-            vectors, edges = await compute(memory, user, self.config, self.features(memory))
-            if not await write_structure(memory, user, vectors, edges, config=config, size=size, fence=run.lease_fence(user)):
-                return False
-            run.count("vectors", len(vectors))
-            run.count("neighbours", len(edges))
-            return True
+                vectors, edges = {}, []
+            else:
+                vectors, edges = await compute(memory, user, self.config, self.features(memory))
+            outcome = await run.write_for_user(user, structure_ops(memory, user, vectors, edges, config, size))
+            if outcome:
+                run.count("users_too_large", int(too_large))
+                run.count("vectors", len(vectors))
+                run.count("neighbours", len(edges))
+            return outcome
 
         await analyse.each_user(run, STRUCTURAL, config, self.config.rerun_fraction, one)
 
@@ -129,11 +130,14 @@ def _labelled(label: str) -> str:
 
 async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
                           edges: Sequence[tuple[str, str, str, str, float]], *, config: str = "given",
-                          size: int = 0, fence=None) -> bool:
-    """One transaction for the user: the lock, the user's earlier edges deleted, the
-    vectors set and the stale ones cleared, the edges created, and the record. Also the internal
-    writer the readers' tests use on both backends. False when a whole-user forget won the race."""
-    memory._writable()
+                          size: int = 0) -> bool:
+    """Seed a structural result outside a scheduled analysis run."""
+    return bool(await memory._write_for_user(user, structure_ops(memory, user, vectors, edges, config, size)))
+
+
+def structure_ops(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
+                  edges: Sequence[tuple[str, str, str, str, float]], config: str, size: int) -> list:
+    """Replace structural vectors, edges and analysis evidence together."""
     digest = hashlib.sha256(json.dumps({"config": config, "nodes": sorted(vectors), "edges": len(edges)},
                                        sort_keys=True).encode()).hexdigest()
     ops: list[tuple[str, Mapping[str, Any]]] = [analyse.lock_op(memory, STRUCTURAL, user)]
@@ -150,4 +154,4 @@ async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple
         for start in range(0, len(rows), CHUNK):
             ops.append((Q.STRUCT_EDGES_WRITE[pair], {"userId": user, "rows": rows[start:start + CHUNK], "runHash": digest}))
     ops.append(analyse.record_op(memory, STRUCTURAL, user, config, size, digest))
-    return bool(await memory._write_for_user(user, ops, fence=fence))
+    return ops

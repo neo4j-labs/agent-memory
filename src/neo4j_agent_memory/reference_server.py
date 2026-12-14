@@ -7,6 +7,7 @@ import asyncio
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import hmac
 import json
@@ -37,6 +38,7 @@ from neo4j_agent_memory.remote import (
 )
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
+from neo4j_agent_memory.session import _check_session_identity
 
 _LOG = logging.getLogger(__name__)
 
@@ -133,7 +135,7 @@ async def _pull(session: Any, selection: PullRequest, audit: dict[str, Any]) -> 
 
 
 async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
-    from neo4j_agent_memory._replay import replay
+    from neo4j_agent_memory._replay import prepare_batch, replay
 
     if not isinstance(data, list):
         return _error(400, "Expected a list of journal entries")
@@ -148,29 +150,32 @@ async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any])
             if seq <= previous:
                 return _error(400, "Journal entries must be in increasing sequence order")
             previous = seq
-    users: set[str] = set()
-    audit["entries"] = len(data)
-    try:
-        acks = await replay(memory, token.principal, token.grants, data, team_id=token.team, audit_users=users)
-    finally:
-        audit["users"] = sorted(users)
+    batch = prepare_batch(data)
+    audit.update(entries=len(batch.items), users=batch.users)
+    acks = await replay(memory, token.principal, token.grants, batch, team_id=token.team)
     audit["acks"] = dict(Counter(ack.result for ack in acks))
     return JSONResponse([ack.to_dict() for ack in acks])
 
 
-async def _request_body(request: Request):
+class _BodyError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+async def _request_body(request: Request) -> Any:
     content = bytearray()
     async for chunk in request.stream():
         if len(content) + len(chunk) > MAX_REQUEST_BYTES:
-            return _error(413, "Request exceeds the byte limit")
+            raise _BodyError(413, "Request exceeds the byte limit")
         content.extend(chunk)
     try:
         return json.loads(content)
     except ValueError:
-        return _error(400, "Invalid JSON")
+        raise _BodyError(400, "Invalid JSON") from None
 
 
-async def _select_slice(session, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
+async def _select_slice(memory: Memory, origin: str, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
     if not isinstance(data, dict):
         return _error(400, "Expected a slice request")
     # The token supplies identity. Keep all other fields subject to validation.
@@ -183,7 +188,7 @@ async def _select_slice(session, token: _Token, data: Any, audit: dict[str, Any]
         return _error(403, "User outside token grants")
     audit.update(users=selection.users)
     try:
-        return await _pull(session, selection, audit)
+        return await _pull(memory.session(token.session(origin)), selection, audit)
     except ValueError:
         return _error(400, "Invalid slice request")
 
@@ -209,13 +214,13 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
             if token is None:
                 return _error(401, "Missing or invalid bearer token")
             try:
-                session = memory.session(token.session(origin))
+                _check_session_identity(memory, token.principal.id, origin)
             except ScopeError:
                 return _error(403, "Agent unavailable")
-            return await handler(request, token, session)
+            return await handler(request, token)
         return route
 
-    async def metadata(request: Request, token: _Token, session) -> Response:
+    async def metadata(request: Request, token: _Token) -> Response:
         if request.method == "HEAD":
             return _error(405, "Use GET for metadata")
         try:
@@ -227,28 +232,24 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
         return JSONResponse(info.to_dict(), headers={VERSION_HEADER: LIBRARY_VERSION})
 
     def audited(operation, handler):
-        async def route(request: Request, token: _Token, session) -> Response:
+        async def route(request: Request, token: _Token) -> Response:
             audit = {"time": datetime.now(timezone.utc).isoformat(), "operation": operation,
                      "agent": token.principal.id, "users": ()}
             try:
                 data = await _request_body(request)
-                return data if isinstance(data, Response) else await handler(token, session, data, audit)
+                return await handler(token, data, audit)
+            except _BodyError as error:
+                return _error(error.status, str(error))
             except (VisibilityError, ScopeError):
                 return _error(403, "Operation outside token grants")
             finally:
                 _LOG.info("%s", json.dumps(audit))
         return route
 
-    async def slices(token, session, data, audit):
-        return await _select_slice(session, token, data, audit)
-
-    async def journal(token, session, data, audit):
-        return await _push(memory, token, data, audit)
-
     app = Starlette(routes=[
         Route("/v1/meta", authenticated(metadata), methods=["GET"]),
-        Route("/v1/slices", authenticated(audited("pull", slices)), methods=["POST"]),
-        Route("/v1/journal", authenticated(audited("push", journal)), methods=["POST"]),
+        Route("/v1/slices", authenticated(audited("pull", partial(_select_slice, memory, origin))), methods=["POST"]),
+        Route("/v1/journal", authenticated(audited("push", partial(_push, memory))), methods=["POST"]),
     ])
     app.router.redirect_slashes = False
     return app

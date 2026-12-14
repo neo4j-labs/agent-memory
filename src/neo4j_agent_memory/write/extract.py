@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 from pydantic import BaseModel, ConfigDict
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.keys import conversation_key, derived_id, entity_key, normalise_name, relation_type, mint
+from neo4j_agent_memory.keys import conversation_key, derived_id, entity_key, normalise_name, relation_type, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.write.linking import Attribution, about_links, attribute, tokens
 from neo4j_agent_memory.write.llm import parse
@@ -644,7 +644,7 @@ class ExtractStage:
                 run.count("relations_unattributed")
             messages = [m for m in order if m in chosen]
             seen = [times[m] for m in messages if times.get(m) is not None]
-            relation_id = derived_id("relationship", source.live, kind, predicate or "", target.live)
+            relation_id = relationship_id(source.live, kind, predicate, target.live)
             if relation_id in rows:  # the same relation again in this window
                 row = rows[relation_id]
                 row["sourceMessages"] = [m for m in order if m in set(row["sourceMessages"]) | chosen]

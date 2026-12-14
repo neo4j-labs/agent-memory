@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
@@ -250,7 +251,8 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
     return abs(size - record["runSize"]) < max(1, fraction * record["runSize"])
 
 
-async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Callable[[str, int], Awaitable[bool]]) -> None:
+async def each_user(run: StageRun, step: str, config: str, fraction: float,
+                    body: Callable[[str, int], Awaitable[bool | WriteOutcome]]) -> None:
     """Run `body(user, size)` for every user that is not current, in `userId` order. The body
     returns whether its work was written; False records a forget-winning drop, not a user run.
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
@@ -276,7 +278,8 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
             with run.user_work(user):
                 written = await body(user, sizes[user])
             if not written:
-                run.drop("the user is being forgotten")
+                if written is False:  # legacy direct writers do not report a reason
+                    run.drop("the user is being forgotten")
                 continue
             run.windows += 1
             run.count("users_run")

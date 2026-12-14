@@ -21,10 +21,10 @@ from neo4j_agent_memory.reference_server import create_app
 from neo4j_agent_memory.remote import Ack, PullRequest
 from neo4j_agent_memory.stores import RelateStore
 from support.recording import dump
+from support.slice_scenarios import assert_reissued_refused
 from support.sync_cases import A, NOW
 
 from support.sync_http import (
-    assert_reissued_refused,
     GRANTS,
     client,
     distilling_sync,
@@ -304,8 +304,8 @@ async def test_erasure_survives_stale_push_slice_and_snapshot(sync, tmp_path):
         await check(restored)
     finally:
         await restored.close()
-    await assert_reissued_refused(sync, old_entities, "tombstoned memory")
-    await assert_reissued_refused(sync, old_messages, "node predates erasure")
+    await assert_reissued_refused(sync.local, sync.clock, old_entities, "tombstoned memory")
+    await assert_reissued_refused(sync.local, sync.clock, old_messages, "node predates erasure")
 
 
 async def test_expired_cache_purges_and_pushes_pending_work_before_refresh(sync, tmp_path):

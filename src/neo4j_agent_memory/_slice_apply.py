@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Sequence
@@ -315,79 +316,112 @@ def _held_endpoint(key, identifier, space, revision, *, nodes, redirects, withdr
     return _Unmatched.OUTSIDE_SELECTION
 
 
-async def _preserve_links(memory, records, nodes, retired, local, lost, journal: RefreshJournal, replaced):
-    ops = []
-    accepted = list(journal.accepted | replaced)
-    withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
-    redirects = {r["id"]: r for r in records if r["t"] == "redirect"}
+_NodeKey = tuple[str, str]
 
-    def target(key, identifier, space, rev=None):
-        return _held_endpoint(key, identifier, space, rev, nodes=nodes, redirects=redirects,
-                              withdrawn=withdrawn, retired=retired)
 
-    restore = {}
-    # A local edge between two pulled entities has no local endpoint to
-    # preserve it. Retain the edge only if both public identities still
-    # match, and never overwrite an authoritative server relationship.
-    if journal.has_relationships:
+@dataclass(frozen=True)
+class _Endpoint:
+    key: _NodeKey
+    identity: str | None = None
+    space: str | None = None
+    revision: str | None = None
+    local: bool = False
+
+
+@dataclass(frozen=True)
+class _HeldLink:
+    source: _Endpoint
+    target: _Endpoint
+    kind: str
+    props: dict
+    deferred: dict | None = None
+
+    @classmethod
+    def from_local(cls, row: dict, outgoing: bool) -> _HeldLink:
+        local = _Endpoint((Q.primary_label(row["source"]), row["lid"]), local=True)
+        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row.get("space"), row["rev"])
+        source, target = (local, held) if outgoing else (held, local)
+        return cls(source, target, row["kind"], row["props"], dict(row, outgoing=outgoing))
+
+    @classmethod
+    def between_held_entities(cls, row: dict) -> _HeldLink:
+        source = _Endpoint(("Entity", row["source"]), row["src"], row["srcSpace"])
+        target = _Endpoint(("Entity", row["target"]), row["dst"], row["dstSpace"])
+        return cls(source, target, row["type"], row["props"])
+
+    @property
+    def owner(self) -> _NodeKey | None:
+        for endpoint in (self.source, self.target):
+            if endpoint.local:
+                return endpoint.key
+        return None
+
+
+async def _held_links(memory, local, accepted, *, relationships: bool):
+    if relationships:
         held = await memory.store.read(
             "MATCH (a:Entity)-[r]->(b:Entity) WHERE r.syncState='local' "
             "AND (a.syncState='pulled' OR a.journalId IN $accepted) "
             "AND (b.syncState='pulled' OR b.journalId IN $accepted) "
             "RETURN a.id AS source, a.identifier AS src, coalesce(a.priorSpace,a.space) AS srcSpace, "
             "b.id AS target, b.identifier AS dst, coalesce(b.priorSpace,b.space) AS dstSpace, "
-            "type(r) AS type, properties(r) AS props", {"accepted": list(accepted)})
-        authoritative = {r["props"].get("id") for r in records if r["t"] == "rel"}
+            "type(r) AS type, properties(r) AS props", {"accepted": accepted})
         for row in held:
-            props = row["props"]
-            a = target(("Entity", row["source"]), row["src"], row["srcSpace"])
-            b = target(("Entity", row["target"]), row["dst"], row["dstSpace"])
-            if not isinstance(a, tuple) or not isinstance(b, tuple) or props["journalId"] in journal.discard:
-                continue
-            if (a[1], b[1]) != (row["source"], row["target"]):
-                if a == b:
-                    continue
-                props["id"] = keys.derived_id("relationship", a[1], row["type"], props.get("predicate") or "", b[1])
-            if props["id"] not in authoritative:
-                restore[a, b, row["type"], props["id"]] = dict(source=a[1], target=b[1], type=row["type"], props=props)
-    prior = [link for row in local if row["props"].get("pendingLinks")
-             for link in json.loads(row["props"]["pendingLinks"], object_pairs_hook=_object)]
-    pending = defaultdict(list)
-    if prior:
-        ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
+            yield _HeldLink.between_held_entities(row)
     for outgoing in (True, False):
         pattern = "-[r]->" if outgoing else "<-[r]-"
-        # An acknowledged local parent becomes a pulled node at this refresh.
-        # Preserve edges from surviving children before deleting the old copy,
-        # just as for a parent that was already pulled.
         links = await memory.store.read(
             "MATCH (l {syncState:'local'})" + pattern + "(p) "
             "WHERE p.syncState='pulled' OR (p.syncState='local' AND p.journalId IN $accepted) "
             "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
             "coalesce(p.id,p.toolName) AS pid, coalesce(p.priorSpace,p.space) AS space, "
             "p.identifier AS identifier, p.rev AS rev, "
-            "type(r) AS kind, properties(r) AS props", {"accepted": list(accepted)})
-        for row in [*links, *(r for r in prior if r["outgoing"] == outgoing)]:
-            local_key = Q.primary_label(row["source"]), row["lid"]
-            if local_key in lost or row["props"].get("journalId") in journal.discard:
-                continue
-            held_key = Q.primary_label(row["target"]), row["pid"]
-            remote = target(held_key, row["identifier"], row.get("space"), row["rev"])
-            if isinstance(remote, tuple):
-                a, b = (local_key, remote) if outgoing else (remote, local_key)
-                if a[0] == b[0] == "Entity" and remote != held_key:
-                    row["props"]["id"] = keys.derived_id(
-                        "relationship", a[1], row["kind"], row["props"].get("predicate") or "", b[1])
-                restore[a, b, row["kind"], row["props"].get("id")] = dict(
-                    source=a[1], target=b[1], type=row["kind"], props=row["props"])
-            elif remote is _Unmatched.INVALIDATED:
-                label, key = local_key
+            "type(r) AS kind, properties(r) AS props", {"accepted": accepted})
+        for row in links:
+            yield _HeldLink.from_local(row, outgoing)
+    for row in local:
+        if saved := row["props"].get("pendingLinks"):
+            for link in json.loads(saved, object_pairs_hook=_object):
+                yield _HeldLink.from_local(link, link["outgoing"])
+
+
+async def _preserve_links(memory, records, nodes, retired, local, lost, journal: RefreshJournal, replaced):
+    ops = []
+    accepted = list(journal.accepted | replaced)
+    withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
+    redirects = {r["id"]: r for r in records if r["t"] == "redirect"}
+    authoritative = {r["props"]["id"] for r in records if r["t"] == "rel" and r["props"].get("id") is not None}
+
+    def resolve(endpoint: _Endpoint) -> _NodeKey | _Unmatched:
+        if endpoint.local:
+            return endpoint.key
+        return _held_endpoint(endpoint.key, endpoint.identity, endpoint.space, endpoint.revision,
+                              nodes=nodes, redirects=redirects, withdrawn=withdrawn, retired=retired)
+
+    if any(row["props"].get("pendingLinks") for row in local):
+        ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
+    restore = {}
+    pending = defaultdict(list)
+    async for link in _held_links(memory, local, accepted, relationships=journal.has_relationships):
+        owner = link.owner
+        if owner in lost or link.props.get("journalId") in journal.discard:
+            continue
+        a, b = resolve(link.source), resolve(link.target)
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            props = link.props
+            if a[0] == b[0] == "Entity" and (a, b) != (link.source.key, link.target.key):
+                if a == b:
+                    continue
+                props = dict(props, id=keys.relationship_id(a[1], link.kind, props.get("predicate"), b[1]))
+            if props.get("id") not in authoritative:
+                restore[a, b, link.kind, props.get("id")] = dict(source=a[1], target=b[1], type=link.kind, props=props)
+        elif owner is not None:
+            if _Unmatched.INVALIDATED in (a, b):
+                label, key = owner
                 ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
                             "SET n.priorSpace=coalesce(n.priorSpace,n.space), n.space='quarantine:'", {"key": key}))
             else:
-                # Retain reference metadata on its local owner while the other
-                # end is outside the budget. A later pull pins it again.
-                pending[local_key].append(dict(row, outgoing=outgoing))
+                pending[owner].append(link.deferred)
     for (label, key), rows in pending.items():
         ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) SET n.pendingLinks=$links",
                     {"key": key, "links": encoded(rows).decode()}))
@@ -452,7 +486,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         if request is not None:
             _requested(request, h)
             expected_pins = request.pinned
-        pins = await pinned(memory) if expected_pins is None else exact_ids(expected_pins, "pinned")
+        pins = await pinned(memory) if expected_pins is None else exact_ids(expected_pins, "pinned", pin_id)
         redirects = _check_pins(set(pins), h, nodes, links, rows, exact=expected_pins is not None)
         ops, retired, erased = await _deletions(memory, h, nodes, ledger, redirects)
         expired = bool(current and (current.get("expired") or current["expiresAt"] <= now))

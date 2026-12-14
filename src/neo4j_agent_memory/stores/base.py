@@ -10,6 +10,22 @@ from neo4j_agent_memory.errors import StoreError
 
 _PLAIN = (str, int, float, bool, bytes, type(None))
 
+
+class GuardRefused(Exception):
+    """An in-transaction guard declined a batch before its writes started."""
+
+    def __init__(self, index: int, reason: str) -> None:
+        super().__init__(reason)
+        self.index = index
+        self.reason = reason
+
+
+def require_guard(index: int, rows: Sequence[dict[str, Any]]) -> None:
+    if len(rows) != 1 or rows[0].get("outcome") not in ("committed", "erased", "superseded"):
+        raise StoreError("Invalid write guard result")
+    if rows[0]["outcome"] != "committed":
+        raise GuardRefused(index, rows[0]["outcome"])
+
 # The clauses one fulltext query may make on either engine, as measured on embedded Relate and on
 # Neo4j 2026.10 with default settings (2026-12-05). It also bounds `search.fulltext_max_terms`.
 FULLTEXT_CLAUSES = 1024

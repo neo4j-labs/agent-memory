@@ -130,18 +130,38 @@ def journal_json(operation: JournalOperation) -> bytes:
     return json.dumps(operation.to_dict(), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
+class JournalRequestLimit(ValueError):
+    """The encoded journal does not fit in a single transport request."""
+
+
+class JournalRequest:
+    """Account for the wire framing while collecting an ordered request."""
+
+    def __init__(self) -> None:
+        self._parts: list[bytes] = []
+        self._size = 2  # array brackets
+
+    def append(self, operation: JournalOperation) -> None:
+        if len(self._parts) >= MAX_JOURNAL_ENTRIES:
+            raise JournalRequestLimit("too many journal entries in one request")
+        part = journal_json(operation)
+        size = self._size + len(part) + bool(self._parts)
+        if size > MAX_REQUEST_BYTES:
+            raise JournalRequestLimit("journal request exceeds the byte limit")
+        self._size = size
+        self._parts.append(part)
+
+    def encode(self) -> bytes:
+        return b"[" + b",".join(self._parts) + b"]"
+
+
 def journal_payload(entries: Sequence[JournalOperation]) -> bytes:
     if len(entries) > MAX_JOURNAL_ENTRIES:
-        raise ValueError("too many journal entries in one request")
-    parts = []
-    size = 2
+        raise JournalRequestLimit("too many journal entries in one request")
+    request = JournalRequest()
     for operation in entries:
-        part = journal_json(operation)
-        size += len(part) + bool(parts)
-        if size > MAX_REQUEST_BYTES:
-            raise ValueError("journal request exceeds the byte limit")
-        parts.append(part)
-    return b"[" + b",".join(parts) + b"]"
+        request.append(operation)
+    return request.encode()
 
 
 @dataclass(frozen=True, slots=True)

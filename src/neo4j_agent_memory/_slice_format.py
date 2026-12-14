@@ -10,7 +10,7 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
 
@@ -24,7 +24,7 @@ COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "re
 GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
-            "leaderTraceId", "provenanceJson"}
+            "leaderTraceId", "provenanceJson", "summaryGeneration"}
 
 
 def require(test: Any, detail: str) -> None:
@@ -174,8 +174,7 @@ def read(path: Path) -> tuple[dict, list[dict]]:
         raise LocalStoreError("invalid slice data") from exc
 
 
-def exact_ids(values: Sequence[str], name: str) -> tuple[str, ...]:
-    valid = pin_id if name == "pinned" else string
+def exact_ids(values: Sequence[str], name: str, valid: Callable[[object], bool]) -> tuple[str, ...]:
     if isinstance(values, str) or not isinstance(values, Sequence) or not all(map(valid, values)):
         raise ValueError(f"{name} must be a sequence of exact ids")
     return tuple(dict.fromkeys(values))

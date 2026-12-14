@@ -97,8 +97,7 @@ class ResolveStructureStep:
                 run.count("users_current")
                 continue
             # The judge's calls and the names' embeddings are the `resolve` stage's.
-            inner = Run(memory, resolver, run.semaphore, run.selection, run.budget)
-            inner.lease_stage = run.lease_stage
+            inner = Run(memory, resolver, run.semaphore, run.selection, run.budget, writer=run.writer_for(user))
             try:
                 with inner.user_work(user):
                     if not await decide_user(inner, resolver, user, after.pairs.get(user, [])):

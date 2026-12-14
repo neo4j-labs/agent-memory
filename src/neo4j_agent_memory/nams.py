@@ -16,7 +16,9 @@ except ImportError as exc:
 
 from neo4j_agent_memory._hosted import HostedAPI, HostedReasoning, HostedShortTerm
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, RemoteError
-from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, PullRequest, RemoteInfo, journal_payload
+from neo4j_agent_memory.remote import (
+    API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, JournalRequestLimit, PullRequest, RemoteInfo, journal_payload,
+)
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.api import MemoryAPI
@@ -140,12 +142,12 @@ class NamsRemote(_HTTP):
     async def push(self, entries: Sequence[JournalEntry]) -> list[Ack]:
         if any(b.seq <= a.seq for a, b in zip(entries, entries[1:])):
             raise ValueError("journal entries must be in increasing seq order")
-        if not self._identified:
-            await self.identify()
         try:
             body = journal_payload(entries)
-        except ValueError as error:
+        except JournalRequestLimit as error:
             raise RemoteError(str(error), status=413) from None
+        if not self._identified:
+            await self.identify()
         data = await self._request("POST", "journal", content=body, headers={"Content-Type": "application/json"})
         try:
             if not isinstance(data, list):

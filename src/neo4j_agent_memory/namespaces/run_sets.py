@@ -14,7 +14,8 @@ from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
-from neo4j_agent_memory.namespaces.runs import _summaries, _user_reads
+from neo4j_agent_memory.namespaces.runs import _summaries
+from neo4j_agent_memory.namespaces._run_read import user_reads
 from neo4j_agent_memory.namespaces.verdicts import choose, history
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
@@ -117,7 +118,7 @@ class RunSetsMemory:
         return (await self._find(scope, run_set_id))[0]
 
     async def _members(self, scope: Scope, identifier: str, *, export: bool) -> tuple[RunSet, list[RunSummary]]:
-        users = _user_reads(scope, numbers=not export)
+        users = user_reads(scope, numbers=not export)
         item, runs = await self._find(scope, identifier, export=export)
         if "*" not in users and (not runs or any(c["userId"] not in users for c in runs)):
             raise VisibilityError("read permission required on every member's user space")

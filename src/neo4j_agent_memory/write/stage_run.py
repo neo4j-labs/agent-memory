@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Protocol, Sequence
 
-from neo4j_agent_memory._write_batch import WriteOutcome
+from neo4j_agent_memory._write_batch import Op, WriteOutcome
 from neo4j_agent_memory.embedding import _embedding_name, embed_texts
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.model_calls import Usage
@@ -19,6 +20,7 @@ from neo4j_agent_memory.write.flush_budget import FlushBudget, _Sent
 from neo4j_agent_memory.write.llm import (
     CachedOutputError, ModelReply, OutputError, UserForgotten, call_structured, metered_call, model_name, stage_llm,
 )
+from neo4j_agent_memory.write.leases import LeaseFence
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -28,17 +30,22 @@ if TYPE_CHECKING:
 _ABANDONED: ContextVar[Callable[[], bool] | None] = ContextVar("abandoned", default=None)
 
 
+class StageWriter(Protocol):
+    async def __call__(self, ops: Sequence[Op], *, n: int = 1) -> WriteOutcome: ...
+
+
 class StageRun:
     """One stage's view of one flush: its model calls, embeddings and report."""
 
     def __init__(self, memory: Memory, stage: WindowStage, semaphore: asyncio.Semaphore,
-                 selection: FlushSelection | None = None, budget: FlushBudget | None = None) -> None:
+                 selection: FlushSelection | None = None, budget: FlushBudget | None = None, *,
+                 writer: StageWriter | None = None) -> None:
         self.memory = memory
         self.stage = stage
         self.semaphore = semaphore
         self.selection = selection or FlushSelection()
         self.budget = budget
-        self.lease_stage = stage.name
+        self._writer: ContextVar[StageWriter | None] = ContextVar("stage_writer", default=writer)
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -174,16 +181,19 @@ class StageRun:
         """Check user eligibility before processing any kind of flush work."""
         return not await self.memory._forget.blocked(user)
 
-    def lease_fence(self, user: str, *, conversation: str | None = None, sources: tuple[str, ...] = ()):
-        if self.budget is None:
-            return None
-        return self.budget.leases.fence(self.lease_stage, user, conversation=conversation, sources=sources)
+    def writer_for(self, user: str, *, conversation: str | None = None, sources: tuple[str, ...] = ()) -> StageWriter:
+        fence = (self.budget.leases.fence(self.stage.name, user, conversation=conversation, sources=sources)
+                 if self.budget is not None else None)
+        return partial(self._commit, user, fence)
 
     async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
                              n: int = 1, conversation: str | None = None,
                              sources: tuple[str, ...] = ()) -> WriteOutcome:
         """Commit delayed output through the selected work claim."""
-        fence = self.lease_fence(user_id, conversation=conversation, sources=sources)
+        return await self.writer_for(user_id, conversation=conversation, sources=sources)(ops, n=n)
+
+    async def _commit(self, user_id: str, fence: LeaseFence | None, ops: Sequence[tuple[str, Mapping[str, Any]]],
+                      *, n: int = 1) -> WriteOutcome:
         outcome = await self.memory._write_for_user(user_id, ops, fence=fence)
         if outcome is WriteOutcome.SUPERSEDED:
             self.drop("the flush claim was lost", n)
@@ -191,27 +201,22 @@ class StageRun:
             self.drop("the user is being forgotten", n)
         return outcome
 
-    def for_conversation(self, conversation: ConversationRef):
-        return _ConversationRun(self, conversation)
+    @contextmanager
+    def writing_with(self, writer: StageWriter) -> Iterator[None]:
+        """Provide the admitted claim to domain code that can write across graph spaces."""
+        with scoped(self._writer, writer):
+            yield
+
+    async def write_in_scope(self, scope: Scope, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
+                             n: int = 1) -> WriteOutcome:
+        """Commit scoped operations through their work claim, or the direct caller's scope."""
+        writer = self._writer.get()
+        if writer is None:
+            writer = self.writer_for(scope.user_id)
+        return await writer(ops, n=n)
 
     def report(self) -> StageReport:
         return StageReport(
             self.stage.name, self.windows, self.model_calls, dict(self.written), dict(self.dropped),
             tuple(self.failed), tuple(self.skipped), tuple(self.notes),
         )
-
-
-class _ConversationRun:
-    """A unit stage's write view carries the conversation that was claimed."""
-
-    def __init__(self, run: StageRun, conversation: ConversationRef):
-        self._run = run
-        self._conversation = conversation
-
-    def __getattr__(self, name: str):
-        return getattr(self._run, name)
-
-    async def write_for_user(self, user_id, ops, **kwargs):
-        # Resolution can write shared entities while processing a user-owned run.
-        return await self._run.write_for_user(self._conversation.user_id or "", ops,
-                                              conversation=self._conversation.id, **kwargs)

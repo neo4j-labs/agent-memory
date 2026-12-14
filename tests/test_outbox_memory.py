@@ -270,7 +270,8 @@ async def test_expired_cache_retains_trace_dependencies_across_delivery_pages(pa
 
 
 async def test_oversized_entry_does_not_prevent_delivery_of_its_valid_prefix(pair, monkeypatch):
-    from neo4j_agent_memory import RemoteError, outbox
+    from neo4j_agent_memory import RemoteError
+    from neo4j_agent_memory import remote as protocol
     from neo4j_agent_memory.remote import journal_json
 
     local, server, remote = pair
@@ -278,9 +279,34 @@ async def test_oversized_entry_does_not_prevent_delivery_of_its_valid_prefix(pai
     await local.short_term.add_message(RUN, "user", "First")
     await local.short_term.add_message(RUN, "user", "Second" * 100)
     first, second = await entries(local, ["pending"])
-    monkeypatch.setattr(outbox, "MAX_REQUEST_BYTES", len(journal_json(first)) + 2)
+    monkeypatch.setattr(protocol, "MAX_REQUEST_BYTES", len(journal_json(first)) + 2)
     with pytest.raises(RemoteError) as exc:
         await local.outbox.push(remote)
     assert exc.value.status == 413
     assert [e.id for e in await entries(local, ["pending"])] == [second.id]
     assert [m.content for m in (await server.short_term.get_conversation(RUN)).messages] == ["First"]
+
+
+async def test_oversized_blocked_operation_does_not_stop_unrelated_delivery(pair, monkeypatch):
+    from neo4j_agent_memory import remote as protocol
+
+    local, _, remote = pair
+    await local.slices.pull(remote, users=["sam"])
+    await local.short_term.add_message(RUN, "user", "First")
+    await local.short_term.add_message(RUN, "user", "Dependent" * 100)
+    independent = Scope("sam", "independent", agent_id=RUN.agent_id, team_id=RUN.team_id)
+    await local.short_term.add_message(independent, "user", "Independent")
+    first, blocked, later = await entries(local, ["pending"])
+    monkeypatch.setattr(protocol, "MAX_REQUEST_BYTES", len(protocol.journal_json(first)) + len(protocol.journal_json(later)) + 3)
+    sent = []
+
+    async def push(batch):
+        sent.extend(entry.id for entry in batch)
+        return [Ack(entry.id, "rejected", "forbidden") if entry.id == first.id else Ack(entry.id, "applied")
+                for entry in batch]
+
+    monkeypatch.setattr(remote, "push", push)
+    report = await local.outbox.push(remote)
+    assert sent == [first.id, later.id]
+    assert (report.applied, report.rejected, report.blocked) == (1, 1, 1)
+    assert [entry.id for entry in await entries(local, ["blocked"])] == [blocked.id]

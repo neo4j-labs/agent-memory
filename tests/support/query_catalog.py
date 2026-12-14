@@ -184,6 +184,7 @@ SAMPLES = {
     "throughIndex": 0,
     "throughId": "m9",
     "cursorId": "stage:probe:c-alice",
+    "generation": "test-generation",
     "at": datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc),  # an evidence record's answer (ADR 0235)
     "cursor": {"stage": "probe", "conversationId": "c-alice", "userId": "alice", "throughIndex": 0, "throughId": "m9",
                "throughCount": 1, "prompt": "probe-v1", "failures": 0, "lastError": None,

@@ -30,6 +30,7 @@ from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
 from neo4j_agent_memory.scope import Scope
@@ -1100,7 +1101,7 @@ STAGE_CURSORS = (
     "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.prompt AS prompt ORDER BY conversationId"
+    "p.prompt AS prompt, p.unitState AS unitState ORDER BY conversationId"
 )
 # The selected scope's cursors, including one whose Conversation was deleted after a racing flush
 # wrote it. The stage-cursor id prefix uses PipelineMeta's (id, workspaceId) key on both engines.
@@ -1110,7 +1111,7 @@ STAGE_CURSORS_IN_SCOPE = scoped(
     "RETURN p.id AS id, p.conversationId AS conversationId, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.prompt AS prompt ORDER BY conversationId"
+    "p.prompt AS prompt, p.unitState AS unitState ORDER BY conversationId"
 )
 
 _AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $afterIndex AND m.id > $afterId))"
@@ -1119,6 +1120,11 @@ _AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $af
 PENDING_MESSAGES = _stage(
     f"MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     f"RETURN {_MESSAGE_ROW} ORDER BY `index`, id LIMIT $limit"
+)
+_THROUGH_CURSOR = "(m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId))"
+PENDING_MESSAGES_THROUGH = _stage(
+    f"MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL "
+    f"AND {_AFTER_CURSOR} AND {_THROUGH_CURSOR} RETURN {_MESSAGE_ROW} ORDER BY `index`, id LIMIT $limit"
 )
 
 # The last $limit messages before a position: a window's lead context.
@@ -1146,7 +1152,7 @@ _LEASE_ROW = (
     "p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
-    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash"
+    "p.runConfig AS runConfig, p.runSize AS runSize, p.runHash AS runHash, p.unitState AS unitState"
 )
 FLUSH_CLAIM = (
     "MERGE (p:PipelineMeta {id: $recordId, workspaceId: ''}) ON CREATE SET p += $identity "
@@ -1162,17 +1168,29 @@ FLUSH_CLAIM_READ = (
 # failed predicate must abort *all* subsequent statements in write_batch.
 # The existing PipelineMeta unique key provides the same transaction abort
 # as replay's head check. A lock with no erasure history is transient.
-FLUSH_GUARD = (
+_FLUSH_GUARD_LOCKS = (
     "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.id = j.id WITH j "
     "OPTIONAL MATCH (p:PipelineMeta {id: $recordId, workspaceId: ''}) "
     "FOREACH (_ IN CASE WHEN p IS NULL THEN [] ELSE [1] END | SET p.id = p.id) "
     "WITH j, p "
+)
+_FLUSH_ERASURE_UNCHANGED = "(j.erasedAt = $priorErasure OR (j.erasedAt IS NULL AND $priorErasure IS NULL))"
+_FLUSH_GUARD_CLEANUP = (
+    "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
+)
+FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
+    "WITH j, CASE "
+    f"WHEN j.nextStatement IS NOT NULL OR NOT coalesce({_FLUSH_ERASURE_UNCHANGED},false) THEN 'erased' "
+    "WHEN p.leaseHolder = $leaseHolder THEN 'committed' ELSE 'superseded' END AS outcome "
+    + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
+)
+FLUSH_GUARD = _FLUSH_GUARD_LOCKS + (
     "FOREACH (_ IN CASE WHEN p.leaseHolder = $leaseHolder AND j.nextStatement IS NULL "
-    "AND (j.erasedAt = $priorErasure OR (j.erasedAt IS NULL AND $priorErasure IS NULL)) "
+    f"AND {_FLUSH_ERASURE_UNCHANGED} "
     # Relate checks uniqueness at commit, so use the permanent schema key,
     # never the job key that this statement can remove.
     "THEN [] ELSE [1] END | CREATE (:PipelineMeta {id: 'schema', workspaceId: ''})) "
-    "FOREACH (_ IN CASE WHEN j.erasedAt IS NULL AND j.nextStatement IS NULL THEN [1] ELSE [] END | DELETE j)"
+    + _FLUSH_GUARD_CLEANUP
 )
 FLUSH_RELEASE = (
     "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
@@ -1210,7 +1228,7 @@ DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 # Retain durable progress, erasures, local access boundaries and delivery state.
 _SNAPSHOT_SYNC_RECORDS = " OR ".join(record.predicate("p") for record in SYNC_RECORDS)
 SNAPSHOT_CURSORS_READ = (
-    f"MATCH (p:PipelineMeta) WHERE (({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) "
+    f"MATCH (p:PipelineMeta) WHERE (({_CURSOR}) OR (p.id STARTS WITH '{_ERASURE_PREFIX}' AND p.erasedAt IS NOT NULL) "
     f"OR (p.workspaceId = '' AND ({_SNAPSHOT_SYNC_RECORDS}))) "
     "AND ($after IS NULL OR p.id > $after OR (p.id = $after AND coalesce(p.workspaceId,'') > $afterWorkspace)) "
     "RETURN p.id AS id, properties(p) AS props ORDER BY id, p.workspaceId LIMIT $limit"
@@ -1991,6 +2009,27 @@ _SUMMARY_FIELDS = (
 CONVERSATION_OBSERVATIONS = (
     "MATCH (c:Conversation {id: $conversationId})-[:HAS_OBSERVATION]->(x:Observation) "
     f"RETURN {_SUMMARY_FIELDS} ORDER BY startIndex, id"
+)
+OBSERVATIONS_FOR_BATCH = (
+    "UNWIND $ids AS id MATCH (c:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(x:Observation {id:id}) "
+    "RETURN x.id AS id, x.sourceMsgIds AS sourceMsgIds"
+)
+OBSERVATION_SWEEP_MARK = _stage(
+    "MATCH (c:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "WHERE <<derived_observation>>o.id IN $ids SET o.summaryGeneration=$generation", write=True,
+)
+OBSERVATION_SWEEP_PAGE = _stage(
+    "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "WHERE <<derived_observation>>o.startIndex IS NOT NULL AND coalesce(o.summaryGeneration,'') <> $generation "
+    "AND ($after IS NULL OR o.id > $after) RETURN o.id AS id ORDER BY id LIMIT $limit"
+)
+REFLECTION_OBSERVATIONS_PAGE = (
+    "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "WHERE o.content IS NOT NULL AND o.content <> '' "
+    "WITH o, coalesce(o.startIndex, -1) AS position "
+    "WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) "
+    "RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime "
+    "ORDER BY position, id LIMIT $limit"
 )
 
 # Any writer's live reflections of a conversation (NAMS's read: supersededById IS NULL).
@@ -3137,12 +3176,12 @@ FORGET_JOB_DELETE = (
     "j.erasedBy=$by, j.erasedByKind=$byKind REMOVE j.nextStatement"
 )
 FORGET_JOBS = (
-    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' AND j.nextStatement IS NOT NULL RETURN j.id AS id"
+    f"MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH '{_ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL RETURN j.id AS id"
 )
 
 
 FORGET_JOBS_PAGE = (
-    "MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH 'forget:' AND j.nextStatement IS NOT NULL "
+    f"MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH '{_ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL "
     "AND ($after IS NULL OR j.id > $after) RETURN j.id AS id ORDER BY id LIMIT $limit"
 )
 

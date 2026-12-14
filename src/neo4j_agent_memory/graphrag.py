@@ -36,7 +36,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.api import _require_sync
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
-from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, mint
+from neo4j_agent_memory.keys import derived_id, entity_key, normalise_name, relation_type, mint, relationship_id
 from neo4j_agent_memory.memory import Memory
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.search import shown_reason
@@ -349,7 +349,7 @@ class MemoryKGWriter(KGWriter):
                     else:
                         props[key] = value
                 skipped["embedding_properties"] += len(rel.embedding_properties)
-                edge_id = derived_id("relationship", source, kind, predicate or "", target)
+                edge_id = relationship_id(source, kind, predicate, target)
                 edges.setdefault(edge_id, (source, target, kind, predicate, "explicit", props))
             if edges:
                 await memory.long_term._write_relationships(scope, commit, list(edges.values()))

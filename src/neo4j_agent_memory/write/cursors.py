@@ -31,6 +31,7 @@ class _Cursor:
     failures: int = 0
     last_error: str | None = None
     skipped: tuple[str, ...] = ()
+    unit_state: str | None = None
 
 
 class CursorWrite(NamedTuple):
@@ -61,6 +62,7 @@ def _cursor_op(memory: Memory, stage: WindowStage, cursor: _Cursor) -> CursorWri
                 "failures": cursor.failures,
                 "lastError": cursor.last_error,
                 "skipped": list(cursor.skipped) or None,
+                **({"unitState": cursor.unit_state} if cursor.unit_state is not None else {}),
                 "updatedAt": at,
             },
         },
@@ -115,12 +117,13 @@ async def _unit_start(run: StageRun, row: Mapping[str, Any], cursor: Mapping[str
         cursor = None
     if cursor is None:
         return _Cursor(conversation, None)
-    state = _Cursor(conversation, None, 0, int(cursor["failures"] or 0), cursor["lastError"], tuple(cursor["skipped"] or ()))
+    state = _Cursor(conversation, None, 0, int(cursor["failures"] or 0), cursor["lastError"],
+                    tuple(cursor["skipped"] or ()), cursor.get("unitState"))
     if cursor["throughIndex"] is None:
         return state
     position = (cursor["throughIndex"], cursor["throughId"])
     recorded = int(cursor["throughCount"] or 0)
-    if position >= end and row["lastIndex"] <= position[0] and row["messages"] == recorded:
+    if position >= end and row["lastIndex"] <= position[0] and row["messages"] == recorded and state.unit_state is None:
         return None
     params = {"conversationId": conversation.id, "throughIndex": position[0], "throughId": position[1]}
     through = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
@@ -129,8 +132,8 @@ async def _unit_start(run: StageRun, row: Mapping[str, Any], cursor: Mapping[str
             f"conversation {conversation.id}: {through - recorded} message(s) arrived behind the {stage.name} cursor; "
             "processed again from the start"
         )
-        return replace(state, failures=0, last_error=None)
-    if position >= end:
+        return replace(state, failures=0, last_error=None, unit_state=None)
+    if position >= end and state.unit_state is None:
         return None
     return replace(state, position=position, through_count=through)
 

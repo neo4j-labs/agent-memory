@@ -6,6 +6,7 @@ from typing import Any, Mapping
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import stage_space
+from neo4j_agent_memory.scope import Scope
 
 
 class SpaceGraph:
@@ -80,5 +81,5 @@ class StatementRun:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.run, name)
 
-    async def write_for_user(self, space, ops, **kwargs):
-        return await self.run.write_for_user(self.user_id, self.memory.ops(ops), **kwargs)
+    async def write_in_scope(self, scope, ops, **kwargs):
+        return await self.run.write_in_scope(Scope(self.user_id), self.memory.ops(ops), **kwargs)

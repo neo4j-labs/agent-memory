@@ -327,7 +327,7 @@ class ReconcileStage:
             return
         self._repaired.add(scope.user_id)
         cypher = Q.for_user(scope, user=Q.RECONCILE_UNTIL_REPAIR_USER, shared=Q.RECONCILE_UNTIL_REPAIR_SHARED)
-        await run.write_for_user(scope.user_id, [(cypher, {"userId": scope.params()["userId"]})])
+        await run.write_in_scope(scope, [(cypher, {"userId": scope.params()["userId"]})])
 
     async def reconcile(self, run: Any, scope: Scope, news: Sequence[Item],
                         cursors: Mapping[str, Mapping[str, Any]] | None) -> None:
@@ -571,7 +571,7 @@ class ReconcileStage:
                 ops.append((cypher, {**user, "decisions": links}))
         until = {r["earlierId"] for r in chosen} | {i for p in stale for i in (p.new.id, p.candidate.id)}
         ops.append((Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": sorted(until)}))
-        if not await run.write_for_user(scope.user_id, ops, n=len(decisions) or len(stale)):
+        if not await run.write_in_scope(scope, ops, n=len(decisions) or len(stale)):
             return
         self._candidates.linked(
             scope,

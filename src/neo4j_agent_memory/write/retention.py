@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -316,20 +316,29 @@ class RetentionStep:
                 if latest > now:
                     run.count("users_future_reference")  # bounded by the clock
             recorded = buffer.pop(user, None) if buffer is not None else None
+
+            async def restore() -> None:
+                if recorded is not None and buffer is not None and await run.admits(user):
+                    _merge_back(buffer, user, recorded)
+
             try:
                 wrote = await self._one(run, user, ref, fingerprint, recorded)
             except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-                if recorded is not None and buffer is not None:
-                    _merge_back(buffer, user, recorded)
+                if not getattr(error, "committed", False):
+                    await restore()
                 run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
                 continue
-            if wrote is not None:
-                run.count("users_run" if wrote else "users_current")
+            if wrote is None or wrote is WriteOutcome.SUPERSEDED:
+                await restore()
+                continue
+            if wrote is WriteOutcome.ERASED:
+                continue
+            run.count("users_run" if wrote else "users_current")
             if wrote:
                 run.windows += 1
 
     async def _one(self, run: StageRun, user: str, ref: datetime, fingerprint: str,
-                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> bool | None:
+                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> bool | WriteOutcome | None:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
@@ -351,7 +360,7 @@ class RetentionStep:
         decisions = states(inputs, config)
         digest = inputs_digest(inputs, fingerprint)
 
-        before = run.written.copy()
+        counts: Counter[str] = Counter()
         ops: list[tuple[str, Mapping[str, Any]]] = []
         # The recorded retrievals, each id under its own label (another label matches nothing).
         by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -361,7 +370,7 @@ class RetentionStep:
                 by_label[LABEL[stored[i][0]]].append({"id": i, "count": int(count), "at": at or retrieval_at or ref})
         for label, label_rows in by_label.items():
             ops += _chunks(Q.RETENTION_RETRIEVALS[label], params, label_rows, config.batch_rows)
-            run.count("retrievals", len(label_rows))
+            counts["retrievals"] += len(label_rows)
         sets: dict[str, list[dict[str, Any]]] = defaultdict(list)
         clears: dict[str, list[dict[str, Any]]] = defaultdict(list)
         touches: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -377,10 +386,10 @@ class RetentionStep:
                 touched = decision.touched if (decision.touched and item.own and decision.touched > item.own) else None
                 if old in (DEMOTED, ARCHIVED):
                     clears[label].append({"id": i, "touchedAt": touched})
-                    run.count("returned")
+                    counts["returned"] += 1
                 elif row.get("touchedAt") != touched:
                     touches[label].append({"id": i, "touchedAt": touched})
-                    run.count("touched")
+                    counts["touched"] += 1
                 continue
             if (old, row.get("reason"), row.get("policy"), row.get("touchedAt")) == (
                     decision.state, decision.reason, decision.policy, decision.touched):
@@ -389,8 +398,8 @@ class RetentionStep:
             sets[label].append({"id": i, "state": decision.state, "reason": decision.reason,
                                 "policy": decision.policy, "since": since, "touchedAt": decision.touched})
             if old != decision.state or row.get("reason") != decision.reason:
-                run.count(decision.state)
-                run.count(f"{decision.state}:{decision.reason}")
+                counts[decision.state] += 1
+                counts[f"{decision.state}:{decision.reason}"] += 1
         now = memory._now()
         for table, statement in ((sets, Q.RETENTION_SET), (clears, Q.RETENTION_CLEAR), (touches, Q.RETENTION_TOUCH)):
             for label, label_rows in table.items():
@@ -404,14 +413,10 @@ class RetentionStep:
         if not claimed and run.budget is not None:
             latest = await run.claim_user(user)
             if latest is None:
-                run.written = before
-                if recorded is not None and memory._retrievals is not None and await run.admits(user):
-                    _merge_back(memory._retrievals, user, recorded)
                 return None
             if latest["runHash"] != (record or {}).get("runHash"):
                 # Another worker made progress during discovery. Recompute once
                 # with its committed marks, still holding the claim.
-                run.written = before
                 return await self._one(run, user, ref, fingerprint, recorded, claimed=True)
         size = sum(len(r) for r in rows.values())
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
@@ -419,13 +424,9 @@ class RetentionStep:
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
         outcome = await run.write_for_user(user, ops)
         if not outcome:
-            run.written = before
-            # A peer took over after discovery. Keep these reads alongside
-            # any newer ones, but never restore reads lost to an erasure.
-            if (outcome is WriteOutcome.SUPERSEDED and recorded is not None
-                    and memory._retrievals is not None and await run.admits(user)):
-                _merge_back(memory._retrievals, user, recorded)
-            return None
+            return outcome
+        for name, count in counts.items():
+            run.count(name, count)
         return True
 
 

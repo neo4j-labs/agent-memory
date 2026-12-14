@@ -34,6 +34,7 @@ from typing import IO, Any, Iterator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ReadOnlyError, SnapshotError
 from neo4j_agent_memory.schema import manager, v1
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
 from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.manager import META_WORKSPACE
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
@@ -346,7 +347,7 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     cursors = []
     for record in _records(source):
         cursor = record.get("cursor")
-        if cursor is None or cursor["id"].startswith("forget:"):
+        if cursor is None or cursor["id"].startswith(ERASURE_PREFIX):
             continue
         props = _durable_metadata(cursor)
         if props is None or props.get("userId") in ledger.erased:
@@ -482,7 +483,7 @@ class _Ledger:
         if not target and incoming != self.origin:
             raise SnapshotError("the forgotten store and snapshot have different origins")
         for label in ("Tombstone", "Withdrawal", "PipelineMeta"):
-            where = " WHERE n.id STARTS WITH 'forget:' AND n.erasedAt IS NOT NULL" if label == "PipelineMeta" else ""
+            where = f" WHERE n.id STARTS WITH '{ERASURE_PREFIX}' AND n.erasedAt IS NOT NULL" if label == "PipelineMeta" else ""
             rows = await store.read(f"MATCH (n:{label}){where} RETURN properties(n) AS props", {})
             if rows and incoming != self.origin:
                 raise SnapshotError("the target holds records of another origin")

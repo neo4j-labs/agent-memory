@@ -353,3 +353,14 @@ through a redaction hook. See the promotion, redaction and erasure tests.
 Rebuild earlier draft stores. Migration from version 1 checks proposal ids
 and creates the constraint and its backing index. NAMS writers that support
 curation must maintain proposal ids and preserve the review and merge links.
+
+### Additive sync and processing fields (2026-12-13)
+
+Local journal entries retain `stepId` and `traceId` for dependency checks and
+`runProjection` on the latest acknowledged run edit. The cache can backfill
+step references and reconstruct the projection from older entries as needed.
+Summary stage cursors carry `unitState` during resumable work. Observations
+carry the corresponding `summaryGeneration` during reconciliation so stale
+observations can be removed safely after a rebuild. All fields are optional.
+They require no DDL, workspace migration, or change to NAMS. See ADRs 0360
+and 0361.

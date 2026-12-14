@@ -201,8 +201,8 @@ class CandidateScorer:
             batch = rows[start:start + NAME_EMBEDDING_BATCH]
             vectors = await run.embed([row["name"] for row in batch])
             written = [{"id": row["id"], "nameEmbedding": v} for row, v in zip(batch, vectors) if v is not None]
-            if written and await run.write_for_user(
-                    scope.user_id, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})],
+            if written and await run.write_in_scope(
+                    scope, [(Q.NAME_EMBEDDINGS_WRITE, {**scope.params(), "nameEmbeddings": written})],
                     n=len(written)):
                 run.count("name_embeddings", len(written))
                 out.update({row["id"]: row["nameEmbedding"] for row in written})

@@ -24,6 +24,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.write.communities import relation_types
@@ -70,16 +71,16 @@ class SalienceStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> WriteOutcome:
             if self.config.method == "degree":
                 scores = await degree_scores(memory, user)
             else:
                 scores = await rank_scores(memory, user, self.config)
-            if not await write_scores(memory, user, scores, config, size, fence=run.lease_fence(user)):
-                return False
-            for label, rows in scores.items():
-                run.count(label, len(rows))
-            return True
+            outcome = await run.write_for_user(user, score_ops(memory, user, scores, config, size))
+            if outcome:
+                for label, rows in scores.items():
+                    run.count(label, len(rows))
+            return outcome
 
         await analyse.each_user(run, SALIENCE, config, self.config.rerun_fraction, one)
 
@@ -179,10 +180,9 @@ async def rank_scores(memory: Memory, user: str, config: Any) -> dict[str, dict[
     return {label: normalised_max(scores) for label, scores in raw.items()}
 
 
-async def write_scores(memory: Memory, user: str, scores: Mapping[str, Mapping[str, float]], config: str,
-                       size: int, *, fence=None) -> bool:
-    """One transaction for the user: the lock, the scores, the clearing of items no longer
-    scored, and the record. False when a whole-user forget won the race."""
+def score_ops(memory: Memory, user: str, scores: Mapping[str, Mapping[str, float]], config: str,
+              size: int) -> list:
+    """Replace salience scores and analysis evidence together."""
     ops: list[tuple[str, Mapping[str, Any]]] = [analyse.lock_op(memory, SALIENCE, user)]
     for label, write, clear in (("message", Q.SALIENCE_WRITE_MESSAGE, Q.SALIENCE_CLEAR_MESSAGE),
                                 ("statement", Q.SALIENCE_WRITE_STATEMENT, Q.SALIENCE_CLEAR_STATEMENT),
@@ -196,4 +196,4 @@ async def write_scores(memory: Memory, user: str, scores: Mapping[str, Mapping[s
     digest = hashlib.sha256(json.dumps({k: sorted(v.items()) for k, v in scores.items()}, sort_keys=True,
                                        default=str).encode()).hexdigest()
     ops.append(analyse.record_op(memory, SALIENCE, user, config, size, digest))
-    return bool(await memory._write_for_user(user, ops, fence=fence))
+    return ops

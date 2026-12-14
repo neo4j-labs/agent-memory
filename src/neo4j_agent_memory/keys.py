@@ -208,6 +208,10 @@ def sanitise_relation(raw: str) -> str:
     return name if name and not name[0].isdigit() else ""
 
 
+def relationship_id(source: str, kind: str, predicate: str | None, target: str) -> str:
+    return derived_id("relationship", source, kind, predicate or "", target)
+
+
 def relation_type(raw: str, allowed: tuple[str, ...]) -> tuple[str, str | None]:
     """(stored type, predicate) for a caller's relation name, as NAMS decides it.
 

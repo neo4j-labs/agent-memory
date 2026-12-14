@@ -6,7 +6,7 @@ import hashlib
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, revisions
@@ -68,7 +68,7 @@ class _Field:
     test: Callable[[object], bool]
     optional: bool = False
     nullable: bool = False
-    timestamp: bool = False
+    convert: Callable[[Any, datetime, Any], Any] | None = None
 
 
 def _optional(field: _Field, *, nullable: bool = True) -> _Field:
@@ -78,7 +78,7 @@ def _optional(field: _Field, *, nullable: bool = True) -> _Field:
 _TEXT = _Field(lambda v: isinstance(v, str))
 _ID = _Field(_valid_id)
 _ROLE = _Field(lambda v: v in ("user", "assistant", "tool"))
-_TIME = replace(_TEXT, timestamp=True)
+_TIME = replace(_TEXT, convert=_time)
 _MAP = _Field(lambda v: isinstance(v, dict))
 _JSON = _Field(lambda v: True)
 _INTEGER = _Field(lambda v: type(v) is int and -(2**63) <= v < 2**63)
@@ -87,9 +87,29 @@ _STRINGS = _optional(_Field(lambda v: isinstance(v, (list, tuple)) and all(
     isinstance(i, str) and i for i in v)), nullable=False)
 _TEXT_OR_NONE = _optional(_TEXT)
 _ID_OR_NONE = _optional(_ID)
+def _messages(value: Sequence, now: datetime, settings) -> list[dict]:
+    return [_decode(message, _MESSAGE, now, settings) for message in value]
+
+
+def _properties(value: dict, now: datetime, settings) -> dict:
+    reserved = {"journalId", "syncState", "priorSpace", "sliceId", "pulledAt", "pendingLinks",
+                "curated", "promotedFrom", "identifier", "rev", "parentRevs"}
+    if value.keys() & (_FORBIDDEN | reserved):
+        raise Reject("invalid")
+    for item in value.values():
+        if item is None:
+            continue
+        values = item if isinstance(item, list) else [item]
+        if (not all(type(v) in (str, float, int, bool) for v in values)
+                or any(type(v) is int and not -(2**63) <= v < 2**63 for v in values)
+                or len({type(v) for v in values}) > 1):
+            raise Reject("invalid")
+    return value
+
+
 _MESSAGE_OPTIONS = dict(metadata=_optional(_MAP), token_count=_optional(_INTEGER), after_step_id=_ID_OR_NONE)
 _MESSAGE = dict(role=_ROLE, content=_TEXT, created_at=_TIME, id=_ID, **_MESSAGE_OPTIONS)
-_MESSAGES = dict(messages=_Field(lambda v: isinstance(v, (list, tuple)) and bool(v)))
+_MESSAGES = dict(messages=_Field(lambda v: isinstance(v, (list, tuple)) and bool(v), convert=_messages))
 _STATEMENT = dict(statement_id=_ID, level=_TEXT_OR_NONE)
 _WIRE = {
     "forget": dict(reason=_optional(_TEXT, nullable=False)),
@@ -101,7 +121,7 @@ _WIRE = {
     "long_term.add_entity": dict(name=_TEXT, entity_type=_TEXT, description=_TEXT_OR_NONE),
     "long_term.add_fact": dict(subject=_TEXT, predicate=_TEXT, obj=_TEXT, **_STATEMENT),
     "long_term.add_preference": dict(category=_TEXT, preference=_TEXT, context=_TEXT_OR_NONE, **_STATEMENT),
-    "long_term.add_relationship": dict(source_id=_ID, target_id=_ID, relationship_type=_TEXT, properties=_optional(_MAP)),
+    "long_term.add_relationship": dict(source_id=_ID, target_id=_ID, relationship_type=_TEXT, properties=_optional(replace(_MAP, convert=_properties))),
     "reasoning.start_trace": dict(task=_TEXT, trace_id=_ID, started_at=_TIME),
     "reasoning.add_step": dict(trace_id=_ID, thought=_TEXT_OR_NONE, action=_TEXT_OR_NONE,
                                observation=_TEXT_OR_NONE, step_id=_ID, created_at=_TIME, influenced=_STRINGS),
@@ -132,10 +152,8 @@ def _decode(data, fields, now: datetime, settings) -> dict:
             decoded[name] = None
         elif not field.test(value):
             raise Reject("invalid")
-        elif field.timestamp:
-            decoded[name] = _time(value, now, settings)
         else:
-            decoded[name] = value
+            decoded[name] = field.convert(value, now, settings) if field.convert else value
     return decoded
 
 
@@ -145,18 +163,6 @@ def _arguments(entry: JournalOperation, now: datetime, settings) -> tuple[dict, 
         raise Reject("invalid")
     if args.get("level") in ("team", "workspace"):
         raise Reject("forbidden")
-    if "properties" in args and args["properties"] is not None:
-        if not isinstance(args["properties"], dict) or args["properties"].keys() & (_FORBIDDEN | {"journalId", "syncState", "priorSpace", "sliceId",
-                                                       "pulledAt", "pendingLinks",
-                                                       "curated", "promotedFrom", "identifier", "rev", "parentRevs"}):
-            raise Reject("invalid")
-        for value in args["properties"].values():
-            if value is not None:
-                values = value if isinstance(value, list) else [value]
-                if (not all(type(v) in (str, float, int, bool) for v in values)
-                        or any(type(v) is int and not -(2**63) <= v < 2**63 for v in values)
-                        or len({type(v) for v in values}) > 1):
-                    raise Reject("invalid")
     identity = {}
     if entry.op in _WRITES_MEMORY:
         value = args.pop("identifier")
@@ -170,10 +176,7 @@ def _arguments(entry: JournalOperation, now: datetime, settings) -> tuple[dict, 
     refs = args.pop("references", {})
     if not isinstance(refs, dict) or not all(_valid_id(k) and _valid_id(v) for k, v in refs.items()):
         raise Reject("invalid")
-    args = _decode(args, _WIRE[entry.op], now, settings)
-    if "messages" in args:
-        args["messages"] = [_decode(message, _MESSAGE, now, settings) for message in args["messages"]]
-    return args, identity
+    return _decode(args, _WIRE[entry.op], now, settings), identity
 
 
 @dataclass(frozen=True)
@@ -182,25 +185,30 @@ class _ReplaySession:
     lookup: Callable
 
 
-def _session(memory: Memory, entry: JournalOperation, principal: Principal, grants: tuple[Grant, ...],
-             team_id: str | None):
-    if entry.op not in _WIRE:
-        raise Reject("forbidden" if entry.op.startswith(("verdicts.", "review.", "curation.")) else "invalid")
-    s = entry.scope
-    if s.keys() - _SCOPE_FIELDS:
+def _write_scope(memory: Memory, data: dict, principal: Principal, grants: tuple[Grant, ...],
+                 team_id: str | None) -> _SessionScope:
+    supplied = data.get("scope")
+    if not isinstance(supplied, dict) or supplied.keys() - _SCOPE_FIELDS:
         raise Reject("invalid")
-    if (not _space_id(s.get("user_id")) or s.get("agent_id") != principal.id
-            or s.get("team_id") not in (None, team_id)):
+    if (not _space_id(supplied.get("user_id")) or supplied.get("agent_id") != principal.id
+            or supplied.get("team_id") not in (None, team_id) or supplied.get("workspace_id") is not None):
         raise Reject("forbidden")
-    conversation = s.get("conversation_id")
-    if (conversation is None and entry.op == "forget") or s.get("workspace_id") is not None:
-        raise Reject("forbidden")
+    conversation = supplied.get("conversation_id")
     if conversation is not None and not _valid_id(conversation):
         raise Reject("invalid")
-    context = SessionContext(conversation or entry.id, s["user_id"], principal.id, memory.origin, principal,
-                             grants=grants, team_id=team_id)
+    context = SessionContext(conversation or data["id"], supplied["user_id"], principal.id, memory.origin,
+                             principal, grants=grants, team_id=team_id)
     check(context, "write", "user:" + context.user_id)
-    scope = _session_scope(memory, context, conversation)
+    return _session_scope(memory, context, conversation)
+
+
+def _session(memory: Memory, entry: JournalOperation, scope: _SessionScope | None, refusal: str | None):
+    if entry.op not in _WIRE:
+        raise Reject("forbidden" if entry.op.startswith(("verdicts.", "review.", "curation.")) else "invalid")
+    if scope is None:
+        raise Reject(refusal)
+    if entry.op == "forget" and scope.conversation_id is None:
+        raise Reject("forbidden")
     namespace, _, name = entry.op.rpartition(".")
     target = getattr(memory, namespace) if namespace else memory
     fn = _bind(getattr(target, name), scope, memory.config, workbench=namespace == "runs")
@@ -331,23 +339,13 @@ def augment(memory: Memory, ops, effects: WriteEffects | None):
     before, after = [], []
     effects = effects or WriteEffects()
     if entry.op in _WRITES_MEMORY:
-        if effects.revision is None:
+        effect = effects.revision
+        if effect is None or effect.kind != _KINDS[entry.op]:
             raise Reject("invalid")
-        label, row = effects.revision
-        row.update(identifier=entry.args["identifier"], rev=entry.args["rev"])
+        effect.bind_identity(entry.args["identifier"], entry.args["rev"])
         if pending.previous:
-            if label == "Entity":
-                previous = pending.previous
-                aliases = previous["aliases"]
-                if row["name"] not in (previous["name"], *(aliases or ())):
-                    aliases = [*(aliases or ()), row["name"]]
-                props = {"aliases": aliases}
-                if row.get("description") is not None:
-                    props["description"] = row["description"]
-            else:
-                props = row["props"]
-            before = _receive(_KINDS[entry.op], pending.previous, entry, row["stamp"], props)
-        after.append(_check_head(label, entry))
+            before = _receive(effect.kind, pending.previous, entry, effect.stamp, effect.content_update(pending.previous))
+        after.append(_check_head(effect.label, entry))
     pending.written = True
     added = [("CREATE (m:PipelineMeta {id:$id,workspaceId:'',digest:$digest})", pending.receipt)]
     return [*before, *ops, *after, *effects.on_success(added)]
@@ -421,8 +419,8 @@ async def _revision(memory: Memory, session, entry, args, identity: dict) -> tup
     return None, row
 
 
-async def _one(memory, principal, grants, entry, team_id):
-    session, fn = _session(memory, entry, principal, grants, team_id)
+async def _one(memory, principal, grants, entry, scope, refusal):
+    session, fn = _session(memory, entry, scope, refusal)
     now = memory._now()
     args, identity = _arguments(entry, now, memory.config.outbox)
     await _check_times(memory, entry, args, now)
@@ -503,7 +501,31 @@ def _envelope(raw):
         return data, None
 
 
-async def replay(memory, principal, grants, entries, *, team_id=None, audit_users: set[str] | None = None):
+@dataclass(frozen=True)
+class PreparedBatch:
+    items: tuple[tuple[Any, JournalOperation | None], ...]
+    users: tuple[str, ...]
+
+
+def prepare_batch(entries: Sequence) -> PreparedBatch:
+    items = tuple(_envelope(raw) for raw in entries)
+    users = {user for _, entry in items if entry is not None
+             and isinstance(user := entry.scope.get("user_id"), str) and user}
+    return PreparedBatch(items, tuple(sorted(users)))
+
+
+def _admitted_scope(memory, data, principal, grants, team_id) -> tuple[_SessionScope | None, str | None]:
+    try:
+        return _write_scope(memory, data, principal, grants, team_id), None
+    except Reject as error:
+        return None, error.args[0]
+    except (ScopeError, VisibilityError):
+        return None, "forbidden"
+    except (ValueError, TypeError, KeyError):
+        return None, "invalid"
+
+
+async def replay(memory, principal, grants, entries: Sequence | PreparedBatch, *, team_id=None):
     from neo4j_agent_memory.errors import ConfigError, QuotaError
     from neo4j_agent_memory.remote import Ack
 
@@ -515,21 +537,16 @@ async def replay(memory, principal, grants, entries, *, team_id=None, audit_user
     grants = tuple(grants)
     replies = []
     blocked = set()
+    batch = entries if isinstance(entries, PreparedBatch) else prepare_batch(entries)
     async with memory._serial("replay"):
-        batch = [_envelope(raw) for raw in entries]
-        if audit_users is not None:
-            audit_users.update(user for _, entry in batch if entry is not None
-                               and isinstance(user := entry.scope.get("user_id"), str) and user)
-        users = {g.space for g in grants if g.permission == "write"}
-        traces = await _step_traces(memory, [
-            row for row, _ in batch if isinstance(row, dict) and isinstance(scope := row.get("scope"), dict)
-            and not scope.keys() - _SCOPE_FIELDS and scope.get("agent_id") == principal.id
-            and scope.get("team_id") in (None, team_id) and scope.get("workspace_id") is None
-            and _space_id(scope.get("user_id")) and ("user:*" in users or "user:" + scope["user_id"] in users)
-        ], principal.id)
-        for data, entry in batch:
+        authorized = []
+        for data, entry in batch.items:
             if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
                 raise ValueError("a journal entry needs an id to acknowledge")
+            scope, refusal = _admitted_scope(memory, data, principal, grants, team_id)
+            authorized.append((data, entry, scope, refusal))
+        traces = await _step_traces(memory, [data for data, _, scope, _ in authorized if scope is not None], principal.id)
+        for data, entry, writable_scope, refusal in authorized:
             # Even a malformed envelope can identify a dependent conversation.
             scope, args = data.get("scope"), data.get("args")
             dependencies = _dependencies(scope if isinstance(scope, dict) else {},
@@ -542,7 +559,7 @@ async def replay(memory, principal, grants, entries, *, team_id=None, audit_user
             try:
                 if entry is None:
                     raise Reject("invalid")
-                result = await _one(memory, principal, grants, entry, team_id)
+                result = await _one(memory, principal, grants, entry, writable_scope, refusal)
             except Reject as exc:
                 reason = exc.args[0]
             except NotFoundError:

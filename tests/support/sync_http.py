@@ -2,19 +2,16 @@
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 
 import httpx
 import pytest
 
-from neo4j_agent_memory import Grant, LocalStoreError, Memory
-from neo4j_agent_memory._slice_format import read
+from neo4j_agent_memory import Grant, Memory
 from neo4j_agent_memory.nams import NamsRemote
 from neo4j_agent_memory.reference_server import create_app
-from support.hostile_slices import payload
-from support.recording import dump
 from support.sync_cases import NOW, local_cache
 from write_fakes import ScriptedLLM, item, items_reply
 
@@ -93,15 +90,3 @@ async def sync(store, config, tmp_path):
 async def distilling_sync(store, config, tmp_path):
     async with _sync(store, config, tmp_path, distill=True) as value:
         yield value
-
-
-async def assert_reissued_refused(sync, path, reason):
-    # Give a previously valid body a fresh timestamp to exercise the cache's
-    # own deletion records independently of the older-slice check.
-    before = await dump(sync.local.store)
-    sync.clock.now += timedelta(minutes=1)
-    header, rows = read(path)
-    path.write_bytes(payload(dict(header, issuedAt=sync.clock.now), rows))
-    with pytest.raises(LocalStoreError, match=reason):
-        await sync.local.slices.apply(path)
-    assert await dump(sync.local.store) == before

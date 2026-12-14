@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
-    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, closure, encoded, exact_ids, group_link, require,
+    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, closure, encoded, exact_ids, group_link, pin_id, require,
     string, write,
 )
 from neo4j_agent_memory.errors import LocalStoreError, ScopeError, VisibilityError
@@ -17,7 +17,7 @@ from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.spaces import _agent_wide, _allows, check
+from neo4j_agent_memory.spaces import _agent_wide, check
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -29,17 +29,23 @@ if TYPE_CHECKING:
 def _authorize(context: SessionContext, users: tuple[str, ...], *, programmatic: bool) -> set[str]:
     if not string(context.agent_id):
         raise VisibilityError("a slice requires an agent")
-    if not programmatic:
+
+    def workspace() -> None:
         check(context, "read", "org:")
         check(context, "read", "agent:" + context.agent_id)
-    for user in users:
-        if not _allows(context, "write", "user:" + user):
+
+    def personal() -> None:
+        try:
+            for user in users:
+                check(context, "write", "user:" + user)
+        except VisibilityError:
             if programmatic:
-                raise ScopeError("requested user is outside the agent's authorized set")
-            check(context, "write", "user:" + user)
-    if programmatic:
-        check(context, "read", "org:")
-        check(context, "read", "agent:" + context.agent_id)
+                raise ScopeError("requested user is outside the agent's authorized set") from None
+            raise
+
+    requirements = (personal, workspace) if programmatic else (workspace, personal)
+    for require_grant in requirements:
+        require_grant()
     return {g.space for g in context.grants if g.space.startswith("team:") and g.permission in ("read", "write")}
 
 
@@ -282,8 +288,8 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
                  pinned: Sequence[str], personal_vectors: bool, path: Path, programmatic: bool = False) -> SliceInfo:
     if memory.config.local.enabled:
         raise LocalStoreError("a local cache cannot export server slices")
-    named = exact_ids(users, "users")
-    pins = exact_ids(pinned, "pinned")
+    named = exact_ids(users, "users", string)
+    pins = exact_ids(pinned, "pinned", pin_id)
     teams = _authorize(context, named, programmatic=programmatic)
     if context.agent_id in memory._retired_agents:
         raise ScopeError("the agent is retired")

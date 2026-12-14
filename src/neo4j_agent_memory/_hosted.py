@@ -57,6 +57,13 @@ def _text(row: Any, field: str) -> str:
     return row[field]
 
 
+def _step_id(row: Any, conversation_id: str) -> str:
+    identifier = _text(row, "id")
+    if row.get("conversationId", conversation_id) != conversation_id:
+        raise RemoteError("Step outside the requested conversation")
+    return identifier
+
+
 def _time(row: dict, field: str = "createdAt") -> datetime:
     # The hosted service omits timestamps from some create responses.
     if row.get(field) is None:
@@ -209,16 +216,13 @@ class HostedReasoning:
 
     async def _step_ids(self, conversation_id: str) -> set[str]:
         trace = await self._request("GET", "reasoning/trace/" + _segment(conversation_id))
-        return {row["id"] for row in _rows(trace, "steps")
-                if isinstance(row.get("id"), str) and row.get("conversationId", conversation_id) == conversation_id}
+        return {_step_id(row, conversation_id) for row in _rows(trace, "steps")}
 
     async def record_step(self, conversation_id: str, *, reasoning: str, action_taken: str,
                           result: str | None = None) -> Step:
         body = _present(conversationId=conversation_id, reasoning=reasoning, actionTaken=action_taken, result=result)
         row = await self._request("POST", "reasoning/steps", json=body)
-        sid = _text(row, "id")
-        if row.get("conversationId", conversation_id) != conversation_id:
-            raise RemoteError("Step outside the requested conversation")
+        sid = _step_id(row, conversation_id)
         return Step(sid, conversation_id, row.get("stepNumber", 0), _time(row), reasoning, action_taken, result)
 
     async def record_tool_call(self, step_id: str, tool_name: str, arguments: Any, *, result: Any = None,

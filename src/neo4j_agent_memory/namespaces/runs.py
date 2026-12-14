@@ -8,19 +8,21 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory._write_batch import WriteEffects
-from neo4j_agent_memory._local_policy import local_read, local_unsupported, local_write
+from neo4j_agent_memory._local_policy import (
+    ConversationTarget, GeneratedFields, local_read, local_unsupported, local_write,
+)
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._scope_filter import run_query
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import WRITE_STAGES
 from neo4j_agent_memory.models import Message, Page, Run, RunSummary, Step, TranscriptItem
+from neo4j_agent_memory.namespaces._run_read import RunCursor, RunPage, select_runs, started_at, user_reads
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import RunAggregates
 from neo4j_agent_memory.errors import NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.namespaces._args import _aware, _conversation, _text_arg
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.scope import Scope, _SessionScope
-from neo4j_agent_memory.spaces import check, readable
+from neo4j_agent_memory.spaces import check
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -99,16 +101,6 @@ async def validate_messages(memory: Memory, scope: Scope, messages: Sequence[Any
             raise NotFoundError(f"steps not in the conversation: {sorted(missing)}")
 
 
-def _cursor(after: str) -> dict[str, Any]:
-    try:
-        timestamp, identifier = after.split("|", 1)
-        start = datetime.fromisoformat(timestamp)
-        _aware(start, "after")
-        return {"afterTime": start, "afterId": required_id(identifier, "after")}
-    except (AttributeError, TypeError, ValueError):
-        raise ValueError("invalid after cursor") from None
-
-
 def run_id(scope: Scope, conversation_id: str | None) -> str:
     if isinstance(scope, _SessionScope):
         return _conversation(scope) if conversation_id is None else required_id(conversation_id, "conversation_id")
@@ -123,60 +115,6 @@ def run_id(scope: Scope, conversation_id: str | None) -> str:
     return _conversation(scope)
 
 
-def _user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
-    result = {s.space[5:]: s.part for s in readable(scope)
-              if s.space.startswith("user:") and (numbers or s.part != "numbers")}
-    if not result:
-        raise VisibilityError("read permission required on user run content")
-    return result
-
-
-async def _select(memory: Memory, scope: Scope, *, conversation_id: str | None = None,
-                  limit: int = 1, after: str | None = None, agent_id: str | None = None,
-                  aggregate: bool = False, text_only: bool = False, paged: bool = False) -> list[dict]:
-    """Grant-derived user and agent filters run before the keyset limit."""
-    listing = conversation_id is None
-    users = _user_reads(scope, numbers=listing and not text_only)
-    wildcard = "*" in users
-    if agent_id is not None and not isinstance(agent_id, str):
-        raise TypeError("agent_id must be a string")
-    exact_users = []
-    if isinstance(scope, _SessionScope):
-        if listing and wildcard and agent_id is None:
-            agents = {s.space[6:] for s in readable(scope) if s.space.startswith("agent:")}
-            if "*" not in agents:
-                agent_id = scope.agent_id
-                if agent_id is None and len(agents) == 1:
-                    agent_id = next(iter(agents))
-                # A separate, exact user grant reaches that user's runs with
-                # every agent. An explicit agent filter still narrows them.
-                if not aggregate:
-                    exact_users = [user for user in users if user != "*"]
-        if agent_id is not None:
-            check(scope, "read", "agent:" + agent_id)
-        elif listing and wildcard:
-            check(scope, "read", "agent:*")
-    elif scope._wide == "agent":
-        if agent_id is not None and scope.agent_id != agent_id:
-            raise VisibilityError("read permission required on agent space")
-        agent_id = scope.agent_id
-    elif scope._wide != "workspace" and agent_id is not None and not aggregate:
-        raise ValueError("agent_id filter requires a workspace scope")
-    values: dict[str, Any] = {"excluded": sorted(await memory._forget.excluded_users())}
-    if not wildcard:
-        values.update({"userId": next(iter(users))} if len(users) == 1 else {"users": list(users)})
-    if agent_id is not None:
-        values["agentId"] = agent_id
-        values["exactUsers"] = exact_users
-    if listing and (not aggregate or paged):
-        values["limit"] = limit
-    elif not listing:
-        values["conversationId"] = conversation_id
-    if after is not None:
-        values.update(_cursor(after))
-    text = run_query(mode="get" if not listing else "aggregate" if aggregate and not paged else "list", exact=len(users) == 1, wildcard=wildcard,
-                     agent=agent_id is not None, after=after is not None)
-    return [row["run"] for row in await memory._read(text, values)]
 
 
 def _states(config: Any, cursors: Sequence[dict], last: int | None) -> dict[str, str]:
@@ -201,7 +139,7 @@ def _states(config: Any, cursors: Sequence[dict], last: int | None) -> dict[str,
 async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[RunSummary]:
     if not runs:
         return []
-    users = _user_reads(scope, numbers=True)
+    users = user_reads(scope, numbers=True)
     params = {"ids": [run["id"] for run in runs]}
     # A rejected append stays attached for retry. Its parent may still be
     # readable, so check each child's current space before counting or quoting it.
@@ -245,7 +183,7 @@ async def _summaries(memory: Memory, scope: Scope, runs: list[dict]) -> list[Run
         trace = fallback.get(identifier, {})
         result.append(RunSummary(
             id=identifier, user_id=c["userId"], agent_id=c.get("agentId") or "",
-            started_at=c.get("startedAt") or c["createdAt"], completed_at=c.get("completedAt"),
+            started_at=started_at(c), completed_at=c.get("completedAt"),
             duration_ms=c.get("durationMs"), token_count=count["tokens"], message_count=count["messages"],
             step_count=count["steps"], tool_call_count=count["tools"],
             success=c.get("success", trace.get("success")), extraction_state=_states(memory.config, cursors[identifier], count["last"]),
@@ -312,13 +250,13 @@ class RunsMemory(RunAggregates):
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
-    @local_write(target=("Conversation", "conversation_id"), generated=(None, "started_at"))
+    @local_write(target=ConversationTarget(), defaults=GeneratedFields(time="started_at"))
     async def start(self, scope: Scope, *, task: str | None = None, kind: str | None = None,
                     subject: str | None = None, started_at: datetime | None = None) -> Run:
         """Create or update a run without closing its conversation."""
         return await self._save(scope, started_at, None, False, dict(task=task, kind=kind, subject=subject))
 
-    @local_write(target=("Conversation", "conversation_id"), generated=(None, "completed_at"))
+    @local_write(target=ConversationTarget(), defaults=GeneratedFields(time="completed_at"))
     async def complete(self, scope: Scope, *, task: str | None = None, outcome: str | None = None,
                        success: bool | None = None, started_at: datetime | None = None,
                        completed_at: datetime | None = None) -> Run:
@@ -373,7 +311,7 @@ class RunsMemory(RunAggregates):
                 if record and record.get("judgeOnComplete"):
                     props.update(await requested(self._m, cid, now))
             ops.append((Q.Workbench.RUN_UPDATE, {"conversationId": cid, "props": props}))
-            effects = WriteEffects(journal_args={"started_at": start}) if finish else None
+            effects = WriteEffects(completed_run_start=start) if finish else None
             await commit(ops, effects=effects)
         result = await self.get(scope)
         if result is None:
@@ -384,7 +322,7 @@ class RunsMemory(RunAggregates):
     async def get(self, scope: Scope, *, conversation_id: str | None = None) -> Run | None:
         """Return the run and its transcript in conversation order."""
         cid = run_id(scope, conversation_id)
-        rows = await _select(self._m, scope, conversation_id=cid)
+        rows = (await select_runs(self._m, scope, cid)).rows
         if not rows:
             if isinstance(scope, _SessionScope):
                 raise NotFoundError("run not found")
@@ -397,9 +335,10 @@ class RunsMemory(RunAggregates):
                    agent_id: str | None = None) -> Page[RunSummary]:
         """List newest first with id breaking ties. The cursor contains no authority."""
         check_count(limit, "limit", maximum=1000)
-        rows = await _select(self._m, scope, limit=limit + 1, after=after, agent_id=agent_id)
-        items = await _summaries(self._m, scope, rows[:limit])
-        cursor = f"{items[-1].started_at.isoformat()}|{items[-1].id}" if len(rows) > limit else None
+        page = RunPage(limit, RunCursor.decode(after) if after is not None else None)
+        selected = await select_runs(self._m, scope, page, agent_id=agent_id)
+        items = await _summaries(self._m, scope, selected.rows)
+        cursor = selected.next_cursor.encode() if selected.next_cursor is not None else None
         return Page(tuple(items), cursor)
 
     @local_unsupported

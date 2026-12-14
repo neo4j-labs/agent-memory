@@ -32,7 +32,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Sequence, TypeVar
 
 from neo4j_agent_memory._scope_filter import text_to_run
 from neo4j_agent_memory.errors import ReadOnlyError, StoreError
-from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, to_native
+from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, require_guard, to_native
 
 T = TypeVar("T")
 
@@ -146,6 +146,10 @@ class RelateStore:
         await self._retrying(work)
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        await self._write_guarded((), ops)
+
+    async def _write_guarded(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
+                             ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         self._refuse_if_read_only()
         ops = list(ops)
 
@@ -153,6 +157,8 @@ class RelateStore:
             conn = self._conn
             conn.autocommit = False
             try:
+                for index, (cypher, params) in enumerate(guards):
+                    require_guard(index, [row.data() for row in self._execute(cypher, params)])
                 for cypher, params in ops:
                     self._execute(cypher, params)
                 conn.commit()

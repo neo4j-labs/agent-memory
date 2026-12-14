@@ -19,24 +19,6 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
 
-def _fill(args: dict, name: str | None, value) -> None:
-    if name and args.get(name) is None:
-        args[name] = value
-
-
-def _fixed(operation: LocalOperation, supplied: dict, now: datetime) -> dict:
-    args = dict(supplied)
-    if operation.message_batch:
-        args["messages"] = [dict(m, id=m.get("id") or keys.new_id(),
-                                 created_at=now if m.get("created_at") is None else m["created_at"])
-                            for m in supplied["messages"]]
-    key, time = operation.generated
-    if key and args.get(key) is None:
-        args[key] = keys.new_id()
-    _fill(args, time, now)
-    return args
-
-
 def _encode(value: Any):
     if isinstance(value, datetime):
         if value.utcoffset() is None:
@@ -71,7 +53,8 @@ async def dispatch(memory: Memory, policy: LocalOperation, supplied: dict, fn):
 
     operation = policy.name
     now = memory._now()
-    args = _fixed(policy, supplied, now)
+    args = dict(supplied)
+    policy.defaults.apply(args, now)
     scope = args.pop("scope")
     # A bound start_trace supplies the conversation id. Replay derives that
     # binding from the authorized scope, never from user-controlled arguments.
@@ -99,20 +82,30 @@ async def dispatch(memory: Memory, policy: LocalOperation, supplied: dict, fn):
 def _written(pending: _Pending, effects: WriteEffects) -> dict[str, list[str]]:
     args, policy = pending.args, pending.policy
     nodes = {}
-    if policy.message_batch:
-        nodes["Message"] = [m["id"] for m in args["messages"]]
-    if policy.target:
-        label, field = policy.target
-        value = pending.scope.conversation_id if field == "conversation_id" else args.get(field)
-        if value:
-            nodes[label] = [value]
+    if policy.target is not None:
+        ids = policy.target.ids(pending.scope, args)
+        if ids:
+            nodes[policy.target.label] = ids
     if effects.revision:
-        label, row = effects.revision
-        nodes[label] = [row["id"]]
+        nodes[effects.revision.label] = [effects.revision.graph_id]
     nodes.update(effects.marks)
     if pending.scope.conversation_id and not policy.deletes:
         nodes.setdefault("Conversation", [pending.scope.conversation_id])
     return nodes
+
+
+async def _step_reference(memory: Memory, operation: str, scope: Scope, args: dict) -> dict[str, str]:
+    if operation == "reasoning.add_step":
+        return {"stepId": args["step_id"], "traceId": args["trace_id"]}
+    if operation == "reasoning.record_tool_call":
+        rows = await memory._read(
+            "MATCH (s:AgentStep {id:$step})<-[:HAS_STEP]-(t:ReasoningTrace {userId:$user}) "
+            "MATCH (:Conversation {id:t.conversationId, agentId:$agent}) RETURN t.id AS trace",
+            {"step": args["step_id"], "user": scope.user_id, "agent": scope.agent_id},
+        )
+        if rows:
+            return {"traceId": rows[0]["trace"]}
+    return {}
 
 
 def _marks(nodes: dict, entry_id: str) -> list:
@@ -135,25 +128,18 @@ def _marks(nodes: dict, entry_id: str) -> list:
 
 
 async def _identities(memory: Memory, effects: WriteEffects, args: dict) -> None:
-    if effects.revision is None:
+    pending = effects.revision
+    if pending is None:
         return
-    label, new = effects.revision
     previous = await memory._read(
-        f"MATCH (n:{label} {{id:$id}}) RETURN n.identifier AS identifier, n.rev AS rev, n.parentRevs AS parents, "
-        "properties(n) AS props", {"id": new["id"]})
-    identity, revision, parents = new["identifier"], new["rev"], []
+        f"MATCH (n:{pending.label} {{id:$id}}) RETURN n.identifier AS identifier, n.rev AS rev, n.parentRevs AS parents, "
+        "properties(n) AS props", {"id": pending.graph_id})
+    identity, revision, parents = pending.identifier, pending.revision, []
     if previous:
         old = previous[0]
         identity = old["identifier"]
         parents = [old["rev"]]
-        props = old["props"]
-        if label == "Entity":
-            changed = ((new.get("description") is not None and new["description"] != props.get("description"))
-                       or new["name"] not in (props.get("name"), *(props.get("aliases") or [])))
-        else:
-            changed = any(new["props"].get(k) != props.get(k)
-                          for k in ("text", "chosen", "alternatives", "reason", "outcome", "status"))
-        if not changed:
+        if not pending.changes(old["props"]):
             revision, parents = old["rev"], old["parents"] or []
     args.update(identifier=identity, rev=revision, parentRevs=parents)
 
@@ -270,7 +256,9 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]], 
     pending.written = True
     batch = list(ops)
     effects = effects or WriteEffects()
-    args = {**pending.args, **effects.journal_args}
+    args = dict(pending.args)
+    if effects.completed_run_start is not None:
+        args["started_at"] = effects.completed_run_start
     scope = pending.scope
     additions = []
     if pending.policy.deletes:
@@ -288,6 +276,7 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]], 
                                   agent_id=scope.agent_id, team_id=scope.team_id, workspace_id=scope.workspace_id)),
                  args=dumps(args), conversationId=scope.conversation_id, identifier=args.get("identifier"),
                  createdHere="parentRevs" in args and not args["parentRevs"])
+    props.update(await _step_reference(memory, pending.policy.name, scope, args))
     additions.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": JOURNAL_COUNTER.key()}))
     return [*batch, *effects.on_success(additions)]
 

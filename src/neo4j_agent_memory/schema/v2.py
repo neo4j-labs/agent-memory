@@ -78,6 +78,7 @@ for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentS
     ADDED_PROPERTIES[_label] += ("agentId",)
 ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
+ADDED_PROPERTIES["Observation"] += ("summaryGeneration",)
 
 for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", "SkillVersion", "SkillStep", "SkillComponent"):
     ADDED_PROPERTIES[_label] += ("agentId",)
@@ -89,10 +90,10 @@ WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision",
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
-    "conversationId", "identifier", "createdHere", "deliveryUncertain",
+    "conversationId", "identifier", "createdHere", "deliveryUncertain", "stepId", "traceId", "runProjection",
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
-    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired",
+    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "unitState",
 )
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")

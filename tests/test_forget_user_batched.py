@@ -235,6 +235,31 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     assert not await store.read(Q.FORGET_JOBS, {})
 
 
+async def test_transactional_erasure_is_hidden_and_reclaimed_after_interruption(store, monkeypatch):
+    user = "stopped-erasure"
+    await seed_messages(store, user, 2)
+    config = MemoryConfig().with_values({"forget.batch_nodes": None})
+    original = store.write_batch
+
+    async def interrupt(ops):
+        if any(query == Q.FORGET_JOB_DELETE for query, _ in ops):
+            raise RuntimeError("interrupted before erasure committed")
+        await original(ops)
+
+    eraser = Memory(store, config=config)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_batch", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await eraser.forget(Scope(user))
+    peer = Memory(store, config=config)
+    with pytest.raises(ScopeError, match="being forgotten"):
+        await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "wait")
+    assert await engine.reclaim(peer) == 1
+    assert not await store.read(Q.FORGET_JOBS, {})
+    assert not await store.read("MATCH (m:Message {userId:$user}) RETURN m.id AS id", {"user": user})
+    assert await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "after")
+
+
 
 async def test_reclaim_advances_through_bounded_pages(store, monkeypatch):
     from neo4j_agent_memory import _forget

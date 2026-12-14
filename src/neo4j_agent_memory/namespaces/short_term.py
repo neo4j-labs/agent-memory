@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
-from neo4j_agent_memory._local_policy import local_read, local_unsupported, local_write
+from neo4j_agent_memory._local_policy import (
+    ArgumentTarget, GeneratedFields, check_message, local_messages, local_read, local_unsupported, local_write,
+)
 from neo4j_agent_memory import config, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
@@ -77,7 +79,7 @@ class ShortTermMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
-    @local_write(generated=("message_id", "created_at"), target=("Message", "message_id"), message=True)
+    @local_write(defaults=GeneratedFields(id="message_id", time="created_at"), target=ArgumentTarget("Message", "message_id"), check=check_message)
     async def add_message(
         self,
         scope: Scope,
@@ -102,7 +104,7 @@ class ShortTermMemory:
         message = _new_message(role, content, metadata, created_at, message_id, "message_id", after_step_id, token_count)
         return (await self._add(scope, conversation_id, [message], session_id))[0]
 
-    @local_write(message_batch=True)
+    @local_messages
     async def add_messages(
         self, scope: Scope, messages: Sequence[Mapping[str, Any]], *, session_id: str | None = None
     ) -> list[Message]:

@@ -44,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import collapse, quote_block, quote_line
 from neo4j_agent_memory.context import excerpt, query_terms
-from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint
+from neo4j_agent_memory.keys import alias_id, derived_id, key_parts, normalise_name, mint, relationship_id
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory._render import is_user
@@ -566,7 +566,7 @@ class ResolveStage:
                       method: str | None = None, evidence: list[dict[str, Any]] | None = None,
                       reviewed_by: str | None = None) -> bool:
         """A review edge or a rejection: one write, nothing else changes. False when forget won."""
-        return await run.write_for_user(scope.user_id, self._same_as(
+        return await run.write_in_scope(scope, self._same_as(
             run, scope, from_id, to_id, status, best, method=method, evidence=evidence, reviewed_by=reviewed_by))
 
     def _same_as(self, run: Any, scope: Scope, from_id: str, to_id: str, status: str, best: Scored, *,
@@ -623,7 +623,7 @@ class ResolveStage:
                                                        "now": now}))
         counts = Q.MENTION_COUNTS_WRITE_SHARED if scope.shared else Q.MENTION_COUNTS_WRITE_USER
         ops.append((counts, {**params, "entityIds": [target["id"]]}))
-        if not await run.write_for_user(scope.user_id, ops):
+        if not await run.write_in_scope(scope, ops):
             return False
         run.count("merges")
         run.count("aliases", alias_count)
@@ -714,7 +714,7 @@ async def merge_ops(memory: Memory, scope: Scope, source: Mapping[str, Any], tar
         ends = (target["id"], row["otherId"]) if row["outgoing"] else (row["otherId"], target["id"])
         props = {k: v for k, v in row["properties"].items() if k not in _RESERVED}
         copy = {"sourceId": ends[0], "targetId": ends[1], "type": row["type"], "predicate": row["predicate"],
-                "id": derived_id("relationship", ends[0], row["type"], row["predicate"] or "", ends[1]),
+                "id": relationship_id(ends[0], row["type"], row["predicate"], ends[1]),
                 "method": "merge", "props": props}
         (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(copy)
         messages = row["properties"].get("sourceMessages")

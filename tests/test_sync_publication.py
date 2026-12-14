@@ -9,15 +9,16 @@ from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.reference_server import create_app
 from neo4j_agent_memory.remote import PullRequest
 from neo4j_agent_memory.stores import RelateStore
+from support.curation_scenarios import W, evidence, reviewer, scripted as curator
+from support.slice_scenarios import assert_reissued_refused
 from support.sync_cases import A
 
-from support.sync_http import assert_reissued_refused, OTHER, client, sync
+from support.sync_http import OTHER, client, sync
 
 
 @pytest.mark.parametrize("author", ["desk", "other"])
 async def test_team_demotion_withdraws_only_the_published_revision(sync, tmp_path, author):
     from neo4j_agent_memory import engine
-    from test_curation_exit import reviewer
 
     local, remote, clock = sync.local, sync.remote, sync.clock
     memory = Memory(sync.server.store, config=sync.server.config.with_values({"curation.enabled": True}),
@@ -56,7 +57,7 @@ async def test_team_demotion_withdraws_only_the_published_revision(sync, tmp_pat
         info = await other.pull(PullRequest(("sam",)), tmp_path / "outside")
         assert "team:red" not in info.spaces and info.withdrawals == 0
 
-    await assert_reissued_refused(sync, old, "withdrawn memory")
+    await assert_reissued_refused(sync.local, sync.clock, old, "withdrawn memory")
 
 
 async def test_only_visible_tombstones_without_space_or_actor(sync, tmp_path):
@@ -148,8 +149,6 @@ async def test_zero_budget_keeps_a_pin_until_the_server_withdraws_it(sync, tmp_p
 
 
 async def _pull_scored_fact(sync):
-    from test_curation_proposals import W, evidence, scripted as curator
-
     memory = await curator(sync.server.store, sync.server.config, clock=sync.clock,
                            extra={"curation.promote_at": 0.6})
     await evidence(memory, "sam", "a", verdict="success")

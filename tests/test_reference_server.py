@@ -215,12 +215,12 @@ async def test_nams_remote_through_reference_server(store, config, tmp_path, cap
     app = create_app(memory, _file(tmp_path))
     expected = [Ack("entry-1", "applied"), Ack("entry-2", "rejected", "forbidden")]
 
-    async def replay(workspace, principal, grants, entries, *, team_id, audit_users):
+    async def replay(workspace, principal, grants, batch, *, team_id):
         assert workspace is memory and principal == Principal("desk", "agent") and team_id == "red"
         assert Grant("user:sam", "write") in grants and Grant("user:sam", "forget") not in grants
         assert Grant("user:*", "read", "numbers") in grants
-        assert entries == [_entry().to_dict(), _entry(2).to_dict()]
-        audit_users.add("sam")
+        assert [raw for raw, _ in batch.items] == [_entry().to_dict(), _entry(2).to_dict()]
+        assert batch.users == ("sam",)
         return expected
 
     monkeypatch.setattr("neo4j_agent_memory._replay.replay", replay)
@@ -237,7 +237,7 @@ async def test_nams_remote_through_reference_server(store, config, tmp_path, cap
         assert await remote.push([_entry(), _entry(2)]) == expected
     assert contexts and all(c.agent_id == "desk" and c.user_id == "" and c.team_id == "red"
                             and c.origin == memory.origin for c in contexts)
-    assert len({c.session_id for c in contexts}) == len(contexts)
+    assert len(contexts) == 1  # Only slice selection needs a complete session.
     logs = [json.loads(r.message) for r in caplog.records if r.name == "neo4j_agent_memory.reference_server"]
     assert [row["operation"] for row in logs] == ["pull", "push"]
     assert all(row["agent"] == "desk" and row["users"] == ["sam"] and row["time"] for row in logs)
