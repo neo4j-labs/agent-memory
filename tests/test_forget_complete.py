@@ -272,7 +272,9 @@ async def test_forget_twice_changes_nothing(store):
         if not scope.conversation_id:
             def erasure(nodes):
                 return next(n["props"] for n in nodes if n["props"].get("id") == "forget:u1")
-            assert erasure(after["nodes"]).pop("erasedAt")["$datetime"] >= erasure(once["nodes"]).pop("erasedAt")["$datetime"]
+            first_job, second_job = erasure(once["nodes"]), erasure(after["nodes"])
+            assert second_job.pop("erasedAt")["$datetime"] >= first_job.pop("erasedAt")["$datetime"]
+            assert second_job.pop("eraseGeneration") == first_job.pop("eraseGeneration") + 1
         assert after == once
 
 
