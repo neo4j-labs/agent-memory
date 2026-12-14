@@ -13,14 +13,15 @@ HISTORY = re.compile(
     r"verified against|in (?:python )?v?\d+\.\d+)\b",
     re.I,
 )
+# Quoted option values may contain shell separators, for example a URL with '&'.
+PIP_INSTALL = re.compile(
+    r"""\bpip[ \t]+install(?=[ \t])(?:[^'"`#;&|\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*"""
+)
+REQUIREMENT = rf"""{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?(?P<pin>[^\s'"\x60]*)"""
+PIP_PIN = re.compile(r"""(?P<install>[ \t]+['"]?)""" + REQUIREMENT)
 README_PIN = re.compile(
-    r"(?P<prefix>(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
-    # Limit pip option values to the same command or inline code span.
-    r"(?P<install>\b(?:pip[ \t]+install(?:[ \t]+-[^`#;&|\r\n]*?)?|uvx --from))"
-    r"[ \t]+['\"]?)"
-    rf"{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?)"
-    r"(?P<pin>[^\s'\"\x60]*)",
-    re.M,
+    r"(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
+    r"(?P<install>\buvx --from)[ \t]+['\"]?)" + REQUIREMENT
 )
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
@@ -36,12 +37,15 @@ def pin_readme(text: str, version: str) -> str:
             has_install = True
         if not re.fullmatch("==" + VERSION, match["pin"]):
             raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
-        return f"{match['prefix']}=={version}"
+        return match[0].removesuffix(match["pin"]) + f"=={version}"
 
-    result = "".join(
-        line if HISTORY.match(line) else README_PIN.sub(replace, line)
-        for line in text.splitlines(keepends=True)
-    )
+    def update(line: str) -> str:
+        if HISTORY.match(line):
+            return line
+        line = PIP_INSTALL.sub(lambda command: PIP_PIN.sub(replace, command[0]), line)
+        return README_PIN.sub(replace, line)
+
+    result = "".join(update(line) for line in text.splitlines(keepends=True))
     if not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
     return result

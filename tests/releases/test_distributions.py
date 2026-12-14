@@ -187,6 +187,23 @@ def test_prepare_mixed_install_options():
     dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{prepared}", "0.9.1", prepared)
 
 
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        'pip install --index-url "https://example.org/simple?a=1&b=2" ',
+        "pip install 'neo4j-agent-memory[openai]==0.9.1' other==0.7.0 ",
+    ],
+)
+def test_prepare_all_pip_requirements(prefix):
+    readme = "pip install neo4j-agent-memory==0.9.1\n" + prefix
+    stale = readme + '"neo4j-agent-memory[nams]==0.7.0"'
+    with pytest.raises(ValueError, match="current install"):
+        dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{stale}", "0.9.1", stale)
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == readme + '"neo4j-agent-memory[nams]==0.9.1"'
+    dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{prepared}", "0.9.1", prepared)
+
+
 @pytest.mark.parametrize("pin", ["==0.7.0", "", ">=0.7.0", "==$VERSION"])
 def test_reject_mixed_install_options(pin):
     readme = (
