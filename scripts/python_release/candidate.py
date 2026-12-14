@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import re
@@ -17,7 +16,6 @@ from .evidence import (
     REPO,
     VERSION,
     change_url,
-    collect,
     git,
     pin_readme,
     previous_tag,
@@ -205,44 +203,3 @@ def check(main: str, version: str | None = None) -> dict:
     if digest(editorial.preview(record, notes)) != record["preview_sha256"]:
         raise ValueError("preview digest mismatch")
     return record
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    gather = commands.add_parser("collect")
-    gather.add_argument("--base", required=True)
-    for flag in ("pypi", "prs", "output"):
-        gather.add_argument("--" + flag, type=Path, required=True)
-    commands.add_parser("prompt").add_argument("--evidence", type=Path, required=True)
-    build = commands.add_parser("prepare")
-    build.add_argument("--evidence", type=Path, required=True)
-    build.add_argument("--draft", type=Path)
-    build.add_argument("--version")
-    verify = commands.add_parser("check")
-    verify.add_argument("--main", required=True)
-    verify.add_argument("--version")
-    commands.add_parser("preview")
-    args = parser.parse_args()
-    if args.command == "collect":
-        data = collect(
-            args.base, json.loads(args.pypi.read_text()), json.loads(args.prs.read_text())
-        )
-        args.output.write_text(json.dumps(data))
-    elif args.command == "prompt":
-        print(editorial.prompt(json.loads(args.evidence.read_text())))
-    elif args.command == "prepare":
-        try:
-            draft = json.loads(args.draft.read_text()) if args.draft else None
-        except (OSError, ValueError):
-            draft = None
-        result = prepare(json.loads(args.evidence.read_text()), draft, args.version)
-        print(json.dumps(result))
-    elif args.command == "check":
-        print(json.dumps(check(args.main, args.version)))
-    else:
-        print(editorial.preview(json.loads(read(RECORD)), read(NOTES)), end="")
-
-
-if __name__ == "__main__":
-    main()
