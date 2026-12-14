@@ -6,6 +6,7 @@ before calling verify_changes. The caller supplies paths returned by update_pins
 """
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -17,7 +18,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from pathlib import Path
 
-from tests.docs.utils.extract_code import expand_example_includes
+from tests.docs.utils.extract_code import code_blocks, expand_example_includes
 
 from .consumers import allowed_content, update_pins
 
@@ -154,11 +155,21 @@ def _status(checks):
     return next((c["status"] for c in checks if c["status"] != "passed"), "passed")
 
 
-def _runtime(package, change, original):
+def _runtime(package, change, original, programs):
     checks = []
     for path in original:
         if path.endswith(".py"):
-            checks.append(package.check("run", str(package.root / path)))
+            program = package.root / path
+            report = package.tmp / "executed.json"
+            report.unlink(missing_ok=True)
+            check = package.check("run", str(program))
+            if check["status"] == "passed":
+                positions = json.loads(report.read_text()) if report.is_file() else []
+                if positions:
+                    programs[program] = set(map(tuple, positions))
+                else:
+                    check.update(status="unavailable", detail=f"No execution evidence for {path}")
+            checks.append(check)
     for test in change.get("tests", []):
         if not re.fullmatch(r"tests/(docs|examples)/test_\w+\.py(?:::\w+)*", test):
             raise ValueError(f"invalid test selector: {test}")
@@ -166,13 +177,10 @@ def _runtime(package, change, original):
     return checks
 
 
-PYTHON_BLOCK = re.compile(
-    r"(?ms)^```python[ \t]*\n(.*?)^```|^\[source,python[^\n]*\]\n----\n(.*?)^----"
-)
-
-
-def _blocks(text):
-    return Counter(md or adoc for md, adoc in PYTHON_BLOCK.findall(text or ""))
+def _blocks(text, path):
+    return Counter(
+        code for _, _, language, code in code_blocks(text or "", Path(path)) if language == "python"
+    )
 
 
 def _changed_blocks(root, edits):
@@ -181,9 +189,9 @@ def _changed_blocks(root, edits):
     for key, (_, original) in edits.items():
         for path, before in original.items():
             if path.endswith((".md", ".adoc")):
-                pages[path].append((key, _blocks(before)))
+                pages[path].append((key, _blocks(before, path)))
     for path, history in pages.items():
-        final = _blocks((root / path).read_text())
+        final = _blocks((root / path).read_text(), path)
         baseline = history[0][1]
         for block, count in (final - baseline).items():
             # Walk back to the edit that introduced each extra occurrence.
@@ -192,13 +200,27 @@ def _changed_blocks(root, edits):
                 yield owner, path, block
 
 
-def _matches(statements, program):
-    """Match consecutive Python statements in a single suite, never text in comments or strings."""
+def _matches(statements, program, executed):
+    """Require a consecutive match in one suite and execution of each statement."""
     for node in ast.walk(program):
         for _, suite in ast.iter_fields(node):
-            if isinstance(suite, list) and suite and isinstance(suite[0], ast.stmt):
-                body = [ast.dump(stmt) for stmt in suite]
-                if any(body[i : i + len(statements)] == statements for i in range(len(body))):
+            if not isinstance(suite, list) or not suite or not isinstance(suite[0], ast.stmt):
+                continue
+            body = [ast.dump(stmt) for stmt in suite]
+            for i in range(len(body) - len(statements) + 1):
+                if body[i : i + len(statements)] != statements:
+                    continue
+                if all(
+                    any(
+                        (stmt.lineno, stmt.col_offset)
+                        <= pos
+                        < (stmt.end_lineno, stmt.end_col_offset)
+                        for pos in executed
+                    )
+                    for match in suite[i : i + len(statements)]
+                    for stmt in ast.walk(match)
+                    if isinstance(stmt, ast.stmt)
+                ):
                     return True
     return False
 
@@ -209,11 +231,14 @@ def _listing_failures(root, edits, programs):
         try:
             sources = set()
             code = expand_example_includes(block, root / path, sources=sources)
-            if missing := sources - programs:
+            if missing := sources - programs.keys():
                 raise ValueError(f"example was not verified: {min(missing)}")
+            # A full Antora program is verified as a whole, including its optional paths.
+            if len(sources) == 1 and code.rstrip() == next(iter(sources)).read_text().rstrip():
+                continue
             statements = [ast.dump(stmt) for stmt in ast.parse(code).body]
             if not statements or not any(
-                _matches(statements, ast.parse(program.read_text()))
+                _matches(statements, ast.parse(program.read_text()), programs[program])
                 for program in sources or programs
             ):
                 raise ValueError("supply a runnable program for the changed Python block")
@@ -231,13 +256,7 @@ def _apply(root, files):
             file.write_text(text)
 
 
-def _programs(root, edits):
-    return {
-        root / path for _, original in edits.values() for path in original if path.endswith(".py")
-    }
-
-
-def _stage(package, change, row, accepted, render, *, replay=False):
+def _stage(package, change, row, accepted, render, *, programs=None):
     """Resolve one edit against its retained predecessors, including on replay."""
     root = package.root
     checks = row["checks"]
@@ -272,15 +291,19 @@ def _stage(package, change, row, accepted, render, *, replay=False):
         key = change["id"]
         try:
             _apply(root, {name: files[name] for name in original})
-            if not replay:
-                checks.extend(_runtime(package, change, original))
+            if programs is not None:
+                runs = {}
+                checks.extend(_runtime(package, change, original, runs))
                 if _status(checks) == "passed":
                     # Reject unsupported edits before they can displace later source excerpts.
                     staged = {key: (change, original)}
-                    programs = _programs(root, accepted | staged)
-                    checks.extend(check for _, check in _listing_failures(root, staged, programs))
+                    checks.extend(
+                        check for _, check in _listing_failures(root, staged, programs | runs)
+                    )
                 if _status(checks) == "passed":
                     checks.extend(package.gates())
+                if _status(checks) == "passed":
+                    programs.update(runs)
             if _status(checks) == "passed":
                 accepted[key] = (change, original)
         finally:
@@ -302,6 +325,7 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
     probe = package.check("probe")
     results = {}
     accepted = {}
+    programs = {}
     if pins:
         results["pins"] = {
             "id": "pins",
@@ -316,19 +340,19 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
             raise ValueError(f"invalid or duplicate change: {key}")
         row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
         results[key] = row
-        _stage(package, change, row, accepted, render)
+        _stage(package, change, row, accepted, render, programs=programs)
         row["status"] = _status(row["checks"])
 
     while (pins or accepted) and probe["status"] == "passed":
         failed = False
+        programs = {}
         for key, (change, original) in accepted.items():
             row = results[key]
-            checks = _runtime(package, change, original)
+            checks = _runtime(package, change, original, programs)
             row["checks"].extend(checks)
             row["status"] = _status(checks)
             failed |= row["status"] != "passed"
         if not failed:
-            programs = _programs(package.root, accepted)
             for key, check in _listing_failures(package.root, accepted, programs):
                 results[key]["checks"].append(check)
                 results[key]["status"] = check["status"]
@@ -352,6 +376,6 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
         for key, (change, _) in previous.items():
             row = results[key]
             if row["status"] == "passed":
-                _stage(package, change, row, accepted, render, replay=True)
+                _stage(package, change, row, accepted, render)
                 row["status"] = _status(row["checks"])
     return list(results.values())

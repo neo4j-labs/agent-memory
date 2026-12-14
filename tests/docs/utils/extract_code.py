@@ -1,10 +1,11 @@
-"""Utility to extract code blocks from AsciiDoc documentation files."""
+"""Utility to extract code blocks from AsciiDoc and Markdown documentation files."""
 
 from __future__ import annotations
 
 import ast
 import json
 import re
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -132,7 +133,7 @@ SECTION_PATTERN = re.compile(r"^(=+)\s+(.+)$", re.MULTILINE)
 CODE_BLOCK_PATTERN = re.compile(
     r"""
     (?:\.([^\n]+)\n)?                    # Optional title (e.g., .Example title)
-    \[source,(\w+)\]                      # [source,language]
+    \[source,[ \t]*(\w+)(?:,[^\n]*)?\]                      # [source,language]
     \n                                    # Newline
     ----\n                                # Opening delimiter
     (.*?)                                 # Code content (non-greedy)
@@ -140,6 +141,27 @@ CODE_BLOCK_PATTERN = re.compile(
     """,
     re.DOTALL | re.VERBOSE,
 )
+
+
+MARKDOWN_BLOCK_PATTERN = re.compile(
+    r"^[ \t]*(?P<fence>(?P<char>[`~])(?P=char){2,})(?!(?P=char))[ \t]*"
+    r"(?P<language>[^ \t\n]*)[^\n]*\n(?P<code>.*?)^[ \t]*(?P=fence)(?P=char)*[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def code_blocks(content: str, file_path: Path):
+    """Yield raw listings before any Antora expansion, including non-Python listings."""
+    markdown = file_path.suffix == ".md"
+    pattern = MARKDOWN_BLOCK_PATTERN if markdown else CODE_BLOCK_PATTERN
+    for match in pattern.finditer(content):
+        if markdown:
+            title = None
+            language = match["language"].lower()
+            code = textwrap.dedent(match["code"].removesuffix("\n"))
+        else:
+            title, language, code = match.groups()
+        yield content.count("\n", 0, match.start()) + 1, title, language, code
 
 
 def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | None = None) -> str:
@@ -202,10 +224,10 @@ def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | 
 
 
 def extract_snippets_from_file(file_path: Path) -> list[CodeSnippet]:
-    """Extract all code blocks from an AsciiDoc file.
+    """Extract all code blocks from an AsciiDoc or Markdown file.
 
     Args:
-        file_path: Path to the .adoc file
+        file_path: Path to the .adoc or .md file
 
     Returns:
         List of CodeSnippet objects
@@ -220,13 +242,8 @@ def extract_snippets_from_file(file_path: Path) -> list[CodeSnippet]:
         sections[line_num] = match.group(2).strip()
 
     # Find all code blocks
-    for match in CODE_BLOCK_PATTERN.finditer(content):
-        title = match.group(1)
-        language = match.group(2)
-        code = expand_example_includes(match.group(3), file_path)
-
-        # Calculate line number
-        line_num = content[: match.start()].count("\n") + 1
+    for line_num, title, language, code in code_blocks(content, file_path):
+        code = expand_example_includes(code, file_path)
 
         # Find the most recent section heading
         section = None

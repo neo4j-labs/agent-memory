@@ -34,6 +34,8 @@ def new_lesson(key="version", **options):
             """import neo4j_agent_memory as sdk
 from pathlib import Path
 from types import SimpleNamespace
+def optional():
+    raise RuntimeError("not part of the normal lesson")
 assert "site-packages" in sdk.__file__
 assert sdk.__version__ == "0.9.0"
 print(sdk.__version__)
@@ -415,11 +417,16 @@ def test_final_snippet_matches_retained_program(
 
 
 @pytest.mark.parametrize(
-    "counterpart",
-    ["print(1)", "# print(1)", 'message = "print(1)"'],
-    ids=["both", "comment", "string"],
+    ("program", "counterpart"),
+    [
+        ("print(1)", "print(1)"),
+        ("print(1)", "# print(1)"),
+        ("print(1)", 'message = "print(1)"'),
+        ("def demo(): print(1)\ndemo()", "def demo(): print(1)"),
+    ],
+    ids=["both", "comment", "string", "no-longer-called"],
 )
-def test_independent_readme_listings(release, monkeypatch, counterpart):
+def test_independent_readme_listings(release, monkeypatch, program, counterpart):
     verified = Path.cwd()
     pin = "pip install neo4j-agent-memory==0.9.0"
     first = edit("first", "README.md", pin, pin + "\n```python\nprint(1)\n```")
@@ -427,7 +434,7 @@ def test_independent_readme_listings(release, monkeypatch, counterpart):
         {
             "path": "examples/demo.py",
             "before": "raise RuntimeError('old call')",
-            "after": "print(1)",
+            "after": program,
         }
     )
     second = edit("second", "README.md", "old API", "```python\nprint(2)\n```")
@@ -436,9 +443,9 @@ def test_independent_readme_listings(release, monkeypatch, counterpart):
     )
     instructions = edit("instructions", docs.NAV, "Start", "Run demo.py", depends_on=["first"])
     edits = [first, second, instructions]
-    if counterpart != "print(1)":
+    if counterpart != program:
         # Only the final page check can see that this earlier listing lost its evidence.
-        edits.append(edit("reduce", "examples/demo.py", "print(1)", counterpart))
+        edits.append(edit("reduce", "examples/demo.py", program, counterpart))
     prs, results = run(release, monkeypatch, edits)
     for path in ("README.md", "examples/demo.py", "examples/second.py", docs.NAV):
         assert git("show", f"HEAD:{path}") == (verified / path).read_text()
@@ -448,7 +455,7 @@ def test_independent_readme_listings(release, monkeypatch, counterpart):
     assert results["second"]["status"] == "passed"
     assert "run examples/second.py" in body
     assert Path("examples/second.py").read_text() == "print(2)\n"
-    if counterpart == "print(1)":
+    if counterpart == program:
         assert results["first"]["status"] == results["instructions"]["status"] == "passed"
         assert "print(1)" in readme and "run examples/demo.py" in body
         assert Path("examples/demo.py").read_text() == "print(1)\n"
@@ -459,6 +466,52 @@ def test_independent_readme_listings(release, monkeypatch, counterpart):
         assert "supply a runnable program" in body and "Explain instructions" in body
         assert "print(1)" not in readme and "Run demo.py" not in Path(docs.NAV).read_text()
         assert "old call" in Path("examples/demo.py").read_text()
+
+
+@pytest.mark.parametrize(
+    ("listing", "program", "diagnostic"),
+    [
+        ("~~~python\nraise ValueError()\n~~~", None, "supply a runnable program"),
+        (
+            "```python\nraise ValueError()\n```",
+            "if False:\n    raise ValueError()",
+            "supply a runnable program",
+        ),
+        ("```python\nprint(1)\n```", "def demo(): print(1)", "supply a runnable program"),
+        ("```python\nprint(1)\n```", "import os\nprint(1)\nos._exit(0)", "No execution evidence"),
+        ("  ~~~~ python  \n  print(1)\n  ~~~~", "def demo(): print(1)\ndemo()", None),
+    ],
+    ids=["no-program", "dead-branch", "uncalled", "missing-evidence", "called"],
+)
+def test_readme_execution_evidence(release, monkeypatch, listing, program, diagnostic):
+    verified = Path.cwd()
+    pin = "pip install neo4j-agent-memory==0.9.0"
+    first = edit("first", "README.md", "old API", listing)
+    if program:
+        first["files"].append(
+            {
+                "path": "examples/demo.py",
+                "before": "raise RuntimeError('old call')",
+                "after": program,
+            }
+        )
+    independent = edit("independent", "README.md", pin, pin + "\nReleased API")
+    instructions = edit("instructions", docs.NAV, "Start", "Run demo.py", depends_on=["first"])
+    prs, results = run(release, monkeypatch, [first, independent, instructions])
+    for path in ("README.md", "examples/demo.py", docs.NAV):
+        assert git("show", f"HEAD:{path}") == (verified / path).read_text()
+    readme = git("show", "HEAD:README.md")
+    assert pin + "\nReleased API" in readme
+    assert results["independent"]["status"] == "passed"
+    if diagnostic:
+        assert results["first"]["status"] == results["instructions"]["status"] == "unavailable"
+        assert diagnostic in prs[0]["body"] and "Explain instructions" in prs[0]["body"]
+        assert listing not in readme and "old API" in readme
+        assert git("diff", "--name-only", TAG).strip() == "README.md"
+    else:
+        assert results["first"]["status"] == results["instructions"]["status"] == "passed"
+        assert listing in readme and "Run demo.py" in Path(docs.NAV).read_text()
+        assert "run examples/demo.py" in prs[0]["body"]
 
 
 def test_no_model_keeps_pins(release, monkeypatch):

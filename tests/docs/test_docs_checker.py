@@ -132,6 +132,23 @@ def test_leftover_scaffolding_heading_is_rejected(tmp_path):
     )
 
 
+def test_include_extractor_respects_markdown_fences(tmp_path):
+    from tests.docs.utils.extract_code import extract_snippets_from_file
+
+    page = tmp_path / "README.md"
+    page.write_text(
+        "  ```` python  \n  print(1)\n  ````\n"
+        "~~~~text\n```python\nprint(2)\n```\n~~~~\n"
+        "~~~python\nprint(3)\n~~~\n"
+        "````python\nprint(4)\n```\n~~~~\n"
+    )
+    assert [(s.language, s.code) for s in extract_snippets_from_file(page)] == [
+        ("python", "print(1)"),
+        ("text", "```python\nprint(2)\n```"),
+        ("python", "print(3)"),
+    ]
+
+
 def test_syntax_checker_reads_the_actual_example_include(tmp_path):
     from tests.docs.utils.extract_code import extract_snippets_from_file
 
