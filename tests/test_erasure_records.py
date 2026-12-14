@@ -132,7 +132,7 @@ async def test_restore_cannot_reinstate_a_forgotten_contribution(store, config, 
 
 @pytest.mark.parametrize("revision", ["version", "publication"])
 async def test_old_snapshot_cannot_republish_erased_skill_content(store, config, tmp_path, revision):
-    from test_skills_namespace import finish, run, setup
+    from support.skill_scenarios import finish, run, setup
 
     memory = await setup(store, config)
     workspace = Scope.workspace()

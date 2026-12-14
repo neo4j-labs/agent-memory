@@ -57,12 +57,10 @@ class BetweennessStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             scores = await compute(memory, user, self.config)
-            if not await write_betweenness(memory, user, scores, config=config, size=size):
-                return False
-            run.count("entities", len(scores))
-            return True
+            return analyse.AnalysisWrite(betweenness_ops(memory, user, scores, config, size),
+                                         {"entities": len(scores)})
 
         await analyse.each_user(run, BETWEENNESS, config, self.config.rerun_fraction, one)
 
@@ -120,12 +118,8 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, float]:
     return scaled(nodes, rows)
 
 
-async def write_betweenness(memory: Memory, user: str, scores: Mapping[str, float], *, config: str = "given",
-                            size: int = 0) -> bool:
-    """One transaction for the user (B.4): the lock, the scores, the clearing of the unscored, the
-    record. Also the internal writer the reader's tests use on both backends. False when a
-    whole-user forget won the race."""
-    memory._writable()
+def betweenness_ops(memory: Memory, user: str, scores: Mapping[str, float], config: str,
+                            size: int) -> list[tuple[str, Mapping[str, Any]]]:
     rows = [{"id": i, "value": round(float(s), 9)} for i, s in sorted(scores.items())]
     digest = hashlib.sha256(json.dumps({"config": config, "rows": rows}, sort_keys=True).encode()).hexdigest()
     ops: list[tuple[str, Mapping[str, Any]]] = [analyse.lock_op(memory, BETWEENNESS, user)]
@@ -133,4 +127,4 @@ async def write_betweenness(memory: Memory, user: str, scores: Mapping[str, floa
         ops.append((Q.BETWEENNESS_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.BETWEENNESS_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, BETWEENNESS, user, config, size, digest))
-    return await memory._write_for_user(user, ops)
+    return ops

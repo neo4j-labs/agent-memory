@@ -9,50 +9,15 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from neo4j_agent_memory import keys, queries as Q
+from neo4j_agent_memory import forgetting, keys, queries as Q
+from neo4j_agent_memory._journal_dependencies import References, step_traces
+from neo4j_agent_memory._local_policy import LocalOperation
+from neo4j_agent_memory._write_batch import WriteEffects
+from neo4j_agent_memory.schema.sync_records import JOURNAL_COUNTER
 from neo4j_agent_memory.scope import Scope, _SessionScope
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-
-
-# Operation names and argument names match the public methods. Generated ids
-# and clock readings must be captured before the write can be retried.
-_GENERATED = {
-    "short_term.add_message": ("message_id", "created_at"),
-    "reasoning.start_trace": ("trace_id", "started_at"),
-    "reasoning.add_step": ("step_id", "created_at"),
-    "reasoning.record_tool_call": ("tool_call_id", "created_at"),
-    "reasoning.complete_trace": (None, "completed_at"),
-    "runs.start": (None, "started_at"),
-    "runs.complete": (None, "completed_at"),
-    "long_term.add_fact": ("statement_id", None),
-    "long_term.add_preference": ("statement_id", None),
-    "reasoning.record_decision": ("decision_id", None),
-}
-_MANY = {"remember", "short_term.add_messages"}
-_DELETE = {"short_term.delete_message", "forget", "forget_memory"}
-ALLOWED = frozenset(_GENERATED) | _MANY | _DELETE | {"long_term.add_entity", "long_term.add_relationship"}
-_TIMES = {"created_at", "started_at", "completed_at"}
-
-
-def _fill(args: dict, name: str | None, value) -> None:
-    if name and args.get(name) is None:
-        args[name] = value
-
-
-def _fixed(operation: str, supplied: dict, now: datetime) -> dict:
-    args = dict(supplied)
-    if operation in _MANY:
-        args["messages"] = [dict(m, id=m.get("id") or keys.new_id(),
-                                 created_at=now if m.get("created_at") is None else m["created_at"])
-                            for m in supplied["messages"]]
-    if operation in _GENERATED:
-        key, time = _GENERATED[operation]
-        if key and args.get(key) is None:
-            args[key] = keys.new_id()
-        _fill(args, time, now)
-    return args
 
 
 def _encode(value: Any):
@@ -72,7 +37,7 @@ def dumps(value: Any) -> str:
 @dataclass
 class _Pending:
     memory: Memory
-    operation: str
+    policy: LocalOperation
     id: str
     scope: Scope
     args: dict
@@ -83,19 +48,14 @@ class _Pending:
 _active: ContextVar[_Pending | None] = ContextVar("journal_operation", default=None)
 
 
-async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
-    """Called after local authorisation. remember() delegates to add_messages()."""
+async def dispatch(memory: Memory, policy: LocalOperation, supplied: dict, fn):
+    """Bind one admitted local write to its journal entry."""
     from neo4j_agent_memory.errors import LocalStoreError
 
-    current = _active.get()
-    if current and current.memory is memory:
-        if current.operation == "remember" and operation == "short_term.add_messages":
-            return await fn(**supplied)
-        raise LocalStoreError("a journalled write cannot start another write")
-    if operation not in ALLOWED:
-        raise LocalStoreError("operation is not allowed on a local store")
+    operation = policy.name
     now = memory._now()
-    args = _fixed(operation, supplied, now)
+    args = dict(supplied)
+    policy.defaults.apply(args, now)
     scope = args.pop("scope")
     # A bound start_trace supplies the conversation id. Replay derives that
     # binding from the authorized scope, never from user-controlled arguments.
@@ -111,7 +71,7 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
         raise LocalStoreError("system messages are not allowed on a local store")
     if args.get("level") in ("team", "workspace"):
         raise LocalStoreError("invalid local write level")
-    pending = _Pending(memory, operation, keys.new_id(), scope, args, now)
+    pending = _Pending(memory, policy, keys.new_id(), scope, args, now)
     async with memory._serial("outbox"):
         token = _active.set(pending)
         try:
@@ -120,33 +80,24 @@ async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
             _active.reset(token)
 
 
-def _written(pending: _Pending, ops: Sequence) -> dict[str, list[str]]:
-    args, op = pending.args, pending.operation
+def _written(pending: _Pending, effects: WriteEffects) -> dict[str, list[str]]:
+    args, policy = pending.args, pending.policy
     nodes = {}
-    if op in _MANY:
-        nodes["Message"] = [m["id"] for m in args["messages"]]
-    if op == "short_term.add_message":
-        nodes["Message"] = [args["message_id"]]
-    if op.startswith("runs.") or op in _MANY or op == "short_term.add_message":
-        nodes["Conversation"] = [pending.scope.conversation_id]
-    if op in ("reasoning.start_trace", "reasoning.complete_trace"):
-        nodes["ReasoningTrace"] = [args["trace_id"]]
-    if op == "reasoning.add_step":
-        nodes["AgentStep"] = [args["step_id"]]
-    if op == "reasoning.record_tool_call":
-        nodes["ToolCall"] = [args["tool_call_id"]]
-    if "statement_id" in args or "decision_id" in args:
-        nodes["Statement"] = [args.get("statement_id") or args.get("decision_id")]
-    for query, params in ops:
-        if query == Q.ENTITIES_WRITE:
-            nodes["Entity"] = [e["id"] for e in params["entities"]]
-        if query == Q.CONTRIBUTIONS_WRITE:
-            nodes["EntityContribution"] = [e["id"] for e in params["contributions"]]
-        if query in (Q.RELATIONSHIPS_WRITE, Q.RELATED_TO_WRITE):
-            nodes["relationship"] = [e["id"] for e in params["relationships"]]
-    if pending.scope.conversation_id and op not in _DELETE:
+    if policy.target is not None:
+        ids = policy.target.ids(pending.scope, args)
+        if ids:
+            nodes[policy.target.label] = ids
+    if effects.revision:
+        nodes[effects.revision.label] = [effects.revision.graph_id]
+    nodes.update(effects.marks)
+    if pending.scope.conversation_id and not policy.deletes:
         nodes.setdefault("Conversation", [pending.scope.conversation_id])
     return nodes
+
+
+async def _step_reference(memory: Memory, operation: str, scope: Scope, args: dict) -> dict[str, str]:
+    refs = References.from_fields(operation, {"user_id": scope.user_id, "agent_id": scope.agent_id}, args)
+    return refs.step_record(await step_traces(memory, [refs], scope.agent_id))
 
 
 def _marks(nodes: dict, entry_id: str) -> list:
@@ -168,41 +119,23 @@ def _marks(nodes: dict, entry_id: str) -> list:
     return marks
 
 
-def candidate(op: str, batch: Sequence):
-    """The candidate minted by the public write, including its stamp."""
-    for query, params in batch:
-        if op == "reasoning.record_decision" and query in (Q.DECISION_RECORD, Q.PlacedDecision.RECORD):
-            return "Statement", params
-        if op in ("long_term.add_fact", "long_term.add_preference") and params.get("statements"):
-            return "Statement", params["statements"][0]
-        if op == "long_term.add_entity" and query == Q.ENTITIES_WRITE:
-            return "Entity", params["entities"][0]
-    return None, None
-
-
-async def _identities(memory: Memory, pending: _Pending, ops: Sequence, args: dict) -> str | None:
-    label, new = candidate(pending.operation, ops)
-    if not new:
-        return None
+async def _identities(memory: Memory, effects: WriteEffects, args: dict) -> None:
+    pending = effects.revision
+    if pending is None:
+        return
     previous = await memory._read(
-        f"MATCH (n:{label} {{id:$id}}) RETURN n.identifier AS identifier, n.rev AS rev, n.parentRevs AS parents, "
-        "properties(n) AS props", {"id": new["id"]})
-    identity, revision, parents = new["identifier"], new["rev"], []
+        f"MATCH (n:{pending.label} {{id:$id}}) RETURN n.identifier AS identifier, n.rev AS rev, n.parentRevs AS parents, "
+        "properties(n) AS props", {"id": pending.graph_id})
+    identity, revision, parents = pending.identifier, pending.revision, []
     if previous:
         old = previous[0]
         identity = old["identifier"]
         parents = [old["rev"]]
-        props = old["props"]
-        if label == "Entity":
-            changed = ((new.get("description") is not None and new["description"] != props.get("description"))
-                       or new["name"] not in (props.get("name"), *(props.get("aliases") or [])))
-        else:
-            changed = any(new["props"].get(k) != props.get(k)
-                          for k in ("text", "chosen", "alternatives", "reason", "outcome", "status"))
-        if not changed:
+        from neo4j_agent_memory.revisions import has_edit
+
+        if not has_edit(pending, old["props"]):
             revision, parents = old["rev"], old["parents"] or []
     args.update(identifier=identity, rev=revision, parentRevs=parents)
-    return identity
 
 
 async def _references(memory: Memory, args: dict) -> dict[str, str]:
@@ -265,7 +198,7 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
     identifier = pending.args.get("identifier")
     local_only = False
     changes = []
-    if pending.operation == "forget_memory":
+    if pending.policy.name == "forget_memory":
         rows = await memory._read(
             "MATCH (j:JournalEntry {identifier:$identifier}) WHERE j.op <> 'forget_memory' "
             "RETURN j.id AS id, j.op AS op, j.args AS args, j.state AS state, j.createdHere AS created, "
@@ -293,47 +226,20 @@ async def _deletions(memory: Memory, pending: _Pending, batch: list) -> tuple[li
                 "MATCH (n {identifier:$identifier}) WHERE n.syncState='pulled' RETURN n.id AS id LIMIT 1",
                 {"identifier": item["identifier"]})
             origin = source["origin"] if rows else memory.origin
-            key = keys.derived_id("tombstone", origin, item["identifier"], item.get("rev") or "")
+            key = forgetting.tombstone_id(origin, item["identifier"], item.get("rev"))
             # Extend ON CREATE SET so a duplicate cannot turn an authoritative
             # mark into a provisional one that discard could later remove.
             mark = query if local_only else query + ", t.provisionalEntry=$entry"
             out.append((mark, {**params, "origin": origin, "rows": [dict(item, tombstoneId=key)],
                                "entry": pending.id}))
     out.extend(changes)
-    if pending.operation == "forget":
+    if pending.policy.name == "forget":
         out.append(("MATCH (j:JournalEntry {conversationId:$id}) DETACH DELETE j",
                     {"id": pending.scope.conversation_id}))
     return out, local_only
 
 
-def on_success(op: str, ops: Sequence, additions: Sequence) -> list:
-    """Guard bookkeeping in the same transaction as a conditional child write.
-
-    A zero-row MATCH does not abort a batch. The normal public write checks its
-    result after commit, so the local journal and the server receipt must also
-    depend on the new child actually belonging to the specified parent.
-    """
-    if op == "reasoning.add_step":
-        params = ops[0][1]
-        guard = "MATCH (:AgentStep {id:$writtenId, traceId:$parentId}) "
-        values = {"writtenId": params["stepId"], "parentId": params["traceId"]}
-    elif op == "reasoning.record_tool_call":
-        params = ops[0][1]
-        guard = "MATCH (:ToolCall {id:$writtenId, stepId:$parentId}) "
-        values = {"writtenId": params["toolCallId"], "parentId": params["stepId"]}
-    elif op == "reasoning.complete_trace":
-        params = ops[-1][1]
-        guard = ("MATCH (written:ReasoningTrace {id:$writtenId, completedAt:$writtenAt}) "
-                 "WHERE (written.success=$ok OR (written.success IS NULL AND $ok IS NULL)) "
-                 "AND (written.outcome=$outcome OR (written.outcome IS NULL AND $outcome IS NULL)) ")
-        values = {"writtenId": params["traceId"], "writtenAt": params["now"],
-                  "ok": params["success"], "outcome": params["outcome"]}
-    else:
-        return list(additions)
-    return [(guard + "WITH 1 AS matched " + query, {**params, **values}) for query, params in additions]
-
-
-async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> Sequence:
+async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]], effects: WriteEffects | None) -> Sequence:
     """Add local bookkeeping and a single monotonic journal record to the caller's batch."""
     pending = _active.get()
     if pending is None or pending.memory is not memory:
@@ -343,13 +249,13 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
         raise LocalStoreError("one journal operation requires a single write batch")
     pending.written = True
     batch = list(ops)
+    effects = effects or WriteEffects()
     args = dict(pending.args)
+    if effects.completed_run_start is not None:
+        args["started_at"] = effects.completed_run_start
     scope = pending.scope
     additions = []
-    if pending.operation == "runs.complete":
-        # The receiving conversation may have been created days later.
-        args["started_at"] = next(p["props"]["startedAt"] for q, p in ops if q == Q.Workbench.RUN_UPDATE)
-    if pending.operation in _DELETE:
+    if pending.policy.deletes:
         batch, local_only = await _deletions(memory, pending, batch)
         if local_only:
             return batch
@@ -357,12 +263,102 @@ async def augment(memory: Memory, ops: Sequence[tuple[str, Mapping[str, Any]]]) 
         refs = await _references(memory, args)
         if refs:
             args["references"] = refs
-        await _identities(memory, pending, batch, args)
-        additions.extend(_marks(_written(pending, ops), pending.id))
-    props = dict(id=pending.id, op=pending.operation, createdAt=pending.now, state="pending",
+        await _identities(memory, effects, args)
+        additions.extend(_marks(_written(pending, effects), pending.id))
+    props = dict(id=pending.id, op=pending.policy.name, createdAt=pending.now, state="pending",
                  scope=dumps(dict(user_id=scope.user_id, conversation_id=scope.conversation_id,
                                   agent_id=scope.agent_id, team_id=scope.team_id, workspace_id=scope.workspace_id)),
                  args=dumps(args), conversationId=scope.conversation_id, identifier=args.get("identifier"),
                  createdHere="parentRevs" in args and not args["parentRevs"])
-    additions.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": "journal:seq"}))
-    return [*batch, *on_success(pending.operation, ops, additions)]
+    props.update(await _step_reference(memory, pending.policy.name, scope, args))
+    additions.append((Q.JOURNAL_APPEND, {"entry": props, "counterId": JOURNAL_COUNTER.key()}))
+    return [*batch, *effects.on_success(additions)]
+
+
+@dataclass(frozen=True)
+class RefreshJournal:
+    discard: set[str]
+    accepted: set[str]
+    failed: set[str]
+    has_relationships: bool
+
+
+async def classify_for_refresh(memory: Memory, erased: Mapping[str, datetime]) -> RefreshJournal:
+    rows = await memory.store.read(
+        "MATCH (j:JournalEntry) RETURN j.id AS id, j.op AS op, j.scope AS scope, "
+        "j.createdAt AS at, j.state AS state, j.identifier AS identifier", {},
+    )
+    discard, accepted, failed = set(), set(), set()
+    for row in rows:
+        scope = json.loads(row["scope"])
+        user = scope.get("user_id") or scope.get("userId")
+        if user in erased and row["at"] < erased[user]:
+            discard.add(row["id"])
+        elif row["state"] in ("applied", "duplicate"):
+            accepted.add(row["id"])
+        elif row["state"] in ("rejected", "blocked") and row["identifier"]:
+            failed.add(row["id"])
+    return RefreshJournal(discard | accepted, accepted, failed,
+                          any(row["op"] == "long_term.add_relationship" for row in rows))
+
+
+async def pending_relationship_endpoints(memory: Memory) -> set[str]:
+    rows = await memory.store.read(
+        "MATCH (j:JournalEntry {op:'long_term.add_relationship'}) "
+        "WHERE j.state IN ['pending','rejected','blocked'] RETURN j.args AS args", {},
+    )
+    return {endpoint for row in rows for endpoint in json.loads(row["args"]).get("references", {})}
+
+
+def run_edit_fields(fields: dict, args: dict) -> dict:
+    from neo4j_agent_memory.namespaces.runs import run_edit
+
+    start = datetime.fromisoformat(args["started_at"]) if args.get("started_at") else None
+    end = datetime.fromisoformat(args["completed_at"]) if args.get("completed_at") else None
+    return run_edit(args, start, end, previous=fields)
+
+
+async def run_ack_state(memory: Memory, ids: Sequence[str]) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Use the acknowledged projection, rebuilding older caches a page at a time."""
+    rows = await memory._read(
+        "UNWIND $ids AS id CALL (id) { MATCH (j:JournalEntry {conversationId:id}) "
+        "WHERE j.runProjection IS NOT NULL AND j.state IN ['applied','duplicate'] "
+        "RETURN j.id AS entry, j.seq AS seq, j.runProjection AS fields ORDER BY j.seq DESC LIMIT 1 } "
+        "RETURN id, entry, seq, fields", {"ids": list(ids)},
+    )
+    checkpoints = {row["id"]: row for row in rows}
+    fields = {cid: {} for cid in ids}
+    for cid, row in checkpoints.items():
+        values = json.loads(row["fields"])
+        for key in ("startedAt", "completedAt"):
+            if values.get(key) is not None:
+                values[key] = datetime.fromisoformat(values[key])
+        fields[cid] = values
+    legacy = sorted(set(ids) - checkpoints.keys())
+    if legacy:
+        after = 0
+        while True:
+            page = await memory._read(
+                "MATCH (j:JournalEntry) WHERE j.conversationId IN $ids AND j.op IN ['runs.start','runs.complete'] "
+                "AND j.state IN ['applied','duplicate'] AND j.seq>$after "
+                "RETURN j.conversationId AS id, j.id AS entry, j.seq AS seq, j.args AS args ORDER BY j.seq LIMIT 100",
+                {"ids": legacy, "after": after},
+            )
+            if not page:
+                break
+            for row in page:
+                cid = row["id"]
+                fields[cid] = run_edit_fields(fields[cid], json.loads(row["args"]))
+                checkpoints[cid] = row
+            after = page[-1]["seq"]
+    return fields, checkpoints
+
+def run_projection_ops(old: dict, checkpoints: dict, changes: dict) -> list:
+    """Move the projection to the acknowledged journal entry within its commit."""
+    ops = []
+    if obsolete := [entry for cid, entry in old.items() if checkpoints[cid]["entry"] != entry]:
+        ops.append(("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) REMOVE j.runProjection", {"ids": obsolete}))
+    if settled := [{"entry": row["entry"], "fields": dumps(changes[cid])} for cid, row in checkpoints.items()]:
+        ops.append(("UNWIND $rows AS row MATCH (j:JournalEntry {id:row.entry}) SET j.runProjection=row.fields",
+                    {"rows": settled}))
+    return ops

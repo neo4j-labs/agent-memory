@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, NamedTuple
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.scope import Scope, _SessionScope, _validate_space
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.spaces import check
 
 if TYPE_CHECKING:
@@ -52,12 +53,20 @@ async def forgotten(memory: Memory, refs: Iterable[Ref]) -> set[Ref]:
     return {(i, rev) for i, rev in requested if (i, None) in held or (i, rev) in held}
 
 
-async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
-    rows = await memory._read(
-        "UNWIND $ids AS id MATCH (j:PipelineMeta {id:id, workspaceId:''}) WHERE j.erasedAt IS NOT NULL "
-        "RETURN j.id AS id, j.erasedAt AS at", {"ids": ["forget:" + u for u in user_ids]},
+def erasure_op(user: str, at: datetime, reason: str) -> Op:
+    return Q.FORGET_IMPORT_EVIDENCE, {"jobId": erasure_id(user), "at": at, "reason": reason}
+
+
+async def erasure_evidence(memory: Memory, user_ids: Iterable[str]) -> list[dict]:
+    return await memory._read(
+        "UNWIND $refs AS ref MATCH (j:PipelineMeta {id:ref.id, workspaceId:''}) "
+        "WHERE j.erasedAt IS NOT NULL RETURN ref.user AS user, j.erasureReason AS reason, j.erasedAt AS at",
+        {"refs": [dict(id=erasure_id(u), user=u) for u in user_ids]},
     )
-    return {r["id"][7:]: r["at"] for r in rows}
+
+
+async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
+    return {r["user"]: r["at"] for r in await erasure_evidence(memory, user_ids)}
 
 
 async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime | None = None):
@@ -90,6 +99,16 @@ async def write_withdrawal(memory: Memory, *, identifier: str, rev: str, space: 
     await memory._write_metadata([await withdrawal_op(memory, identifier=identifier, rev=rev, space=space, by=by)])
 
 
+def tombstone_id(origin: str, identifier: str, rev: str | None) -> str:
+    return keys.derived_id("tombstone", origin, identifier, rev or "")
+
+
+def confirm_tombstone(origin: str, identifier: str, rev: str | None) -> Op:
+    """A confirmed deletion cannot be undone by discarding blocked work."""
+    return ("MATCH (t:Tombstone {id:$id}) REMOVE t.provisionalEntry",
+            {"id": tombstone_id(origin, identifier, rev)})
+
+
 def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,
               by: str | None, by_kind: str | None) -> Op:
     rows = []
@@ -97,7 +116,7 @@ def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str,
         identifier = item.get("identifier")
         if identifier:
             rev = item.get("revision")
-            rows.append({"tombstoneId": keys.derived_id("tombstone", origin, identifier, rev or ""),
+            rows.append({"tombstoneId": tombstone_id(origin, identifier, rev),
                          "identifier": identifier, "space": item["space"], "rev": rev})
     return (
         Q.TOMBSTONE_RECORD,
@@ -115,6 +134,9 @@ def remove_ops(label: str, identifier: str, *, history: bool = True) -> list[Op]
         raise ValueError("unknown memory label")
     base = f"MATCH (n:{label} {{identifier:$identifier}})"
     statements = []
+    summary_touch = {"Observation": Q.SUMMARY_TOUCH_OBSERVATION, "Reflection": Q.SUMMARY_TOUCH_REFLECTION}
+    if label in summary_touch:
+        statements.append(summary_touch[label])
     if label == "Entity":
         statements.append(base + "<-[:ALIAS_OF|CONTRIBUTES_TO]-(x) DETACH DELETE x")
     if label == "Skill":
@@ -337,6 +359,13 @@ async def transaction_records(memory: Memory, ops: list, context: dict) -> list[
     return [record_op(records, **context)] if records else []
 
 
+async def message_deletion(memory: Memory, scope: Scope, params: dict, context: dict,
+                           extra: list[Op], *, touch_inputs: bool) -> list[Op]:
+    deletes = [(statement, params) for statement in Q.delete_message_statements(scope)]
+    version = [(Q.DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS, params)] if touch_inputs else []
+    return [*version, *extra, *deletes, *await transaction_records(memory, deletes, context)]
+
+
 def completed(user: str, context: dict) -> Op:
-    return Q.FORGET_JOB_DELETE, {"jobId": "forget:" + user, "at": context["at"], "reason": context["reason"],
+    return Q.FORGET_JOB_DELETE, {"jobId": erasure_id(user), "at": context["at"], "reason": context["reason"],
                                  "by": context["by"], "byKind": context["by_kind"]}

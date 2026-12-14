@@ -7,16 +7,10 @@ import pytest
 from neo4j_agent_memory import Memory, NotFoundError, Principal, Scope, SessionContext, VisibilityError, engine
 from neo4j_agent_memory.spaces import grants_user_agent, grants_workspace
 from support.recording import dump
+from support.curation_scenarios import reviewer
 from test_curation_precision import BY_ID, W, run_case
 import test_off_means_unchanged as default_calls
 import test_off_means_unchanged_reasoning as reasoning_calls
-
-
-def reviewer(memory, grants=None, *, team=None):
-    return memory.session(SessionContext(
-        "desk", "", "", memory.origin, Principal("curator", "human"),
-        grants_workspace() if grants is None else grants, team_id=team,
-    ))
 
 
 def reader(memory, team=None):

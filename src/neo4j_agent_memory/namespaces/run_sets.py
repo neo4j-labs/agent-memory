@@ -8,12 +8,14 @@ from collections import Counter
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
 from neo4j_agent_memory.namespaces._ids import required_id
 from neo4j_agent_memory.namespaces.aggregates import failures, mean, measure, target
-from neo4j_agent_memory.namespaces.runs import _summaries, _user_reads
+from neo4j_agent_memory.namespaces.runs import _summaries
+from neo4j_agent_memory.namespaces._run_read import user_reads
 from neo4j_agent_memory.namespaces.verdicts import choose, history
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
@@ -53,6 +55,7 @@ class RunSetsMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_unsupported
     async def create(
         self, scope: Scope, *, name: str, conversation_ids: Sequence[str], description: str | None = None,
         filter: str | None = None, held_out: bool = False, agent_id: str | None = None,
@@ -92,6 +95,7 @@ class RunSetsMemory:
                         row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
         return result, runs
 
+    @local_read
     async def list(self, scope: Scope) -> list[RunSet]:
         """All sets in the caller's readable agent spaces."""
         agents = _readers(scope)
@@ -108,12 +112,13 @@ class RunSetsMemory:
             raise NotFoundError("run set not found")
         return await self._resolve(rows[0]["item"])
 
+    @local_read
     async def get(self, scope: Scope, run_set_id: str) -> RunSet:
         """Current surviving members and counts of members moved or erased."""
         return (await self._find(scope, run_set_id))[0]
 
     async def _members(self, scope: Scope, identifier: str, *, export: bool) -> tuple[RunSet, list[RunSummary]]:
-        users = _user_reads(scope, numbers=not export)
+        users = user_reads(scope, numbers=not export)
         item, runs = await self._find(scope, identifier, export=export)
         if "*" not in users and (not runs or any(c["userId"] not in users for c in runs)):
             raise VisibilityError("read permission required on every member's user space")
@@ -132,12 +137,14 @@ class RunSetsMemory:
             item.held_elsewhere, item.erased_members,
         )
 
+    @local_read
     async def compare(self, scope: Scope, left_id: str, right_id: str) -> RunSetComparison:
         """Report both sides and right minus left. Undefined rates have no delta."""
         left = await self._metrics(scope, left_id)
         right = await self._metrics(scope, right_id)
         return RunSetComparison(left, right, _delta(left, right))
 
+    @local_read
     async def export(self, scope: Scope, run_set_id: str, path: str | os.PathLike[str]) -> int:
         """Create a private JSON Lines file, refusing existing paths and numbers-only reads."""
         item, runs = await self._members(scope, run_set_id, export=True)

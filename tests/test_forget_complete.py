@@ -38,6 +38,9 @@ class Recorder:
 
     async def read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         # First check whether the store holds anything of the conversation.
+        if cypher == Q.FORGET_JOB_REQUEST:
+            return [{"at": None, "reason": "user_request", "by": None, "by_kind": None,
+                     **next(params for batch in self.batches for query, params in batch if query == Q.FORGET_JOB_START_REQUEST)}]
         if cypher == Q.FORGET_CONVERSATION_FOUND and params["conversationId"] is not None:
             return [{"n": 1}]
         if cypher == Q.META_READ:  # a new Memory's check for the schema record before its first write
@@ -50,6 +53,9 @@ class Recorder:
 
     async def write(self, cypher: str, params: Mapping[str, Any]) -> None:
         raise AssertionError(f"forget() wrote outside a batch: {cypher}")
+
+    async def write_guarded(self, guards, ops) -> None:
+        await self.write_batch([*guards, *ops])
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         self.batches.append([(cypher, dict(params)) for cypher, params in ops])
@@ -130,8 +136,12 @@ async def test_forget_sends_one_list_whatever_the_switches():
         for scope in (Scope("u1", conversation_id="c1"), Scope("u1"), Scope("", conversation_id="c1"), Scope("")):
             expected = [list(Q.forget_statements(scope))]
             if scope.conversation_id is None:
+                expected[0].insert(0, Q.FORGET_JOB_GUARD)
                 expected[0].append(Q.FORGET_JOB_DELETE)
-                expected.insert(0, [Q.FORGET_JOB_START])
+                expected[0].append(Q.FORGET_JOB_ADVANCE)
+                expected.insert(0, [Q.FORGET_JOB_START_REQUEST])
+            else:
+                expected[0].insert(0, Q.FORGET_WRITE_GUARD)
             assert await sent(BASE, scope) == expected == await sent(on, scope), scope
         # 19 and 15 of the decisions track, then the graph rows' five deletes (merged 2026-11-27) and
         # rows 21a, 21b and G6's three (suggestions, betweenness, neighbourhood embeddings; ADR 0100).
@@ -272,7 +282,9 @@ async def test_forget_twice_changes_nothing(store):
         if not scope.conversation_id:
             def erasure(nodes):
                 return next(n["props"] for n in nodes if n["props"].get("id") == "forget:u1")
-            assert erasure(after["nodes"]).pop("erasedAt")["$datetime"] >= erasure(once["nodes"]).pop("erasedAt")["$datetime"]
+            first_job, second_job = erasure(once["nodes"]), erasure(after["nodes"])
+            assert second_job.pop("erasedAt")["$datetime"] >= first_job.pop("erasedAt")["$datetime"]
+            assert second_job.pop("eraseGeneration") == first_job.pop("eraseGeneration") + 1
         assert after == once
 
 

@@ -92,6 +92,9 @@ These values come from the workspace's schema record, even if the server reopene
 |One acknowledgement per entry, in increasing sequence order. The server checks each operation against the token's grants.
 |===
 
+The server accepts JSON request bodies up to 16 MiB and up to 1,000 entries per journal request.
+It returns HTTP 413 when either limit is exceeded.
+
 == Revoke access
 
 Remove a token's entire table to deny that token, or delete one grant to narrow its access.

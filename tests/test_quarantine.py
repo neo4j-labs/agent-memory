@@ -7,7 +7,7 @@ import pytest
 from neo4j_agent_memory import Grant
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.slices import pinned
-from test_outbox_push import RUN, pair
+from support.sync_cases import RUN, pair
 
 
 @pytest.mark.parametrize("retry", [False, True])

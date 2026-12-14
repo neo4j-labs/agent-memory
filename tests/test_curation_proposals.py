@@ -9,44 +9,15 @@ from neo4j_agent_memory import (
 )
 from neo4j_agent_memory.spaces import grants_workspace
 from support.recording import dump
-from write_fakes import ScriptedLLM, ent, extract_reply, item, targets
+from support.curation_scenarios import W, evidence, scripted
 
-W = Scope.workspace()
 ORG = (Grant("org:", "share"), Grant("org:", "read"))
 SOURCE = (Grant("agent:a", "read"), Grant("user:sam", "read", "runs"))
-
-
-async def scripted(store, config, *, fields=None, extra=None, **kwargs):
-    settings = {"agents.enabled": True, "curation.enabled": True, "distill.enabled": True,
-                "distill.prompt": "distill-v3", "extract.enabled": True,
-                "distill.roles": ("user", "assistant", "tool"), "extract.roles": ("user", "assistant", "tool")}
-    settings.update(extra or {})
-
-    def distill(text):
-        return json.dumps({"items": [
-            item("fact", n, f"Acme {body.split()[0]}\nstatus", subject="Acme", predicate="is", object="open",
-                 denial="closed" in body, about_speaker=False)
-            for n, _, body in targets(text)
-        ]})
-
-    llm = ScriptedLLM(by_format={"DistilledV3": fields or distill,
-                                 "Extracted": extract_reply([ent("Acme", "organization")])})
-    memory = Memory(store, config=config.with_values(settings), llm=llm, **kwargs)
-    await memory.setup()
-    return memory
 
 
 def reviewer(memory, grants, *, team=None):
     return memory.session(SessionContext("s", "", "a", memory.origin, Principal("member", "human"),
                                          grants, team_id=team)).review
-
-
-async def evidence(memory, user, agent, *, role="user", run=None, verdict=None, denial=False):
-    run = run or f"run-{agent}"
-    text = f"{agent} confidential transcript claiming Acme is {'closed' if denial else 'open'}"
-    await memory.remember(Scope(user, run, agent_id=agent), [{"role": role, "content": text, "id": f"m-{run}"}])
-    if verdict:
-        await memory.verdicts.record(W, conversation_id=run, value=verdict, rationale="private assessment")
 
 
 async def pair(store, config, **settings):

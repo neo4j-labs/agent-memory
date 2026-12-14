@@ -95,6 +95,13 @@
           "about": "Total message tokens."
         },
         {
+          "name": "summaryInputs",
+          "type": "INTEGER",
+          "present": "after summary changes",
+          "always": false,
+          "about": "Version checked when committing reflection provenance or deleting a message and its derived summaries."
+        },
+        {
           "name": "summarizeRequestedAt",
           "type": "ZONED DATETIME",
           "present": "when recorded",
@@ -890,6 +897,55 @@
       "writtenByDefault": true,
       "extends": null,
       "properties": [
+        {
+          "name": "unitState",
+          "type": "STRING",
+          "present": "during a resumable summary unit",
+          "always": false,
+          "about": "Internal state for resuming observation reconciliation or conversation reflection."
+        },
+        {
+          "name": "eraseGeneration",
+          "type": "INTEGER",
+          "present": "after a whole-partition erasure starts",
+          "always": false,
+          "about": "Generation that fences erasure recovery and writes admitted before erasure."
+        },
+        {
+          "name": "erasePage",
+          "type": "INTEGER",
+          "present": "while batched erasure is pending",
+          "always": false,
+          "about": "Version that binds page selection to its guarded deletion, audit evidence, and progress update."
+        },
+        {
+          "name": "eraseRequestedAt",
+          "type": "ZONED DATETIME",
+          "present": "while a whole-partition erasure is pending",
+          "always": false,
+          "about": "Time of the original erasure request."
+        },
+        {
+          "name": "eraseRequestedReason",
+          "type": "STRING",
+          "present": "while a whole-partition erasure is pending",
+          "always": false,
+          "about": "The original reason code carried into recovery."
+        },
+        {
+          "name": "eraseRequestedBy",
+          "type": "STRING",
+          "present": "while an erasure with known requester is pending",
+          "always": false,
+          "about": "The original requester, retained through recovery."
+        },
+        {
+          "name": "eraseRequestedByKind",
+          "type": "STRING",
+          "present": "while an erasure with known requester kind is pending",
+          "always": false,
+          "about": "The kind of requester retained through recovery."
+        },
         {
           "name": "sliceId",
           "type": "STRING",
@@ -1767,6 +1823,20 @@
       "extends": null,
       "properties": [
         {
+          "name": "summaryInputVersion",
+          "type": "INTEGER",
+          "present": "after the observation text changes",
+          "always": false,
+          "about": "Conversation version when this observation’s text was written."
+        },
+        {
+          "name": "summaryGeneration",
+          "type": "STRING",
+          "present": "on core observations reconciled by the summary stage",
+          "always": false,
+          "about": "Internal generation used to remove stale observations when a summary rebuild finishes."
+        },
+        {
           "name": "curated",
           "type": "BOOLEAN",
           "present": "on curated items",
@@ -2035,6 +2105,13 @@
       "writtenByDefault": false,
       "extends": null,
       "properties": [
+        {
+          "name": "summaryInputVersion",
+          "type": "INTEGER",
+          "present": "on new conversation reflections",
+          "always": false,
+          "about": "Conversation version when the reflection’s observation provenance was assembled."
+        },
         {
           "name": "curated",
           "type": "BOOLEAN",
@@ -5249,6 +5326,27 @@
           "present": "during delivery or after a lost reply",
           "always": false,
           "about": "The operation may have reached the server. A local forget must account for possible delivery."
+        },
+        {
+          "name": "stepId",
+          "type": "STRING",
+          "present": "on a step operation",
+          "always": false,
+          "about": "Local dependency lookup key for the step."
+        },
+        {
+          "name": "traceId",
+          "type": "STRING",
+          "present": "on a step operation or a tool call with a known trace",
+          "always": false,
+          "about": "Trace dependency retained with the journal entry during cache expiry."
+        },
+        {
+          "name": "runProjection",
+          "type": "STRING",
+          "present": "on a run's latest acknowledged journal edit",
+          "always": false,
+          "about": "JSON projection of acknowledged run fields used during delivery recovery."
         }
       ]
     },
@@ -5462,6 +5560,44 @@
           "present": "when applicable",
           "always": false,
           "about": "Previous promotion needed to restore a team item."
+        }
+      ]
+    },
+    {
+      "name": "WriteGuardAbort",
+      "about": "An internal label used to abort a write when a transaction guard refuses it.",
+      "written": "A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "The reserved refusal key checked by the uniqueness constraint."
+        },
+        {
+          "name": "second",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for the second refusal reason."
+        },
+        {
+          "name": "third",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for the third refusal reason."
+        },
+        {
+          "name": "invalid",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "Reserved uniqueness key for an invalid guard result."
         }
       ]
     }
@@ -8924,6 +9060,42 @@
       "properties": [
         "identifier",
         "rev"
+      ]
+    },
+    {
+      "name": "write_guard_abort_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "id"
+      ]
+    },
+    {
+      "name": "write_guard_abort_second_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "second"
+      ]
+    },
+    {
+      "name": "write_guard_abort_third_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "third"
+      ]
+    },
+    {
+      "name": "write_guard_abort_invalid_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "invalid"
       ]
     }
   ],

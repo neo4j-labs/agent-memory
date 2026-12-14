@@ -6,14 +6,16 @@ import json
 import math
 import os
 from collections import Counter
-from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from neo4j_agent_memory.errors import LocalStoreError
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.slices import SliceInfo
 
 FORMAT = "neo4j-agent-memory-slice"
 VERSION = 1
@@ -22,40 +24,7 @@ COUNTS = {"node": "nodes", "rel": "relationships", "withdrawn": "withdrawn", "re
 GRAPH_VECTORS = frozenset(("structEmbedding", "neighbourhoodEmbedding"))
 # Skill publication releases the procedure. Its training trace and step IDs remain private.
 RESERVED = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks",
-            "leaderTraceId", "provenanceJson"}
-
-
-@dataclass(frozen=True, slots=True)
-class SliceBudget:
-    """Only workspace items and the links between them use this allowance."""
-
-    max_items: int
-    max_bytes: int
-
-    def __post_init__(self) -> None:
-        if not all(type(v) is int and v >= 0 for v in (self.max_items, self.max_bytes)):
-            raise ValueError("slice limits must be non-negative integers")
-
-
-@dataclass(frozen=True, slots=True)
-class SliceInfo:
-    """The scope and record counts of one complete slice."""
-
-    slice_id: str
-    agent_id: str
-    users: tuple[str, ...]
-    spaces: tuple[str, ...]
-    issued_at: datetime
-    expires_at: datetime
-    nodes: int
-    relationships: int
-    withdrawn: tuple[str, ...]
-    complete: bool
-    origin: str
-    tombstones: int
-    withdrawals: int
-    erasures: int
-    push_report: Any = None
+            "leaderTraceId", "provenanceJson", "summaryGeneration", "summaryInputs", "summaryInputVersion"}
 
 
 def require(test: Any, detail: str) -> None:
@@ -148,6 +117,8 @@ def write(path: Path, header: dict, records: list[dict]) -> SliceInfo:
 
 
 def info(header: dict, records: list[dict]) -> SliceInfo:
+    from neo4j_agent_memory.slices import SliceInfo
+
     return SliceInfo(header["sliceId"], header["agent"], tuple(header["users"]), tuple(header["spaces"]),
                      header["issuedAt"], header["expiresAt"], header["nodes"], header["relationships"],
                      tuple(r["id"] for r in records if r["t"] == "withdrawn"), header["complete"], header["origin"],
@@ -201,6 +172,13 @@ def read(path: Path) -> tuple[dict, list[dict]]:
         return header, records
     except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as exc:
         raise LocalStoreError("invalid slice data") from exc
+
+
+def exact_ids(values: Sequence[str], name: str, valid: Callable[[object], bool]) -> tuple[str, ...]:
+    if isinstance(values, str) or not isinstance(values, Sequence) or not all(map(valid, values)):
+        raise ValueError(f"{name} must be a sequence of exact ids")
+    return tuple(dict.fromkeys(values))
+
 
 
 def read_info(path: str | Path) -> SliceInfo:

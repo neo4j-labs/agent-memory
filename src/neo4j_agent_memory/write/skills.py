@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Sequence
 
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory.schema.erasure_records import erasure_id
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.namespaces.skills import _load_job
 from neo4j_agent_memory.scope import Scope
@@ -189,7 +190,7 @@ async def execute(memory: Memory, scope: Scope, job_ids: Sequence[str]) -> Stage
                 # check and commit for every source user, never the model call.
                 async with AsyncExitStack() as stack:
                     for user in sorted(users):
-                        await stack.enter_async_context(memory._serial(f"forget:{user}"))
+                        await stack.enter_async_context(memory._serial(erasure_id(user)))
                     if users & await memory._forget.excluded_users():
                         run.written = before
                         await memory._write_metadata([_progress(job_id, "failed", error="source_erased")])

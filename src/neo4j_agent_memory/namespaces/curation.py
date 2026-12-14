@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_unsupported
 from neo4j_agent_memory import forgetting, keys, queries as Q, revisions
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.namespaces._ids import required_id
@@ -380,6 +381,7 @@ class CurationMemory:
     def __init__(self, memory: Memory):
         self._m = memory
 
+    @local_unsupported
     async def promote(self, scope: Scope, ids: Sequence[str], *, reason: str | None = None,
                       by: str | None = None) -> int:
         """Publish team memories to the workspace without a scoring step."""
@@ -410,6 +412,7 @@ class CurationMemory:
                 raise ValueError("team item changed before promotion")
         return len(items)
 
+    @local_unsupported
     async def demote(self, scope: Scope, ids: Sequence[str], reason: str, *, by: str | None = None) -> int:
         """Withdraw unchanged promoted items one step and restore merged members."""
         _workspace(scope)
@@ -431,6 +434,7 @@ class CurationMemory:
             raise ValueError("item changed before demotion")
         return len(items)
 
+    @local_unsupported
     async def demote_by_agent(self, scope: Scope, agent_id: str, since: datetime, *,
                               reason: str = "error", by: str | None = None) -> int:
         """Demote workspace items supported by this agent at or after the cutoff."""
@@ -447,6 +451,7 @@ class CurationMemory:
                 ids.extend(r["id"] for r in rows if r["created"] and r["created"] >= since)
             return await self._demote(scope, ids, reason, by)
 
+    @local_unsupported
     async def remove(self, scope: Scope, ids: Sequence[str], *, reason: str = "error", by: str | None = None) -> int:
         """Forget curated items and their merged members, including all revisions."""
         _workspace(scope)

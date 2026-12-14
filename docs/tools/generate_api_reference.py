@@ -246,7 +246,7 @@ class Entry:
     when a test imports it from its path without registering it as a module."""
 
     def __init__(self, key: str, kind: str, page: str, anchor: str, obj: Any = None, parent: str | None = None,
-                 title: str = "", access: str = "") -> None:
+                 title: str = "", access: str = "", export_module: str | None = None) -> None:
         self.key = key  # the qualified name, and the key of its note
         self.kind = kind  # class, constructor, method, function, property, field, attribute, constant, tool
         self.page = page
@@ -255,6 +255,7 @@ class Entry:
         self.parent = parent
         self.title = title
         self.access = access  # how a reader reaches it, such as `memory.short_term`
+        self.export_module = export_module
         self.members: list[Entry] = []
 
 
@@ -267,8 +268,9 @@ def _source_order(cls: type) -> list[str]:
     return list(cls.__dict__)
 
 
-def _public_methods(cls: type) -> Iterator[tuple[str, Any]]:
-    for name in _source_order(cls):
+def _public_methods(cls: type, *, inherited: bool = False) -> Iterator[tuple[str, Any]]:
+    classes = (cls, *(owner for owner in cls.__mro__[1:] if inherited and dataclasses.is_dataclass(owner)))
+    for name in dict.fromkeys(name for owner in classes for name in _source_order(owner)):
         if name.startswith("_"):
             continue
         member = inspect.getattr_static(cls, name)
@@ -392,12 +394,14 @@ def inventory() -> dict[str, list[Entry]]:
 
     # results: what the package exports from models, in the order models defines them, and SchemaStatus.
     exported = set(nam.__all__)
-    result_classes = [cls for name, cls in vars(nam_models).items()
+    result_classes = [(cls, nam.__name__) for name, cls in vars(nam_models).items()
                       if isinstance(cls, type) and cls.__module__ == nam_models.__name__ and name in exported]
-    result_classes.append(nam.SchemaStatus)
-    result_classes.extend((nam_slices.SliceBudget, nam_slices.SliceInfo, nam_outbox.JournalEntry, nam_outbox.PushReport))
-    for cls in result_classes:
-        entry = Entry(cls.__name__, "class", "results", anchor(cls.__name__), cls, title=cls.__name__)
+    result_classes.append((nam.SchemaStatus, nam.__name__))
+    for module, names in ((nam_slices, ("SliceBudget", "SliceInfo")), (nam_outbox, ("JournalEntry", "PushReport"))):
+        result_classes.extend((getattr(module, name), module.__name__) for name in names)
+    for cls, module in result_classes:
+        entry = Entry(cls.__name__, "class", "results", anchor(cls.__name__), cls,
+                      title=cls.__name__, export_module=module)
         _add_dataclass_members(entry, cls, "results")
         pages["results"].append(entry)
 
@@ -466,7 +470,7 @@ def _add_dataclass_members(entry: Entry, cls: type, page: str) -> None:
                 continue
             entry.members.append(Entry(f"{entry.key}.{f.name}", "field", page, anchor(cls.__name__, f.name), f,
                                        entry.key, f.name))
-    for name, member in _public_methods(cls):
+    for name, member in _public_methods(cls, inherited=True):
         kind = "property" if isinstance(member, property) else "method"
         entry.members.append(Entry(f"{entry.key}.{name}", kind, page, anchor(cls.__name__, name),
                                    getattr(cls, name) if kind == "method" else member, entry.key,
@@ -899,8 +903,8 @@ def _display(entry: Entry) -> str:
 
 def _import_path(entry: Entry) -> str:
     cls = entry.obj
-    if cls in (nam_slices.SliceBudget, nam_slices.SliceInfo):
-        return nam_slices.__name__
+    if entry.export_module:
+        return entry.export_module
     if cls.__name__ in nam.__all__:
         return "neo4j_agent_memory"
     if cls.__name__ in nam_stores.__all__:

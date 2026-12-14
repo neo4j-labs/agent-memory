@@ -17,7 +17,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
-from neo4j_agent_memory.write import runner
+from neo4j_agent_memory.write import runner, windows
 from neo4j_agent_memory.write.summarize import OBSERVE_V1, PERIOD_V1, RECURRING_V1, REFLECT_V1
 from support.recording import RecordingStore
 from test_write_reconcile import sent
@@ -121,6 +121,233 @@ async def test_stretches_and_ids(store):
     assert by_first["c-a039"]["sourceMsgIds"][-1] == "c-a044" and by_first["c-a039"]["content"] == "Talked about topic 40 to topic 44."
     cursor = await store.read("MATCH (p:PipelineMeta {id: 'stage:summarize:c'}) RETURN p.throughId AS id", {})
     assert cursor == [{"id": "c-u039"}]  # the end of the last closed stretch
+
+
+async def test_observation_batches_and_reflection_resume_at_the_model_ceiling(store):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_model_calls": 1, "summarize.stretch_targets": 2,
+        "summarize.levels": ["observation", "conversation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 5)
+    for expected in (1, 2, 3):
+        result = await memory.flush()
+        assert result.deferred
+        assert len(calls(llm, OBSERVE_V1)) == expected
+        assert len(await observations(store)) == expected
+        assert not calls(llm, REFLECT_V1)
+    reopened = await make(store, llm, cfg=settings)
+    await reopened.flush()
+    assert len(calls(llm, OBSERVE_V1)) == 3
+    assert len(calls(llm, REFLECT_V1)) == 1
+    assert len(await reflections(store)) == 1
+
+
+async def test_summary_pages_stop_at_the_selected_message_during_a_model_call(store, monkeypatch):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_passes": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 5)
+    invoke = llm.ainvoke
+    appended = False
+
+    async def append_on_first_call(*args, **kwargs):
+        nonlocal appended
+        if not appended:
+            appended = True
+            await say(memory, "u", "c", 3, start=5, word="later")
+        return await invoke(*args, **kwargs)
+
+    monkeypatch.setattr(windows, "MESSAGE_PAGE", 2)
+    monkeypatch.setattr(llm, "ainvoke", append_on_first_call)
+    await memory.flush()
+    assert all("later" not in prompt for prompt in calls(llm, OBSERVE_V1))
+    await memory.flush()
+    assert any("later" in prompt for prompt in calls(llm, OBSERVE_V1))
+
+
+async def test_summary_cursor_does_not_count_a_late_message_it_never_read(store, monkeypatch):
+    settings = ON.with_values({
+        "flush.batch_windows": 1, "flush.max_passes": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    await say(memory, "u", "c", 4)
+    invoke = llm.ainvoke
+    inserted = False
+
+    async def insert_behind_cursor(*args, **kwargs):
+        nonlocal inserted
+        if not inserted:
+            inserted = True
+            await store.write(
+                "MATCH (c:Conversation {id:'c'}) CREATE (c)-[:HAS_MESSAGE]->"
+                "(:Message {id:'!late', conversationId:'c', userId:'u', role:'user', "
+                "content:'late arrival', index:0, createdAt:$at})", {"at": T0},
+            )
+        return await invoke(*args, **kwargs)
+
+    monkeypatch.setattr(windows, "MESSAGE_PAGE", 2)
+    monkeypatch.setattr(llm, "ainvoke", insert_behind_cursor)
+    await memory.flush()
+    assert all("late arrival" not in prompt for prompt in calls(llm, OBSERVE_V1))
+    result = await memory.flush()
+    assert any("late arrival" in prompt for prompt in calls(llm, OBSERVE_V1))
+    assert any("arrived behind" in note for note in stage(result).notes)
+
+
+async def test_reflection_retries_when_peer_observations_change_during_its_model_call(store, monkeypatch):
+    settings = ON.with_values({"flush.max_passes": 1, "summarize.stretch_targets": 2,
+                               "summarize.levels": ["observation", "conversation"]})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, llm=model(), clock=lambda: CLOCK)
+    await say(memory, "u", "c", 4, word="original")
+    invoke = llm.ainvoke
+    changed = False
+
+    async def add_observations(messages, **kwargs):
+        nonlocal changed
+        if messages[0]["content"] == REFLECT_V1 and not changed:
+            changed = True
+            await say(peer, "u", "c", 4, start=4, word="peer")
+            await engine.run_stage(peer, "summarize", Scope("u", "c"), ["c-u004", "c-u006"])
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", add_observations)
+    await memory.flush()
+    assert changed and await reflections(store) == []
+    await memory.flush()
+    assert "peer" in calls(llm, REFLECT_V1)[-1]
+    assert len((await reflections(store))[0]["sourceObsIds"]) == 4
+
+
+async def test_reflection_retries_when_peer_forgets_one_of_its_sources(store, monkeypatch):
+    settings = ON.with_values({"flush.max_passes": 1, "summarize.stretch_targets": 2,
+                               "summarize.levels": ["observation", "conversation"]})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 6, word="original")
+    invoke = llm.ainvoke
+    forgotten = None
+
+    async def remove_source(messages, **kwargs):
+        nonlocal forgotten
+        if messages[0]["content"] == REFLECT_V1 and forgotten is None:
+            first, *_ = await store.read(
+                "MATCH (:Conversation {id:'c'})-[:HAS_OBSERVATION]->(o) "
+                "RETURN o.identifier AS identifier, o.id AS id ORDER BY o.startIndex", {},
+            )
+            forgotten = first["id"]
+            await peer.forget_memory(Scope("u", "c"), first["identifier"], reason="user_request")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", remove_source)
+    await memory.flush()
+    assert forgotten and await reflections(store) == []
+    await memory.flush()
+    assert forgotten not in (await reflections(store))[0]["sourceObsIds"]
+
+
+@pytest.mark.parametrize("replace_source", [False, True])
+async def test_direct_observation_drops_output_after_peer_changes_the_source(store, monkeypatch, replace_source):
+    settings = ON.with_values({"summarize.min_open_targets": 1})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 1, word="delete during observation")
+    scope = Scope("u", "c")
+    invoke = llm.ainvoke
+
+    async def change_source(messages, **kwargs):
+        if replace_source:
+            await peer.remember(scope, [{"id": "c-u000", "role": "assistant", "content": "Different text."}])
+        else:
+            assert await peer.short_term.delete_message(scope, "c-u000")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", change_source)
+    await engine.run_stage(memory, "summarize", scope, ["c-u000"])
+    assert calls(llm, OBSERVE_V1)
+    assert not await store.read("MATCH (o:Observation) RETURN o.id AS id", {})
+
+
+async def test_period_drops_output_after_peer_deletes_its_only_source(store, monkeypatch):
+    settings = ON.with_values({"summarize.min_open_targets": 1, "summarize.min_conversations": 1})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 1, word="delete during the period")
+    scope = Scope("u", "c")
+    invoke = llm.ainvoke
+
+    async def delete_source(messages, **kwargs):
+        if messages[0]["content"] == PERIOD_V1:
+            assert await peer.short_term.delete_message(scope, "c-u000")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", delete_source)
+    await memory.flush()
+    assert calls(llm, PERIOD_V1)
+    assert not await store.read("MATCH (r:Reflection) WHERE r.conversationId IS NULL RETURN r.id AS id", {})
+
+
+async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
+    settings = ON.with_values({
+        "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation", "conversation"],
+    })
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    scope = Scope("u", "c", agent_id="desk")
+    await memory.remember(scope, [{"role": "user", "content": f"original {i}"} for i in range(4)])
+    await memory.runs.complete(scope)
+    for _ in range(2):
+        assert (await memory.flush()).deferred
+    assert not calls(llm, REFLECT_V1)
+    await memory.short_term.add_message(scope, "user", "tail")
+    await memory.runs.complete(scope)  # The fixture uses the same fixed timestamp.
+    await memory.flush()
+    assert len(calls(llm, REFLECT_V1)) == 1
+    assert (await store.read(
+        "MATCH (c:Conversation {id:'c'}) RETURN c.summarizeRequestedAt AS request", {},
+    ))[0]["request"] == CLOCK
+    await memory.flush()
+    assert "tail" in calls(llm, OBSERVE_V1)[-1]
+
+
+async def test_empty_deferred_reflection_keeps_the_flush_running_for_new_messages(store):
+    settings = ON.with_values({
+        "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation", "conversation"],
+    })
+    memory = await make(store, model(), cfg=settings)
+    scope = Scope("u", "c", agent_id="desk")
+    await memory.remember(scope, [{"role": "user", "content": f"original {i}"} for i in range(4)])
+    await memory.runs.complete(scope)
+    for _ in range(2):
+        assert (await memory.flush()).deferred
+    rows = await store.read(
+        "MATCH (p:PipelineMeta {id:'stage:summarize:c', workspaceId:''}) "
+        "MATCH (:Conversation {id:'c'})-[:HAS_OBSERVATION]->(o) "
+        "RETURN p.unitState AS progress, count(o) AS observations", {},
+    )
+    assert rows[0]["observations"] == 2 and json.loads(rows[0]["progress"])["finalize"]
+
+    await memory.short_term.add_message(scope, "user", "new tail")
+    await memory.runs.complete(scope)
+    llm = model(lambda text: '{"summary":""}' if "STRETCHES:" in text else summarizer(text))
+    resumed = Memory(store, config=settings.with_values({"flush.max_model_calls": None}), llm=llm,
+                     clock=lambda: CLOCK)
+    assert (await resumed.flush()).complete
+    assert llm.calls[0][0]["content"] == REFLECT_V1
+    assert "new tail" in calls(llm, OBSERVE_V1)[-1]
 
 
 async def test_open_stretch_is_rewritten_not_added(store, tmp_path):

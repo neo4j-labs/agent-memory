@@ -32,6 +32,7 @@ from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.shared import (
     BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, grounding_id, index_names, statements_of, through_id,
 )
+from neo4j_agent_memory.stores.base import GUARD_ABORT_KEYS, GUARD_ABORT_LABEL
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
@@ -48,6 +49,7 @@ EARLIER_REVISION = "EARLIER_REVISION"
 ADDED_PROPERTIES: dict[str, tuple[str, ...]] = {
     "Alias": ("id", "userId"),
     "PipelineMeta": ("origin", "levelEntityKeys"),
+    "Conversation": ("summaryInputs",),
     "SkillVersion": ("rev", "parentRevs", "revAt"),
     **{label: ("identifier", "rev", "parentRevs", "revAt", "conflictId") for label in MEMORY_LABELS},
     MEMORY_REVISION_LABEL: (
@@ -78,6 +80,8 @@ for _label in ("Conversation", "Message", "Statement", "ReasoningTrace", "AgentS
     ADDED_PROPERTIES[_label] += ("agentId",)
 ADDED_PROPERTIES["Statement"] += ("boundUserId", "teamId")
 ADDED_PROPERTIES["Entity"] += ("createdByAgent",)
+ADDED_PROPERTIES["Observation"] += ("summaryGeneration", "summaryInputVersion")
+ADDED_PROPERTIES["Reflection"] += ("summaryInputVersion",)
 
 for _label in ("Observation", "Reflection", "Community", "EntityPath", "Skill", "SkillVersion", "SkillStep", "SkillComponent"):
     ADDED_PROPERTIES[_label] += ("agentId",)
@@ -89,10 +93,11 @@ WORKBENCH_LABELS = ("Ontology", "OntologyRevision", "Agent", "CriteriaRevision",
 WORKBENCH_LABELS += ("Verdict", "RunSet", "JournalEntry", "Proposal")
 ADDED_PROPERTIES["JournalEntry"] = (
     "id", "seq", "op", "scope", "args", "createdAt", "state", "ackedAt", "ackResult", "error",
-    "conversationId", "identifier", "createdHere", "deliveryUncertain",
+    "conversationId", "identifier", "createdHere", "deliveryUncertain", "stepId", "traceId", "runProjection",
 )
 ADDED_PROPERTIES["PipelineMeta"] += (
-    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired",
+    "seq", "digest", "sliceId", "issuedAt", "expiresAt", "agent", "users", "spaces", "expired", "unitState",
+    "eraseGeneration", "erasePage", "eraseRequestedAt", "eraseRequestedReason", "eraseRequestedBy", "eraseRequestedByKind",
 )
 WORKBENCH_RELATIONSHIPS = ("HAS_REVISION", "USES_ONTOLOGY", "INFLUENCED", "HAS_CRITERIA", "CONTRIBUTES_TO", "HAS_VERDICT", "INCLUDES")
 ADDED_PROPERTIES["Conversation"] += ("judgeRequestedAt", "judgeFailures", "judgeError")
@@ -227,6 +232,7 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     *(_relationship_key(kind) for kind in REPEATABLE_RELATIONS),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
+    *(_key(name, GUARD_ABORT_LABEL, prop, "g") for name, prop in GUARD_ABORT_KEYS),
 )
 
 # What each key's constraint replaces: NAMS's range index on the same label and property, by the
@@ -480,11 +486,11 @@ async def _entity_keys(store: GraphStore, found: list[str]) -> list[dict]:
             ids[row["id"]] += 1
             user = row["userId"]
             space = row["space"] or ("user:" + user if user else "org:")
-            owner = {"user": "p:", "agent": "a:", "org": "w:"}.get(space.partition(":")[0])
-            if owner is None:
+            try:
+                prefix = keys.entity_owner_prefix(space)
+            except KeyError:
                 bad += 1
                 continue
-            prefix = keys._key_part(owner + space.partition(":")[2])
             old = row["old"]
             if isinstance(old, str) and old.count("|") >= 2:
                 suffix = old.partition("|")[2]

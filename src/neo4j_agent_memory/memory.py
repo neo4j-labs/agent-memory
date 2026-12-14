@@ -13,13 +13,19 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from types import MappingProxyType
+from functools import partial
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TYPE_CHECKING, TypeVar
 
 from neo4j_agent_memory import context as _context
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import search as _search
 from neo4j_agent_memory._forget import ForgetJobs
+from neo4j_agent_memory._local_policy import (
+    check_conversation, local_messages, local_maintenance, local_read, local_unsupported, local_write,
+)
+from neo4j_agent_memory._write_batch import Commit as _Commit
+from neo4j_agent_memory._write_batch import CommitCondition, Op, Purpose, WriteEffects, WriteOutcome, augment as _augment_batch
 from neo4j_agent_memory.checks import check_count, check_embeddings
 from neo4j_agent_memory.config import MemoryConfig, any_flush_work
 from neo4j_agent_memory.embedding import check_embedder, embed_texts
@@ -29,7 +35,7 @@ from neo4j_agent_memory.models import Counts, Context, FlushResult, Message, Sea
 from neo4j_agent_memory.schema import SchemaStatus
 from neo4j_agent_memory.schema import manager as _schema
 from neo4j_agent_memory.scope import Scope, SessionContext
-from neo4j_agent_memory.session import MemorySession
+from neo4j_agent_memory.session import MemorySession, _session_scope
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
 # The namespace classes live in `neo4j_agent_memory.namespaces`, one module per namespace; they,
@@ -39,6 +45,10 @@ from neo4j_agent_memory.namespaces.reasoning import TOOL_CALL_STATUSES, Reasonin
 from neo4j_agent_memory.namespaces.retention import RetentionMemory
 from neo4j_agent_memory.namespaces.short_term import MESSAGE_ROLES, ShortTermMemory
 
+if TYPE_CHECKING:
+    from neo4j_agent_memory._forget import _WriteIntent
+    from neo4j_agent_memory.write.leases import LeaseFence
+
 __all__ = [
     "LongTermMemory", "MESSAGE_ROLES", "Memory", "ReasoningMemory", "RetentionMemory", "ShortTermMemory",
     "TOOL_CALL_STATUSES",
@@ -46,7 +56,6 @@ __all__ = [
 
 
 _T = TypeVar("_T")
-_Commit = Callable[[Sequence[tuple[str, Mapping[str, Any]]]], Awaitable[None]]
 
 
 class Memory:
@@ -217,9 +226,7 @@ class Memory:
         """Bind scoped calls to the identity and conversation supplied by the application."""
         if not isinstance(context, SessionContext):
             raise TypeError("context must be a SessionContext")
-        if self.config.agents.enabled and context.agent_id in self._retired_agents:
-            raise ScopeError("the agent is retired")
-        return MemorySession(self, context)
+        return MemorySession(self, _session_scope(self, context, context.session_id))
 
     async def setup(self) -> SchemaStatus:
         """Create the schema on an empty store, or verify it (schema.setup)."""
@@ -234,10 +241,11 @@ class Memory:
             self._retired_agents = {row["id"] for row in retired}
         return status
 
+    @local_messages
     async def remember(self, scope: Scope, messages: Sequence[Mapping[str, Any]]) -> list[Message]:
         """Store messages in the scope's conversation. No model is called
         beyond the embedder; processing is a later, separate step."""
-        return await self.short_term.add_messages(scope, messages)
+        return await self.short_term._add_messages(scope, messages)
 
     def _check_agent_stages(self, stage: str | None = None) -> None:
         """Check the settings for a flush or one directly requested stage before any model or store access."""
@@ -249,6 +257,7 @@ class Memory:
             if self.config.distill.prompt != "distill-v3":
                 raise ConfigError("distillation with agents.enabled requires distill.prompt = 'distill-v3'")
 
+    @local_maintenance
     async def flush(self, scope: Scope | None = None) -> FlushResult:
         """Run the enabled stages. Repeat with the same scope while the result is
         `deferred`, waiting between calls when `held` lists work leased by a peer.
@@ -275,6 +284,7 @@ class Memory:
                 return await runner.flush(self)
             return await runner.flush(self, scope=scope)
 
+    @local_read
     async def search(
         self,
         query: str,
@@ -294,6 +304,7 @@ class Memory:
             hidden=SearchResult((), tuple(_search.forgetting_reports(kinds))),
         )
 
+    @local_read
     async def lookup(self, scope: Scope, identifier: str, *, rev: str | None = None,
                      origin: str | None = None) -> list[LookupResult]:
         """Read a memory's visible heads or one held revision by public identifier."""
@@ -301,6 +312,7 @@ class Memory:
 
         return await lookup(self, scope, identifier, rev=rev, origin=origin)
 
+    @local_read
     async def context(self, query: str, scope: Scope, token_budget: int | None = None) -> Context:
         """The memory relevant to `query`, assembled into named sections and
         rendered as text (DESIGN.md 8.2), within `token_budget` estimated tokens
@@ -314,6 +326,7 @@ class Memory:
 
         return await annotate(self, scope, context)
 
+    @local_maintenance
     async def learn(self, scope: Scope) -> FlushResult:
         """Distil skills, offline, from the scope's completed traces (the user's, or with
         user '' the shared scope's), one metered model call per task family that needs
@@ -339,6 +352,7 @@ class Memory:
             async with self._forget.flush():
                 return await _learn.learn(self, scope)
 
+    @local_read
     async def recall_procedures(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
         """The learned skills and verbatim rules that fit `task` (DESIGN.md 8.3): matched on
         the task signature with user and status filters after the index query, slots reserved
@@ -349,6 +363,7 @@ class Memory:
 
         return await recall.recall_procedures(self._reader(scope, ("statement",)), task, scope, k, char_budget)
 
+    @local_read
     async def recall_traces(self, task: str, scope: Scope, k: int = 3, char_budget: int | None = None) -> Context:
         """The past runs most similar to `task` (ADR 0143; DESIGN.md 8.3): the scope
         user's completed reasoning traces matched on their task's words and, with an embedder, its
@@ -367,22 +382,26 @@ class Memory:
 
         return await recall.recall_traces(self._reader(scope, ("trace",)), task, scope, k, char_budget)
 
+    @local_read
     async def counts(self, scope: Scope) -> Counts:
         """Count workspace records and indexes, excluding bookkeeping nodes."""
         from neo4j_agent_memory import _workspace
         return await _workspace.counts(self, scope)
 
+    @local_unsupported
     async def wipe(self, scope: Scope, *, keep_workbench: bool = True) -> int:
         """Remove workspace data in batches, preserving deletion records and the store origin."""
         from neo4j_agent_memory import _workspace
         return await _workspace.wipe(self, scope, keep_workbench)
 
+    @local_write(deletes=True)
     async def forget_memory(self, scope: Scope, identifier: str, *, reason: str, rev: str | None = None,
                             by: str | None = None) -> None:
         """Forget one readable memory or revision and retain a content-free deletion record."""
         from neo4j_agent_memory import forgetting
         await forgetting.forget_memory(self, scope, identifier, reason=reason, rev=rev, by=by)
 
+    @local_write(deletes=True, check=check_conversation)
     async def forget(self, scope: Scope, *, reason: str = "user_request", by: str | None = None) -> None:
         """Delete the scope's memory: one conversation and everything recorded in it, or,
         with no conversation in the scope, all of the user's memory. For the shared scope
@@ -426,16 +445,10 @@ class Memory:
                 raise ValueError("use Scope(user_id) to erase a user, or name a conversation")
         scope._check_write(self.config)
         context = await forgetting.deletion_context(self, scope, reason, by)
-        if scope.conversation_id is None and self._forget.batch_nodes is not None:
+        if scope.conversation_id is None:
             await self._erase_user(scope, context)
         else:
             async with self._flush_lock():
-                if scope.conversation_id is None:
-                    # Pause peers before discovering cross-level dependencies.
-                    # Data deletion, tombstones and completion still commit
-                    # together. Retry an interrupted forget to finish the job.
-                    await self._write_metadata([(Q.FORGET_JOB_START, self._forget._key(scope.user_id))])
-                    await self._forget.wait_for_leases(scope.user_id)
                 async with self._scoped_write(scope) as commit:
                     await commit(await self._forget_transaction_ops(scope, context))
                     self._clear_retrievals(scope.user_id)
@@ -444,18 +457,25 @@ class Memory:
         if self._retrievals is not None:
             self._retrievals.pop(user, None)
 
-    async def _erase_user(self, scope: Scope, context: dict | None = None) -> None:
+    async def _erase_user(self, scope: Scope, context: dict | None = None, *, generation: int | None = None) -> bool:
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
+        from neo4j_agent_memory.schema.erasure_records import erasure_id
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
 
-        async def prepare() -> None:
-            for ops in await across_levels(self, scope, context):
-                await self._write_metadata(ops)
+        async def erase() -> bool:
+            async with self._serial(erasure_id(scope.user_id)):
+                return await self._forget.erase(
+                    scope, context, lambda: self._clear_retrievals(scope.user_id),
+                    self._forget_transaction_ops, partial(across_levels, self),
+                    partial(self._prepare_batch, purpose="metadata"), generation=generation,
+                )
 
-        async with self._serial(f"forget:{scope.user_id}"):
-            await self._forget.erase(scope, lambda: self._clear_retrievals(scope.user_id), context, prepare)
+        if self._forget.batch_nodes is None:
+            async with self._flush_lock():
+                return await erase()
+        return await erase()
 
     async def _forget_transaction_ops(self, scope: Scope, context: dict | None = None) -> list[tuple[str, Mapping[str, Any]]]:
         params: dict[str, Any] = dict(scope.params())
@@ -471,8 +491,6 @@ class Memory:
         if found:
             extra = [op for batch in await across_levels(self, scope, context) for op in batch]
             ops = extra + ops + await forgetting.transaction_records(self, ops, context)
-        if scope.conversation_id is None:
-            ops.append(forgetting.completed(scope.user_id, context))
         return ops
 
     async def close(self) -> None:
@@ -566,19 +584,15 @@ class Memory:
             check_embeddings(params, self.config.embedding.dimensions)
         await _schema.require_schema_record(self.store)
 
+    async def _prepare_batch(self, ops: Sequence[Op], purpose: Purpose,
+                             effects: WriteEffects | None = None) -> Sequence[Op]:
+        batch = await _augment_batch(self, ops, purpose, effects)
+        await self._prepare_write(batch)
+        return batch
+
     async def _write_metadata(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         """Write internal metadata with no user ownership, such as stage model evidence."""
-        if self.config.outbox.enabled:
-            from neo4j_agent_memory.journal import augment
-            ops = await augment(self, ops)
-        elif self.config.agents.enabled:
-            from neo4j_agent_memory._replay import augment as receive
-            ops = receive(self, ops)
-        if self.config.local.enabled:
-            from neo4j_agent_memory.local import mark
-
-            ops = mark(self, ops, derived=True)
-        await self._prepare_write(ops)
+        ops = await self._prepare_batch(ops, "metadata")
         await self.store.write_batch(ops)
 
     @asynccontextmanager
@@ -597,43 +611,36 @@ class Memory:
 
             await check_agent(self._read, scope, Q.CONVERSATION_AGENT, scope.params())
         with self._forget.intent(scope.user_id) as intent:
-            await self._refuse_forgetting(scope, supplied)
+            self._check_write_admitted(await self._forget.admit(
+                scope.user_id, intent, supplied, guarded=not self.config.local.enabled,
+            ))
 
-            async def commit(ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-                if self.config.outbox.enabled:
-                    from neo4j_agent_memory.journal import augment
-                    ops = await augment(self, ops)
-                elif self.config.agents.enabled:
-                    from neo4j_agent_memory._replay import augment as receive
-                    ops = receive(self, ops)
-                if self.config.local.enabled:
-                    from neo4j_agent_memory.local import mark
-
-                    ops = mark(self, ops, derived=False)
-                await self._prepare_write(ops)
-                if self.config.agents.enabled and self.config.agents.max_items_per_day is not None:
-                    from neo4j_agent_memory.write.quota import charged
-
-                    async with charged(self, ops) as batch:
-                        self._check_write_admitted(await self._forget.write(scope.user_id, batch, delayed=False, intent=intent))
-                else:
-                    self._check_write_admitted(await self._forget.write(scope.user_id, ops, delayed=False, intent=intent))
+            async def commit(ops: Sequence[Op], *, effects: WriteEffects | None = None,
+                             condition: CommitCondition | None = None) -> WriteOutcome:
+                batch = await self._prepare_batch(ops, "direct", effects)
+                outcome = await self._commit_for_user(scope.user_id, batch, delayed=False, intent=intent,
+                                                      condition=condition)
+                if outcome is not WriteOutcome.PRECONDITION_FAILED:
+                    self._check_write_admitted(outcome)
+                return outcome
 
             yield commit
 
-    async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
+    async def _write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
+                              fence: LeaseFence | None = None, condition: CommitCondition | None = None) -> WriteOutcome:
         """Commit delayed user work while holding the erase job's write barrier."""
-        if self.config.local.enabled:
-            from neo4j_agent_memory.local import mark
+        batch = await self._prepare_batch(ops, "derived")
+        return await self._commit_for_user(user_id, batch, delayed=True, fence=fence, condition=condition)
 
-            ops = mark(self, ops, derived=True)
-        await self._prepare_write(ops)
+    async def _commit_for_user(self, user_id: str, ops: Sequence[Op], *, delayed: bool,
+                               intent: _WriteIntent | None = None, fence: LeaseFence | None = None,
+                               condition: CommitCondition | None = None) -> WriteOutcome:
         if self.config.agents.enabled and self.config.agents.max_items_per_day is not None:
             from neo4j_agent_memory.write.quota import charged
 
             async with charged(self, ops) as batch:
-                return await self._forget.write(user_id, batch, delayed=True)
-        return await self._forget.write(user_id, ops, delayed=True)
+                return await self._forget.write(user_id, batch, delayed=delayed, intent=intent, fence=fence, condition=condition)
+        return await self._forget.write(user_id, ops, delayed=delayed, intent=intent, fence=fence, condition=condition)
 
     async def _read(self, cypher: str, params: Mapping[str, Any]) -> list[dict[str, Any]]:
         if self.config.local.enabled:

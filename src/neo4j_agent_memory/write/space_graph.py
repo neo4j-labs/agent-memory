@@ -46,8 +46,8 @@ class SpaceGraph:
     def ops(self, operations):
         return [(self.bind(query, params), params) for query, params in operations]
 
-    async def _write_for_user(self, user_id, operations):
-        return await self.memory._write_for_user(user_id, self.ops(operations))
+    async def _write_for_user(self, user_id, operations, **kwargs):
+        return await self.memory._write_for_user(user_id, self.ops(operations), **kwargs)
 
 
 class _StageStore:
@@ -67,18 +67,3 @@ class _StageStore:
         if callable(bounded):
             return await bounded(self.graph.bind(query, params), params, timeout)
         return await self.read(query, params)
-
-
-class StatementRun:
-    """The original run's reporting, cancellation and session, in a single space."""
-
-    def __init__(self, run, user_id: str):
-        self.run = run
-        self.user_id = user_id
-        self.memory = SpaceGraph(run.memory, statements=True)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.run, name)
-
-    async def write_for_user(self, space, ops, **kwargs):
-        return await self.run.write_for_user(self.user_id, self.memory.ops(ops), **kwargs)

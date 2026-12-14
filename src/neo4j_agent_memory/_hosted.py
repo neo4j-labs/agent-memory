@@ -57,6 +57,13 @@ def _text(row: Any, field: str) -> str:
     return row[field]
 
 
+def _step_id(row: Any, conversation_id: str) -> str:
+    identifier = _text(row, "id")
+    if row.get("conversationId", conversation_id) != conversation_id:
+        raise RemoteError("Step outside the requested conversation")
+    return identifier
+
+
 def _time(row: dict, field: str = "createdAt") -> datetime:
     # The hosted service omits timestamps from some create responses.
     if row.get(field) is None:
@@ -207,13 +214,15 @@ class HostedReasoning:
     def __init__(self, client: MemoryClient) -> None:
         self._request = client._request
 
+    async def _step_ids(self, conversation_id: str) -> set[str]:
+        trace = await self._request("GET", "reasoning/trace/" + _segment(conversation_id))
+        return {_step_id(row, conversation_id) for row in _rows(trace, "steps")}
+
     async def record_step(self, conversation_id: str, *, reasoning: str, action_taken: str,
                           result: str | None = None) -> Step:
         body = _present(conversationId=conversation_id, reasoning=reasoning, actionTaken=action_taken, result=result)
         row = await self._request("POST", "reasoning/steps", json=body)
-        sid = _text(row, "id")
-        if row.get("conversationId", conversation_id) != conversation_id:
-            raise RemoteError("Step outside the requested conversation")
+        sid = _step_id(row, conversation_id)
         return Step(sid, conversation_id, row.get("stepNumber", 0), _time(row), reasoning, action_taken, result)
 
     async def record_tool_call(self, step_id: str, tool_name: str, arguments: Any, *, result: Any = None,
@@ -278,8 +287,7 @@ class _ScopedReasoning:
             raise NotImplementedError("Hosted REST cannot set error, tool_call_id or created_at")
         header = await _header(self._client, scope)
         cid = header["id"]
-        trace = await self._client._request("GET", "reasoning/trace/" + _segment(cid))
-        if not any(row.get("id") == step_id and row.get("conversationId", cid) == cid for row in _rows(trace, "steps")):
+        if step_id not in await self._client.reasoning._step_ids(cid):
             raise ScopeError("No such step in the hosted conversation")
         return await self._client.reasoning.record_tool_call(step_id, tool_name, arguments, result=result,
                                                             status=status, duration_ms=duration_ms)

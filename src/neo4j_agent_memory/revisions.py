@@ -6,9 +6,11 @@ statements hang off it, so none acquires a second copy of its keys or edges.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from neo4j_agent_memory import keys
+from neo4j_agent_memory._write_batch import RevisionEffect, RevisionKind
 from neo4j_agent_memory.errors import NotFoundError, StoreError
 from neo4j_agent_memory.scope import Scope
 
@@ -31,6 +33,40 @@ _CONTENT = {
     "Community": ("name", "summary"),
     "Skill": ("name", "description", "skillMd"),
 }
+
+
+# The receiving operation supplies the identity before the domain writer builds its batch.
+receiving_identity: ContextVar[tuple[Memory, RevisionKind, str, str] | None] = ContextVar(
+    "receiving_revision_identity", default=None
+)
+
+
+def write_candidate(memory: Memory, kind: RevisionKind, graph_id: str, candidate: dict,
+                    content: Mapping[str, Any]) -> tuple[dict, RevisionEffect]:
+    identity = receiving_identity.get()
+    if identity and identity[0] is memory and identity[1] == kind:
+        candidate = {**candidate, "identifier": identity[2], "rev": identity[3]}
+    effect = RevisionEffect(graph_id, kind, candidate["identifier"], candidate["rev"], candidate["stamp"],
+                            {key: content[key] for key in _CONTENT[kind] if key in content})
+    return candidate, effect
+
+
+def edit_content(effect: RevisionEffect, old: Mapping[str, Any]) -> dict[str, Any]:
+    """The same proposed content is used by journaling and by hosted reception."""
+    if effect.kind != "Entity":
+        return dict(effect.content)
+    name = effect.content["name"]
+    aliases = old.get("aliases")
+    if name not in (old.get("name"), *(aliases or ())):
+        aliases = [*(aliases or ()), name]
+    props = {"aliases": aliases}
+    if effect.content.get("description") is not None:
+        props["description"] = effect.content["description"]
+    return props
+
+
+def has_edit(effect: RevisionEffect, old: Mapping[str, Any]) -> bool:
+    return any(old.get(key) != value for key, value in edit_content(effect, old).items())
 
 
 def archive_statement(variable: str, kind: str, changed: str) -> str:

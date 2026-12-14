@@ -7,6 +7,7 @@ import json
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import quote_block, quote_line
@@ -135,6 +136,7 @@ class ReviewMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_unsupported
     async def remove_by_agent(self, scope: Scope, agent_id: str, since: datetime, *,
                               reason: str = "error", by: str | None = None) -> int:
         """Remove workspace entity contributions from one agent since the given time."""
@@ -148,6 +150,7 @@ class ReviewMemory:
         _access(scope)
         return [_item(row) for row in await self._m._read(_PAIRS, {})]
 
+    @local_read
     async def pending(self, scope: Scope, *, kind: str = "entity_pair", min_similarity: float | None = None,
                       limit: int = 100) -> list[ReviewItem]:
         _access(scope)
@@ -173,6 +176,7 @@ class ReviewMemory:
         pairs.sort(key=lambda p: p.id)
         return sorted(pairs, key=lambda p: p.created_at, reverse=True)[:limit]
 
+    @local_read
     async def history(self, scope: Scope, *, limit: int = 100) -> list[ReviewItem]:
         _access(scope)
         check_count(limit, "limit", minimum=0)
@@ -180,6 +184,7 @@ class ReviewMemory:
         pairs.sort(key=lambda p: p.id)
         return sorted(pairs, key=lambda p: p.decided_at or p.created_at, reverse=True)[:limit]
 
+    @local_read
     async def counts(self, scope: Scope) -> dict[str, int]:
         totals = dict(pending=0, confirmed=0, rejected=0, auto_merged=0)
         for p in await self._pairs(scope):
@@ -232,6 +237,7 @@ class ReviewMemory:
             raise ValueError("review item is no longer pending")
         return (await _promotion_rows(self._m, scope, [updated]))[0]
 
+    @local_unsupported
     async def decide(self, scope: Scope, item_id: str, decision: str, *, reason: str | None = None,
                      by: str | None = None, level: str = "workspace") -> ReviewItem:
         if decision == "promote" or (decision == "reject" and self._m.config.curation.enabled):
@@ -281,6 +287,7 @@ class ReviewMemory:
         return await stage._merge(run, shared, rows[0], best, reviewed_by=review["reviewedBy"], review=review,
                                   identity=keys.mint("review", scope=scope, by=by))
 
+    @local_unsupported
     async def decide_many(self, scope: Scope, *, min_similarity: float, decision: str, by: str | None = None) -> int:
         _access(scope)
         _validate(decision, min_similarity)
@@ -292,6 +299,7 @@ class ReviewMemory:
                 count += await self._apply(scope, item, decision, by, None)
             return count
 
+    @local_unsupported
     async def unmerge(self, scope: Scope, entity_id: str, *, by: str | None = None) -> None:
         _access(scope)
         self._m._writable()
@@ -301,6 +309,7 @@ class ReviewMemory:
             await unmerge(self._m, Scope(""), entity_id, review=_decision(scope, by),
                           identity=keys.mint("review", scope=scope, by=by))
 
+    @local_unsupported
     async def release(self, scope: Scope, ids: Sequence[str], *, by: str | None = None) -> ReleaseResult:
         _access(scope)
         self._m._writable()

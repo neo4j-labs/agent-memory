@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
@@ -53,6 +54,8 @@ from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import derived_id, normalise_name
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, parse, with_retries
+from neo4j_agent_memory.write.space_graph import SpaceGraph
+from neo4j_agent_memory.write.stage_run import StageWriter
 from neo4j_agent_memory.write.reconcile_candidates import (
     CandidateDiscovery,
     Item,
@@ -225,6 +228,13 @@ class _Cursors:
 # --- The stage ----------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Access:
+    scope: Scope
+    graph: Memory | SpaceGraph
+    commit: StageWriter
+
+
 class ReconcileStage:
     """The `reconcile` stage, as `write.runner` runs it: units, not windows."""
 
@@ -288,12 +298,13 @@ class ReconcileStage:
         if memory.config.agents.enabled:
             rows = await memory._read(Q.STAGE_CURSORS, {"stage": self.name})
             return await self._per_space(run, scope, news, {r["conversationId"]: r for r in rows})
-        await self._repair(run, scope)
+        access = _Access(scope, run.memory, partial(run.write_in_scope, scope))
+        await self._repair(access)
         # Read at the start of every unit, so a conversation finished earlier in
         # this pass counts as processed.
         rows = await memory._read(Q.STAGE_CURSORS_IN_SCOPE, {**scope.params(), "stage": self.name})
         cursors = {row["conversationId"]: row for row in rows}
-        await self.reconcile(run, scope, news, cursors)
+        await self.reconcile(run, access, news, cursors)
         return None
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
@@ -306,30 +317,33 @@ class ReconcileStage:
         if news and run.memory.config.agents.enabled:
             return await self._per_space(run, scope, news, None)
         if news:
-            await self._repair(run, scope)
-            await self.reconcile(run, scope, news, None)
+            access = _Access(scope, run.memory, partial(run.write_in_scope, scope))
+            await self._repair(access)
+            await self.reconcile(run, access, news, None)
 
     async def _per_space(self, run: Any, original: Scope, news: Sequence[Item], cursors: Any) -> None:
-        from neo4j_agent_memory.write.space_graph import StatementRun
+        graph = SpaceGraph(run.memory, statements=True)
 
-        bound = StatementRun(run, original.user_id)
+        async def commit(ops, *, n=1, condition=None):
+            return await run.write_in_scope(original, graph.ops(ops), n=n, condition=condition)
         groups: dict[str, list[Item]] = {}
         for item in news:
             groups.setdefault(item.row["space"], []).append(item)
         for space, group in groups.items():
-            scope = Scope(space)
-            await self._repair(bound, scope)
-            await self.reconcile(bound, scope, group, cursors)
+            access = _Access(Scope(space), graph, commit)
+            await self._repair(access)
+            await self.reconcile(run, access, group, cursors)
 
-    async def _repair(self, run: Any, scope: Scope) -> None:
+    async def _repair(self, access: _Access) -> None:
         """Once per user per flush, `validUntil` recomputed where what closed it is gone."""
+        scope = access.scope
         if scope.user_id in self._repaired:
             return
         self._repaired.add(scope.user_id)
         cypher = Q.for_user(scope, user=Q.RECONCILE_UNTIL_REPAIR_USER, shared=Q.RECONCILE_UNTIL_REPAIR_SHARED)
-        await run.write_for_user(scope.user_id, [(cypher, {"userId": scope.params()["userId"]})])
+        await access.commit([(cypher, {"userId": scope.params()["userId"]})])
 
-    async def reconcile(self, run: Any, scope: Scope, news: Sequence[Item],
+    async def reconcile(self, run: Any, access: _Access, news: Sequence[Item],
                         cursors: Mapping[str, Mapping[str, Any]] | None) -> None:
         """`news` in processing order, `reconcile.batch_statements` at a time. `cursors`
         None: every statement that is not new counts as processed."""
@@ -337,18 +351,14 @@ class ReconcileStage:
         size = self.config.batch_statements
         for start in range(0, len(news), size):
             batch = list(news[start:start + size])
-            pairs, stale = await self._pairs(run, scope, batch, position, cursors)
+            pairs, stale = await self._candidates.pairs(access.graph, access.scope, batch, position, cursors)
             decisions = await self._decide(run, pairs)
-            await self._write(run, scope, decisions, stale)
+            await self._write(run, access, decisions, stale)
 
     # --- Candidates ------------------------------------------------------------------------
 
-    async def _pairs(self, run: Any, scope: Scope, batch: Sequence[Item], position: Mapping[str, int],
-                     cursors: Mapping[str, Mapping[str, Any]] | None) -> tuple[list[Pair], list[Pair]]:
-        return await self._candidates.pairs(run, scope, batch, position, cursors)
-
     async def _standing_for(self, run: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
-        return await self._candidates.standing_for(run, scope, kinds)
+        return await self._candidates.standing_for(run.memory, scope, kinds)
 
 
     # --- Decisions -------------------------------------------------------------------------
@@ -538,12 +548,13 @@ class ReconcileStage:
 
     # --- Writing ---------------------------------------------------------------------------
 
-    async def _write(self, run: Any, scope: Scope, decisions: Sequence[Decision], stale: Sequence[Pair] = ()) -> None:
+    async def _write(self, run: Any, access: _Access, decisions: Sequence[Decision], stale: Sequence[Pair] = ()) -> None:
         """One write batch: its pairs cleared, the links, then `validUntil`.
         `stale` pairs, decided again under a new prompt, are cleared even when the new answer
         writes no link, and both their statements' `validUntil` recomputed."""
         if not decisions and not stale:
             return
+        scope = access.scope
         now = run.memory._now()
         rows: dict[tuple[str, str], dict[str, Any]] = {}
         for d in decisions:
@@ -571,7 +582,7 @@ class ReconcileStage:
                 ops.append((cypher, {**user, "decisions": links}))
         until = {r["earlierId"] for r in chosen} | {i for p in stale for i in (p.new.id, p.candidate.id)}
         ops.append((Q.RECONCILE_VALID_UNTIL, {**user, "statementIds": sorted(until)}))
-        if not await run.write_for_user(scope.user_id, ops, n=len(decisions) or len(stale)):
+        if not await access.commit(ops, n=len(decisions) or len(stale)):
             return
         self._candidates.linked(
             scope,

@@ -16,7 +16,7 @@ from graph_seed import RecordingStore, say
 from neo4j_agent_memory import ConfigError, EmbeddingConfig, Memory, MemoryConfig, ProcessingError, Scope
 from neo4j_agent_memory.stores import RelateStore
 from neo4j_agent_memory.write import analyse, runner
-from neo4j_agent_memory.write.entity_structure import write_neighbourhoods
+from support.analysis_seeds import write_neighbourhoods
 from neo4j_agent_memory.write.resolve import ResolveStage, Scored, with_structure
 from neo4j_agent_memory.write.resolve_structure import ResolveStructureStep
 from write_fakes import ScriptedLLM, judge_reply

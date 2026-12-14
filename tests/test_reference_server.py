@@ -16,7 +16,7 @@ from neo4j_agent_memory.reference_server import create_app
 from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, Ack, PullRequest
 from neo4j_agent_memory.schema.manager import CURRENT_VERSION
 from neo4j_agent_memory.slices import SliceBudget
-from test_slices_export import seed, server
+from support.sync_cases import seed, server
 
 URL = "http://testserver"
 TOKEN = "example-only"
@@ -56,6 +56,41 @@ def _entry(i=1):
                                datetime(2026, 12, 10, tzinfo=timezone.utc))
 
 
+async def test_oversized_requests_are_rejected_before_replay(store, config, tmp_path, monkeypatch):
+    from neo4j_agent_memory import reference_server
+
+    memory = await server(store, config)
+    app = create_app(memory, _file(tmp_path))
+    monkeypatch.setattr(reference_server, "MAX_REQUEST_BYTES", 512)
+    monkeypatch.setattr(reference_server, "MAX_JOURNAL_ENTRIES", 1)
+
+    async def chunks():
+        yield b"[" + b" " * 256
+        yield b" " * 256 + b"]"
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=URL, headers=AUTH) as client:
+        assert (await client.post("/v1/journal", content=chunks())).status_code == 413
+        assert (await client.post("/v1/journal", json=[_entry().to_dict(), _entry(2).to_dict()])).status_code == 413
+    assert not await memory.store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'replay:' RETURN p.id", {})
+
+
+async def test_failed_replay_still_audits_request_users(store, config, tmp_path, monkeypatch, caplog):
+    memory = await server(store, config)
+    app = create_app(memory, _file(tmp_path))
+
+    async def fail(*args):
+        raise RuntimeError("injected store failure")
+
+    monkeypatch.setattr("neo4j_agent_memory._replay._one", fail)
+    caplog.set_level(logging.INFO, logger="neo4j_agent_memory.reference_server")
+    data = [_entry().to_dict(), {**_entry(2).to_dict(), "scope": {"user_id": "lee"}}]
+    transport = httpx.ASGITransport(app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url=URL, headers=AUTH) as client:
+        assert (await client.post("/v1/journal", json=data)).status_code == 500
+    [audit] = [json.loads(row.message) for row in caplog.records if row.name == "neo4j_agent_memory.reference_server"]
+    assert audit["entries"] == 2 and audit["users"] == ["lee", "sam"]
+
+
 async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
     memory = await server(store, config)
     app = create_app(memory, _file(tmp_path))
@@ -83,7 +118,7 @@ async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
 async def test_metadata_uses_the_recorded_embedding_model_after_reopen(store, config, tmp_path):
     from neo4j_agent_memory import Memory
     from neo4j_agent_memory.stores import RelateStore
-    from test_slices_export import NOW
+    from support.sync_cases import NOW
 
     await server(store, config)
     memory = await server(store, config.with_values({"embedding.model": None}))
@@ -180,14 +215,15 @@ async def test_nams_remote_through_reference_server(store, config, tmp_path, cap
     app = create_app(memory, _file(tmp_path))
     expected = [Ack("entry-1", "applied"), Ack("entry-2", "rejected", "forbidden")]
 
-    async def replay(workspace, principal, grants, entries, *, team_id):
+    async def replay(workspace, principal, grants, batch, *, team_id):
         assert workspace is memory and principal == Principal("desk", "agent") and team_id == "red"
         assert Grant("user:sam", "write") in grants and Grant("user:sam", "forget") not in grants
         assert Grant("user:*", "read", "numbers") in grants
-        assert entries == [_entry(), _entry(2)]
+        assert [raw for raw, _ in batch.items] == [_entry().to_dict(), _entry(2).to_dict()]
+        assert batch.users == ("sam",)
         return expected
 
-    monkeypatch.setattr(outbox, "apply", replay)
+    monkeypatch.setattr("neo4j_agent_memory._replay.replay", replay)
     caplog.set_level(logging.INFO, logger="neo4j_agent_memory.reference_server")
     async with NamsRemote(URL, TOKEN, transport=httpx.ASGITransport(app)) as remote:
         meta = await remote.identify()
@@ -201,7 +237,7 @@ async def test_nams_remote_through_reference_server(store, config, tmp_path, cap
         assert await remote.push([_entry(), _entry(2)]) == expected
     assert contexts and all(c.agent_id == "desk" and c.user_id == "" and c.team_id == "red"
                             and c.origin == memory.origin for c in contexts)
-    assert len({c.session_id for c in contexts}) == len(contexts)
+    assert len(contexts) == 1  # Only slice selection needs a complete session.
     logs = [json.loads(r.message) for r in caplog.records if r.name == "neo4j_agent_memory.reference_server"]
     assert [row["operation"] for row in logs] == ["pull", "push"]
     assert all(row["agent"] == "desk" and row["users"] == ["sam"] and row["time"] for row in logs)
@@ -268,7 +304,7 @@ async def test_documented_token_file_and_start_command(tmp_path, monkeypatch):
 
 async def test_journal_replay_uses_token_identity_and_permissions(store, config, tmp_path):
     from dataclasses import replace
-    from test_replay import SCOPE, event
+    from support.sync_cases import SCOPE, event
 
     memory = await server(store, config)
     fact = await memory.long_term.add_fact(SCOPE, "Museum", "opens", "daily")
@@ -306,7 +342,7 @@ async def test_removed_token_keeps_local_work_and_removed_grant_rejects_it(store
     from neo4j_agent_memory import Memory
     from neo4j_agent_memory.stores import RelateStore
     from test_journal import RUN
-    from test_slices_export import NOW
+    from support.sync_cases import NOW
 
     memory = await server(store, config)
     path = _file(tmp_path)

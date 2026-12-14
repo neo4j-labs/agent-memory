@@ -4,19 +4,37 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Mapping, NamedTuple
+from typing import TYPE_CHECKING, Any, Mapping, NamedTuple, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.schema.v1 import STAGE_CURSOR_ID_PREFIX
 from neo4j_agent_memory.write.failures import ERROR_CHARS
 from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowMessage
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import Unit, WindowStage
+    from neo4j_agent_memory.write.runner import WindowStage
     from neo4j_agent_memory.write.stage_run import StageRun
 
 SKIPPED_ERROR_CHARS = 200
+
+
+class CursorQueries(NamedTuple):
+    discover: str
+    discover_in_scope: str
+    claim: str
+    claim_read: str
+    unit_state: bool = False
+
+
+_STANDARD_CURSOR = CursorQueries(Q.STAGE_CURSORS, Q.STAGE_CURSORS_IN_SCOPE, Q.FLUSH_CLAIM, Q.FLUSH_CLAIM_READ)
+_UNIT_CURSOR = CursorQueries(Q.SUMMARY_CURSORS, Q.SUMMARY_CURSORS_IN_SCOPE, Q.FLUSH_UNIT_CLAIM, Q.FLUSH_UNIT_CLAIM_READ, True)
+_CURSOR_QUERIES = {"summarize": _UNIT_CURSOR}
+
+
+def cursor_queries(stage: str | None) -> CursorQueries:
+    return _CURSOR_QUERIES.get(stage, _STANDARD_CURSOR)
 
 
 def cursor_id(stage: str, conversation_id: str) -> str:
@@ -31,6 +49,49 @@ class _Cursor:
     failures: int = 0
     last_error: str | None = None
     skipped: tuple[str, ...] = ()
+    unit_state: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnitState:
+    state: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnitAdvance:
+    position: tuple[int, str]
+    through_count: int
+    state: str | None = None
+
+
+UnitProgress = UnitState | UnitAdvance
+
+
+class UnitWriter(Protocol):
+    async def __call__(self, ops: Sequence[Op], progress: UnitProgress,
+                       condition: CommitCondition | None = None) -> WriteOutcome: ...
+
+
+def advance_unit(cursor: _Cursor, progress: UnitProgress) -> _Cursor:
+    if isinstance(progress, UnitAdvance):
+        cursor = replace(cursor, position=progress.position, through_count=progress.through_count)
+    return replace(cursor, unit_state=progress.state)
+
+
+@dataclass(frozen=True, slots=True)
+class Unit:
+    """A unit stage's selected range and its guarded checkpoint writer."""
+
+    conversation: ConversationRef
+    first: WindowMessage
+    last: WindowMessage
+    through_count: int
+    state: str | None
+    commit: UnitWriter
+    after_count: int
+
+    def describe(self) -> str:
+        return f"{self.first.position} to {self.last.position}"
 
 
 class CursorWrite(NamedTuple):
@@ -61,6 +122,7 @@ def _cursor_op(memory: Memory, stage: WindowStage, cursor: _Cursor) -> CursorWri
                 "failures": cursor.failures,
                 "lastError": cursor.last_error,
                 "skipped": list(cursor.skipped) or None,
+                **({"unitState": cursor.unit_state} if cursor_queries(stage.name).unit_state else {}),
                 "updatedAt": at,
             },
         },
@@ -115,12 +177,13 @@ async def _unit_start(run: StageRun, row: Mapping[str, Any], cursor: Mapping[str
         cursor = None
     if cursor is None:
         return _Cursor(conversation, None)
-    state = _Cursor(conversation, None, 0, int(cursor["failures"] or 0), cursor["lastError"], tuple(cursor["skipped"] or ()))
+    state = _Cursor(conversation, None, 0, int(cursor["failures"] or 0), cursor["lastError"],
+                    tuple(cursor["skipped"] or ()), cursor.get("unitState"))
     if cursor["throughIndex"] is None:
         return state
     position = (cursor["throughIndex"], cursor["throughId"])
     recorded = int(cursor["throughCount"] or 0)
-    if position >= end and row["lastIndex"] <= position[0] and row["messages"] == recorded:
+    if position >= end and row["lastIndex"] <= position[0] and row["messages"] == recorded and state.unit_state is None:
         return None
     params = {"conversationId": conversation.id, "throughIndex": position[0], "throughId": position[1]}
     through = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
@@ -129,8 +192,8 @@ async def _unit_start(run: StageRun, row: Mapping[str, Any], cursor: Mapping[str
             f"conversation {conversation.id}: {through - recorded} message(s) arrived behind the {stage.name} cursor; "
             "processed again from the start"
         )
-        return replace(state, failures=0, last_error=None)
-    if position >= end:
+        return replace(state, failures=0, last_error=None, unit_state=None)
+    if position >= end and state.unit_state is None:
         return None
     return replace(state, position=position, through_count=through)
 

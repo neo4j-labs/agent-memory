@@ -105,14 +105,17 @@ def _public_coroutine_methods(obj: Any) -> set[str]:
     return {n for n in dir(obj) if not n.startswith("_") and inspect.iscoroutinefunction(getattr(obj, n, None))}
 
 
-@pytest.mark.parametrize("enabled, curation, local, outbox", (
-    (False, False, False, False),
-    (True, False, False, False),
-    (True, True, False, False),
-    (True, False, True, False),
-    (True, False, True, True),
+_WORKBENCH_NAMES = {"agents", "curation", "ontologies", "review", "run_sets", "runs", "skills", "slices", "verdicts"}
+
+
+@pytest.mark.parametrize("enabled, curation, local, outbox, disabled", (
+    (False, False, False, False, _WORKBENCH_NAMES | {"outbox"}),
+    (True, False, False, False, {"curation", "outbox"}),
+    (True, True, False, False, {"outbox"}),
+    (True, False, True, False, {"curation", "outbox"}),
+    (True, False, True, True, {"curation"}),
 ))
-def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, curation, local, outbox):
+def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, curation, local, outbox, disabled):
     """Each namespace object of `Memory` is a real attribute of the facade whose coroutine methods
     are synchronous (ADR 0109, point 2). The facade's list of
     namespaces (`_NAMESPACES` in sync.py) is kept by hand, and `memory.retention` (ADR 0114) was
@@ -130,19 +133,20 @@ def test_every_namespace_of_memory_is_wrapped_by_the_facade(enabled, curation, l
         "agents.enabled": enabled, "curation.enabled": curation,
         "local.enabled": local, "outbox.enabled": outbox,
     }))
-    namespaces = set()
+    namespaces, unavailable = set(), set()
     for name in dir(memory):
         if name.startswith("_"):
             continue
         try:
             value = getattr(memory, name)
         except ConfigError:
-            assert not enabled or (name == "outbox" and not outbox) or (name == "curation" and not curation)
+            unavailable.add(name)
             continue
         if callable(value) or not hasattr(value, "__dict__"):
             continue
         if any(held is memory for held in vars(value).values()):
             namespaces.add(name)
+    assert unavailable == disabled
     assert namespaces, "no namespace recognised: the test would pass vacuously"
     sync = SyncMemory(memory, owns_memory=False)
     try:

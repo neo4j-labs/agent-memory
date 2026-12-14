@@ -51,15 +51,19 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import CommitCondition, Op, WriteOutcome
 from neo4j_agent_memory.config import WRITE_STAGES, any_analysis_enabled
 from neo4j_agent_memory.errors import ConfigError, ProcessingError, ScopeError
 from neo4j_agent_memory.models import FlushResult, StageReport
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write.cursors import (
     CursorWrite,
+    Unit,
+    UnitProgress,
+    advance_unit,
     _Cursor,
     _cursor_op,
     failed_cursor,
@@ -79,12 +83,12 @@ from neo4j_agent_memory.write.failures import (
 from neo4j_agent_memory.write.flush_budget import FlushBudget
 from neo4j_agent_memory.write.llm import ModelCallError, OutputError, UserForgotten, WindowAbandoned
 from neo4j_agent_memory.write.stage_run import StageRun
-from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowBuilder, WindowMessage, WindowSpec
+from neo4j_agent_memory.write import windows
+from neo4j_agent_memory.write.windows import ConversationRef, Window, WindowBuilder, WindowMessage, WindowSpec, pending_page
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
 
-PAGE = 1000  # pending messages read per query
 RETRY_BACKOFF_SECONDS = 0.5  # the wait before try n + 1 is this times 2 ** (n - 1)
 
 class WindowStage(Protocol):
@@ -385,7 +389,7 @@ async def _windows(run: StageRun, state: _Cursor) -> AsyncIterator[Window]:
     memory, stage, spec = run.memory, run.stage, run.stage.windows
     conversation = state.conversation
     after = state.position
-    page = await _pending(memory, conversation.id, after)
+    page = await pending_page(memory, conversation.id, after)
     if not page:
         return
     lead: list[WindowMessage] = []
@@ -405,17 +409,11 @@ async def _windows(run: StageRun, state: _Cursor) -> AsyncIterator[Window]:
         for message in page:
             for window in builder.add(message):
                 yield window
-        if len(page) < PAGE:
+        if len(page) < windows.MESSAGE_PAGE:
             break
-        page = await _pending(memory, conversation.id, (page[-1].index, page[-1].id))
+        page = await pending_page(memory, conversation.id, (page[-1].index, page[-1].id))
     for window in builder.finish():
         yield window
-
-
-async def _pending(memory: Memory, conversation_id: str, after: tuple[int, str] | None) -> list[WindowMessage]:
-    params = {"conversationId": conversation_id, "afterIndex": after[0] if after else None,
-              "afterId": after[1] if after else None, "limit": PAGE}
-    return [WindowMessage.from_row(row) for row in await memory._read(Q.PENDING_MESSAGES, params)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,8 +478,11 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
     message = str(error)
     failures, skip = give_up(verdict, state.failures, memory.config.flush.max_failures)
     moved = failed_cursor(state, window, message, failures, skip)
+    if skip and isinstance(window, Unit) and state.unit_state is not None:
+        progress = stage.abandon_progress(window, state.unit_state)
+        moved = advance_unit(replace(moved, position=state.position, through_count=state.through_count), progress)
     cursor = _cursor_op(memory, stage, moved)
-    if not await run.write_for_user(run.scope(conversation).user_id, [cursor.op]):
+    if not await run.write_for_user(run.scope(conversation).user_id, [cursor.op], conversation=conversation.id):
         return state
     pass_state.cursor_written(stage.name, cursor)
     line = verdict.line(f"conversation {conversation.id}, messages {window.describe()}: {message}")
@@ -497,7 +498,7 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
 def _caught_up(row: Mapping[str, Any], cursor: Mapping[str, Any] | None,
                end: tuple[int, str] | None = None) -> bool:
     """No work to claim. A count change may hide a late arrival behind the cursor."""
-    return (cursor is not None and cursor["throughIndex"] is not None
+    return (cursor is not None and cursor["throughIndex"] is not None and cursor.get("unitState") is None
             and cursor["userId"] == row["userId"]
             and _same_time(cursor["conversationCreatedAt"], row.get("createdAt"))
             and row["messages"] == cursor["throughCount"]
@@ -585,7 +586,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             from neo4j_agent_memory.errors import QuotaError
 
             try:
-                if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids)):
+                if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids), conversation=key):
                     continue
             except QuotaError as error:
                 # Keep the cursor and model-failure counter unchanged for a retry tomorrow.
@@ -600,20 +601,6 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
                 run.evidence.written(outcome.fresh, cursor.at)
                 run.windows += 1
     return worked
-
-
-@dataclass(frozen=True, slots=True)
-class Unit:
-    """A unit stage's range in one conversation: after its cursor, through `last`, the
-    upstream stage's cursor. Shaped like a Window for `_record_failure`."""
-
-    conversation: ConversationRef
-    first: WindowMessage
-    last: WindowMessage
-    through_count: int
-
-    def describe(self) -> str:
-        return f"{self.first.position} to {self.last.position}"
 
 
 def _position(message: WindowMessage) -> tuple[int, str]:
@@ -680,15 +667,34 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         first = [WindowMessage.from_row(r) for r in await memory._read(Q.PENDING_MESSAGES, {
             "conversationId": conversation.id, "afterIndex": after[0] if after else None,
             "afterId": after[1] if after else None, "limit": 1})]
-        if not first or _position(first[0]) > end:
+        if (not first or _position(first[0]) > end) and state.unit_state is None:
             continue
         params = {"conversationId": conversation.id, "throughIndex": end[0], "throughId": end[1]}
         through = int((await memory._read(Q.MESSAGES_THROUGH_COUNT, params))[0]["n"])
-        unit = Unit(conversation, first[0], WindowMessage(end[1], end[0], "", "", None), through)
+        writer = run.writer_for(scope.user_id, conversation=conversation.id)
+        committed = False
+
+        async def commit(ops: Sequence[Op], progress: UnitProgress,
+                         condition: CommitCondition | None = None) -> WriteOutcome:
+            nonlocal state, committed, worked
+            moved = advance_unit(replace(state, failures=0, last_error=None), progress)
+            cursor = _cursor_op(memory, stage, moved)
+            outcome = await writer([*ops, cursor.op], condition=condition)
+            if outcome:
+                worked |= moved.position != state.position or moved.unit_state != state.unit_state
+                state = moved
+                committed = True
+                pass_state.cursor_written(stage.name, cursor)
+                run.evidence.written(fresh, cursor.at)
+            return outcome
+
+        last = WindowMessage(end[1], end[0], "", "", None)
+        unit = Unit(conversation, first[0] if first else last, last, through, state.unit_state, commit,
+                    after_count=state.through_count)
         if not run.checkpoint():  # this unit, and every later one, waits for the next flush
             return worked
         try:
-            with run.user_work(scope.user_id), run.evidence.window() as fresh:
+            with run.user_work(scope.user_id), run.writing_with(writer), run.evidence.window() as fresh:
                 done = await stage.resolve_unit(run, unit, state.position, end)
         except UserForgotten:
             run.drop("the user is being forgotten")
@@ -696,6 +702,11 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         except (ModelCallError, OutputError) as error:
             worked = True
             await _record_failure(run, unit, state, error, failed_call, set(), pass_state)
+            continue
+        if committed:
+            if done is not False:
+                worked = True
+                run.windows += 1
             continue
         if done is False:
             continue  # nothing to do in this conversation: no cursor write, no work
@@ -711,7 +722,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         else:
             moved = replace(state, position=end, through_count=through, failures=0, last_error=None)
         cursor = _cursor_op(memory, stage, moved)
-        if not await run.write_for_user(scope.user_id, [cursor.op]):
+        if not await writer([cursor.op]):
             continue
         run.windows += 1
         pass_state.cursor_written(stage.name, cursor)
@@ -786,7 +797,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
                     output = await chosen.run(run, window)
                     ops = list(await chosen.write(run, window, output))
                     if ops:
-                        written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+                        written = bool(await run.write_for_user(scope.user_id, ops, n=len(wanted)))
         except UserForgotten:
             run.drop("the user is being forgotten", len(wanted))
             return run.report()

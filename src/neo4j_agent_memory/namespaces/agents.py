@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Agent, CriteriaRevision, camel
@@ -77,6 +78,7 @@ class AgentsMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_unsupported
     async def create(
         self, scope: Scope, agent_id: str, *, name: str, description: str | None = None,
         domain: str | None = None, framework: str | None = None, judge_on_complete: bool = False,
@@ -90,6 +92,7 @@ class AgentsMemory:
                               slug=slug, workspace_id=workspace_id))
         return await self._save(scope, agent_id, values, by, create=True)
 
+    @local_unsupported
     async def update(self, scope: Scope, agent_id: str, *, by: str | None = None, **changes: Any) -> Agent:
         """Update named agent fields and append a revision if the criteria changed."""
         workspace(scope)
@@ -132,12 +135,14 @@ class AgentsMemory:
             await self._m._write_metadata(ops)
             return _agent({**(old or {}), "id": agent_id, **changed})
 
+    @local_read
     async def get(self, scope: Scope, agent_id: str) -> Agent | None:
         """Look up one agent, including a retired agent."""
         _read_agent(scope, agent_id)
         row = await agent_record(self._m, agent_id)
         return _agent(row) if row else None
 
+    @local_read
     async def list(self, scope: Scope, *, include_deleted: bool = False) -> list[Agent]:
         """List the registered agents by id."""
         workspace(scope)
@@ -159,11 +164,13 @@ class AgentsMemory:
         return CriteriaRevision(row["id"], agent_id, row["revision"], tuple(row.get("criteria") or ()),
                                 row["createdAt"], row.get("createdBy"), row.get("createdByKind"))
 
+    @local_read
     async def criteria(self, scope: Scope, agent_id: str, revision: int | None = None) -> CriteriaRevision | None:
         """Read the latest revision or a specific revision number."""
         _read_agent(scope, agent_id)
         return await self._criteria(agent_id, revision)
 
+    @local_unsupported
     async def delete(self, scope: Scope, agent_id: str) -> Agent:
         """Retire the record and return its runs to Unassigned."""
         workspace(scope)

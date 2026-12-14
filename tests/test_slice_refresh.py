@@ -11,9 +11,9 @@ from neo4j_agent_memory.slices import SliceBudget, apply, pinned
 from neo4j_agent_memory.spaces import grants_user_agent
 from support.recording import dump
 from support.schema_stores import make_version_1_store
-from test_outbox_push import Loopback
-from test_slices_apply import cache
-from test_slices_export import A, NOW, seed, server, session
+from support.sync_cases import Loopback
+from support.sync_cases import cache
+from support.sync_cases import A, NOW, seed, server, session
 
 
 ZERO = SliceBudget(0, 0)
@@ -94,6 +94,19 @@ async def test_standalone_budget_exceptions_require_a_locally_known_or_explicit_
     await session(source).slices.export(path=path, users=["sam"], pinned=[entity.identifier], budget=ZERO)
     await apply(cache, path, pinned=[entity.identifier])
     assert await cache.lookup(A, entity.identifier)
+
+
+def test_deferred_link_accepts_the_original_shape_without_a_space():
+    from neo4j_agent_memory._slice_apply import _HeldLink
+
+    pending = {
+        "source": ["Entity"], "lid": "local", "target": ["Entity"], "pid": "pulled",
+        "identifier": "remote-identity", "rev": "held-rev", "kind": "KNOWS", "props": {},
+    }
+    link = _HeldLink.from_local(pending, True)
+    assert link.owner == ("Entity", "local")
+    assert link.target.space is None
+    assert link.deferred == {**pending, "space": None, "outgoing": True}
 
 
 async def test_merged_pin_redirects_only_authorized_links(store, cache, config, tmp_path):

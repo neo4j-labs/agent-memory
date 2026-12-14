@@ -307,17 +307,18 @@ RUN_SPACE = "c.space = 'user:' + c.userId"
 def run_query(*, mode: str, exact: bool, wildcard: bool, agent: bool, after: bool) -> str:
     """Select a run or one keyset page. Only pre-validated query shapes are interpolated."""
     pattern = "(c:Conversation {id: $conversationId})" if mode == "get" else "(c:Conversation)"
+    instant = "datetime({datetime:coalesce(c.startedAt,c.createdAt), timezone:'UTC'})"
     predicates = ["c.userId IS NOT NULL", RUN_SPACE, "NOT c.userId IN $excluded"]
     if not wildcard:
         predicates.append("c.userId = $userId" if exact else "c.userId IN $users")
     if agent:
         predicates.append("(coalesce(c.agentId, '') = $agentId OR c.userId IN $exactUsers)")
     if after:
-        predicates.append("(coalesce(c.startedAt, c.createdAt) < $afterTime OR "
-                          "(coalesce(c.startedAt, c.createdAt) = $afterTime AND c.id > $afterId))")
+        boundary = "datetime({datetime:$afterTime, timezone:'UTC'})"
+        predicates.append(f"({instant} < {boundary} OR ({instant} = {boundary} AND c.id > $afterId))")
     suffix = " ORDER BY started DESC, id LIMIT $limit" if mode == "list" else ""
     return (f"MATCH {pattern} WHERE " + " AND ".join(predicates)
-            + " RETURN c.id AS id, coalesce(c.startedAt, c.createdAt) AS started, properties(c) AS run" + suffix)
+            + f" RETURN c.id AS id, {instant} AS started, properties(c) AS run" + suffix)
 
 
 def stage_space(cypher: str, *, statements: bool = False) -> str:

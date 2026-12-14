@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Mapping, Sequence
 
 import pytest
@@ -10,14 +11,17 @@ from neo4j_agent_memory import FlushResult, Memory, MemoryConfig, Scope, ScopeEr
 from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from support.recording import RecordingStore
+from neo4j_agent_memory.stores.base import abort_on_refusal
 
 
 class BatchStore:
     """A store wrapper that counts bounded delete transactions and can fail after one commits."""
 
-    def __init__(self, inner: Any, fail_after: int | None = None) -> None:
+    def __init__(self, inner: Any, user: str, fail_after: int | None = None) -> None:
         self.inner = inner
+        self.user = user
         self.fail_after = fail_after
         self.batches = 0
         self.largest_message_batch = 0
@@ -29,22 +33,18 @@ class BatchStore:
         await self.inner.write(cypher, params)
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        bounded = any("$batchNodes" in cypher and " RETURN count(" not in cypher for cypher, _ in ops)
-        before = 0
-        params = ops[0][1] if ops else {}
-        if bounded:
-            before = await self._messages(params)
+        bounded = any("batchNodes" in params and query in {step.bounded for step in Q.user_forget_steps()}
+                      for query, params in ops)
+        before = await self._messages()
         await self.inner.write_batch(ops)
+        self.largest_message_batch = max(self.largest_message_batch, before - await self._messages())
         if bounded:
             self.batches += 1
-            self.largest_message_batch = max(self.largest_message_batch, before - await self._messages(params))
             if self.fail_after == self.batches:
                 raise RuntimeError("crash after the batch committed")
 
-    async def _messages(self, params: Mapping[str, Any]) -> int:
-        if "userId" not in params:
-            return 0
-        rows = await self.inner.read("MATCH (m:Message {userId: $userId}) RETURN count(m) AS n", params)
+    async def _messages(self) -> int:
+        rows = await self.inner.read("MATCH (m:Message {userId: $userId}) RETURN count(m) AS n", {"userId": self.user})
         return int(rows[0]["n"])
 
     async def close(self) -> None:
@@ -65,7 +65,7 @@ async def seed_messages(store: Any, user: str, count: int) -> None:
 @pytest.mark.w0_exit
 async def test_forgets_50000_messages_in_bounded_transactions(store):
     await seed_messages(store, "u-large", 50_000)
-    wrapped = BatchStore(store)
+    wrapped = BatchStore(store, "u-large")
     memory = Memory(wrapped, None, MemoryConfig().with_values({"forget.batch_nodes": 1000}))
 
     await memory.forget(Scope("u-large"))
@@ -80,7 +80,7 @@ async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(sto
     await seed_messages(store, "u-crash", 2500)
     await seed_messages(store, "u-reclaim", 1500)
     config = MemoryConfig().with_values({"forget.batch_nodes": 1000})
-    crashed = BatchStore(store, fail_after=1)
+    crashed = BatchStore(store, "u-crash", fail_after=1)
     with pytest.raises(RuntimeError, match="crash after"):
         await Memory(crashed, None, config).forget(Scope("u-crash"))
     assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"})
@@ -89,7 +89,7 @@ async def test_a_committed_crash_leaves_a_job_that_forget_and_reclaim_finish(sto
     assert await store.read(Q.FORGET_JOB, {"jobId": "forget:u-crash"}) == []
 
     # Leave the second user's job at its first committed batch too, then finish every job at once.
-    crashed = BatchStore(store, fail_after=1)
+    crashed = BatchStore(store, "u-reclaim", fail_after=1)
     with pytest.raises(RuntimeError, match="crash after"):
         await Memory(crashed, None, config).forget(Scope("u-reclaim"))
     assert await engine.reclaim(Memory(store, None, config)) == 1
@@ -142,7 +142,7 @@ async def test_pending_job_hides_reads_and_refuses_writes(store):
 
 async def test_failed_forget_outside_flush_leaves_only_the_pending_job(store):
     await seed_messages(store, "u-failed", 2)
-    memory = Memory(BatchStore(store, fail_after=1), config=MemoryConfig().with_values({"forget.batch_nodes": 1}))
+    memory = Memory(BatchStore(store, "u-failed", fail_after=1), config=MemoryConfig().with_values({"forget.batch_nodes": 1}))
 
     with pytest.raises(RuntimeError, match="crash after"):
         await memory.forget(Scope("u-failed"))
@@ -228,12 +228,112 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     recording = RecordingStore(store)
     await Memory(recording, config=config).forget(Scope(user))
     writes = [call for call in recording.calls if call[0] != "read"]
-    assert writes[0] == ["write_batch", [[Q.FORGET_JOB_START, {"jobId": "forget:u-custom"}]]]
+    assert writes[0][0] == "write_batch"
+    [start] = writes[0][1]
+    assert start[0] == Q.FORGET_JOB_START_REQUEST
+    assert start[1]["jobId"] == "forget:u-custom" and start[1]["jobGeneration"] == 1
+    assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
     assert len(writes) == 2 and writes[1][0] == "write_batch"
     assert [query for query, _ in writes[1][1]] == [
-        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
+        abort_on_refusal(Q.FORGET_JOB_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE, Q.FORGET_JOB_ADVANCE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
+
+async def test_transactional_erasure_is_hidden_and_reclaimed_after_interruption(store, monkeypatch):
+    user = "stopped-erasure"
+    await seed_messages(store, user, 2)
+    config = MemoryConfig().with_values({"forget.batch_nodes": None})
+    original = store._write_guarded
+
+    async def interrupt(guards, ops):
+        if any(query == Q.FORGET_JOB_DELETE for query, _ in ops):
+            raise RuntimeError("interrupted before erasure committed")
+        await original(guards, ops)
+
+    eraser = Memory(store, config=config)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_write_guarded", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await eraser.forget(Scope(user), reason="legal", by="officer")
+    peer = Memory(store, config=config)
+    with pytest.raises(ScopeError, match="being forgotten"):
+        await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "wait")
+    assert await engine.reclaim(peer) == 1
+    assert not await store.read(Q.FORGET_JOBS, {})
+    assert not await store.read("MATCH (m:Message {userId:$user}) RETURN m.id AS id", {"user": user})
+    assert await store.read(
+        "MATCH (j:PipelineMeta {id:$id}) RETURN j.erasureReason AS reason, j.erasedBy AS requester, "
+        "j.eraseRequestedAt AS pending", {"id": "forget:" + user},
+    ) == [{"reason": "legal", "requester": "officer", "pending": None}]
+    assert await peer.short_term.add_message(Scope(user, "new-conversation"), "user", "after")
+
+
+@pytest.mark.parametrize("batch_nodes", [None, 2])
+async def test_stale_reclaim_does_not_start_another_erasure(store, monkeypatch, batch_nodes):
+    user = "resume-once"
+    await seed_messages(store, user, 2)
+    await store.write(Q.FORGET_JOB_START, {"jobId": "forget:" + user})
+    config = MemoryConfig().with_values({"forget.batch_nodes": batch_nodes})
+    first, second = Memory(store, config=config), Memory(store, config=config)
+    selected, continue_recovery = asyncio.Event(), asyncio.Event()
+    erase = second._erase_user
+
+    async def pause(scope, *, generation):
+        selected.set()
+        await continue_recovery.wait()
+        return await erase(scope, generation=generation)
+
+    monkeypatch.setattr(second, "_erase_user", pause)
+    recovery = asyncio.create_task(engine.reclaim(second))
+    try:
+        await asyncio.wait_for(selected.wait(), timeout=5)
+        assert await engine.reclaim(first) == 1
+        kept = await first.short_term.add_message(Scope(user, "fresh"), "user", "keep this")
+    finally:
+        continue_recovery.set()
+        result = await asyncio.wait_for(recovery, timeout=5)
+    assert result == 0
+    assert await store.read("MATCH (m:Message {id:$id}) RETURN m.id AS id", {"id": kept.id}) == [{"id": kept.id}]
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, monkeypatch, wrapped):
+    user = "admitted-before-erase"
+    await seed_messages(store, user, 1)
+    config = MemoryConfig().with_values({"forget.batch_nodes": None})
+    writer_store = BatchStore(store, user) if wrapped else store
+    writer, eraser = Memory(writer_store, config=config), Memory(store, config=config)
+    entered, continue_write = asyncio.Event(), asyncio.Event()
+    original = store._write_guarded
+
+    async def pause(guards, ops):
+        if guards and guards[0][0] == Q.FORGET_WRITE_GUARD:
+            entered.set()
+            await continue_write.wait()
+        await original(guards, ops)
+
+    if wrapped:
+        send = writer_store.write_batch
+
+        async def pause_batch(ops):
+            if ops and ops[0][0] == abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS):
+                entered.set()
+                await continue_write.wait()
+            await send(ops)
+
+        monkeypatch.setattr(writer_store, "write_batch", pause_batch)
+    else:
+        monkeypatch.setattr(store, "_write_guarded", pause)
+    pending = asyncio.create_task(writer.short_term.add_message(Scope(user, "stale"), "user", "old"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        await eraser.forget(Scope(user))
+    finally:
+        continue_write.set()
+        with pytest.raises(ScopeError, match="being forgotten"):
+            await asyncio.wait_for(pending, timeout=5)
+    assert not await store.read("MATCH (m:Message {userId:$user}) RETURN m.id AS id", {"user": user})
 
 
 async def test_reclaim_advances_through_bounded_pages(store, monkeypatch):
@@ -260,8 +360,54 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
 
     *reads, batch = recording.calls
     assert all(call[0] == "read" for call in reads)
-    admission = (Q.FORGET_JOB, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
-    assert [call[1] for call in reads if call[1] in admission] == [*admission, Q.FORGET_JOB]
+    admission = (Q.FORGET_WRITE_ADMISSION, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
+    assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
-        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(scope)]
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        *Q.forget_statements(scope)]
+
+
+async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(store, monkeypatch):
+    from neo4j_agent_memory._forget import EraseJob
+    from neo4j_agent_memory import forgetting
+
+    user = "overlapping-pages"
+    await seed_messages(store, user, 1)
+    config = MemoryConfig().with_values({"forget.batch_nodes": 1})
+    first, second = Memory(store, config=config), Memory(store, config=config)
+    scope = Scope(user)
+    head = await first.long_term.add_fact(scope, "user", "HAS_NOTE", "one", statement_id="head-a")
+    revision_id = head.identifier + ":historical"
+    other = await first.long_term.add_fact(scope, "user", "HAS_NOTE", "two", statement_id=revision_id)
+    await store.write(
+        "MATCH (s:Statement {id:'head-a'}) CREATE (s)-[:EARLIER_REVISION]->"
+        "(:MemoryRevision {id:$id, identifier:$identifier, rev:'historical', kind:'Fact', head:false})",
+        {"id": revision_id, "identifier": head.identifier},
+    )
+    facts = [head, other]
+    step = next(step for step in Q.user_forget_steps() if step.statement == Q.DELETE_SCOPE_STATEMENTS)
+    read = store.read
+    interleaved = False
+
+    async def read_then_advance(query, params):
+        nonlocal interleaved
+        rows = await read(query, params)
+        if query == step.remaining and rows[0]["n"] and not interleaved:
+            interleaved = True
+            selected = rows[0]
+            context = await forgetting.deletion_context(second, scope, "user_request", None)
+            await second._forget.write_erasure(EraseJob({"jobId": "forget:" + user}, 1), [
+                (step.bounded, {**params, "batchRows": selected["batchRows"]}),
+                forgetting.record_op(selected["refs"], **context),
+            ])
+        return rows
+
+    monkeypatch.setattr(store, "read", read_then_advance)
+    await first.forget(scope)
+    assert interleaved
+    assert await read("MATCH (s:Statement {userId:$user}) RETURN s.id AS id", {"user": user}) == []
+    assert not await read("MATCH (r:MemoryRevision {identifier:$identifier, rev:'historical'}) RETURN r.id AS id",
+                          {"identifier": head.identifier})
+    rows = await read("MATCH (t:Tombstone) RETURN t.identifier AS id", {})
+    assert {fact.identifier for fact in facts} <= {row["id"] for row in rows}

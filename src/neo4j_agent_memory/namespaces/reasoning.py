@@ -6,6 +6,10 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence
 
+from neo4j_agent_memory._write_batch import WriteEffects, WrittenRecord
+from neo4j_agent_memory._local_policy import (
+    ArgumentTarget, GeneratedFields, local_read, local_unsupported, local_write,
+)
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
@@ -57,6 +61,7 @@ class ReasoningMemory:
         self._m = memory
         self._io = RecordIO(memory._read, memory._serial)
 
+    @local_write(target=ArgumentTarget("ReasoningTrace", "trace_id"), defaults=GeneratedFields(id="trace_id", time="started_at"))
     async def start_trace(
         self,
         scope: Scope,
@@ -113,6 +118,7 @@ class ReasoningMemory:
                 raise ScopeError(f"conversation {scope.conversation_id} belongs to another scope")
             return Trace.from_row(row)
 
+    @local_write(target=ArgumentTarget("AgentStep", "step_id"), defaults=GeneratedFields(id="step_id", time="created_at"))
     async def add_step(
         self,
         scope: Scope,
@@ -154,7 +160,8 @@ class ReasoningMemory:
                     if influenced:
                         links = [{"stepId": new_id, "entityId": entity} for entity in influenced]
                         ops.append((Q.Workbench.INFLUENCE, {"links": links, "source": "caller", "now": now}))
-                    await commit(ops)
+                    written = WrittenRecord("AgentStep", new_id, {"traceId": trace_id})
+                    await commit(ops, effects=WriteEffects(success=written))
 
             await check_agent(self._m._read, scope, Q.TRACE_AGENT, {**scope.params(), "traceId": trace_id})
             _, row = await write_once(self._io, scope, STEP, step_id, values, send,
@@ -163,6 +170,7 @@ class ReasoningMemory:
                 raise NotFoundError(f"no trace {trace_id} in this scope")
             return Step.from_row(row)
 
+    @local_write(target=ArgumentTarget("ToolCall", "tool_call_id"), defaults=GeneratedFields(id="tool_call_id", time="created_at"))
     async def record_tool_call(
         self,
         scope: Scope,
@@ -206,7 +214,8 @@ class ReasoningMemory:
                 params = {**scope.params(), "stepId": step_id, "toolCallId": new_id, "now": now,
                           "toolCall": {**call, "createdAt": created_at or now}}
                 async with self._m._serial(f"tool:{tool_name}"):  # the write may create the shared Tool node
-                    await commit([(statement, params)])
+                    written = WrittenRecord("ToolCall", new_id, {"stepId": step_id})
+                    await commit([(statement, params)], effects=WriteEffects(success=written))
 
             await check_agent(self._m._read, scope, Q.STEP_AGENT, {**scope.params(), "stepId": step_id})
             _, row = await write_once(self._io, scope, TOOL_CALL, tool_call_id, values, send,
@@ -215,6 +224,7 @@ class ReasoningMemory:
                 raise NotFoundError(f"no step {step_id} in this scope")
             return ToolCall.from_row(row)
 
+    @local_write(target=ArgumentTarget("ReasoningTrace", "trace_id"), defaults=GeneratedFields(time="completed_at"))
     async def complete_trace(
         self,
         scope: Scope,
@@ -259,7 +269,10 @@ class ReasoningMemory:
                 statements = [(Q.TRACE_COMPLETE, completion)]
                 if completed_at is not None:
                     statements = [(Q.TRACE_COMPLETE_LOCK, params), (Q.TRACE_COMPLETE_REPLAY, completion)]
-                await commit(statements)
+                written = WrittenRecord("ReasoningTrace", trace_id, {
+                    "completedAt": now, "success": success, "outcome": outcome,
+                })
+                await commit(statements, effects=WriteEffects(success=written))
             row = await self._row(Q.TRACE_GET, params)
             if row is None:
                 raise missing
@@ -267,6 +280,7 @@ class ReasoningMemory:
                 check_held(replay, IdKind.TRACE, trace_id, row)
             return Trace.from_row(row)
 
+    @local_read
     async def get_trace_with_steps(self, scope: Scope, trace_id: str) -> Trace | None:
         reader = ReasoningMemory(self._m._reader(scope, ("trace",)))
         return await self._m._read_scope(scope, lambda: reader._trace_with_steps(scope, trace_id), hidden=None)
@@ -278,18 +292,21 @@ class ReasoningMemory:
         rows = await self._m._read(Q.TRACE_STEPS, {**scope.params(), "traceId": trace_id})
         return replace(found, steps=tuple(Step.from_row(row) for row in rows))
 
+    @local_read
     async def list_traces(self, scope: Scope, *, limit: int = 100) -> list[Trace]:
         """The user's traces, newest first; only the conversation's when the scope has one."""
         check_count(limit, "limit", minimum=0)
         rows = await self._m._read_scoped(scope, Q.TRACES_LIST, {**scope.params(), "limit": limit})
         return [Trace.from_row(row) for row in rows]
 
+    @local_read
     async def get_tool_stats(self, scope: Scope, tool_name: str | None = None) -> list[ToolStats]:
         """Usage per tool, counted from the scope's tool calls: the user's, and only the
         conversation's when the scope has one."""
         rows = await self._m._read_scoped(scope, Q.TOOL_STATS, {**scope.params(), "toolName": tool_name})
         return [ToolStats.from_row(row) for row in rows]
 
+    @local_read
     async def get_similar_traces(
         self, scope: Scope, task: str, *, limit: int = 5, success_only: bool = True
     ) -> SearchResult:
@@ -297,6 +314,7 @@ class ReasoningMemory:
         embedder the vector leg is skipped and the fulltext leg still runs."""
         return await self._m._search("trace", task, scope, limit=limit, success_only=success_only)
 
+    @local_write(target=ArgumentTarget("Statement", "decision_id"), defaults=GeneratedFields(id="decision_id"))
     async def record_decision(
         self,
         scope: Scope,
@@ -383,9 +401,11 @@ class ReasoningMemory:
                 if held:
                     candidate["identifier"] = held["identifier"]
             record = Q.PlacedDecision.RECORD if placed else Q.DECISION_RECORD
-            # A replay binds its local identity to this same candidate before
-            # commit. Read back the identifier that was actually written.
-            candidate.update(one, now=now, props=props)
+            from neo4j_agent_memory.revisions import write_candidate
+
+            candidate, revision = write_candidate(
+                self._m, "Decision", decision_id, {**candidate, **one, "now": now, "props": props}, props,
+            )
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
                 (record, candidate),
@@ -402,7 +422,7 @@ class ReasoningMemory:
             if precedent is not None:
                 ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
             try:
-                await commit(ops)
+                await commit(ops, effects=WriteEffects(revision=revision))
             except Exception:
                 if placed and supplied_id:
                     # Recheck a concurrent claim under the ordinary ownership
@@ -416,6 +436,7 @@ class ReasoningMemory:
                 raise ScopeError(f"decision {decision_id} was not written")
             return found[0]
 
+    @local_unsupported
     async def set_decision_outcome(self, scope: Scope, decision_id: str, outcome: str | None, *, by: str | None = None) -> Decision:
         """Set the outcome of a decision the scope recorded with `record_decision`, and nothing
         else of it; `None` clears it. A decision a write stage wrote is refused, as
@@ -445,6 +466,7 @@ class ReasoningMemory:
                 raise missing
             return result[0]
 
+    @local_read
     async def get_precedents(self, scope: Scope, situation: str, *, k: int = 5) -> SearchResult:
         """Past decisions of the scope's user near this situation (ADR 0098): the
         statement legs over decisions, run by the namespaces' one search seam (`Memory._search`),

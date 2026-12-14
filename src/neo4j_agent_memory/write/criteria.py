@@ -96,7 +96,8 @@ async def append(run: Any, unit: _Unit, judged: Any) -> None:
         "criteriaRevisionId": unit.row["revision"], "prompt": config.criteria_prompt, "model": run.model,
         "createdAt": max(run.memory._now(), unit.marker),
     }
-    if await run.write_for_user(unit.row["userId"], [judge_op(unit.id, unit.row["requestKey"], props)]):
+    if await run.write_for_user(unit.row["userId"], [judge_op(unit.id, unit.row["requestKey"], props)],
+                                conversation=unit.conversation):
         await refresh(run.memory, unit.id)
         run.windows += 1
         run.count("runs")

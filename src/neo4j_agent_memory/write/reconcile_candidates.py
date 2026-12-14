@@ -170,11 +170,11 @@ class CandidateDiscovery:
         """Use the GDS KNN lane for this flush after the stage's availability check."""
         self._gds = True
 
-    async def pairs(self, run: Any, scope: Scope, batch: Sequence[Item], position: Mapping[str, int],
+    async def pairs(self, memory: Any, scope: Scope, batch: Sequence[Item], position: Mapping[str, int],
                     cursors: Mapping[str, Mapping[str, Any]] | None) -> tuple[list[Pair], list[Pair]]:
         """The pairs to decide, and those of them that carry a link this stage wrote under
         another prompt (decided again now, so that link is cleared whatever the new answer)."""
-        memory, config = run.memory, self.config
+        config = self.config
         user = scope.params()["userId"]
         found: dict[str, dict[str, Lane]] = {item.id: {} for item in batch}
         # Slot lane: facts with the same subject and predicate, the most recently said; none,
@@ -182,14 +182,14 @@ class CandidateDiscovery:
         if config.slot_candidates:
             await self._slot_lane(memory, scope, batch, found)
         # Similarity lanes for facts, preferences and decisions.
-        await self._similarity_lane(run, scope, batch, found)
+        await self._similarity_lane(memory, scope, batch, found)
         # Same-kind lane (`reconcile.kind_candidates`), after the similarity lanes: its N go to
         # statements no other lane found and pairs not yet decided.
         kinds = [item for item in batch if item.family == "preference"] if config.kind_candidates else []
         if kinds:
-            standing = await self.standing_for(run, scope, kinds)
+            standing = await self.standing_for(memory, scope, kinds)
             ranked = {item.id: self._same_kind(item, standing, position, cursors, found[item.id]) for item in kinds}
-            for item_id, others in (await self._kind_choice(run, user, ranked, standing)).items():
+            for item_id, others in (await self._kind_choice(memory, user, ranked, standing)).items():
                 for other in others:
                     found[item_id].setdefault(other.id, Lane("kind"))
         # Property lane: facts about the same live entity with the same property.
@@ -207,7 +207,7 @@ class CandidateDiscovery:
         if fact_ids:
             for row in await memory._read(Q.STATEMENT_ENTITIES, {"userId": user, "ids": fact_ids}):
                 about.setdefault(row["sourceId"], set()).add(row["entityId"])
-        decided, linked = await self._decided(run, user, found)
+        decided, linked = await self._decided(memory, user, found)
         pairs: list[Pair] = []
         for item in batch:
             kept: list[Pair] = []
@@ -216,7 +216,7 @@ class CandidateDiscovery:
                 if c is None or c.id == item.id or c.family != item.family:
                     continue
                 if c.row.get("origin") == LEARN_ORIGIN:
-                    continue  # a decision learn() drew from an agent's run, not one the user stated
+                    continue  # a decision learn() drew from an agent's memory, not one the user stated
                 if c.row.get("superseded") and (item.id, c.id) not in linked:
                     continue  # a pair whose own link is another prompt's is decided again
                 if item.source_id is not None and c.source_id == item.source_id:
@@ -262,12 +262,12 @@ class CandidateDiscovery:
             for row in same:
                 found[item.id].setdefault(row["id"], Lane("slot"))
 
-    async def _similarity_lane(self, run: Any, scope: Scope, batch: Sequence[Item],
+    async def _similarity_lane(self, memory: Any, scope: Scope, batch: Sequence[Item],
                                found: Mapping[str, dict[str, Lane]]) -> None:
         """The vector, KNN and fulltext lanes for facts, preferences and decisions."""
-        memory, config = run.memory, self.config
+        config = self.config
         user = scope.params()["userId"]
-        knn = await self._knn_for(run, scope) if self._gds and not scope.shared else None
+        knn = await self._knn_for(memory, scope) if self._gds and not scope.shared else None
         for item in batch:
             if item.family not in ("fact", "preference", "decision"):
                 continue
@@ -319,7 +319,7 @@ class CandidateDiscovery:
                         and normalise_name(row["predicate"] or "") == normalise_name(item.row.get("predicate") or "")):
                     found[item.id].setdefault(row["factId"], Lane("property"))
 
-    async def standing_for(self, run: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
+    async def standing_for(self, memory: Any, scope: Scope, kinds: Sequence[Item]) -> _Standing:
         """The user's (or the shared) preferences and instructions, read once per user per flush
         and kept current: a statement of this batch the first read did not see is
         read by id, and every link this stage writes or clears is applied (`_write`). A stated
@@ -331,12 +331,12 @@ class CandidateDiscovery:
         standing = self._standing.get(key)
         if standing is None:
             cypher = Q.for_user(scope, user=Q.RECONCILE_KIND_CANDIDATES_USER, shared=Q.RECONCILE_KIND_CANDIDATES_SHARED)
-            standing = self._standing[key] = _Standing(_distinct([Item(dict(r)) for r in await run.memory._read(cypher, user)]))
+            standing = self._standing[key] = _Standing(_distinct([Item(dict(r)) for r in await memory._read(cypher, user)]))
         unseen = sorted({item.id for item in kinds} - set(standing.items))
         if unseen:
             cypher = Q.for_user(scope, user=Q.RECONCILE_KIND_CANDIDATES_OF_IDS_USER,
                                 shared=Q.RECONCILE_KIND_CANDIDATES_OF_IDS_SHARED)
-            standing.add(_distinct([Item(dict(r)) for r in await run.memory._read(cypher, {**user, "ids": unseen})]))
+            standing.add(_distinct([Item(dict(r)) for r in await memory._read(cypher, {**user, "ids": unseen})]))
         return standing
 
     def _same_kind(self, item: Item, standing: _Standing, position: Mapping[str, int],
@@ -362,7 +362,7 @@ class CandidateDiscovery:
                     and self._processed(c, item, position, cursors)):
                 yield c
 
-    async def _kind_choice(self, run: Any, user: str | None, ranked: Mapping[str, Iterator[Item]],
+    async def _kind_choice(self, memory: Any, user: str | None, ranked: Mapping[str, Iterator[Item]],
                            standing: _Standing) -> dict[str, list[Item]]:
         """`reconcile.kind_candidates` of each new statement's ranked candidates whose pair is not
         decided yet (by a rule, or under this prompt) and that still exist: taken in rank order,
@@ -380,9 +380,9 @@ class CandidateDiscovery:
                     asked[item_id] = (need, taken)
             if not asked:
                 break
-            decided, _ = await self._decided(run, user, {item_id: [c.id for c in taken] for item_id, (_, taken) in asked.items()})
+            decided, _ = await self._decided(memory, user, {item_id: [c.id for c in taken] for item_id, (_, taken) in asked.items()})
             wanted = sorted({c.id for item_id, (_, taken) in asked.items() for c in taken if (item_id, c.id) not in decided})
-            there = {row["id"] for row in await run.memory._read(Q.RECONCILE_STATEMENTS, {"userId": user, "ids": wanted})}
+            there = {row["id"] for row in await memory._read(Q.RECONCILE_STATEMENTS, {"userId": user, "ids": wanted})}
             standing.drop(set(wanted) - there)
             again = {}
             for item_id, (need, taken) in asked.items():
@@ -411,7 +411,7 @@ class CandidateDiscovery:
             return False  # a cursor left by an earlier conversation with this id
         return (index, c.source_id) <= (cursor["throughIndex"], cursor["throughId"])
 
-    async def _decided(self, run: Any, user: str | None,
+    async def _decided(self, memory: Any, user: str | None,
                        found: Mapping[str, Mapping[str, Any]]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
         """Pairs this stage already decided by a rule, or under the same prompt; and the pairs
         that carry only links decided under another prompt."""
@@ -420,24 +420,24 @@ class CandidateDiscovery:
             return set(), set()
         out: set[tuple[str, str]] = set()
         linked: set[tuple[str, str]] = set()
-        for row in await run.memory._read(Q.RECONCILE_DECIDED_BETWEEN, {"userId": user, "statementPairs": pairs}):
+        for row in await memory._read(Q.RECONCILE_DECIDED_BETWEEN, {"userId": user, "statementPairs": pairs}):
             linked.add((row["a"], row["b"]))
             if (row["method"] or "").startswith("rule:") or row["prompt"] == self.prompt:
                 out.add((row["a"], row["b"]))
         return out, linked - out
 
-    async def _knn_for(self, run: Any, scope: Scope) -> dict[str, dict[str, float]]:
+    async def _knn_for(self, memory: Any, scope: Scope) -> dict[str, dict[str, float]]:
         """One KNN job per user per flush; each statement's neighbours, both directions."""
         user = scope.user_id
         if user in self._knn:
             return self._knn[user]
         from neo4j_agent_memory.write.reconcile_knn import neighbours
 
-        bounds = run.memory.config.analytics
+        bounds = memory.config.analytics
         # With the conversation filter, a statement's own conversation could fill its topK, so
         # KNN is asked KNN_OVERFETCH times as many; off, it is asked for `pool`.
         top_k = self.config.pool * (KNN_OVERFETCH if self.config.exclude_same_conversation else 1)
-        self._knn = {user: await neighbours(run.memory.store, user, top_k, self.config.similarity_floor, KNN_SEED,
+        self._knn = {user: await neighbours(memory.store, user, top_k, self.config.similarity_floor, KNN_SEED,
                                             timeout=bounds.timeout_seconds, grace=bounds.grace_seconds)}
         return self._knn[user]
 

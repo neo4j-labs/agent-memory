@@ -220,29 +220,39 @@ def _bind(fn: Callable[..., Any], scope: _SessionScope, config: MemoryConfig, *,
     return call
 
 
+def _check_session_identity(memory: Memory, agent_id: str, origin: str) -> None:
+    if memory.config.agents.enabled and agent_id in memory._retired_agents:
+        raise ScopeError("the agent is retired")
+    if origin != memory.origin:
+        raise ScopeError("session origin does not match this store")
+
+
+def _session_scope(memory: Memory, context: SessionContext, conversation: str | None) -> _SessionScope:
+    enabled = memory.config.agents.enabled
+    _check_session_identity(memory, context.agent_id, context.origin)
+    return _SessionScope(
+        context.user_id, conversation,
+        agent_id=(context.agent_id or None) if enabled else None,
+        team_id=context.team_id if enabled else None,
+        _session=context, _agents_enabled=enabled,
+    )
+
+
 class MemorySession:
     """The scoped operations of one memory. The owner retains its store and lifecycle."""
 
-    def __init__(self, memory: Memory, context: SessionContext) -> None:
-        if context.origin != memory.origin:
-            raise ScopeError("session origin does not match this store")
-        self._context = context
+    def __init__(self, memory: Memory, scope: _SessionScope) -> None:
+        self._context = scope._session
         self._memory = memory
         config = memory.config
-        enabled = config.agents.enabled
-        scope = self._scope = _SessionScope(
-            context.user_id, context.session_id,
-            agent_id=(context.agent_id or None) if enabled else None,
-            team_id=context.team_id if enabled else None,
-            _session=context, _agents_enabled=enabled,
-        )
+        self._scope = scope
         for name in _VERBS:
             setattr(self, name, _bind(getattr(memory, name), scope, config))
         for namespace, names in _NAMESPACES.items():
             target = getattr(memory, namespace)
             setattr(self, namespace, SimpleNamespace(**{n: _bind(getattr(target, n), scope, config) for n in names}))
 
-        if enabled:
+        if config.agents.enabled:
             for namespace, names in _WORKBENCH.items():
                 if namespace == "curation" and not config.curation.enabled:
                     continue

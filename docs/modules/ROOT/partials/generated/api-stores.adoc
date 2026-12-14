@@ -421,6 +421,54 @@ A coroutine: call it with `await`.
 
 // end::stores.Neo4jStore.write_batch[]
 
+// tag::stores.Neo4jStore.write_guarded[]
+[#api-neo4jstore-write-guarded]
+=== `write_guarded()`
+
+[source,python]
+----
+async def Neo4jStore.write_guarded(
+    guards: Sequence[tuple[str, Mapping[str, Any]]],
+    ops: Sequence[tuple[str, Mapping[str, Any]]],
+) -> None
+----
+
+Runs guard queries and the requested writes in one transaction.
+
+A coroutine: call it with `await`.
+
+.Parameters of `write_guarded()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+guards+`
+|`+Sequence[tuple[str, Mapping[str, Any]]]+`
+|required
+|Queries and parameters that return one outcome each. A refusal rolls back the transaction.
+
+|`+ops+`
+|`+Sequence[tuple[str, Mapping[str, Any]]]+`
+|required
+|Ordered statements and parameters to write after all guards allow them.
+
+|===
+
+.Errors `write_guarded()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only. Nothing is sent.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store is unavailable or the guard returned an invalid result.
+
+|===
+
+// end::stores.Neo4jStore.write_guarded[]
+
 // tag::stores.Neo4jStore.close[]
 [#api-neo4jstore-close]
 === `close()`
@@ -701,6 +749,54 @@ A coroutine: call it with `await`.
 |===
 
 // end::stores.RelateStore.write_batch[]
+
+// tag::stores.RelateStore.write_guarded[]
+[#api-relatestore-write-guarded]
+=== `write_guarded()`
+
+[source,python]
+----
+async def RelateStore.write_guarded(
+    guards: Sequence[tuple[str, Mapping[str, Any]]],
+    ops: Sequence[tuple[str, Mapping[str, Any]]],
+) -> None
+----
+
+Runs guard queries and the requested writes in one transaction.
+
+A coroutine: call it with `await`.
+
+.Parameters of `write_guarded()`
+[cols="2,3,2,6",options="header"]
+|===
+|Parameter |Type |Default |Meaning
+
+|`+guards+`
+|`+Sequence[tuple[str, Mapping[str, Any]]]+`
+|required
+|Queries and parameters that return one outcome each. A refusal rolls back the transaction.
+
+|`+ops+`
+|`+Sequence[tuple[str, Mapping[str, Any]]]+`
+|required
+|Ordered statements and parameters to write after all guards allow them.
+
+|===
+
+.Errors `write_guarded()` raises
+[cols="2,7",options="header"]
+|===
+|Error |When
+
+|xref:reference/errors.adoc#api-readonlyerror[`ReadOnlyError`]
+|The store is read-only. Nothing is sent.
+
+|xref:reference/errors.adoc#api-storeerror[`StoreError`]
+|The store is unavailable or the guard returned an invalid result.
+
+|===
+
+// end::stores.RelateStore.write_guarded[]
 
 // tag::stores.RelateStore.close[]
 [#api-relatestore-close]

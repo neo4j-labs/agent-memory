@@ -11,10 +11,15 @@ from neo4j_agent_memory.analytics import AnalyticsJob, GdsAnalytics, GraphAnalyt
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, NotFoundError
 
 
+from neo4j_agent_memory import queries as Q
+
+
 class NoGdsStore:
     """A store whose database has no gds.version(), worded as Neo4j words it."""
 
     async def read(self, cypher, params):
+        if cypher == Q.FORGET_JOB:
+            return []
         raise RuntimeError("Unknown function 'gds.version' (line 1, column 8)")
 
     async def write(self, cypher, params): ...

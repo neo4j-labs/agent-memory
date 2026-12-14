@@ -4,25 +4,29 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Sequence
+from enum import Enum
+from typing import TYPE_CHECKING, Any, NotRequired, Sequence, TypedDict
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._slice_format import (
-    COUNTS, GRAPH_VECTORS, RESERVED, SliceBudget, SliceInfo, _object, closure, encoded, group_link, info, opaque_id,
+    COUNTS, GRAPH_VECTORS, RESERVED, _object, closure, encoded, exact_ids, group_link, info, opaque_id,
     pin_id, read, require, string, timestamp,
 )
 from neo4j_agent_memory.errors import LocalStoreError
 from neo4j_agent_memory.schema import v1, v2
 from neo4j_agent_memory.schema.manager import require_schema_record
+from neo4j_agent_memory.schema.sync_records import SLICE
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.slices import pinned, record
+from neo4j_agent_memory.slices import SliceBudget, SliceInfo, pinned, record
 from neo4j_agent_memory.stores.relate_store import RelateStore
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from neo4j_agent_memory.journal import RefreshJournal
     from neo4j_agent_memory.memory import Memory
     from neo4j_agent_memory.remote import PullRequest
 
@@ -205,10 +209,7 @@ async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dic
             retired.add((r["identifier"], r["rev"]))
             ops.append(forgetting.record_op([dict(identifier=r["identifier"], revision=r["rev"], space=None)],
                                             at=r["at"], reason=r["reason"], origin=r["origin"], by=None, by_kind=None))
-            # The server has independently confirmed this identity. A later
-            # discard of a blocked offline forget must never undo that deletion.
-            ops.append(("MATCH (t:Tombstone {id:$id}) REMOVE t.provisionalEntry",
-                        {"id": keys.derived_id("tombstone", r["origin"], r["identifier"], r["rev"] or "")}))
+            ops.append(forgetting.confirm_tombstone(r["origin"], r["identifier"], r["rev"]))
         elif r["t"] == "withdrawal":
             withdrawn.add((r["identifier"], r["rev"], r["space"]))
             props = dict(identifier=r["identifier"], rev=r["rev"], space=r["space"],
@@ -217,9 +218,7 @@ async def _deletions(memory: Memory, header: dict, nodes: dict, ledger: list[dic
             ops.append((Q.WITHDRAWAL_RECORD, {"id": key, "props": props}))
         elif r["user"] not in erased or erased[r["user"]] < r["at"]:
             erased[r["user"]] = r["at"]
-            ops.append(("MERGE (n:PipelineMeta {id:$id, workspaceId:''}) "
-                        "SET n.erasedAt=$at, n.erasureReason=$reason",
-                        {"id": "forget:" + r["user"], "at": r["at"], "reason": r["reason"]}))
+            ops.append(forgetting.erasure_op(r["user"], r["at"], r["reason"]))
     require(not origins.intersection(retired), "redirect for a forgotten entity")
     for row in nodes.values():
         p = row["props"]
@@ -250,35 +249,29 @@ def _merge_links(links: dict) -> list:
 async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: set, erased: dict,
                     *, expired: bool) -> tuple[list, list]:
     """Keep unacknowledged local work. A missing cache entry alone is never a withdrawal."""
+    from neo4j_agent_memory.journal import classify_for_refresh
+
+    journal = await classify_for_refresh(memory, erased)
     ops = []
-    discard = set()
-    accepted = set()
-    failed = set()
-    journal = await memory.store.read("MATCH (j:JournalEntry) RETURN properties(j) AS entry", {})
-    for row in journal:
-        entry = row["entry"]
-        scope = json.loads(entry["scope"])
-        user = scope.get("user_id") or scope.get("userId")
-        if user in erased and entry["createdAt"] < erased[user]:
-            discard.add(entry["id"])
-        elif entry["state"] in ("applied", "duplicate"):
-            accepted.add(entry["id"])
-        elif entry["state"] in ("rejected", "blocked") and entry.get("identifier"):
-            failed.add(entry["id"])
-    discard.update(accepted)
-    if discard:
-        ops.append(("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", {"ids": list(discard)}))
+    if journal.discard:
+        ops.append(("MATCH (j:JournalEntry) WHERE j.id IN $ids DETACH DELETE j", {"ids": list(journal.discard)}))
     local = await memory.store.read(
         "MATCH (n {syncState:'local'}) RETURN labels(n) AS labels, properties(n) AS props", {})
+    remove, lost, replaced = _preserve_nodes(local, nodes, retired, erased, journal, expired=expired)
+    before, after = await _preserve_links(memory, records, nodes, retired, local, lost, journal, replaced)
+    return [*ops, *remove, *before], after
+
+
+def _preserve_nodes(local, nodes, retired, erased, journal: RefreshJournal, *, expired: bool):
+    ops = []
     # A rejected edit and the server's current head can share the unique
     # graph key. Preserve the failed entry for retry/discard, replacing only
     # its quarantined copy and history. Surviving local links may reconnect.
     replaced = {
-        p["journalId"] for row in local if (p := row["props"]).get("journalId") in failed
+        p["journalId"] for row in local if (p := row["props"]).get("journalId") in journal.failed
         and p.get("space") == "quarantine:" and (label := Q.primary_label(row["labels"])) in ("Entity", "Statement")
         and (label, p["id"]) in nodes
     }
-    accepted.update(replaced)
     lost = set()
     for row in local:
         p = row["props"]
@@ -286,7 +279,7 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
         key = Q.snapshot_key(label)
         gone = (p.get("identifier"), None) in retired or (p.get("identifier"), p.get("rev")) in retired
         evict = expired and (p.get("priorSpace") or p.get("space", "")).startswith("user:")
-        if gone or evict or _erased(p, erased) or p.get("journalId") in discard or p.get("journalId") in replaced:
+        if gone or evict or _erased(p, erased) or p.get("journalId") in journal.discard or p.get("journalId") in replaced:
             lost.add((label, p[key]))
             if gone and p.get("identifier") and (p["identifier"], None) in retired:
                 ops.extend(forgetting.remove_ops(label, p["identifier"]))
@@ -294,92 +287,159 @@ async def _preserve(memory: Memory, records: list[dict], nodes: dict, retired: s
                 ops.append((f"MATCH (n:{label} {{{key}:$key}}) DETACH DELETE n", {"key": p[key]}))
         else:
             require((label, p[key]) not in nodes, "slice collides with unacknowledged local work")
-    withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
-    redirects = {r["id"]: r for r in records if r["t"] == "redirect"}
+    return ops, lost, replaced
 
-    def target(label: str, key: str, identifier: str | None, space: str | None) -> tuple[str, str] | None:
-        """Reattach only the held identity or its authorized same-space merge survivor."""
-        if label == "Entity" and space is None:  # legacy pending link with no ownership evidence
-            return None
-        if label == "Entity" and (move := redirects.get(key) or redirects.get(identifier)):
-            survivor = ("Entity", move["survivor"])
-            require(move["identifier"] == identifier and nodes[survivor]["props"]["space"] == space,
-                    "merge redirect changed entity identity or space")
-            return survivor
-        if (label, key) in nodes:
-            incoming = nodes[label, key]["props"]
-            if not identifier or identifier == incoming.get("identifier"):
-                if label == "Entity":
-                    require(incoming["space"] == space, "held entity changed space")
-                return label, key
-        return None
 
-    restore = {}
-    # A local edge between two pulled entities has no local endpoint to
-    # preserve it. Retain the edge only if both public identities still
-    # match, and never overwrite an authoritative server relationship.
-    if any(r["entry"]["op"] == "long_term.add_relationship" for r in journal):
+class _Unmatched(Enum):
+    OUTSIDE_SELECTION = "outside selection"
+    INVALIDATED = "invalidated"
+
+
+def _held_endpoint(key, identifier, space, revision, *, nodes, redirects, withdrawn, retired):
+    """Resolve the held identity or its authorized same-space merge survivor."""
+    label, id_ = key
+    move = redirects.get(id_) or redirects.get(identifier)
+    if label == "Entity" and space is not None and move:
+        survivor = ("Entity", move["survivor"])
+        require(move["identifier"] == identifier and nodes[survivor]["props"]["space"] == space,
+                "merge redirect changed entity identity or space")
+        return survivor
+    if key in nodes and (label != "Entity" or space is not None):
+        incoming = nodes[key]["props"]
+        if not identifier or identifier == incoming.get("identifier"):
+            if label == "Entity":
+                require(incoming["space"] == space, "held entity changed space")
+            return key
+    if (key in nodes or move or id_ in withdrawn or identifier in withdrawn
+            or (identifier, None) in retired or (identifier, revision) in retired):
+        return _Unmatched.INVALIDATED
+    return _Unmatched.OUTSIDE_SELECTION
+
+
+_NodeKey = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class _Endpoint:
+    key: _NodeKey
+    identity: str | None = None
+    space: str | None = None
+    revision: str | None = None
+    local: bool = False
+
+
+class _LinkFields(TypedDict):
+    source: list[str]
+    lid: str
+    target: list[str]
+    pid: str
+    identifier: str | None
+    rev: str | None
+    kind: str
+    props: dict[str, Any]
+
+
+class _SavedLink(_LinkFields):
+    space: NotRequired[str | None]
+
+
+class _DeferredLink(_LinkFields):
+    space: str | None
+    outgoing: bool
+
+
+@dataclass(frozen=True)
+class _HeldLink:
+    source: _Endpoint
+    target: _Endpoint
+    kind: str
+    props: dict
+
+    @classmethod
+    def from_local(cls, row: _SavedLink, outgoing: bool) -> _LocalLink:
+        local = _Endpoint((Q.primary_label(row["source"]), row["lid"]), local=True)
+        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row.get("space"), row["rev"])
+        source, target = (local, held) if outgoing else (held, local)
+        deferred: _DeferredLink = {**row, "space": held.space, "outgoing": outgoing}
+        return _LocalLink(source, target, row["kind"], row["props"], local.key, deferred)
+
+    @classmethod
+    def between_held_entities(cls, row: dict) -> _HeldLink:
+        source = _Endpoint(("Entity", row["source"]), row["src"], row["srcSpace"])
+        target = _Endpoint(("Entity", row["target"]), row["dst"], row["dstSpace"])
+        return cls(source, target, row["type"], row["props"])
+
+
+@dataclass(frozen=True)
+class _LocalLink(_HeldLink):
+    owner: _NodeKey
+    deferred: _DeferredLink
+
+
+async def _held_links(memory, local, accepted, *, relationships: bool):
+    if relationships:
         held = await memory.store.read(
             "MATCH (a:Entity)-[r]->(b:Entity) WHERE r.syncState='local' "
             "AND (a.syncState='pulled' OR a.journalId IN $accepted) "
             "AND (b.syncState='pulled' OR b.journalId IN $accepted) "
             "RETURN a.id AS source, a.identifier AS src, coalesce(a.priorSpace,a.space) AS srcSpace, "
             "b.id AS target, b.identifier AS dst, coalesce(b.priorSpace,b.space) AS dstSpace, "
-            "type(r) AS type, properties(r) AS props", {"accepted": list(accepted)})
-        authoritative = {r["props"].get("id") for r in records if r["t"] == "rel"}
+            "type(r) AS type, properties(r) AS props", {"accepted": accepted})
         for row in held:
-            props = row["props"]
-            a = target("Entity", row["source"], row["src"], row["srcSpace"])
-            b = target("Entity", row["target"], row["dst"], row["dstSpace"])
-            if not a or not b or props["journalId"] in discard:
-                continue
-            if (a[1], b[1]) != (row["source"], row["target"]):
-                if a == b:
-                    continue
-                props["id"] = keys.derived_id("relationship", a[1], row["type"], props.get("predicate") or "", b[1])
-            if props["id"] not in authoritative:
-                restore[a, b, row["type"], props["id"]] = dict(source=a[1], target=b[1], type=row["type"], props=props)
-    prior = [link for row in local if row["props"].get("pendingLinks")
-             for link in json.loads(row["props"]["pendingLinks"], object_pairs_hook=_object)]
-    pending = defaultdict(list)
-    if prior:
-        ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
+            yield _HeldLink.between_held_entities(row)
     for outgoing in (True, False):
         pattern = "-[r]->" if outgoing else "<-[r]-"
-        # An acknowledged local parent becomes a pulled node at this refresh.
-        # Preserve edges from surviving children before deleting the old copy,
-        # just as for a parent that was already pulled.
         links = await memory.store.read(
             "MATCH (l {syncState:'local'})" + pattern + "(p) "
             "WHERE p.syncState='pulled' OR (p.syncState='local' AND p.journalId IN $accepted) "
             "RETURN labels(l) AS source, coalesce(l.id,l.toolName) AS lid, labels(p) AS target, "
             "coalesce(p.id,p.toolName) AS pid, coalesce(p.priorSpace,p.space) AS space, "
             "p.identifier AS identifier, p.rev AS rev, "
-            "type(r) AS kind, properties(r) AS props", {"accepted": list(accepted)})
-        for row in [*links, *(r for r in prior if r["outgoing"] == outgoing)]:
-            local_key = Q.primary_label(row["source"]), row["lid"]
-            if local_key in lost or row["props"].get("journalId") in discard:
-                continue
-            held_key = Q.primary_label(row["target"]), row["pid"]
-            remote = target(*held_key, row["identifier"], row.get("space"))
-            if remote:
-                a, b = (local_key, remote) if outgoing else (remote, local_key)
-                if a[0] == b[0] == "Entity" and remote != held_key:
-                    row["props"]["id"] = keys.derived_id(
-                        "relationship", a[1], row["kind"], row["props"].get("predicate") or "", b[1])
-                restore[a, b, row["kind"], row["props"].get("id")] = dict(
-                    source=a[1], target=b[1], type=row["kind"], props=row["props"])
-            elif (held_key in nodes or row["pid"] in redirects or row["identifier"] in redirects
-                  or row["pid"] in withdrawn or row["identifier"] in withdrawn
-                  or (row["identifier"], None) in retired
-                  or (row["identifier"], row["rev"]) in retired):
-                label, key = local_key
+            "type(r) AS kind, properties(r) AS props", {"accepted": accepted})
+        for row in links:
+            yield _HeldLink.from_local(row, outgoing)
+    for row in local:
+        if saved := row["props"].get("pendingLinks"):
+            for link in json.loads(saved, object_pairs_hook=_object):
+                yield _HeldLink.from_local(link, link["outgoing"])
+
+
+async def _preserve_links(memory, records, nodes, retired, local, lost, journal: RefreshJournal, replaced):
+    ops = []
+    accepted = list(journal.accepted | replaced)
+    withdrawn = {r["id"] for r in records if r["t"] == "withdrawn"}
+    redirects = {r["id"]: r for r in records if r["t"] == "redirect"}
+    authoritative = {r["props"]["id"] for r in records if r["t"] == "rel" and r["props"].get("id") is not None}
+
+    def resolve(endpoint: _Endpoint) -> _NodeKey | _Unmatched:
+        if endpoint.local:
+            return endpoint.key
+        return _held_endpoint(endpoint.key, endpoint.identity, endpoint.space, endpoint.revision,
+                              nodes=nodes, redirects=redirects, withdrawn=withdrawn, retired=retired)
+
+    if any(row["props"].get("pendingLinks") for row in local):
+        ops.append(("MATCH (n {syncState:'local'}) WHERE n.pendingLinks IS NOT NULL REMOVE n.pendingLinks", {}))
+    restore = {}
+    pending = defaultdict(list)
+    async for link in _held_links(memory, local, accepted, relationships=journal.has_relationships):
+        if (isinstance(link, _LocalLink) and link.owner in lost) or link.props.get("journalId") in journal.discard:
+            continue
+        a, b = resolve(link.source), resolve(link.target)
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            props = link.props
+            if a[0] == b[0] == "Entity" and (a, b) != (link.source.key, link.target.key):
+                if a == b:
+                    continue
+                props = dict(props, id=keys.relationship_id(a[1], link.kind, props.get("predicate"), b[1]))
+            if props.get("id") not in authoritative:
+                restore[a, b, link.kind, props.get("id")] = dict(source=a[1], target=b[1], type=link.kind, props=props)
+        elif isinstance(link, _LocalLink):
+            if _Unmatched.INVALIDATED in (a, b):
+                label, key = link.owner
                 ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
                             "SET n.priorSpace=coalesce(n.priorSpace,n.space), n.space='quarantine:'", {"key": key}))
             else:
-                # Retain reference metadata on its local owner while the other
-                # end is outside the budget. A later pull pins it again.
-                pending[local_key].append(dict(row, outgoing=outgoing))
+                pending[link.owner].append(link.deferred)
     for (label, key), rows in pending.items():
         ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) SET n.pendingLinks=$links",
                     {"key": key, "links": encoded(rows).decode()}))
@@ -431,7 +491,6 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
                   expected_pins: Sequence[str] | None = None) -> SliceInfo:
     from neo4j_agent_memory._expiry import EVICT_UNOWNED_HISTORY
     from neo4j_agent_memory._local_stages import RESET_CURSORS
-    from neo4j_agent_memory._slice_export import _ids
 
     require(isinstance(memory.store, RelateStore), "a local store requires embedded Relate")
     await require_schema_record(memory.store)
@@ -445,7 +504,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         if request is not None:
             _requested(request, h)
             expected_pins = request.pinned
-        pins = await pinned(memory) if expected_pins is None else _ids(expected_pins, "pinned")
+        pins = await pinned(memory) if expected_pins is None else exact_ids(expected_pins, "pinned", pin_id)
         redirects = _check_pins(set(pins), h, nodes, links, rows, exact=expected_pins is not None)
         ops, retired, erased = await _deletions(memory, h, nodes, ledger, redirects)
         expired = bool(current and (current.get("expired") or current["expiresAt"] <= now))
@@ -453,6 +512,7 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
         raise LocalStoreError("invalid slice field") from exc
     ops += before
+    ops.append((Q.SUMMARY_INVALIDATE_CACHE, {}))
     ops.append(("MATCH (n) WHERE n.syncState IN ['pulled','derived'] DETACH DELETE n", {}))
     ops.append((EVICT_UNOWNED_HISTORY, {}))
     ops.append((RESET_CURSORS, {}))
@@ -464,9 +524,9 @@ async def refresh(memory: Memory, path: Path, request: PullRequest | None = None
         ops.append((Q.snapshot_nodes_write(label, extra), {"rows": group}))
     ops.extend(_merge_links(links))
     ops.extend(after)
-    fields = {k: h[k] for k in ("sliceId", "issuedAt", "expiresAt", "origin", "agent", "users", "spaces")}
+    fields = SLICE.properties(h)
     ops.append(("MERGE (p:PipelineMeta {id:$id, workspaceId:''}) SET p += $fields REMOVE p.expired",
-                {"id": "slice:" + h["agent"], "fields": fields}))
+                {"id": SLICE.key(h["agent"]), "fields": fields}))
     await memory.store.write_batch(ops)
     path.unlink()
     return info(h, rows)

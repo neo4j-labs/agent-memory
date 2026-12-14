@@ -97,8 +97,10 @@ jobs:
       - name: Check the built pages in headless Chrome
         working-directory: docs
         run: npm run test:browser
+      # Archive uploads are best effort. The build and browser checks gate the job.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: docs-site
           path: docs/build/site

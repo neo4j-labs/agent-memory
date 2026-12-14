@@ -538,6 +538,7 @@ ValueError = "`properties` names a property the library sets, an entity was merg
 NotFoundError = "An entity is not in the scope."
 ReadOnlyError = "The `Memory` is read-only."
 ["LongTermMemory.add_relationship".ignore]
+TypeError = "A local operation's declaration checks its parameter names when the library loads. This check does not run during a call."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and relationships carry no embedding"
@@ -774,6 +775,7 @@ ValueError = "`completed_at` is not timezone-aware, or the clock returned a naiv
 IdConflictError = "With `completed_at`: the trace was completed before with another outcome, success or time. Nothing is written."
 ReadOnlyError = "The `Memory` is read-only."
 ["ReasoningMemory.complete_trace".ignore]
+TypeError = "A local operation's declaration checks its parameter names when the library loads. This check does not run during a call."
 QuotaError = "This call uses the common write admission but cannot write a chargeable statement or entity contribution."
 KeyError = "raised by a stored row missing a column, which only a bug in the library's queries can cause"
 EmbeddingLengthError = "the length check runs on every write's parameters, and this statement carries no embedding"
@@ -1566,6 +1568,15 @@ ops = "Pairs of a Cypher query and its parameters, run in order."
 StoreError = "The store is closed."
 ReadOnlyError = "The store was created with `read_only=True`. Nothing is sent."
 
+["stores.Neo4jStore.write_guarded"]
+text = "Runs guard queries and the requested writes in one transaction."
+["stores.Neo4jStore.write_guarded".params]
+guards = "Queries and parameters that return one outcome each. A refusal rolls back the transaction."
+ops = "Ordered statements and parameters to write after all guards allow them."
+["stores.Neo4jStore.write_guarded".raises]
+StoreError = "The store is unavailable or the guard returned an invalid result."
+ReadOnlyError = "The store is read-only. Nothing is sent."
+
 ["stores.Neo4jStore.close"]
 text = "Closes the store, and the driver when the store owns it. Closing twice does nothing."
 
@@ -1622,6 +1633,15 @@ ops = "Pairs of a Cypher query and its parameters, run in order."
 ["stores.RelateStore.write_batch".raises]
 StoreError = "The store is closed, or a batch left its connection unusable: its rollback failed, or the connection could not be returned to autocommit."
 ReadOnlyError = "The file was opened with `read_only=True`. Nothing is sent."
+
+["stores.RelateStore.write_guarded"]
+text = "Runs guard queries and the requested writes in one transaction."
+["stores.RelateStore.write_guarded".params]
+guards = "Queries and parameters that return one outcome each. A refusal rolls back the transaction."
+ops = "Ordered statements and parameters to write after all guards allow them."
+["stores.RelateStore.write_guarded".raises]
+StoreError = "The store is unavailable or the guard returned an invalid result."
+ReadOnlyError = "The store is read-only. Nothing is sent."
 
 ["stores.RelateStore.close"]
 text = "Closes the store file, also after a batch has left it unusable. Closing twice does nothing. A `close()` that is cancelled still waits for the file to be closed."
@@ -2637,7 +2657,7 @@ ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["RunsMemory.tool_gaps"]
-text = "Finds failed calls, timeouts and empty answers."
+text = "Finds failed calls, timeouts and empty answers. It returns up to 20 excerpts per tool."
 scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice. Only readers of run text see snippets."
 returns = "Tools ordered by decreasing problem count."
 ["RunsMemory.tool_gaps".params]
@@ -3156,6 +3176,7 @@ returns = "A `PushReport` with the counts and failures of this call."
 ["Outbox.push".params]
 remote = "The source of the cache, authenticated for its agent."
 ["Outbox.push".raises]
+RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses delivery."
 ValueError = "A journal entry has invalid fields or a time without a time zone."
 TypeError = "A journalled run update has a non-text value in a text field."
 LocalStoreError = "The local store contains conflicting slice records."
@@ -3296,6 +3317,7 @@ budget = "Limits on the workspace selection. Omit for the server defaults."
 personal_vectors = "Request embeddings for personal content as well."
 
 ["Slices.pull".raises]
+RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses the push or pull."
 SchemaError = "Set up the receiving store before applying a slice."
 UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
 TypeError = "A journalled run update has a non-text value in a text field."

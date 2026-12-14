@@ -8,7 +8,7 @@ from neo4j_agent_memory import LocalStoreError, Memory, Scope
 from neo4j_agent_memory.slices import record
 from support.recording import dump
 from test_journal import Peer, RUN, offline, send
-from test_slices_export import NOW, session
+from support.sync_cases import NOW, session
 
 
 @pytest.mark.parametrize("state", ["pending", "rejected", "blocked"])

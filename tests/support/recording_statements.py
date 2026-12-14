@@ -78,7 +78,7 @@ from __future__ import annotations
 
 import json
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Mapping
 
@@ -86,6 +86,13 @@ from neo4j_agent_memory import queries as Q
 
 RECORDINGS = frozenset({"default", "reasoning", "key_scope", "learn_judged", "outcome_off", "outcome_v1", "traces",
                         "write_stages"})
+EXACT_RECORDINGS = frozenset({"default", "reasoning", "key_scope", "outcome_off"})
+LEGACY_RECORDING_FILES = {
+    "learn_judged": "learn_judged_off_unchanged.json",
+    "outcome_v1": "outcome_v1_unchanged.json",
+    "traces": "traces_unchanged.json",
+    "write_stages": "write_stages_unchanged.json",
+}
 
 
 def _unchanged(params: Mapping[str, Any], variant: str = "") -> dict[str, Any]:
@@ -899,10 +906,6 @@ RECORDING_ADDED: tuple[Added, ...] = (
     Added("0235", "key_scope", ('schema-free/judge-on/flush-2', 'calls'), 36, (
         _evidence('evidence:extract', 'fake-model', '2026-04-06T09:00:16+00:00'),
     )),
-    Added("0235", "outcome_off", ('flush-stages', 'calls'), 54, (
-        _evidence('evidence:distill', 'fake-model', '2026-03-02T09:00:36+00:00'),
-        _evidence('evidence:distill:embedder', 'fixed-embedder', '2026-03-02T09:00:36+00:00'),
-    )),
     Added("0235", "write_stages", ('general', 'calls'), 136, (
         _evidence('evidence:distill', 'fake-model', '2030-01-01T00:00:00+00:00'),
         _evidence('evidence:distill:embedder', 'test-embedder', '2030-01-01T00:00:00+00:00'),
@@ -931,7 +934,8 @@ RECORDING_STORE: tuple[StoredNode, ...] = (
         ("key_scope", "properties/judge-on/after_forget", "2026-04-06T09:00:15+00:00", "user:u1"),
     ) for _ in range(2)),
     *(StoredNode("erasure", name, ("after_user_delete", "nodes"), {
-         "erasedAt": {"$datetime": at}, "erasureReason": "user_request", "id": "forget:alice", "workspaceId": "",
+         "erasedAt": {"$datetime": at}, "eraseGeneration": 1, "erasureReason": "user_request",
+         "id": "forget:alice", "workspaceId": "",
     }) for name, at in (("default", "2026-11-26T09:00:09+00:00"), ("reasoning", "2026-11-26T09:00:10+00:00"))),
     StoredNode("identity", "default", ('after_conversation_delete', 'nodes'), _ORIGIN),
     StoredNode("identity", "default", ('after_user_delete', 'nodes'), _ORIGIN),
@@ -1121,20 +1125,15 @@ def _identity_changes():
     """Add only the routing, revision and writer fields that changed in these fixtures."""
     from pathlib import Path
 
-    files = {"default": "off_means_unchanged", "reasoning": "off_means_unchanged_reasoning",
-             "key_scope": "key_scope_off_unchanged",
-             "write_stages": "write_stages_unchanged"}
     loaded = {}
     seen = set()
     for entry in RECORDING_STORE:
-        if entry.adr != "identity" or entry.recording not in files:
+        if entry.adr != "identity" or entry.recording not in LEGACY_RECORDING_FILES:
             continue
-        source = Path(__file__).parents[1] / "fixtures" / (files[entry.recording] + ".json")
+        source = Path(__file__).parents[1] / "fixtures" / LEGACY_RECORDING_FILES[entry.recording]
         if source not in loaded:
             loaded[source] = json.loads(source.read_text())
         dump = loaded[source]
-        if entry.recording == "key_scope":
-            dump = dump["RelateStore"]
         for key in entry.path[:-1]:
             dump = dump[key]
         spaces = {n["props"].get("id"): "user:" + n["props"]["userId"] if n["props"].get("userId") else "org:"
@@ -1151,7 +1150,7 @@ def _identity_changes():
                 extra = {**_MINTED, "revAt": {"$datetime": at}, "space": space}
                 if parent:
                     extra["parentRevs"] = ["<rev>"]
-                if entry.recording == "default" or props["id"] == _ADDED_ENTITY:
+                if props["id"] == _ADDED_ENTITY:
                     stage = "explicit"
                 elif "Entity" in labels:
                     stage = "resolve" if props.get("aliases") else "extract"
@@ -1259,3 +1258,20 @@ _OVERFETCH_STATEMENTS = {
     Q.CONTEXT_STATEMENT_VECTOR_SEARCH_USER: _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId = $userId"),
     Q.CONTEXT_STATEMENT_VECTOR_SEARCH_SHARED: _CONTEXT_STATEMENT_VECTOR_SEARCH.format(where="s.userId IS NULL"),
 }
+
+# Preserve historical query text for query-level regression tests. Only the
+# remaining legacy fixture entries participate in translation.
+HISTORICAL_STATEMENTS = {query: rule.old for rule in RECORDING_STATEMENTS for query in rule.new}
+
+
+def _legacy_rules(rules):
+    return tuple(replace(rule, recordings=names)
+                 for rule in rules if (names := rule.recordings.intersection(LEGACY_RECORDING_FILES)))
+
+
+RECORDING_STATEMENTS = _legacy_rules(RECORDING_STATEMENTS)
+RECORDING_BEFORE = _legacy_rules(RECORDING_BEFORE)
+RECORDING_AFTER = _legacy_rules(RECORDING_AFTER)
+RECORDING_CHANGED = _legacy_rules(RECORDING_CHANGED)
+RECORDING_ADDED = tuple(rule for rule in RECORDING_ADDED if rule.recording in LEGACY_RECORDING_FILES)
+RECORDING_STORE = tuple(rule for rule in RECORDING_STORE if rule.recording in LEGACY_RECORDING_FILES)

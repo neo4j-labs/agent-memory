@@ -2,18 +2,37 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 from uuid import uuid4
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.write.cursors import cursor_id
+from neo4j_agent_memory._forget import ErasureVersion
+from neo4j_agent_memory._write_batch import CommitCondition, WRITE_GUARD_REASONS, WriteOutcome
+from neo4j_agent_memory.schema.erasure_records import erasure_id
+from neo4j_agent_memory.stores.base import GuardRefused, write_guarded
+from neo4j_agent_memory.write.cursors import cursor_id, cursor_queries
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
+
+
+@dataclass(frozen=True)
+class LeaseClaim:
+    record: str
+    key: tuple[str, str]
+    user: str
+    version: ErasureVersion
+
+
+@dataclass(frozen=True)
+class LeaseFence:
+    leases: FlushLeases
+    claims: tuple[LeaseClaim, ...]
+
+    async def write(self, ops, condition: CommitCondition | None = None) -> WriteOutcome:
+        return await self.leases.commit(self.claims, ops, condition)
 
 
 class FlushLeases:
@@ -28,12 +47,8 @@ class FlushLeases:
         self.holder = uuid4().hex
         self.held: dict[tuple[str, str], None] = {}
         self._claimed: set[str] = set()
-        self._by_user: dict[str, str] = {}
-        self.superseded: set[str] = set()
-        self._sources: ContextVar[tuple[str, ...]] = ContextVar("flush_sources", default=())
-        self._item: ContextVar[str | None] = ContextVar("flush_item_claim", default=None)
-        self._keys: dict[str, tuple[str, str]] = {}
-        self._erased_at: dict[str, Any] = {}
+        self._claims: dict[str, LeaseClaim] = {}
+        self._admitted: dict[str, ErasureVersion] = {}
 
     async def conversation(self, stage: str, row: Mapping[str, Any]) -> Mapping[str, Any] | None:
         cid = row["id"]
@@ -52,98 +67,59 @@ class FlushLeases:
         now = self.memory._forget.now()
         params = {"recordId": record, "identity": identity, "leaseHolder": self.holder,
                   "now": now, "leaseUntil": now + timedelta(seconds=self.memory.config.flush.lease_seconds)}
-        params.update(self.memory._forget._key(identity["userId"] or ""))
+        params["jobId"] = erasure_id(identity["userId"] or "")
         store = self.memory.store
         if not self._claimed:
             await self.memory._prepare_write([(Q.FLUSH_CLAIM, params)])
         # Include a claim cancelled between commit and receipt of its result in cleanup.
         self._claimed.add(record)
+        queries = cursor_queries(identity.get("stage"))
         returning = getattr(store, "_write_returning", None)
         if returning is None:  # third-party GraphStore with only the public methods
             await store.write(Q.FLUSH_CLAIM, params)
-            rows = await store.read(Q.FLUSH_CLAIM_READ, {"recordId": record, "leaseHolder": self.holder,
-                                                         "jobId": params["jobId"]})
+            rows = await store.read(queries.claim_read, {"recordId": record, "leaseHolder": self.holder,
+                                                       "jobId": params["jobId"]})
         else:
-            rows = await returning(Q.FLUSH_CLAIM, params)
+            rows = await returning(queries.claim, params)
         if rows and rows[0]["leaseHolder"] == self.holder:
             if rows[0]["erasing"] is not None:
                 return None
             user = identity["userId"] or ""
-            self._erased_at.setdefault(user, rows[0]["erasedAt"])
-            self._by_user[user] = record
-            self._keys[record] = key
+            admitted = self._admitted.setdefault(user, ErasureVersion.from_row(rows[0]))
+            self._claims[record] = LeaseClaim(record, key, user, admitted)
             return rows[0]
         self._claimed.discard(record)
         self.held[key] = None
         return None
 
-    @contextmanager
-    def item(self, stage: str, user: str, conversation: str | None) -> Iterator[None]:
-        """An item stage may claim many conversations before writing its first result."""
+    def fence(self, stage: str, user: str, *, conversation: str | None = None,
+              sources: tuple[str, ...] = ()) -> LeaseFence:
         from neo4j_agent_memory.write.analyse import record_id
 
         record = cursor_id(stage, conversation) if conversation else record_id(stage, user)
-        if record not in self._keys:
-            raise RuntimeError("cannot commit an unclaimed flush item")
-        token = self._item.set(record)
-        try:
-            yield
-        finally:
-            self._item.reset(token)
+        primary = self._claims.get(record)
+        if primary is None or primary.user != user:
+            raise RuntimeError(f"cannot commit unclaimed flush work for {stage}")
+        claims = {owner: self._claims[record_id(stage, owner)] for owner in sources}
+        claims[user] = primary
+        return LeaseFence(self, tuple(claims[key] for key in sorted(claims)))
 
-    @contextmanager
-    def sources(self, owners: tuple[str, ...]) -> Iterator[None]:
-        """A cross-user reflection depends on each source user's claim."""
-        token = self._sources.set(owners)
+    async def commit(self, claims: Sequence[LeaseClaim], ops: Sequence[tuple[str, Mapping[str, Any]]],
+                     condition: CommitCondition | None = None) -> WriteOutcome:
+        """Fence delayed output by the item's claims and any source claims."""
+        guards = [(Q.FLUSH_GUARD_RESULT, {"recordId": claim.record, "leaseHolder": self.holder,
+                                         **claim.version.params(claim.user)}) for claim in claims]
+        if condition is not None:
+            guards.append(condition.op)
         try:
-            yield
-        finally:
-            self._sources.reset(token)
-
-    async def commit(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
-        """Fence delayed output, including work resuming after a completed erase.
-
-        A round may collect windows from several conversations for the same
-        user. Use the actual cursor for a window and the user's current claim
-        for after-pass writes that carry no cursor.
-        """
-        record = self._item.get() or self._by_user.get(user)
-        if record is None:  # cleanup of a vanished conversation has no claim
-            await self.memory.store.write_batch(ops)
-            return True
-        for query, values in ops:
-            if query == Q.CURSOR_WRITE:
-                record = values["cursorId"]
-                break
-        jobs = self.memory._forget
-        # Lock in a stable order when more than one user supports a summary.
-        records = {owner: self._by_user[owner] for owner in self._sources.get()}
-        records[user] = record
-        guards = [(Q.FLUSH_GUARD, {"recordId": records[key], "leaseHolder": self.holder,
-                                   "priorErasure": self._erased_at[key], **jobs._key(key)})
-                  for key in sorted(records)]
-        self.superseded.discard(user)
-        try:
-            await self.memory.store.write_batch([*guards, *ops])
-        except Exception as error:
-            # Classify only a rolled back write whose claim really was lost.
-            # In particular, never retry or hide an already committed batch.
-            if getattr(error, "committed", False):
-                raise
-            for key, claimed in records.items():
-                params = {"recordId": claimed, "leaseHolder": self.holder, **jobs._key(key)}
-                rows = await self.memory.store.read(Q.FLUSH_CLAIM_READ, params)
-                if rows and rows[0]["erasing"] is None and rows[0]["erasedAt"] == self._erased_at[key]:
-                    continue
-                job = await self.memory.store.read(Q.FORGET_ADMISSION, jobs._key(key))
-                current = job[0] if job else {}
-                if (not jobs.interrupted(key) and current.get("nextStatement") is None
-                        and current.get("erasedAt") == self._erased_at[key]):
-                    self.superseded.add(user)
-                self.held[self._keys[claimed]] = None
-                return False
-            raise
-        return True
+            await write_guarded(self.memory.store, guards, ops, reasons=WRITE_GUARD_REASONS)
+        except GuardRefused as refusal:
+            if refusal.reason == "changed" and condition is not None:
+                return condition.refused
+            if refusal.index is not None and refusal.index < len(claims):
+                self.held[claims[refusal.index].key] = None
+            return WriteOutcome(refusal.reason)
+        return WriteOutcome.COMMITTED
 
     async def release(self) -> None:
         if self._claimed:

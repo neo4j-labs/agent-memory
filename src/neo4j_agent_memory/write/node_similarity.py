@@ -55,12 +55,11 @@ class NodeSimilarityStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> analyse.PreparedAnalysis:
             pairs = await offered_pairs(memory, user, self.config)
             after.pairs[user] = pairs  # the record is written by resolve_structure, after its decisions
             after.pairs_config = config
-            run.count("pairs", len(pairs))
-            return True
+            return analyse.PreparedAnalysis({"pairs": len(pairs)})
 
         # Decisions must not lag: any change of the graph runs the user again.
         await analyse.each_user(run, NODE_SIMILARITY, config, 0.0, one)

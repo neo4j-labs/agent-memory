@@ -23,6 +23,7 @@ from support.recording_statements import (
     RECORDING_STATEMENTS,
     RECORDING_STORE,
     RECORDINGS,
+    EXACT_RECORDINGS,
     Added,
     After,
     Before,
@@ -63,10 +64,8 @@ def before_forget_guards(calls: list[Any]) -> list[Any]:
     return [call for call in calls if not (call[0] == "read" and call[1] in (Q.FORGET_JOB, Q.FORGET_JOBS))]
 
 
-def expected_recording(name: str, fixture: Path, recording: dict, env: str, backend: str | None = None) -> dict:
-    """The recording `name`'s test compares with, translated (`translate`). With the variable
-    `env` set to 1 the fixture is first rewritten from this run: whole, or, with `backend`,
-    that backend's entry only. Do not rewrite a recording to make a test pass."""
+def raw_recording(fixture: Path, recording: dict, env: str, backend: str | None = None) -> dict:
+    """Load the exact recording, rewriting only the requested engine in recording mode."""
     if os.environ.get(env) == "1":
         if backend is None:
             saved: Any = recording
@@ -76,7 +75,12 @@ def expected_recording(name: str, fixture: Path, recording: dict, env: str, back
         fixture.parent.mkdir(exist_ok=True)
         fixture.write_text(json.dumps(saved, indent=1, sort_keys=True) + "\n")
     loaded = json.loads(fixture.read_text())
-    return translate(name, loaded if backend is None else loaded[backend])
+    return loaded if backend is None else loaded[backend]
+
+
+def expected_recording(name: str, fixture: Path, recording: dict, env: str, backend: str | None = None) -> dict:
+    loaded = raw_recording(fixture, recording, env, backend)
+    return loaded if name in EXACT_RECORDINGS else translate(name, loaded)
 
 
 def assert_as_recorded(recording: dict, expected: dict) -> None:

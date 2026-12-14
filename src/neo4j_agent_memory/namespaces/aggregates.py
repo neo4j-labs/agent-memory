@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
+from bisect import insort
+from dataclasses import dataclass, field
+from heapq import nsmallest
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Iterable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Iterable
 from zoneinfo import ZoneInfo
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.context import excerpt
 from neo4j_agent_memory.errors import VisibilityError
 from neo4j_agent_memory.models import AgentStats, DayPoint, Marker, RunObservation, RunSummary, ToolGap, ToolUsage, UnmetCriterion
 from neo4j_agent_memory.namespaces._args import _aware, _text_arg
+from neo4j_agent_memory.namespaces._run_read import RunPage, select_runs, user_reads
 from neo4j_agent_memory.namespaces.agents import workspace
 from neo4j_agent_memory.queries import Workbench
 from neo4j_agent_memory.scope import Scope
@@ -93,23 +98,87 @@ def _empty(output: str | None, keys: tuple[str, ...]) -> bool:
     return result == ""
 
 
+_PAGE_SIZE = 128
+_GAP_EXCERPTS = 20
+
+
+@dataclass
+class _Usage:
+    calls: int = 0
+    failed: int = 0
+    duration_total: float = 0
+    durations: int = 0
+    expected: bool = True
+
+
+async def _entity_overlap(memory: Memory, base: dict[str, set[str]], terms: set[str]) -> dict[str, tuple[int, int]]:
+    """Compute exact token counts without holding a run's entity vocabulary in memory."""
+    from contextlib import closing
+    import sqlite3
+
+    from neo4j_agent_memory.write.linking import tokens
+
+    after_run = after_name = ""
+    with closing(sqlite3.connect("")) as distinct:
+        distinct.execute("PRAGMA cache_size=-512")
+        distinct.execute("CREATE TABLE word (run TEXT, term TEXT, PRIMARY KEY (run, term)) WITHOUT ROWID")
+        distinct.execute("CREATE TABLE query_term (term TEXT PRIMARY KEY) WITHOUT ROWID")
+        distinct.executemany("INSERT INTO query_term VALUES (?)", ((term,) for term in terms))
+        distinct.executemany("INSERT OR IGNORE INTO word VALUES (?,?)",
+                             ((run, term) for run, words in base.items() for term in words))
+        while True:
+            rows = await memory._read(
+                "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
+                "(e:Entity {space:'org:'}) WHERE m.space=c.space "
+                "AND (c.id > $run OR (c.id=$run AND e.name > $name)) "
+                "RETURN DISTINCT c.id AS runId, e.name AS name ORDER BY runId, name LIMIT $limit",
+                {"ids": list(base), "run": after_run, "name": after_name, "limit": _PAGE_SIZE},
+            )
+            if not rows:
+                break
+            distinct.executemany("INSERT OR IGNORE INTO word VALUES (?,?)",
+                                 ((row["runId"], term) for row in rows for term in tokens(row["name"])))
+            after_run, after_name = rows[-1]["runId"], rows[-1]["name"]
+        return {run: (overlap, n) for run, overlap, n in distinct.execute(
+            "SELECT w.run, count(q.term), count(*) FROM word AS w "
+            "LEFT JOIN query_term AS q ON q.term = w.term GROUP BY w.run"
+        )}
+
+
+@dataclass
+class _Gap:
+    statuses: Counter = field(default_factory=Counter)
+    empty: int = 0
+    runs: set[str] = field(default_factory=set)
+    excerpts: list[tuple[str, str, str]] = field(default_factory=list)
+
+    def example(self, run_id: str, call_id: str, output: str) -> None:
+        example = (run_id, call_id, excerpt(output, 240, ())[0])
+        if len(self.excerpts) < _GAP_EXCERPTS or example < self.excerpts[-1]:
+            insort(self.excerpts, example)
+            if len(self.excerpts) > _GAP_EXCERPTS:
+                self.excerpts.pop()
+
+
 class RunAggregates:
     """Methods of the runs namespace sharing the same selection and denominators."""
 
     _m: Memory
 
     async def _runs(self, scope: Scope, agent_id: str | None, *, text: bool = False) -> list[RunSummary]:
-        from neo4j_agent_memory.namespaces.runs import _select, _summaries
+        from neo4j_agent_memory.namespaces.runs import _summaries
 
         agent = target(scope, agent_id)
-        rows = await _select(self._m, scope, agent_id=agent, aggregate=True, text_only=text)
-        return await _summaries(self._m, scope, rows)
+        selection = await select_runs(self._m, scope, agent_id=agent, aggregate=True, text_only=text)
+        return await _summaries(self._m, scope, selection.rows)
 
+    @local_read
     async def stats(self, scope: Scope, *, agent_id: str | None = None) -> AgentStats:
         """Count all runs. Success rate covers completed runs with a known outcome."""
         runs = await self._runs(scope, agent_id)
         return measure(runs, await failures(self._m, runs))
 
+    @local_read
     async def daily(self, scope: Scope, days: int, tz: str, window: int | None = None,
                     *, agent_id: str | None = None) -> list[DayPoint]:
         """Calendar days, oldest first. The trailing rate includes days before the displayed range."""
@@ -143,17 +212,17 @@ class RunAggregates:
                                        successes / known if known else None))
         return points
 
+    @local_read
     async def markers(self, scope: Scope, *, agent_id: str | None = None) -> list[Marker]:
         """The publication, ontology and criteria milestones on an agent's timeline."""
-        from neo4j_agent_memory.namespaces.runs import _user_reads
-
-        _user_reads(scope, numbers=True)
+        user_reads(scope, numbers=True)
         agent = target(scope, agent_id)
         rows = await self._m._read(
             "MATCH (m:Marker) WHERE $agentId IS NULL OR m.agentId = $agentId "
             "RETURN properties(m) AS marker ORDER BY m.at, m.id", {"agentId": agent})
         return [Marker(m["id"], m["agentId"], m["kind"], m["label"], m["at"]) for m in (r["marker"] for r in rows)]
 
+    @local_unsupported
     async def add_marker(self, scope: Scope, kind: str, label: str, at: datetime,
                          *, agent_id: str | None = None) -> Marker:
         """Record a publication or ontology activation. Criteria updates write their own markers."""
@@ -170,53 +239,91 @@ class RunAggregates:
         await self._m._write_metadata([(Workbench.MARKER, {"id": marker.id, "props": props})])
         return marker
 
-    async def _calls(self, scope: Scope, agent_id: str | None) -> dict[str, list[dict]]:
-        from neo4j_agent_memory.namespaces.runs import _user_reads
+    async def _run_pages(self, scope: Scope, agent_id: str | None, *, text: bool = False) -> AsyncIterator[list[dict]]:
+        agent = target(scope, agent_id)
+        after = None
+        while True:
+            selection = await select_runs(self._m, scope, RunPage(_PAGE_SIZE, after),
+                                          agent_id=agent, aggregate=True, text_only=text)
+            if selection.rows:
+                yield selection.rows
+            if selection.next_cursor is None:
+                return
+            after = selection.next_cursor
 
-        runs = await self._runs(scope, agent_id)
-        users = _user_reads(scope, numbers=True)
-        groups = defaultdict(list)
-        for row in await self._m._read(
-            _CALLS + "RETURN c.id AS runId, c.userId AS userId, coalesce(c.agentId, '') AS agent, "
-            "t.toolName AS name, t.output AS output, t.status AS status, t.durationMs AS duration "
-            "ORDER BY name, runId, t.id", {"ids": [r.id for r in runs]},
-        ):
-            row["text"] = users.get(row["userId"], users.get("*")) != "numbers"
-            groups[row["name"]].append(row)
-        return groups
-
+    @local_read
     async def tool_usage(self, scope: Scope, *, agent_id: str | None = None) -> list[ToolUsage]:
         """Count every non-success status as failed, including pending and cancelled calls."""
-        groups = await self._calls(scope, agent_id)
-        agents = {t["agent"] for group in groups.values() for t in group if t["agent"]}
-        rows = await self._m._read("UNWIND $ids AS id MATCH (a:Agent {id: id}) "
-                                   "RETURN a.id AS id, a.expectedTools AS tools", {"ids": sorted(agents)})
-        expected = {row["id"]: row["tools"] or [] for row in rows}
-        result = []
-        for name, calls in groups.items():
-            failed = sum(t["status"] != "success" for t in calls)
-            planned = all(not t["agent"] or name in expected.get(t["agent"], ()) for t in calls)
-            result.append(ToolUsage(name, len(calls), failed, failed / len(calls),
-                                    mean(t["duration"] for t in calls), planned))
-        return result
+        groups: dict[str, _Usage] = defaultdict(_Usage)
+        async for page in self._run_pages(scope, agent_id):
+            rows = await self._m._read(
+                _CALLS + "OPTIONAL MATCH (a:Agent {id:c.agentId}) RETURN t.toolName AS name, count(t) AS calls, "
+                "sum(CASE WHEN t.status = 'success' THEN 0 ELSE 1 END) AS failed, "
+                "sum(t.durationMs) AS duration, count(t.durationMs) AS durations, "
+                "min(CASE WHEN coalesce(c.agentId,'')='' OR t.toolName IN coalesce(a.expectedTools,[]) "
+                "THEN 1 ELSE 0 END) AS expected", {"ids": [r["id"] for r in page]},
+            )
+            for row in rows:
+                usage = groups[row["name"]]
+                usage.calls += row["calls"]
+                usage.failed += row["failed"]
+                usage.duration_total += row["duration"] or 0
+                usage.durations += row["durations"]
+                usage.expected &= bool(row["expected"])
+        return [
+            ToolUsage(name, group.calls, group.failed, group.failed / group.calls,
+                      group.duration_total / group.durations if group.durations else None,
+                      group.expected)
+            for name, group in sorted(groups.items())
+        ]
 
+    async def _call_pages(self, ids: list[str]) -> AsyncIterator[list[dict]]:
+        run_id = call_id = ""
+        while True:
+            page = await self._m._read(
+                _CALLS + "AND (c.id > $run OR (c.id = $run AND t.id > $call)) "
+                "RETURN c.id AS runId, t.id AS id, c.userId AS userId, "
+                "t.toolName AS name, t.status AS status, t.output AS output "
+                "ORDER BY runId, id LIMIT $limit",
+                {"ids": ids, "run": run_id, "call": call_id, "limit": _PAGE_SIZE},
+            )
+            if page:
+                yield page
+            if len(page) < _PAGE_SIZE:
+                return
+            run_id, call_id = page[-1]["runId"], page[-1]["id"]
+
+    @local_read
     async def tool_gaps(self, scope: Scope, *, agent_id: str | None = None) -> list[ToolGap]:
-        """Diagnose problem tools and include short output excerpts only on a readable text grant."""
+        """Diagnose problem tools and include up to 20 short excerpts per tool on a readable text grant."""
+        users = user_reads(scope, numbers=True)
+        empty_keys = self._m.config.runs.empty_answer_keys
+        groups: dict[str, _Gap] = defaultdict(_Gap)
+        async for runs in self._run_pages(scope, agent_id):
+            async for page in self._call_pages([r["id"] for r in runs]):
+                for row in page:
+                    gap = groups[row["name"]]
+                    status, output = row["status"], row["output"]
+                    gap.statuses[status] += 1
+                    empty = status == "success" and _empty(output, empty_keys)
+                    if not empty and status not in ("failure", "error", "timeout"):
+                        continue
+                    gap.empty += empty
+                    gap.runs.add(row["runId"])
+                    if output is not None and users.get(row["userId"], users.get("*")) != "numbers":
+                        gap.example(row["runId"], row["id"], output)
         gaps = []
-        for name, calls in (await self._calls(scope, agent_id)).items():
-            statuses = Counter(t["status"] for t in calls)
-            failed, timeouts = statuses["failure"] + statuses["error"], statuses["timeout"]
-            problems = [t for t in calls if t["status"] in ("failure", "error", "timeout")
-                        or (t["status"] == "success" and _empty(t["output"], self._m.config.runs.empty_answer_keys))]
-            if problems:
-                empty = len(problems) - failed - timeouts
-                diagnosis = "missing_or_unspecific" if empty >= failed + timeouts else "unreliable"
-                gaps.append(ToolGap(name, statuses["success"], failed, timeouts, empty, diagnosis,
-                                    tuple(sorted({t["runId"] for t in problems})),
-                                    tuple(excerpt(t["output"], 240, ())[0] for t in problems
-                                          if t["text"] and t["output"] is not None)))
+        for name, gap in groups.items():
+            if not gap.runs:
+                continue
+            failed = gap.statuses["failure"] + gap.statuses["error"]
+            timeouts = gap.statuses["timeout"]
+            diagnosis = "missing_or_unspecific" if gap.empty >= failed + timeouts else "unreliable"
+            gaps.append(ToolGap(name, gap.statuses["success"], failed, timeouts, gap.empty, diagnosis,
+                                tuple(sorted(gap.runs)), tuple(text for _, _, text in gap.excerpts)))
         return sorted(gaps, key=lambda g: (-(g.failures + g.timeouts + g.empty_answers), g.name))
 
+    @local_read
     async def unmet_criteria(self, scope: Scope, *, agent_id: str | None = None) -> list[UnmetCriterion]:
         """Count a criterion only while its revision belongs to the run's current agent."""
         from neo4j_agent_memory.namespaces.verdicts import choose, history
@@ -236,6 +343,7 @@ class RunAggregates:
                         unmet[result.criterion].add(run.id)
         return [UnmetCriterion(k, len(v), tuple(sorted(v))) for k, v in sorted(unmet.items(), key=lambda p: (-len(p[1]), p[0]))]
 
+    @local_read
     async def step_vocabulary(self, scope: Scope, limit: int = 8, *, agent_id: str | None = None) -> list[tuple[str, int]]:
         """Most frequent recorded step actions."""
         check_count(limit, "limit")
@@ -245,6 +353,7 @@ class RunAggregates:
             "ORDER BY n DESC, action LIMIT $limit", {"ids": [r.id for r in runs], "limit": limit})
         return [(r["action"], r["n"]) for r in rows]
 
+    @local_read
     async def similar(self, scope: Scope, query: str, *, agent_id: str, k: int = 5) -> list[RunSummary]:
         """Rank task (or first user message), kind and workspace entity names by token overlap."""
         from neo4j_agent_memory.write.linking import tokens
@@ -252,22 +361,26 @@ class RunAggregates:
         check_count(k, "k")
         if not _text_arg(query, "query"):
             raise ValueError("query is required")
-        runs = await self._runs(scope, target(scope, agent_id, required=True), text=True)
-        entities = defaultdict(set)
-        if any(s.space == "org:" for s in readable(scope)):
-            for row in await self._m._read(
-                "UNWIND $ids AS id MATCH (c:Conversation {id: id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
-                "(e:Entity {space: 'org:'}) WHERE m.space = c.space RETURN c.id AS id, e.name AS name",
-                {"ids": [r.id for r in runs]}):
-                entities[row["id"]].update(tokens(row["name"]))
+        from neo4j_agent_memory.namespaces.runs import _summaries
+
+        agent = target(scope, agent_id, required=True)
         terms = set(tokens(query))
+        with_entities = any(s.space == "org:" for s in readable(scope))
+        best: list[tuple[float, str, RunSummary]] = []
 
-        def rank(run: RunSummary) -> tuple[float, str]:
-            words = set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) | entities[run.id]
-            return -len(terms & words) / max(1, len(terms | words)), run.id
+        async for page in self._run_pages(scope, agent, text=True):
+            runs = await _summaries(self._m, scope, page)
+            base = {run.id: set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) for run in runs}
+            counts = (await _entity_overlap(self._m, base, terms) if with_entities else
+                      {cid: (len(terms & words), len(words)) for cid, words in base.items()})
+            for run in runs:
+                overlap, vocabulary = counts.get(run.id, (0, 0))
+                score = -overlap / max(1, len(terms) + vocabulary - overlap)
+                best.append((score, run.id, run))
+            best = nsmallest(k, best, key=lambda item: item[:2])
+        return [run for _, _, run in best]
 
-        return sorted(runs, key=rank)[:k]
-
+    @local_read
     async def observations(self, scope: Scope, *, classify: bool = True,
                            agent_id: str | None = None) -> list[RunObservation]:
         """Classify observations by run outcome and effective verdict when requested."""

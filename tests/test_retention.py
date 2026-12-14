@@ -412,6 +412,97 @@ async def test_low_salience_demotes(store):
     assert found[lone] == ("demoted", "low_salience") and linked not in found and fresh not in found
 
 
+async def test_retention_preserves_retrievals_and_the_original_error_during_an_outage(store, monkeypatch):
+    import asyncio
+
+    from neo4j_agent_memory._forget import ErasureVersion
+    from neo4j_agent_memory.write.stage_run import StageRun
+
+    memory = memory_of(store, {**AGE, "retention.record_retrievals": True})
+    await memory.setup()
+    mid = await message(memory, "u", "Read before outage", LAST)
+    buffered = {"ids": {mid: (1, LAST)}, "reads": 1, "version": ErasureVersion()}
+    memory._retrievals = {"u": buffered}
+    step = W.RetentionStep(memory)
+    run = StageRun(memory, step, asyncio.Semaphore(1))
+
+    async def write_failure(*args, **kwargs):
+        raise RuntimeError("original retention write failure")
+
+    async def admission_failure(user):
+        raise ConnectionError("store unavailable")
+
+    monkeypatch.setattr(step, "_one", write_failure)
+    monkeypatch.setattr(run, "admits", admission_failure)
+    await step.run(run, None)
+    assert run.failed == ["user u: RuntimeError: original retention write failure"]
+    assert memory._retrievals == {"u": buffered}
+
+
+async def test_standalone_retention_cannot_commit_after_a_peer_erasure_without_a_buffer(store, monkeypatch):
+    from neo4j_agent_memory import engine
+
+    memory = memory_of(store, AGE)
+    peer = memory_of(store, AGE)
+    await memory.setup()
+    await message(memory, "u", "before erasure", LAST)
+    read = store.read
+    erased = False
+
+    async def erase_after_read(query, params):
+        nonlocal erased
+        rows = await read(query, params)
+        if query == Q.RETENTION_MESSAGES and not erased:
+            erased = True
+            await peer.forget(Scope("u"))
+        return rows
+
+    monkeypatch.setattr(store, "read", erase_after_read)
+    await engine.run_analysis(memory, "retention", Scope("u"))
+    assert erased
+    assert not await read("MATCH (p:PipelineMeta {id:'analysis:retention:u'}) RETURN p.id AS id", {})
+
+
+async def test_cancelled_retention_leaves_retrievals_with_the_in_flight_commit(store, monkeypatch):
+    import asyncio
+
+    from neo4j_agent_memory._forget import ErasureVersion
+    from neo4j_agent_memory.write.stage_run import StageRun
+
+    memory = memory_of(store, {**AGE, "retention.record_retrievals": True})
+    await memory.setup()
+    mid = await message(memory, "u", "read once", LAST)
+    memory._retrievals = {"u": {"ids": {mid: (1, LAST)}, "reads": 1, "version": ErasureVersion()}}
+    step = W.RetentionStep(memory)
+    run = StageRun(memory, step, asyncio.Semaphore(1))
+    original = run.write_for_user
+    entered, release, committed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        try:
+            return await original(*args, **kwargs)
+        finally:
+            committed.set()
+
+    monkeypatch.setattr(run, "write_for_user", delayed)
+    flushing = asyncio.create_task(step.run(run, None))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    flushing.cancel()
+    await asyncio.sleep(0)
+    flushing.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await flushing
+        assert memory._retrievals == {}
+    finally:
+        release.set()
+        await asyncio.wait_for(committed.wait(), timeout=5)
+    await step.run(StageRun(memory, step, asyncio.Semaphore(1)), None)
+    assert await store.read("MATCH (m:Message {id:$id}) RETURN m.retentionRetrievals AS n", {"id": mid}) == [{"n": 1}]
+
+
 async def test_retrievals_buffered_never_retrieved_and_refresh(store):
     values = {**REL, "retention.relevance_rules": ["never_retrieved"], "retention.record_retrievals": True,
               "retention.min_reads": 2, "retention.kinds": ["message"], "context.assemble": True}
@@ -477,7 +568,7 @@ async def test_retrievals_survive_a_lost_commit_only_when_the_user_remains(store
     successor = FlushLeases(peer)
     write = memory._write_for_user
 
-    async def interrupt(user, ops):
+    async def interrupt(user, ops, **kwargs):
         nonlocal now
         # The pending reads are already in this transaction's proposed counts.
         assert user == "u1" and not memory._retrievals
@@ -488,7 +579,7 @@ async def test_retrievals_survive_a_lost_commit_only_when_the_user_remains(store
             await memory.context("walrus", Scope(user))
         else:
             await peer.forget(Scope(user))
-        return await write(user, ops)
+        return await write(user, ops, **kwargs)
 
     try:
         with monkeypatch.context() as patch:

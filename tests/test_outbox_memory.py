@@ -8,8 +8,8 @@ from neo4j_agent_memory import Grant, NotFoundError, Scope
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.remote import Ack
 from support.recording import dump
-from test_outbox_push import RUN, pair
-from test_slices_export import NOW
+from support.sync_cases import RUN, pair
+from support.sync_cases import NOW
 
 
 async def test_full_journal_keeps_local_identifiers_timing_and_relationship_attribution(pair):
@@ -69,29 +69,36 @@ async def test_revision_of_offline_decision_preserves_the_exact_head_and_links(p
     assert previous.item.chosen == "bus"
 
 
-@pytest.mark.parametrize("removed", [False, True])
-async def test_links_follow_a_merge_but_not_a_deletion(pair, removed):
+async def _pending_links(pair):
     local, server, remote = pair
-    a = await server.long_term.add_entity(RUN, "Old", "Place")
-    b = await server.long_term.add_entity(RUN, "New", "Place")
-    c = await server.long_term.add_entity(RUN, "Close", "Place")
+    old = await server.long_term.add_entity(RUN, "Old", "Place")
+    close = await server.long_term.add_entity(RUN, "Close", "Place")
     await local.slices.pull(remote, users=["sam"])
-    await local.long_term.add_relationship(RUN, a.id, c.id, "NEAR")
-    decision = await local.reasoning.record_decision(RUN, chosen="walk", entities=[a.id])
-    if removed:
-        await server.forget_memory(RUN, a.identifier, reason="error")
-    else:
-        await server.long_term.merge_duplicate_entities(RUN, a.id, b.id)
+    await local.long_term.add_relationship(RUN, old.id, close.id, "NEAR")
+    decision = await local.reasoning.record_decision(RUN, chosen="walk", entities=[old.id])
+    return old, close, decision
+
+
+async def test_pending_links_follow_a_merge(pair):
+    local, server, remote = pair
+    old, close, decision = await _pending_links(pair)
+    survivor = await server.long_term.add_entity(RUN, "New", "Place")
+    await server.long_term.merge_duplicate_entities(RUN, old.id, survivor.id)
     report = await local.outbox.push(remote)
-    if removed:
-        assert (report.rejected, report.blocked) == (1, 1)
-        assert report.failures[0].error == "forgotten"
-        assert not await server.store.read("MATCH (:Entity)-[r]->(:Entity) RETURN r.id", {})
-    else:
-        assert report.applied == 2, report.failures
-        assert await server.store.read(
-            "MATCH (d:Decision {id:$d})-[:ABOUT]->(b:Entity {id:$b})-->(c:Entity {id:$c}) RETURN b.id AS id",
-            {"b": b.id, "c": c.id, "d": decision.id}) == [{"id": b.id}]
+    assert report.applied == 2, report.failures
+    assert await server.store.read(
+        "MATCH (d:Decision {id:$d})-[:ABOUT]->(b:Entity {id:$b})-->(c:Entity {id:$c}) RETURN b.id AS id",
+        {"b": survivor.id, "c": close.id, "d": decision.id}) == [{"id": survivor.id}]
+
+
+async def test_pending_links_do_not_follow_a_deletion(pair):
+    local, server, remote = pair
+    old, _, _ = await _pending_links(pair)
+    await server.forget_memory(RUN, old.identifier, reason="error")
+    report = await local.outbox.push(remote)
+    assert (report.rejected, report.blocked) == (1, 1)
+    assert report.failures[0].error == "forgotten"
+    assert not await server.store.read("MATCH (:Entity)-[r]->(:Entity) RETURN r.id", {})
 
 
 async def test_entity_revision_keeps_the_same_id_and_agent_contribution(pair):
@@ -233,3 +240,73 @@ async def test_blocking_by_trace_survives_request_boundaries_and_partial_retry(p
     await local.outbox.retry([start.id, complete.id])
     assert (await local.outbox.push(remote)).applied == 2
     assert await server.store.read("MATCH (t:ReasoningTrace) RETURN t.outcome AS result", {}) == [{"result": "done"}]
+
+
+async def test_expired_cache_retains_trace_dependencies_across_delivery_pages(pair, monkeypatch):
+    from neo4j_agent_memory.remote import Ack
+
+    local, _, remote = pair
+    info = await local.slices.pull(remote, users=["sam"])
+    local.config = local.config.with_values({"outbox.batch": 1})
+    trace = await local.reasoning.start_trace(RUN, "check")
+    step = await local.reasoning.add_step(RUN, trace.id)
+    await local.reasoning.complete_trace(RUN, trace.id, outcome="done")
+    await local.reasoning.record_tool_call(Scope("sam", agent_id="desk"), step.id, "check", {})
+    monkeypatch.setattr(local, "_clock", lambda: info.expires_at + timedelta(seconds=1))
+    delivered = []
+
+    async def push(batch):
+        [entry] = batch
+        delivered.append(entry.op)
+        if entry.op == "reasoning.complete_trace":
+            return [Ack(entry.id, "rejected", "invalid")]
+        return [Ack(entry.id, "applied")]
+
+    monkeypatch.setattr(remote, "push", push)
+    report = await local.outbox.push(remote)
+    assert (report.applied, report.rejected, report.blocked) == (2, 1, 1)
+    assert delivered == ["reasoning.start_trace", "reasoning.add_step", "reasoning.complete_trace"]
+    assert not await local.store.read("MATCH (s:AgentStep) RETURN s.id", {})
+
+
+async def test_oversized_entry_does_not_prevent_delivery_of_its_valid_prefix(pair, monkeypatch):
+    from neo4j_agent_memory import RemoteError
+    from neo4j_agent_memory import remote as protocol
+    from neo4j_agent_memory.remote import journal_json
+
+    local, server, remote = pair
+    await local.slices.pull(remote, users=["sam"])
+    await local.short_term.add_message(RUN, "user", "First")
+    await local.short_term.add_message(RUN, "user", "Second" * 100)
+    first, second = await entries(local, ["pending"])
+    monkeypatch.setattr(protocol, "MAX_REQUEST_BYTES", len(journal_json(first)) + 2)
+    with pytest.raises(RemoteError) as exc:
+        await local.outbox.push(remote)
+    assert exc.value.status == 413
+    assert [e.id for e in await entries(local, ["pending"])] == [second.id]
+    assert [m.content for m in (await server.short_term.get_conversation(RUN)).messages] == ["First"]
+
+
+async def test_oversized_blocked_operation_does_not_stop_unrelated_delivery(pair, monkeypatch):
+    from neo4j_agent_memory import remote as protocol
+
+    local, _, remote = pair
+    await local.slices.pull(remote, users=["sam"])
+    await local.short_term.add_message(RUN, "user", "First")
+    await local.short_term.add_message(RUN, "user", "Dependent" * 100)
+    independent = Scope("sam", "independent", agent_id=RUN.agent_id, team_id=RUN.team_id)
+    await local.short_term.add_message(independent, "user", "Independent")
+    first, blocked, later = await entries(local, ["pending"])
+    monkeypatch.setattr(protocol, "MAX_REQUEST_BYTES", len(protocol.journal_json(first)) + len(protocol.journal_json(later)) + 3)
+    sent = []
+
+    async def push(batch):
+        sent.extend(entry.id for entry in batch)
+        return [Ack(entry.id, "rejected", "forbidden") if entry.id == first.id else Ack(entry.id, "applied")
+                for entry in batch]
+
+    monkeypatch.setattr(remote, "push", push)
+    report = await local.outbox.push(remote)
+    assert sent == [first.id, later.id]
+    assert (report.applied, report.rejected, report.blocked) == (1, 1, 1)
+    assert [entry.id for entry in await entries(local, ["blocked"])] == [blocked.id]

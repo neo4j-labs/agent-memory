@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import keys, queries as Q
 from neo4j_agent_memory.namespaces.verdicts import choose, history
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX, erasure_id
 from neo4j_agent_memory.write.distill import speaker_reference
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory.write.reconcile_candidates import Item, Lane, Pair
@@ -80,7 +81,7 @@ async def _excluded(memory: Memory) -> set[str]:
     # A different worker can have started a bounded job even if this one
     # has single-transaction erasure configured.
     if memory._forget.batch_nodes is None:
-        return {r["id"].removeprefix("forget:") for r in await memory._read(Q.FORGET_JOBS, {})}
+        return {r["id"].removeprefix(ERASURE_PREFIX) for r in await memory._read(Q.FORGET_JOBS, {})}
     return await memory._forget.excluded_users()
 
 
@@ -99,7 +100,7 @@ async def _jobs(memory: Memory, users: set[str]) -> list[dict] | None:
     rows = await memory._read(
         "UNWIND $ids AS key OPTIONAL MATCH (j:PipelineMeta {id:key, workspaceId:''}) "
         "RETURN key AS id, j.erasedAt AS erasedAt, j.nextStatement AS pending "
-        "ORDER BY id", {"ids": ["forget:" + u for u in sorted(users)]})
+        "ORDER BY id", {"ids": [erasure_id(u) for u in sorted(users)]})
     if any(r["pending"] is not None for r in rows) or any(memory._forget.interrupted(u) for u in users):
         return None
     return rows
@@ -154,7 +155,7 @@ async def commit_many(memory: Memory, proposals: Sequence[dict], ops: Sequence[t
         return False
     async with AsyncExitStack() as stack:
         for user in sorted(users):
-            await stack.enter_async_context(memory._serial("forget:" + user))
+            await stack.enter_async_context(memory._serial(erasure_id(user)))
         jobs = await _jobs(memory, users) if users else []
         if jobs is None or users != await _all_owners(memory, groups):
             return False

@@ -6,24 +6,11 @@ from datetime import timedelta
 import pytest
 
 from neo4j_agent_memory import Grant, Principal, Scope, VisibilityError
-from neo4j_agent_memory.outbox import JournalEntry, apply
+from neo4j_agent_memory.outbox import apply
 from neo4j_agent_memory.remote import Ack
-from neo4j_agent_memory.spaces import grants_user_agent
 from support.recording import dump
-from test_slices_export import NOW, server
-
-AGENT = Principal("desk", "agent")
-GRANTS = grants_user_agent("sam", "desk")
-SCOPE = Scope("sam", "r", agent_id="desk")
-
-
-def event(i, op="short_term.add_message", cid="r", **args):
-    scope = dict(user_id="sam", conversation_id=cid, agent_id="desk", team_id=None, workspace_id=None)
-    if op == "short_term.add_message":
-        args = dict({"message_id": "m" + str(i), "content": "hello", "created_at": NOW.isoformat(),
-                     "role": "user"}, **args)
-    return JournalEntry(str(i), i, op, scope, args, NOW)
-
+from support.sync_cases import NOW, server
+from support.sync_cases import AGENT, GRANTS, SCOPE, event
 
 async def test_retry_and_real_times(store, config):
     m = await server(store, config)

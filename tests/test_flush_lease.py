@@ -116,7 +116,9 @@ async def test_superseded_worker_cannot_commit_and_keeps_successors_claim(store,
     assert await claim(new) is not None
     ops = [("CREATE (:Statement {id:'old-output', userId:'alice'})", {})]
     async with memory._forget.flush(old):
-        assert not await memory._write_for_user("alice", ops)
+        fence = old.fence("salience" if work == "analysis" else "distill", "alice",
+                          conversation=None if work == "analysis" else row["id"])
+        assert not await memory._write_for_user("alice", ops, fence=fence)
     await old.release()
     assert [r["holder"] for r in await active(store)] == [new.holder]
     assert await store.read("MATCH (n:Statement {id:'old-output'}) RETURN n.id AS id", {}) == []

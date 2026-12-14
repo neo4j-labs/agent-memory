@@ -5,7 +5,7 @@ import pytest
 from neo4j_agent_memory import LocalStoreError, Memory, Scope, engine, queries as Q
 from neo4j_agent_memory.stores import RelateStore
 from support.recording import dump
-from test_slices_export import A, NOW, server, session
+from support.sync_cases import A, NOW, server, session
 
 
 async def test_curated_group_transfers_only_the_owner_and_is_read_only_in_a_cache(store, config, tmp_path):

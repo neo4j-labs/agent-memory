@@ -1,6 +1,5 @@
 """Server-side selection uses the session's actual grants."""
 
-from datetime import datetime, timezone
 
 import pytest
 
@@ -8,34 +7,7 @@ from neo4j_agent_memory import Grant, Memory, Principal, Scope, SessionContext, 
 from neo4j_agent_memory._slice_format import read
 from neo4j_agent_memory.slices import SliceBudget, read_info
 from neo4j_agent_memory.spaces import grants_user_agent
-
-NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
-A = Scope("sam", "run-a", agent_id="desk", team_id="red")
-
-
-def session(memory, grants=None):
-    grants = grants if grants is not None else grants_user_agent("sam", "desk", "red")
-    return memory.session(SessionContext("pull", "", "desk", memory.origin, Principal("desk", "agent"), grants))
-
-
-async def server(store, config, *, clock=lambda: NOW):
-    memory = Memory(store, config=config.with_values({"agents.enabled": True}), clock=clock)
-    await memory.setup()
-    return memory
-
-
-async def seed(memory):
-    scopes = [A, Scope("lee", "run-b", agent_id="desk", team_id="blue"),
-              Scope("sam", "run-c", agent_id="other")]
-    for scope in scopes:
-        cid = scope.conversation_id
-        await memory.remember(scope, [{"id": "m-" + cid, "role": "user", "content": "message " + cid}])
-        await memory.long_term.add_fact(scope, "fact", "for", cid, level="agent")
-        await memory.long_term.add_preference(scope, "color", "green " + cid)
-        if scope.team_id:
-            await memory.long_term.add_fact(scope, "team", "name", scope.team_id, level="team")
-    return await memory.long_term.add_entity(A, "Acme", "organization")
-
+from support.sync_cases import A, NOW, seed, server, session
 
 async def test_export_selects_only_readable_spaces(store, config, tmp_path):
     memory = await server(store, config)
@@ -176,7 +148,9 @@ def test_slice_vocabulary_tracks_schema():
 
     graph = Path(__file__).parents[1] / "docs/modules/ROOT/attachments/graph-schema.json"
     data = json.loads(graph.read_text())
-    excluded = {"syncState", "sliceId", "pulledAt", "journalId", "priorSpace", "pendingLinks"}
+    from neo4j_agent_memory._slice_format import RESERVED
+
+    excluded = RESERVED
     for group, allowed in (("labels", LABELS), ("relationshipTypes", RELATIONSHIPS)):
         for item in data[group]:
             if item["name"] in allowed:
@@ -287,14 +261,13 @@ async def test_user_erasure_during_selection_never_publishes_stale_bytes(store, 
 
 
 async def test_published_skill_does_not_export_private_grounding(store, config, tmp_path):
-    from test_skills_namespace import finish, run, setup
+    from support.skill_scenarios import draft_skill
     from neo4j_agent_memory.stores import RelateStore
 
-    memory = await setup(store, config)
-    owner, workspace = Scope.agent("a"), Scope.workspace()
-    trace_ids = [await run(memory, cid) for cid in ("private-first", "private-second")]
-    job = await memory.skills.distill(owner, conversation_ids=["private-first", "private-second"])
-    skill = await finish(memory, owner, job)
+    memory, skill, trace_ids = await draft_skill(
+        store, config, agent="a", conversations=("private-first", "private-second"),
+    )
+    workspace = Scope.workspace()
     context = SessionContext("export", "", "a", memory.origin, Principal("a", "agent"),
                              grants_user_agent("unrelated", "a"))
     export = memory.session(context).slices.export

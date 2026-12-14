@@ -6063,7 +6063,7 @@ async def memory.runs.tool_gaps(
 ) -> list[ToolGap]
 ----
 
-Finds failed calls, timeouts and empty answers.
+Finds failed calls, timeouts and empty answers. It returns up to 20 excerpts per tool.
 
 A coroutine: call it with `await`.
 
@@ -7064,6 +7064,9 @@ A coroutine: call it with `await`.
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local record or the incoming slice failed validation.
 
+|xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
+|One journal entry exceeds the transfer byte limit, or the transport refuses the push or pull.
+
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
 |Set up the receiving store before applying a slice.
 
@@ -7246,6 +7249,9 @@ A coroutine: call it with `await`.
 
 |xref:reference/errors.adoc#api-localstoreerror[`LocalStoreError`]
 |The local store contains conflicting slice records.
+
+|xref:reference/errors.adoc#api-remoteerror[`RemoteError`]
+|One journal entry exceeds the transfer byte limit, or the transport refuses delivery.
 
 |xref:reference/errors.adoc#api-scopeerror[`ScopeError`]
 |The remote has a different origin or agent, or returned invalid acknowledgements.

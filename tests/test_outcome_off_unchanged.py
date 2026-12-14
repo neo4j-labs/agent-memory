@@ -10,9 +10,7 @@ recording (`_judge_by_hand`), with the property names the stage writes, so the s
 reads past them too. Do not rewrite the recording to make this test pass: a difference is a change
 in what the library does with the stage off. Every model is a scripted fake; none is called.
 
-The statements a later change replaced are expected in their current form through the one
-translation table, `tests/support/recording_compatibility.py`; every result must still be what
-was recorded."""
+The recording includes the complete summary and distill statement sequences."""
 
 from __future__ import annotations
 
@@ -29,7 +27,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
 from support.recording_flush import before_leases, stage_claims
-from support.recording_compatibility import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded, raw_recording
 
 pytestmark = pytest.mark.w0_exit
 
@@ -144,10 +142,13 @@ def _requests(model: ScriptedLLM) -> list[Any]:
 
 async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     import neo4j_agent_memory.keys as keys_module
+    from neo4j_agent_memory.write import summarize
 
     counter = iter(range(10000))
     monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):04d}")
+    generations = iter(range(1000))
+    monkeypatch.setattr(summarize, "new_id", lambda: f"generation-{next(generations):04d}")
     ticks = iter(range(100000))
 
     def clock() -> datetime:
@@ -229,8 +230,7 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
 
 async def test_with_the_outcome_stage_off_everything_is_byte_identical_to_the_recording(store, monkeypatch):
     recording = await record(store, monkeypatch)
-    backend = type(store).__name__
-    expected = expected_recording("outcome_off", FIXTURE, recording, "NAM_RECORD_OUTCOME_FIXTURE", backend)
+    expected = raw_recording(FIXTURE, recording, "NAM_RECORD_OUTCOME_FIXTURE", type(store).__name__)
     assert_as_recorded(recording, expected)
     # The script exercises what it claims: model calls were made, and every kind of trace line shown.
     assert expected["flush-stages"]["requests"]

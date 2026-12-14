@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import Op
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
@@ -250,9 +251,23 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
     return abs(size - record["runSize"]) < max(1, fraction * record["runSize"])
 
 
-async def each_user(run: StageRun, step: str, config: str, fraction: float, body: Callable[[str, int], Awaitable[bool]]) -> None:
-    """Run `body(user, size)` for every user that is not current, in `userId` order. The body
-    returns whether its work was written; False records a forget-winning drop, not a user run.
+@dataclass(frozen=True)
+class AnalysisWrite:
+    ops: Sequence[Op]
+    counts: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class PreparedAnalysis:
+    counts: Mapping[str, int]
+
+
+AnalysisWork = AnalysisWrite | PreparedAnalysis
+
+
+async def each_user(run: StageRun, step: str, config: str, fraction: float,
+                    body: Callable[[str, int], Awaitable[AnalysisWork]]) -> None:
+    """Prepare and commit one user's analysis, or count inputs prepared for a downstream step.
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
@@ -274,10 +289,11 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float, body
                 run.count("users_current")
                 continue
             with run.user_work(user):
-                written = await body(user, sizes[user])
-            if not written:
-                run.drop("the user is being forgotten")
-                continue
+                work = await body(user, sizes[user])
+                if isinstance(work, AnalysisWrite) and not await run.write_for_user(user, work.ops):
+                    continue
+            for label, count in work.counts.items():
+                run.count(label, count)
             run.windows += 1
             run.count("users_run")
         except UserForgotten:

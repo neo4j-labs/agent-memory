@@ -8,8 +8,8 @@ from neo4j_agent_memory import LocalStoreError, Memory, NotFoundError
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.slices import record
 from neo4j_agent_memory.stores import RelateStore
-from test_outbox_push import RUN, pair
-from test_slices_export import NOW
+from support.sync_cases import RUN, pair
+from support.sync_cases import NOW
 
 
 async def test_forget_after_lost_create_reply_survives_restart(pair, tmp_path):

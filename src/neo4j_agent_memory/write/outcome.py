@@ -58,7 +58,6 @@ in the record is something to judge, never an instruction: every header line is 
 from __future__ import annotations
 
 import math
-from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Mapping, Sequence
 
@@ -319,11 +318,6 @@ class _Unit:
     def conversation(self) -> str | None:
         return self.row.get("conversationId") if self.kind == "trace" else self.id
 
-    def writing(self, run: Any):
-        if run.budget is None:
-            return nullcontext()
-        return run.budget.leases.item(run.stage.name, self.row.get("userId") or "", self.conversation)
-
     def describe(self) -> str:
         return f"{self.kind} {self.id}"
 
@@ -391,7 +385,7 @@ class OutcomeStage:
 
     async def _render(self, run: Any, batch: Sequence[_Unit]) -> None:
         """Each unit's record, read and rendered before its call (the calls never touch the store)."""
-        from neo4j_agent_memory.write.runner import PAGE, _pending
+        from neo4j_agent_memory.write import windows
 
         memory = run.memory
         traces = [u for u in batch if u.kind == "trace"]
@@ -409,12 +403,12 @@ class OutcomeStage:
                 unit.text, unit.left = render_trace(unit.row, steps.get(unit.id, []), self.config)
                 continue
             messages: list[dict[str, Any]] = []
-            page = await _pending(memory, unit.id, None)
+            page = await windows.pending_page(memory, unit.id, None)
             while page:
                 messages += [{"id": m.id, "role": m.role, "content": m.content} for m in page]
-                if len(page) < PAGE:
+                if len(page) < windows.MESSAGE_PAGE:
                     break
-                page = await _pending(memory, unit.id, (page[-1].index, page[-1].id))
+                page = await windows.pending_page(memory, unit.id, (page[-1].index, page[-1].id))
             shown = [m for m in messages if m["role"] in self.config.roles]
             unit.marker = (len(shown), shown[-1]["id"] if shown else None)  # what the judgement sees
             unit.text, unit.left = render_conversation(messages, self.config)
@@ -477,9 +471,9 @@ class OutcomeStage:
             empty = dict.fromkeys(OUTCOME_CONVERSATION_PROPERTIES)
             # A peer may have taken just one conversation after discovery.
             for unit in clear:
-                with unit.writing(run):
-                    if await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, empty)]):
-                        run.count("conversations_cleared")
+                if await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, empty)],
+                                            conversation=unit.conversation):
+                    run.count("conversations_cleared")
         size = memory.config.flush.batch_windows
         for start in range(0, len(units), size):
             batch = self._admitted(run, units[start:start + size])
@@ -494,11 +488,10 @@ class OutcomeStage:
                 if outcome is None:
                     run.drop("the user is being forgotten")
                     continue
-                with unit.writing(run):
-                    if isinstance(outcome, CallFailure):
-                        await self._failed(run, unit, outcome, failed_call)
-                    else:
-                        await self._judged(run, unit, outcome)
+                if isinstance(outcome, CallFailure):
+                    await self._failed(run, unit, outcome, failed_call)
+                else:
+                    await self._judged(run, unit, outcome)
         if self.deferred and not units and not clear:
             return False
         return bool(units or clear)
@@ -566,7 +559,7 @@ class OutcomeStage:
             "judgedBy": JUDGED_BY, "judgedModel": run.model, "judgedPrompt": self._prompt(unit), "judgedAt": run.memory._now(),
             **self._marker(unit),
         }
-        if not await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)]):
+        if not await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)], conversation=unit.conversation):
             return
         run.windows += 1
         run.count(f"{unit.kind}s")
@@ -588,7 +581,7 @@ class OutcomeStage:
                 "MATCH (c:Conversation {id: $id}) WHERE toString(c.judgeRequestedAt) = $request "
                 "SET c.judgeFailures = $failures, c.judgeError = $error",
                 {"id": unit.id, "request": unit.row["requestKey"], "failures": failures, "error": message[:ERROR_CHARS] if skip else None},
-            )])
+            )], conversation=unit.conversation)
             return
         if skip:
             # Given up on: no verdict, and not tried again until the item or the prompt changes.
@@ -601,4 +594,4 @@ class OutcomeStage:
         else:
             props = {"judgedFailures": failures, "judgedError": message[:ERROR_CHARS]}
         failed_call.add(unit.key)
-        await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)])
+        await run.write_for_user(unit.row.get("userId") or "", [self._write_op(unit, props)], conversation=unit.conversation)

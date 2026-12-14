@@ -2,12 +2,12 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-label-count: 36
-:schema-written-label-count: 36
+:schema-label-count: 37
+:schema-written-label-count: 37
 :schema-relationship-type-count: 54
 :schema-index-count: 72
-:schema-constraint-count: 50
-:schema-statement-count: 122
+:schema-constraint-count: 54
+:schema-statement-count: 126
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -161,6 +161,10 @@
 |A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids.
 |When curation finds eligible memories. Review and erasure update the record.
 
+|<<schema-label-writeguardabort,`WriteGuardAbort`>>
+|An internal label used to abort a write when a transaction guard refuses it.
+|A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.
+
 |===
 // end::labels[]
 
@@ -235,6 +239,11 @@ Written: On first use of a scope's conversation, by `remember()`, `short_term.ad
 |INTEGER
 |when recorded
 |Total message tokens.
+
+|`summaryInputs`
+|INTEGER
+|after summary changes
+|Version checked when committing reflection provenance or deleting a message and its derived summaries.
 
 |`summarizeRequestedAt`
 |ZONED DATETIME
@@ -827,6 +836,41 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`unitState`
+|STRING
+|during a resumable summary unit
+|Internal state for resuming observation reconciliation or conversation reflection.
+
+|`eraseGeneration`
+|INTEGER
+|after a whole-partition erasure starts
+|Generation that fences erasure recovery and writes admitted before erasure.
+
+|`erasePage`
+|INTEGER
+|while batched erasure is pending
+|Version that binds page selection to its guarded deletion, audit evidence, and progress update.
+
+|`eraseRequestedAt`
+|ZONED DATETIME
+|while a whole-partition erasure is pending
+|Time of the original erasure request.
+
+|`eraseRequestedReason`
+|STRING
+|while a whole-partition erasure is pending
+|The original reason code carried into recovery.
+
+|`eraseRequestedBy`
+|STRING
+|while an erasure with known requester is pending
+|The original requester, retained through recovery.
+
+|`eraseRequestedByKind`
+|STRING
+|while an erasure with known requester kind is pending
+|The kind of requester retained through recovery.
 
 |`sliceId`
 |STRING
@@ -1483,6 +1527,16 @@ Written: By the summarize stage while `summarize.enabled` is on.
 |===
 |Property |Type |Present |What it holds
 
+|`summaryInputVersion`
+|INTEGER
+|after the observation text changes
+|Conversation version when this observation’s text was written.
+
+|`summaryGeneration`
+|STRING
+|on core observations reconciled by the summary stage
+|Internal generation used to remove stale observations when a summary rebuild finishes.
+
 |`curated`
 |BOOLEAN
 |on curated items
@@ -1680,6 +1734,11 @@ Written: By the summarize stage while `summarize.enabled` is on; user-level refl
 [cols="3,2,3,6",options="header"]
 |===
 |Property |Type |Present |What it holds
+
+|`summaryInputVersion`
+|INTEGER
+|on new conversation reflections
+|Conversation version when the reflection’s observation provenance was assembled.
 
 |`curated`
 |BOOLEAN
@@ -4126,6 +4185,21 @@ Written: In the same transaction as a local operation with the outbox enabled.
 |during delivery or after a lost reply
 |The operation may have reached the server. A local forget must account for possible delivery.
 
+|`stepId`
+|STRING
+|on a step operation
+|Local dependency lookup key for the step.
+
+|`traceId`
+|STRING
+|on a step operation or a tool call with a known trace
+|Trace dependency retained with the journal entry during cache expiry.
+
+|`runProjection`
+|STRING
+|on a run's latest acknowledged journal edit
+|JSON projection of acknowledged run fields used during delivery recovery.
+
 |===
 
 [#schema-label-proposal]
@@ -4283,6 +4357,39 @@ Written: When curation finds eligible memories. Review and erasure update the re
 |STRING
 |when applicable
 |Previous promotion needed to restore a team item.
+
+|===
+
+[#schema-label-writeguardabort]
+=== `WriteGuardAbort`
+
+An internal label used to abort a write when a transaction guard refuses it.
+
+Written: A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|during a refused transaction
+|The reserved refusal key checked by the uniqueness constraint.
+
+|`second`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for the second refusal reason.
+
+|`third`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for the third refusal reason.
+
+|`invalid`
+|STRING
+|during a refused transaction
+|Reserved uniqueness key for an invalid guard result.
 
 |===
 
@@ -5568,6 +5675,22 @@ A run selected when the set was created.
 |`memoryrevision_identifier_rev`
 |`MemoryRevision`
 |`identifier` and `rev` together
+
+|`write_guard_abort_key`
+|`WriteGuardAbort`
+|`id`
+
+|`write_guard_abort_second_key`
+|`WriteGuardAbort`
+|`second`
+
+|`write_guard_abort_third_key`
+|`WriteGuardAbort`
+|`third`
+
+|`write_guard_abort_invalid_key`
+|`WriteGuardAbort`
+|`invalid`
 
 |===
 // end::constraints[]

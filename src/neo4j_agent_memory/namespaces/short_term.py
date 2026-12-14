@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
+from neo4j_agent_memory._local_policy import (
+    ArgumentTarget, GeneratedFields, check_message, local_messages, local_read, local_unsupported, local_write,
+)
 from neo4j_agent_memory import config, keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
@@ -76,6 +79,7 @@ class ShortTermMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_write(defaults=GeneratedFields(id="message_id", time="created_at"), target=ArgumentTarget("Message", "message_id"), check=check_message)
     async def add_message(
         self,
         scope: Scope,
@@ -100,6 +104,7 @@ class ShortTermMemory:
         message = _new_message(role, content, metadata, created_at, message_id, "message_id", after_step_id, token_count)
         return (await self._add(scope, conversation_id, [message], session_id))[0]
 
+    @local_messages
     async def add_messages(
         self, scope: Scope, messages: Sequence[Mapping[str, Any]], *, session_id: str | None = None
     ) -> list[Message]:
@@ -111,6 +116,10 @@ class ShortTermMemory:
         messages are embedded), naming the clashing ids. A message re-sent with the same id in the
         same conversation keeps its place and processing status and has its content and metadata
         replaced; within one batch, the last message with an id is the one stored."""
+        return await self._add_messages(scope, messages, session_id)
+
+    async def _add_messages(self, scope: Scope, messages: Sequence[Mapping[str, Any]],
+                            session_id: str | None = None) -> list[Message]:
         conversation_id = self._target(scope)
         return await self._add(scope, conversation_id, [_message_of(m) for m in messages], session_id)
 
@@ -188,6 +197,7 @@ class ShortTermMemory:
             clashing = [i for i in dict.fromkeys(ids) if i in elsewhere]
             raise ScopeError(f"messages {clashing} belong to another conversation or scope; nothing was written")
 
+    @local_read
     async def get_conversation(self, scope: Scope, *, limit: int | None = None) -> Conversation | None:
         """The scope's conversation with its messages in order, or None.
         With `limit`, the most recent `limit` messages."""
@@ -205,6 +215,7 @@ class ShortTermMemory:
         judged = await self._judgements([rows[0]["id"]])
         return Conversation.from_row(rows[0], tuple(Message.from_row(row) for row in messages), judged.get(rows[0]["id"]))
 
+    @local_read
     async def list_sessions(self, scope: Scope, *, limit: int = 100) -> list[Conversation]:
         """The user's conversations, newest first, with message counts and no messages. The
         scope's conversation is ignored: every conversation of the scope's user is listed."""
@@ -229,11 +240,13 @@ class ShortTermMemory:
                     result.setdefault(cid, {})["effectiveVerdict"] = verdict.value
         return result
 
+    @local_read
     async def search_messages(
         self, scope: Scope, query: str, *, limit: int = 10, threshold: float | None = None
     ) -> SearchResult:
         return await self._m._search("message", query, scope, limit=limit, threshold=threshold)
 
+    @local_write(deletes=True)
     async def delete_message(self, scope: Scope, message_id: str, *, reason: str = "user_request", by: str | None = None) -> bool:
         """Delete one of the scope's messages and what was derived only from it; True if the
         message existed in the scope and is now deleted, False (and nothing sent) otherwise.
@@ -245,8 +258,8 @@ class ShortTermMemory:
         (ADR 0078 rejected) with their `mentionCount` recounted, its id leaves the relations'
         `sourceMessages`, `validUntil` and retention's superseded states are repaired, the stage
         cursors' counts are corrected, and the user's analysis records go so that the next flush
-        computes the graph analytics again. One fixed list of statements
-        (`queries.delete_message_statements`), in one transaction, under the flush lock.
+        computes the graph analytics again. The deletion and any reflection input version
+        update share a transaction under the flush lock.
 
         It is not an erasure of what the message said: an entity's description and aliases, a
         relation (kept with an empty `sourceMessages` when this was its only source), and an item
@@ -254,20 +267,30 @@ class ShortTermMemory:
         self._m._writable()
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
+        from neo4j_agent_memory._write_batch import CommitCondition, WriteOutcome
         forgetting.actor(scope, by, reason)
-        params: dict[str, Any] = {**scope.params(), "messageId": message_id}
+        find_params: dict[str, Any] = {**scope.params(), "messageId": message_id}
         async with self._m._flush_lock(), self._m._scoped_write(scope) as commit:
-            found = await self._m._read(Q.DELETE_MESSAGE_FIND, params)
-            if not found:
-                return False
-            context = await forgetting.deletion_context(self._m, scope, reason, by)
-            row = found[0]
-            params = {**params, "conversationId": row["conversationId"], "messageIndex": row["index"],
-                      "conversationFound": True, **await self._drawn_summaries(scope, row)}
-            ops = [(statement, params) for statement in Q.delete_message_statements(scope)]
-            batches = await across_levels(self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]))
-            extra = [op for batch in batches for op in batch]
-            await commit(extra + ops + await forgetting.transaction_records(self._m, ops, context))
+            while True:
+                found = await self._m._read(Q.DELETE_MESSAGE_FIND, find_params)
+                if not found:
+                    return False
+                context = await forgetting.deletion_context(self._m, scope, reason, by)
+                row = found[0]
+                params = {**find_params, "conversationId": row["conversationId"], "messageIndex": row["index"],
+                          "conversationFound": True, **await self._drawn_summaries(scope, row)}
+                batches = await across_levels(
+                    self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]),
+                )
+                ops = await forgetting.message_deletion(
+                    self._m, scope, params, context, [op for batch in batches for op in batch],
+                    touch_inputs=bool(row["summarySources"]),
+                )
+                condition = (CommitCondition((Q.REFLECTION_INPUT_GUARD, {
+                    "conversationId": row["conversationId"], "inputVersion": row["inputVersion"], "sliceId": row["slice"],
+                }), WriteOutcome.PRECONDITION_FAILED) if row["inputVersion"] is not None else None)
+                if await commit(ops, condition=condition):
+                    break
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)
@@ -301,6 +324,7 @@ class ShortTermMemory:
         return {"drawnObservations": observations, "drawnReflections": sorted(reflections),
                 "drawnUserReflections": sorted(user_reflections), "drawnSummaries": summaries}
 
+    @local_unsupported
     async def clear_session(self, scope: Scope) -> None:
         """Delete the scope's conversation and everything recorded in it."""
         _conversation(scope)

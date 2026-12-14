@@ -3,7 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import ConfigError
-from test_skills_namespace import A, W, finish, run, setup
+from support.skill_scenarios import A, W, finish, run, setup
 
 
 def test_invalid_hook_and_identity(config):

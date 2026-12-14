@@ -15,16 +15,21 @@ no Graph Data Science; portable Cypher on both backends. Imported only while
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._forget import ErasureVersion
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import normalise_name
+from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.write import analyse
 
 if TYPE_CHECKING:
@@ -264,6 +269,54 @@ def check(memory: Memory) -> None:
                           "or leave the rule out")
 
 
+class _RetentionState(Enum):
+    CURRENT = "current"
+    DEFERRED = "deferred"
+
+
+_PENDING_COMMITS: set[asyncio.Task[WriteOutcome]] = set()
+
+
+def _commit_finished(task: asyncio.Task[WriteOutcome]) -> None:
+    _PENDING_COMMITS.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+@dataclass
+class _Reservation:
+    memory: Memory
+    user: str
+    entry: Mapping[str, Any] | None
+
+    def restore(self) -> None:
+        if self.entry is not None and not self.memory._forget.interrupted(self.user):
+            _merge_back(self.memory._retrievals, self.user, self.entry)
+        self.entry = None
+
+    async def commit(self, write: Callable[[], Awaitable[WriteOutcome]]) -> WriteOutcome:
+        entry, self.entry = self.entry, None
+        owner = _Reservation(self.memory, self.user, entry)
+
+        async def settle() -> WriteOutcome:
+            try:
+                outcome = await write()
+            except BaseException as error:
+                if not getattr(error, "committed", False):
+                    owner.restore()
+                raise
+            if outcome not in (WriteOutcome.COMMITTED, WriteOutcome.ERASED):
+                owner.restore()
+            return outcome
+
+        if entry is None:
+            return await write()
+        task = asyncio.create_task(settle())
+        _PENDING_COMMITS.add(task)
+        task.add_done_callback(_commit_finished)
+        return await asyncio.shield(task)
+
+
 class RetentionStep:
     """The runner's view of the step: no model, no embedding, no GDS (no `gds_value`)."""
 
@@ -299,36 +352,46 @@ class RetentionStep:
                      if self.config.reference == "clock" else None)
         selection = run.selection
         references = selection.query(Q.RETENTION_REFERENCES, Q.RETENTION_REFERENCES_IN_SCOPE)
-        users = {row["userId"]: row["reference"] for row in await memory._read(references, selection.params())
+        users = {row["userId"] for row in await memory._read(references, selection.params())
                  if isinstance(row["userId"], str) and row["userId"]}
         for user in sorted(users):
             if not run.checkpoint():
                 break
-            latest = users[user]
-            if not isinstance(latest, datetime):
-                run.count("users_without_time")
-                continue
-            if clock_ref is not None:
-                ref = clock_ref
-            else:
-                ref = min(latest, now)
-                if latest > now:
-                    run.count("users_future_reference")  # bounded by the clock
-            recorded = buffer.pop(user, None) if buffer is not None else None
+            reserved = _Reservation(memory, user, buffer.pop(user, None) if buffer is not None else None)
+            outcome: _RetentionState | WriteOutcome = _RetentionState.DEFERRED
             try:
-                wrote = await self._one(run, user, ref, fingerprint, recorded)
-            except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-                if recorded is not None and buffer is not None:
-                    _merge_back(buffer, user, recorded)
+                version = await memory._forget.version(user)
+                if version is None:
+                    outcome = WriteOutcome.ERASED
+                    continue
+                if reserved.entry is not None and reserved.entry["version"] != version:
+                    reserved.entry = None
+                params = selection.params() if selection.scope is not None else Scope(user).params()
+                reference = await memory._read(Q.RETENTION_REFERENCES_IN_SCOPE, params)
+                latest = reference[0]["reference"] if reference else None
+                if not isinstance(latest, datetime):
+                    run.count("users_without_time")
+                    continue
+                if clock_ref is None and latest > now:
+                    run.count("users_future_reference")
+                outcome = await self._one(run, user, clock_ref or min(latest, now), fingerprint, version, reserved)
+            except Exception as error:  # noqa: BLE001 - report this user's failure and continue
+                if getattr(error, "committed", False):
+                    outcome = WriteOutcome.COMMITTED
                 run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
                 continue
-            if wrote is not None:
-                run.count("users_run" if wrote else "users_current")
-            if wrote:
+            finally:
+                if outcome not in (_RetentionState.CURRENT, WriteOutcome.COMMITTED, WriteOutcome.ERASED):
+                    reserved.restore()
+
+            if outcome is _RetentionState.CURRENT:
+                run.count("users_current")
+            elif outcome is WriteOutcome.COMMITTED:
+                run.count("users_run")
                 run.windows += 1
 
     async def _one(self, run: StageRun, user: str, ref: datetime, fingerprint: str,
-                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> bool | None:
+                   version: ErasureVersion, reserved: _Reservation, *, claimed: bool = False) -> _RetentionState | WriteOutcome:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
@@ -343,14 +406,14 @@ class RetentionStep:
         reflections = await memory._read(Q.RETENTION_REFLECTIONS, params)
 
         retrieval_at = {"history": ref}.get(config.reference)
-        got = dict((recorded or {}).get("ids", {}))
-        reads = int((recorded or {}).get("reads", 0))
+        got = dict((reserved.entry or {}).get("ids", {}))
+        reads = int((reserved.entry or {}).get("reads", 0))
         inputs = build_inputs(ref, rows, sources_rows, links, restates, reflections, config,
                               int((record or {}).get("reads") or 0) + reads, got, retrieval_at)
         decisions = states(inputs, config)
         digest = inputs_digest(inputs, fingerprint)
 
-        before = run.written.copy()
+        counts: Counter[str] = Counter()
         ops: list[tuple[str, Mapping[str, Any]]] = []
         # The recorded retrievals, each id under its own label (another label matches nothing).
         by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -360,7 +423,7 @@ class RetentionStep:
                 by_label[LABEL[stored[i][0]]].append({"id": i, "count": int(count), "at": at or retrieval_at or ref})
         for label, label_rows in by_label.items():
             ops += _chunks(Q.RETENTION_RETRIEVALS[label], params, label_rows, config.batch_rows)
-            run.count("retrievals", len(label_rows))
+            counts["retrievals"] += len(label_rows)
         sets: dict[str, list[dict[str, Any]]] = defaultdict(list)
         clears: dict[str, list[dict[str, Any]]] = defaultdict(list)
         touches: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -376,10 +439,10 @@ class RetentionStep:
                 touched = decision.touched if (decision.touched and item.own and decision.touched > item.own) else None
                 if old in (DEMOTED, ARCHIVED):
                     clears[label].append({"id": i, "touchedAt": touched})
-                    run.count("returned")
+                    counts["returned"] += 1
                 elif row.get("touchedAt") != touched:
                     touches[label].append({"id": i, "touchedAt": touched})
-                    run.count("touched")
+                    counts["touched"] += 1
                 continue
             if (old, row.get("reason"), row.get("policy"), row.get("touchedAt")) == (
                     decision.state, decision.reason, decision.policy, decision.touched):
@@ -388,8 +451,8 @@ class RetentionStep:
             sets[label].append({"id": i, "state": decision.state, "reason": decision.reason,
                                 "policy": decision.policy, "since": since, "touchedAt": decision.touched})
             if old != decision.state or row.get("reason") != decision.reason:
-                run.count(decision.state)
-                run.count(f"{decision.state}:{decision.reason}")
+                counts[decision.state] += 1
+                counts[f"{decision.state}:{decision.reason}"] += 1
         now = memory._now()
         for table, statement in ((sets, Q.RETENTION_SET), (clears, Q.RETENTION_CLEAR), (touches, Q.RETENTION_TOUCH)):
             for label, label_rows in table.items():
@@ -397,34 +460,28 @@ class RetentionStep:
                 ops += _chunks(statement[label], {**params, **extra}, label_rows, config.batch_rows)
         current = (record is not None and record.get("runConfig") == fingerprint and record.get("runHash") == digest)
         if not ops and current:
-            return False
+            return _RetentionState.CURRENT
         # Retention discovers pending work by comparing decisions with stored
         # marks. A peer holding the claim must leave our retrieval buffer intact.
         if not claimed and run.budget is not None:
             latest = await run.claim_user(user)
             if latest is None:
-                run.written = before
-                if recorded is not None and memory._retrievals is not None and await run.admits(user):
-                    _merge_back(memory._retrievals, user, recorded)
-                return None
+                return _RetentionState.DEFERRED
+            if ErasureVersion.from_row(latest) != version:
+                return WriteOutcome.ERASED
             if latest["runHash"] != (record or {}).get("runHash"):
                 # Another worker made progress during discovery. Recompute once
                 # with its committed marks, still holding the claim.
-                run.written = before
-                return await self._one(run, user, ref, fingerprint, recorded, claimed=True)
+                return await self._one(run, user, ref, fingerprint, version, reserved, claimed=True)
         size = sum(len(r) for r in rows.values())
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
-        if not await run.write_for_user(user, ops):
-            run.written = before
-            # A peer took over after discovery. Keep these reads alongside
-            # any newer ones, but never restore reads lost to an erasure.
-            if (recorded is not None and memory._retrievals is not None and run.budget is not None
-                    and user in run.budget.leases.superseded and await run.admits(user)):
-                _merge_back(memory._retrievals, user, recorded)
-            return None
-        return True
+        outcome = await reserved.commit(lambda: run.write_for_user(user, ops, condition=version.condition(user)))
+        if outcome is WriteOutcome.COMMITTED:
+            for name, count in counts.items():
+                run.count(name, count)
+        return outcome
 
 
 def _chunks(statement: str, params: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
@@ -432,8 +489,13 @@ def _chunks(statement: str, params: Mapping[str, Any], rows: Sequence[Mapping[st
     return [(statement, {**params, "rows": list(rows[start:start + size])}) for start in range(0, len(rows), size)]
 
 
-def _merge_back(buffer: dict[str, Any], user: str, recorded: Mapping[str, Any]) -> None:
-    entry = buffer.setdefault(user, {"reads": 0, "ids": {}})
+def _merge_back(buffer: dict[str, Any] | None, user: str, recorded: Mapping[str, Any]) -> None:
+    if buffer is None:
+        return
+    version = recorded["version"]
+    entry = buffer.setdefault(user, {"reads": 0, "ids": {}, "version": version})
+    if entry["version"] != version:
+        return
     entry["reads"] += int(recorded.get("reads", 0))
     for i, (count, at) in recorded.get("ids", {}).items():
         old = entry["ids"].get(i, (0, None))

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ConfigError, VisibilityError
 from neo4j_agent_memory.models import Counts
+from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX
 from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory.spaces import check
 
@@ -46,7 +47,7 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
         keep.extend(("Agent", "CriteriaRevision", "Ontology", "OntologyRevision"))
     match = (
         "MATCH (n) WHERE NOT any(label IN labels(n) WHERE label IN $keep) AND NOT "
-        "(n:PipelineMeta AND (n.id IN ['schema','store'] OR n.id STARTS WITH 'forget:' "
+        f"(n:PipelineMeta AND (n.id IN ['schema','store'] OR n.id STARTS WITH '{ERASURE_PREFIX}' "
         "OR n.id STARTS WITH 'evidence:')) WITH n LIMIT $size "
     )
     params = {"keep": keep, "size": memory.config.forget.batch_nodes or 10000}
@@ -55,10 +56,7 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
         while (batch := (await memory._read(match + "RETURN count(n) AS total", params))[0]["total"]):
             await memory._write_metadata([(match + "DETACH DELETE n", params)])
             deleted += batch
-        await memory._write_metadata([(
-            "MATCH (j:PipelineMeta) WHERE j.id STARTS WITH 'forget:' AND j.nextStatement IS NOT NULL "
-            "SET j.erasedAt=$now, j.erasureReason=coalesce(j.erasureReason,'user_request') REMOVE j.nextStatement",
-            {"now": memory._now()})])
+        await memory._write_metadata([(Q.WIPE_FINISH_ERASURES, {"now": memory._now()})])
         if memory._retrievals is not None:
             memory._retrievals.clear()
         if not keep_workbench:

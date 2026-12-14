@@ -133,24 +133,28 @@ async def test_http_error(status, text):
         assert KEY not in str(exc.value)
 
 
-@pytest.mark.parametrize("failure", ["invalid", "read", "offline", "redirect"])
-async def test_failed_pull_is_atomic(tmp_path, failure):
-    class Interrupted(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            yield b"partial"
-            raise httpx.ReadError("read " + KEY)
+class Interrupted(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"partial"
+        raise httpx.ReadError("read " + KEY)
 
+
+def _offline():
+    raise httpx.ConnectError(KEY)
+
+
+@pytest.mark.parametrize("transfer, status", [
+    pytest.param(lambda: httpx.Response(200, content=b"bad slice"), None, id="invalid"),
+    pytest.param(lambda: httpx.Response(200, stream=Interrupted()), None, id="read"),
+    pytest.param(_offline, None, id="offline"),
+    pytest.param(lambda: httpx.Response(307, headers={"location": "https://untrusted.test"}), 307, id="redirect"),
+])
+async def test_failed_pull_is_atomic(tmp_path, transfer, status):
     def respond(req):
         assert req.url.host == "example.test"
         if req.url.path == "/v1/meta":
             return httpx.Response(200, json=META.to_dict())
-        if failure == "redirect":
-            return httpx.Response(307, headers={"location": "https://untrusted.test"})
-        if failure == "offline":
-            raise httpx.ConnectError(KEY)
-        if failure == "read":
-            return httpx.Response(200, stream=Interrupted())
-        return httpx.Response(200, content=b"bad slice")
+        return transfer()
 
     target = tmp_path / "slice"
     target.write_text("old")
@@ -158,8 +162,7 @@ async def test_failed_pull_is_atomic(tmp_path, failure):
         with pytest.raises(RemoteError) as exc:
             await remote.pull(PullRequest(), target)
         assert KEY not in str(exc.value)
-        if failure in ("read", "offline"):
-            assert exc.value.status is None
+        assert exc.value.status == status
     assert list(tmp_path.iterdir()) == [target] and target.read_text() == "old"
 
 

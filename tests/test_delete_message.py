@@ -53,8 +53,15 @@ async def test_the_fixed_list_and_nothing_else_with_every_value_off(store):
     assert await reader.short_term.delete_message(Scope("u1", conversation_id="c1"), "c1-1") is True
     [batch] = [call for call in recording.calls if call[0] == "write_batch"]
     from neo4j_agent_memory._erase_levels import _TRIM_RELATION_SOURCES
-    assert [cypher for cypher, _ in batch[1]] == [_TRIM_RELATION_SOURCES, *Q.delete_message_statements(Scope("u1"))]
-    params = batch[1][1][1]
+    from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
+    from neo4j_agent_memory.stores.base import abort_on_refusal
+
+    assert [cypher for cypher, _ in batch[1]] == [
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS),
+        abort_on_refusal(Q.REFLECTION_INPUT_GUARD, WRITE_GUARD_REASONS),
+        _TRIM_RELATION_SOURCES, *Q.delete_message_statements(Scope("u1")),
+    ]
+    params = batch[1][3][1]
     assert (params["messageId"], params["conversationId"], params["messageIndex"], params["userId"]) == ("c1-1", "c1", 1, "u1")
     assert (params["drawnObservations"], params["drawnReflections"], params["drawnUserReflections"]) == ([], [], [])
     after = await dump(store)
@@ -174,6 +181,7 @@ async def test_statements_entities_relations_retention_and_cursors(store):
 async def test_rules_and_summaries_drawn_only_from_a_system_message(store):
     memory = await seeded(store)
     assert await memory.short_term.delete_message(Scope("u1"), "c1-3") is True  # a user scope reaches it too
+    assert await one(store, "MATCH (c:Conversation {id: 'c1'}) RETURN c.summaryInputs AS v") == 1
     statements = await ids_of(store, "MATCH (s:Statement) RETURN s.id AS id")
     assert "rule-only" not in statements and "rule-two" in statements
     assert await one(store, "MATCH (:Statement {id: 'rule-two'})-[:GROUNDED_IN]->(m) RETURN collect(m.id) AS v") == ["c2-0"]
@@ -185,6 +193,45 @@ async def test_rules_and_summaries_drawn_only_from_a_system_message(store):
     assert reflections == {"refl-both": (["obs-many"], None), "period-both": (None, ["obs-many"])}
     assert await one(store, "MATCH (:Reflection {id: 'period-both'})-[:GROUNDED_IN]->(x) RETURN collect(x.id) AS v") == [
         "obs-many"]
+
+
+@pytest.mark.parametrize("period", [False, True])
+async def test_delete_reselects_reflections_written_after_its_audit_read(store, monkeypatch, period):
+    from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
+    from neo4j_agent_memory.keys import mint
+    from neo4j_agent_memory.stores.base import write_guarded
+
+    memory = await seeded(store)
+    read = store.read
+    late = False
+
+    async def add_reflection(query, params):
+        nonlocal late
+        rows = await read(query, params)
+        audit = Q.DELETE_MESSAGE_USER_REFLECTIONS if period else Q.DELETE_MESSAGE_REFLECTIONS
+        if query == audit and not late:
+            late = True
+            props = {"content": "only from the deleted message", "sourceObsIds": ["obs-only"]}
+            write_params = {
+                **mint("summarize", "test", "test"), "conversationId": "c1", "reflectionId": "late-reflection",
+                "props": props, "now": T0,
+            }
+            if period:
+                version = (await read(Q.REFLECTION_INPUT_VERSION, {"conversationId": "c1"}))[0]
+                props.update(kind="period", userId="u1", sourceIds=["obs-only"])
+                await write_guarded(store, [(Q.USER_REFLECTION_SOURCE_GUARD, {
+                    "summaryVersions": [{"conversationId": "c1", "version": version["version"], "sliceId": version["slice"]}],
+                })], [(Q.USER_REFLECTION_WRITE, write_params), (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, {
+                    "reflectionId": "late-reflection", "userId": "u1", "sourceIds": ["obs-only"],
+                })], reasons=WRITE_GUARD_REASONS)
+            else:
+                await store.write(Q.REFLECTION_WRITE, write_params)
+        return rows
+
+    monkeypatch.setattr(store, "read", add_reflection)
+    assert await memory.short_term.delete_message(Scope("u1"), "c1-3")
+    assert late
+    assert not await read("MATCH (r:Reflection {id:'late-reflection'}) RETURN r.id AS id", {})
 
 
 async def test_an_observation_of_several_messages_stays_without_the_id(store):

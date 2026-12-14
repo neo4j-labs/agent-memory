@@ -8,7 +8,7 @@ import pytest
 from neo4j_agent_memory import LocalStoreError, Memory, Scope, ScopeError
 from neo4j_agent_memory.outbox import JournalEntry, entries
 from neo4j_agent_memory.stores import RelateStore
-from test_slices_export import NOW, server, session
+from support.sync_cases import NOW, server, session
 
 RUN = Scope("sam", "offline", agent_id="desk")
 
@@ -51,22 +51,30 @@ async def test_offline_workflow(offline):
     fact = await send(cache, "long_term.add_fact", subject="Paris", predicate="has", obj="museums")
     preference = await send(cache, "long_term.add_preference", category="booking", preference="Friday")
     items = await entries(cache, ["pending"])
-    assert [j.seq for j in items] == list(range(1, 11))
+    now = NOW.isoformat()
+    expected = [
+        ("runs.start", {"started_at": now}, None),
+        ("remember", {"messages": [{"id": message.id, "created_at": now, "role": "user", "content": "A booking"}]}, None),
+        ("reasoning.start_trace", {"trace_id": trace.id, "started_at": now}, None),
+        ("reasoning.add_step", {"step_id": step.id, "created_at": now}, None),
+        ("reasoning.record_tool_call", {"tool_call_id": call.id, "created_at": now}, None),
+        ("reasoning.complete_trace", {"completed_at": now}, None),
+        ("reasoning.record_decision", {}, decision),
+        ("runs.complete", {"completed_at": now}, None),
+        ("long_term.add_fact", {}, fact),
+        ("long_term.add_preference", {}, preference),
+    ]
+    assert [(j.seq, j.op) for j in items] == [(seq, op) for seq, (op, _, _) in enumerate(expected, 1)]
     assert all(j.created_at == NOW and j.scope["agent_id"] == "desk" for j in items)
-    assert items[1].args["messages"][0]["id"] == message.id
-    assert items[1].args["messages"][0]["created_at"] == NOW.isoformat()
-    for entry, value, field in zip(items[2:5], (trace, step, call), ("trace_id", "step_id", "tool_call_id")):
-        assert entry.args[field] == value.id
-    for index, key in [(0, "started_at"), (2, "started_at"), (3, "created_at"), (4, "created_at"),
-                       (5, "completed_at"), (7, "completed_at")]:
-        assert items[index].args[key] == NOW.isoformat()
-    for index, value in [(6, decision), (8, fact), (9, preference)]:
-        entry = items[index]
-        assert entry.args["identifier"] == value.identifier
-        assert entry.args["rev"] == value.rev and entry.args["parentRevs"] == []
-        [row] = await cache.store.read("MATCH (s:Statement {id:$id}) RETURN s.journalId AS id, s.syncState AS state",
-                                       {"id": value.id})
-        assert row == {"id": entry.id, "state": "local"}
+    for entry, (_, fields, statement) in zip(items, expected, strict=True):
+        assert {key: entry.args[key] for key in fields} == fields
+        if statement is not None:
+            assert entry.args["identifier"] == statement.identifier
+            assert entry.args["rev"] == statement.rev and entry.args["parentRevs"] == []
+            [row] = await cache.store.read(
+                "MATCH (s:Statement {id:$id}) RETURN s.journalId AS id, s.syncState AS state", {"id": statement.id},
+            )
+            assert row == {"id": entry.id, "state": "local"}
     assert all(JournalEntry.from_dict(j.to_dict()) == j for j in items)
     await send(cache, "forget")
     [forgot] = await entries(cache, ["pending"])

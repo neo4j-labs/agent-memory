@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, Principal, Scope, ScopeError, SessionContext
+from neo4j_agent_memory import ConfigError, Grant, Memory, Principal, Scope, ScopeError, SessionContext
 from neo4j_agent_memory.session import MemorySession
 from neo4j_agent_memory.spaces import grants_user
 
@@ -75,12 +75,10 @@ def _scoped_methods(memory):
     for key in dir(memory):
         if key.startswith("_"):
             continue
-        if isinstance(inspect.getattr_static(memory, key), property):
-            if not memory.config.agents.enabled or (key == "outbox" and not memory.config.outbox.enabled):
-                continue
-            if key == "curation" and not memory.config.curation.enabled:
-                continue
-        value = getattr(memory, key)
+        try:
+            value = getattr(memory, key)
+        except ConfigError:
+            continue
         if type(value).__module__.startswith("neo4j_agent_memory.namespaces"):
             targets[key] = value
     for namespace, obj in targets.items():

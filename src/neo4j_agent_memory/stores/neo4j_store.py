@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence, T
 
 from neo4j_agent_memory._scope_filter import text_to_run
 from neo4j_agent_memory.errors import ReadOnlyError, StoreError
-from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, to_native
+from neo4j_agent_memory.stores.base import FULLTEXT_CLAUSES, require_guard, to_native
 
 if TYPE_CHECKING:
     from neo4j import AsyncDriver
@@ -114,12 +114,24 @@ class Neo4jStore:
             rows = await execute(_ended_after(work, timeout))
         return [to_native(row) for row in rows]
 
-    async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]], timeout: float | None = None) -> None:
+    async def write_guarded(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
+                            ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Check each guard and commit the batch in the same transaction."""
+        await self._write_guarded(guards, ops)
+
+    async def _write_guarded(self, guards, ops) -> None:
+        await self._write(ops, guards=guards)
+
+    async def _write(self, ops: Sequence[tuple[str, Mapping[str, Any]]], timeout: float | None = None, *,
+                     guards: Sequence[tuple[str, Mapping[str, Any]]] = ()) -> None:
         """Every statement in one transaction, which the server ends after `timeout` seconds if given."""
         self._refuse_if_read_only()
         ops = list(ops)
 
         async def work(tx: Any) -> None:
+            for index, (cypher, params) in enumerate(guards):
+                result = await self._run(tx, cypher, params)
+                require_guard(index, await result.data())
             for cypher, params in ops:
                 result = await self._run(tx, cypher, params)
                 await result.consume()

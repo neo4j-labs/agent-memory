@@ -12,9 +12,9 @@ import pytest
 from graph_seed import CONFIG, entity, say
 from neo4j_agent_memory import Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.write.betweenness import write_betweenness
-from neo4j_agent_memory.write.entity_structure import write_neighbourhoods
-from neo4j_agent_memory.write.link_prediction import write_suggestions
+from support.analysis_seeds import write_betweenness
+from support.analysis_seeds import write_neighbourhoods
+from support.analysis_seeds import write_suggestions
 
 LAST = datetime(2026, 1, 1, tzinfo=timezone.utc)
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)  # after graph_seed's T0, so no message is in the future

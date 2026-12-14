@@ -353,3 +353,30 @@ through a redaction hook. See the promotion, redaction and erasure tests.
 Rebuild earlier draft stores. Migration from version 1 checks proposal ids
 and creates the constraint and its backing index. NAMS writers that support
 curation must maintain proposal ids and preserve the review and merge links.
+
+### Additive sync and processing fields (2026-12-13)
+
+Local journal entries retain `stepId` and `traceId` for dependency checks and
+`runProjection` on the latest acknowledged run edit. The cache can backfill
+step references and reconstruct the projection from older entries as needed.
+Summary stage cursors carry `unitState` during resumable work. Observations
+carry the corresponding `summaryGeneration` during reconciliation so stale
+observations can be removed safely after a rebuild. All fields are optional.
+Whole-partition erasure records keep an `eraseGeneration` and optional
+`eraseRequested*` fields. Recovery uses the generation to finish the selected
+job and preserves the original explicit deletion reason and requester. These
+additions require no DDL, workspace migration, or change to NAMS. See ADRs
+0359, 0360 and 0361.
+
+Version 2 installs `write_guard_abort_key` on `WriteGuardAbort(id)`. A
+protocol-only store can use that constraint to abort an entire guarded batch.
+Refused writes leave no guard nodes behind.
+
+Conversation records track `summaryInputs` once their observations change.
+Conversation reflections check that version when committing their provenance.
+
+Additional rollback keys on `WriteGuardAbort` preserve the refusal reason
+for a store using the batch protocol. Pending erase jobs carry `erasePage`
+to guard the selected page and write its progress with deletion evidence.
+Observations and conversation reflections carry an internal
+`summaryInputVersion` to detect changed text under an existing source ID.

@@ -62,22 +62,18 @@ class StructuralStep:
         if self.config.text_features and memory.embedder is None and self.config.algorithm != "node2vec":
             run.notes.append("no embedder: the structural embeddings are computed from the graph alone")
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> analyse.AnalysisWrite:
             nodes = 0
             for label in LABELS:
                 nodes += int((await memory._read(Q.STRUCT_NODE_COUNT[label], {"userId": user}))[0]["n"])
-            if nodes > self.config.max_nodes:
+            too_large = nodes > self.config.max_nodes
+            if too_large:
                 run.notes.append(f"user {user}: {nodes:,} nodes, above structural.max_nodes")
-                if not await write_structure(memory, user, {}, [], config=config, size=size):
-                    return False
-                run.count("users_too_large")
-                return True
-            vectors, edges = await compute(memory, user, self.config, self.features(memory))
-            if not await write_structure(memory, user, vectors, edges, config=config, size=size):
-                return False
-            run.count("vectors", len(vectors))
-            run.count("neighbours", len(edges))
-            return True
+                vectors, edges = {}, []
+            else:
+                vectors, edges = await compute(memory, user, self.config, self.features(memory))
+            return analyse.AnalysisWrite(structure_ops(memory, user, vectors, edges, config, size),
+                                         {"users_too_large": int(too_large), "vectors": len(vectors), "neighbours": len(edges)})
 
         await analyse.each_user(run, STRUCTURAL, config, self.config.rerun_fraction, one)
 
@@ -127,13 +123,9 @@ def _labelled(label: str) -> str:
     return label if label in LABELS else "Statement"  # Fact, Preference and Decision are statements
 
 
-async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
-                          edges: Sequence[tuple[str, str, str, str, float]], *, config: str = "given",
-                          size: int = 0) -> bool:
-    """One transaction for the user: the lock, the user's earlier edges deleted, the
-    vectors set and the stale ones cleared, the edges created, and the record. Also the internal
-    writer the readers' tests use on both backends. False when a whole-user forget won the race."""
-    memory._writable()
+def structure_ops(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
+                  edges: Sequence[tuple[str, str, str, str, float]], config: str, size: int) -> list:
+    """Replace structural vectors, edges and analysis evidence together."""
     digest = hashlib.sha256(json.dumps({"config": config, "nodes": sorted(vectors), "edges": len(edges)},
                                        sort_keys=True).encode()).hexdigest()
     ops: list[tuple[str, Mapping[str, Any]]] = [analyse.lock_op(memory, STRUCTURAL, user)]
@@ -150,4 +142,4 @@ async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple
         for start in range(0, len(rows), CHUNK):
             ops.append((Q.STRUCT_EDGES_WRITE[pair], {"userId": user, "rows": rows[start:start + CHUNK], "runHash": digest}))
     ops.append(analyse.record_op(memory, STRUCTURAL, user, config, size, digest))
-    return await memory._write_for_user(user, ops)
+    return ops
