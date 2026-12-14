@@ -136,8 +136,8 @@ case $suite in
   *) echo "unknown suite: $suite" >&2; exit 2 ;;
 esac
 
-# The guard checks itself first: made-up JUnit files it must pass or fail.
-python3 -m unittest discover -s "$root/.github/scripts" -p 'test_check_junit.py'
+# Check the JUnit and shard coverage guards before running pytest.
+python3 -m unittest discover -s "$root/.github/scripts"
 
 out="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 junit="$out/junit-$suite-$mode.xml"
