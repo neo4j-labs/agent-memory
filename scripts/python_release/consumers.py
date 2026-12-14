@@ -41,12 +41,7 @@ def allowed_content(path: str) -> bool:
 
 
 def _targets(root):
-    for path in [
-        "README.md",
-        "docs/MAINTAINING.md",
-        *EXPECTATIONS,
-        "tests/examples/test_manifest_pins.py",
-    ]:
+    for path in ["README.md", "docs/MAINTAINING.md", *EXPECTATIONS]:
         if (root / path).is_file():
             yield Path(path)
     for folder in ("examples", "docs/modules/ROOT"):
@@ -71,26 +66,6 @@ def _rewrite(path, text, version, cap):
         )
         text = re.sub(f"({EXPECTATIONS[str(path)]}){VERSION}", rf"\g<1>{version}", text)
         return re.sub(r'EXPECTED_CAP_HINT = "<\d+\.\d+"', f'EXPECTED_CAP_HINT = "<{cap}"', text)
-    if path.name == "test_manifest_pins.py":
-        # Keep the deliberately stale input and comparison table. Move only the
-        # positive samples with the floor, including the above-minimum case.
-        major, minor, patch = version.split(".")
-        above = f"{major}.{minor}.{int(patch) + 1}"
-
-        def sample(match):
-            block = match[0]
-            if "test_rejects_a_stale_floor" in block:
-                return block
-            floor = above if "test_accepts_a_floor_above_the_minimum" in block else version
-            block = re.sub(
-                rf"({SDK}(?:\[[\w,]+\])?>=){VERSION}(?:,<\d+\.\d+)?",
-                lambda m: m[1] + floor + (f",<{cap}" if ",<" in m[0] else ""),
-                block,
-            )
-            block = re.sub(rf'(floor == "){VERSION}', rf"\g<1>{floor}", block)
-            return re.sub(r'(cap == ")\d+\.\d+', rf"\g<1>{cap}", block)
-
-        return re.sub(r"(?ms)^def test_.*?(?=\n\n\n|\Z)", sample, text)
 
     def pin(match):
         return match[1] + ("==" + version if match[2] == "==" else f">={version},<{cap}")
