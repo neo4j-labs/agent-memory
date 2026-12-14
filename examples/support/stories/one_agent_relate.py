@@ -45,7 +45,7 @@ def _ticket(conversation_id: str, start: datetime, turns: list[tuple[str, str]])
 CONVERSATIONS: tuple[Ticket, ...] = (
     _ticket("ticket-101", day(0), [
         ("user", "Hi, I'm Dana, I lead the platform team at Northwind Labs. We are based in Berlin."),
-        ("user", "Our ingestion service runs on Acme Postgres in the eu-central region. "
+        ("user", "Northwind Labs' ingestion service runs on Acme Postgres in the eu-central region. "
                  "Northwind Labs is on the Standard plan."),
         ("user", "Since this morning the ingestion service gets 'too many connections' errors."),
         ("assistant", "The Standard plan allows 100 connections. Are you using a connection pooler?"),
