@@ -5,6 +5,8 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import candidate, publish, pypi
@@ -93,11 +95,11 @@ def unchanged(pr, previous, head):
     )
 
 
-def recover(record, head, pr):
+def publisher_intent(record, head):
     # Only trust an immutable artifact from this repository's tagged publisher.
     name = "docs-intent-" + head
     matches = api("actions/artifacts?name=" + name)
-    if matches["total_count"] != 1:
+    if matches["total_count"] != 1 or len(matches["artifacts"]) != 1:
         return None
     (item,) = matches["artifacts"]
     if item["expired"]:
@@ -109,13 +111,30 @@ def recover(record, head, pr):
     _, archive = publish.artifact(run_id, name)
     with archive:
         intent = json.loads(archive.read("intent.json"))
-    if (
-        intent["release"] == record
-        and intent["head"] == head
-        and unchanged(pr, intent["previous"], head)
-    ):
+    if intent["release"] == record and intent["head"] == head:
         return intent
     return None
+
+
+def prior_changes(intent, pr):
+    """Read the published diff while the read-only job has both branches' history."""
+    head = intent["head"]
+    body = intent["body"]
+    previous = intent["previous"]
+    title = previous["title"] if previous else f"Docs and examples for {intent['release']['tag']}"
+    if (
+        pr["body"] != marker(head, body) + "\n" + body
+        or pr.get("title") != title
+        or (previous and pr["number"] != previous["number"])
+        or git("merge-base", "HEAD", head).strip() != intent["base"]
+    ):
+        return None
+    base = intent["base"]
+    paths = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")[:-1]
+    # A new main commit touching these files invalidates the line coordinates.
+    if not paths or git("diff", "--name-only", base, "HEAD", "--", *paths):
+        return None
+    return {path: git("show", f"{head}:{path}") for path in paths}
 
 
 def summary(text):
@@ -144,14 +163,32 @@ def prepare(directory):
     pypi.download_verified(version, record["files"], dist)
     pr = current_pr(tag)
     head = remote_head(tag)
-    if protected(pr) or head != (pr and pr["head"]["sha"]):
-        intent = recover(record, head, pr) if head else None
-        if intent:
-            (directory / "intent.json").write_text(json.dumps(intent))
-            publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
-        else:
-            summary(f"Preserved existing PR or branch for {tag} — {pr['html_url'] if pr else head}")
-        return
+    prior = None
+    if pr or head:
+        try:
+            intent = publisher_intent(record, head) if head else None
+            if intent and (protected(pr) or not pr):
+                if unchanged(pr, intent["previous"], head):
+                    (directory / "intent.json").write_text(json.dumps(intent))
+                    publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
+                    return
+            elif intent and pr["head"]["sha"] == head:
+                prior = prior_changes(intent, pr)
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            subprocess.CalledProcessError,
+            zipfile.BadZipFile,
+        ):
+            prior = None
+        if not prior:
+            summary(
+                f"Preserved existing PR or branch for {tag} — {pr['html_url'] if pr else head}. "
+                "Cannot verify publisher intent, unchanged draft and prior diff."
+            )
+            return
     if json.loads(Path(candidate.RECORD).read_text())["version"] != version:
         raise ValueError("main has moved to a different release")
     evidence = {
@@ -167,6 +204,7 @@ def prepare(directory):
         "pins": {path: Path(path).read_text() for path in paths},
         "release": record,
         "pr": snapshot(pr),
+        "prior": prior,
     }
     (directory / "context.json").write_text(json.dumps(context))
     (directory / "prompt.txt").write_text(PROMPT + json.dumps(evidence))
@@ -361,6 +399,38 @@ def compose(context, edits, results):
     return "\n\n".join(report)
 
 
+def hunks(original, text):
+    lines = text.splitlines(keepends=True)
+    matcher = SequenceMatcher(None, original, lines, autojunk=False)
+    for action, start, end, left, right in matcher.get_opcodes():
+        if action != "equal":
+            yield start, end, lines[left:right]
+
+
+def retains_changes(prior, base, head):
+    """Each original range must still be changed and keep its replacement lines in order."""
+    for path, previous in prior.items():
+        if not Path(path).is_file():
+            return False
+        current = git("show", f"{head}:{path}")
+        if previous == current:
+            continue
+        before = git("show", f"{base}:{path}") if git("ls-tree", base, "--", path) else ""
+        original = before.splitlines(keepends=True)
+        changes = iter(hunks(original, current))
+        start, end, added = -1, -1, iter(())
+        for left, right, replacement in hunks(original, previous):
+            # Adjacent edits can coalesce into one larger hunk. Consume each line once.
+            while end < right:
+                start, end, lines = next(changes, (None, None, []))
+                if start is None:
+                    return False
+                added = iter(lines)
+            if start > left or not all(line in added for line in replacement):
+                return False
+    return bool(prior)
+
+
 def plan_pr(context, edits, results):
     base = git("rev-parse", "HEAD").strip()
     body = compose(context, edits, results)
@@ -370,13 +440,10 @@ def plan_pr(context, edits, results):
         summary("No verified changes. No PR created.")
         return
     pr = context["pr"]
-    if pr:
-        # A temporary service outage must never remove previously verified work.
-        old = set(re.findall(r"(?m)^- `([a-z0-9-]+)` — ", pr["body"]))
-        if not old <= set(re.findall(r"(?m)^- `([a-z0-9-]+)` — ", body)):
-            summary("Preserved the previous PR with more verified changes.")
-            return
-    return {"head": head, "body": body, "release": context["release"], "previous": pr}
+    if pr and not retains_changes(context.get("prior") or {}, base, head):
+        summary("Preserved the previous PR because the new diff could drop verified changes.")
+        return
+    return {"base": base, "head": head, "body": body, "release": context["release"], "previous": pr}
 
 
 def write_pr(intent, *, resume=False):
