@@ -223,8 +223,10 @@ def test_reject_mixed_install_options(pin):
         'pip install --upgrade \\\n  "neo4j-agent-memory[nams]{pin}" other==0.7.0',
         "uvx --from='neo4j-agent-memory[mcp,openai]{pin}' neo4j-agent-memory mcp",
         'uvx --isolated  --from "neo4j-agent-memory{pin}" neo4j-agent-memory mcp',
+        "uvx --python 3.12 --from neo4j-agent-memory{pin} neo4j-agent-memory mcp",
+        "uvx --isolated --python=3.12 --from neo4j-agent-memory{pin} neo4j-agent-memory mcp",
     ],
-    ids=["continued-pip", "uvx-equals", "uvx-options"],
+    ids=["continued-pip", "uvx-equals", "uvx-options", "uvx-python", "uvx-python-equals"],
 )
 def test_logical_install_pins(command):
     valid = "pip install neo4j-agent-memory==0.9.1\n"
@@ -249,7 +251,10 @@ def test_logical_install_pins(command):
 def test_historical_continued_install():
     command = "uvx --isolated \\\n  --from neo4j-agent-memory==0.7.0 neo4j-agent-memory"
     history = "Previously \\\n  " + command + "\n"
-    unrelated = "uvx --from other==0.7.0 neo4j-agent-memory\n"
+    unrelated = (
+        "uvx --python 3.12 --from other==0.7.0 neo4j-agent-memory\n"
+        "uvx --isolated other --from neo4j-agent-memory==0.7.0\n"
+    )
     with pytest.raises(ValueError, match="Missing current install"):
         pin_readme(history + unrelated, "0.9.1")
     assert pin_readme(history + unrelated + command, "0.9.1") == (

@@ -19,10 +19,12 @@ SPACE = r"(?:[ \t]|\\\r?\n)+"
 PIP_INSTALL = re.compile(rf"""\bpip{SPACE}install(?={SPACE})(?:[^'"`#;&|]|"[^"]*"|'[^']*')*""")
 REQUIREMENT = rf"""{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?(?P<pin>[^\s'"\x60]*)"""
 PIP_PIN = re.compile(rf"""(?P<install>{SPACE}['"]?)""" + REQUIREMENT)
+UVX_VALUE = r"""(?:[^\s'"`#;&|]+|"[^"]*"|'[^']*')"""
+# A flag like --isolated leaves the following positional argument to the launched command.
+UVX_OPTION = rf"(?:--isolated|-(?!-(?:from|isolated)\b)[\w.-]+(?:(?:=|{SPACE})(?!-){UVX_VALUE})?)"
 README_PIN = re.compile(
     r"(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
-    rf"""(?P<install>\buvx(?:{SPACE}-(?!-from\b)[\w.-]+)*{SPACE}--from)(?:=|{SPACE})['"]?)"""
-    + REQUIREMENT
+    rf"""(?P<install>\buvx(?:{SPACE}{UVX_OPTION})*{SPACE}--from)(?:=|{SPACE})['"]?)""" + REQUIREMENT
 )
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
