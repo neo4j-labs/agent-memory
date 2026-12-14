@@ -1,0 +1,268 @@
+"""Verify editorial changes in order, retaining only the tested files.
+
+Use a disposable candidate checkout in a job without write permissions or
+credentials. Install docs and rendering dependencies per docs/MAINTAINING.md
+before calling verify_changes. The caller supplies paths returned by update_pins.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from pathlib import Path
+
+from .consumers import allowed_content, update_pins
+
+RUNNER = Path(__file__).with_name("_released.py").resolve()
+DOC_TESTS = [
+    "tests/docs/test_code_snippets.py",
+    "tests/docs/test_docs_checker.py",
+    "tests/docs/test_links.py",
+    "tests/docs/test_nav_labels.py",
+    "tests/docs/test_build_pipeline.py",
+    "tests/docs/test_core_python_tutorials.py",
+    "tests/docs/test_python_integration_contracts.py",
+    "tests/examples/test_manifest_pins.py",
+    "tests/examples/test_hello_memory_example.py",
+    "tests/examples/test_claude_code_team_memory_example.py",
+    "tests/examples/test_support_desk_agent_example.py::TestBackendStructure::test_pyproject_pins_the_library_with_the_extras_it_needs",
+]
+
+
+@contextmanager
+def released_package(root: Path, version: str, wheel: Path):
+    """Build a clean environment outside the checkout, installing the actual wheel."""
+    root = root.resolve()
+    if not wheel.is_file() or wheel.suffix != ".whl":
+        raise ValueError("supply a released wheel")
+    with tempfile.TemporaryDirectory() as name:
+        tmp = Path(name).resolve()
+        if tmp.is_relative_to(root):
+            raise ValueError("verification directory must be outside checkout")
+        venv = tmp / "venv"
+        python = venv / "bin/python"
+        subprocess.run(["uv", "venv", "--python", sys.executable, str(venv)], cwd=tmp, check=True)
+        project = root / "pyproject.toml"
+        extras = tomllib.loads(project.read_text())["project"].get("optional-dependencies", {})
+        requirements = [str(wheel.resolve())]
+        if extras:
+            requirements = [
+                f"{wheel.resolve()}[{','.join(extras)}]",
+                "agent-framework-openai>=1.13,<2",
+            ]
+        subprocess.run(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                str(python),
+                "--no-sources",
+                "--no-editable",
+                "--group",
+                f"{project}:dev",
+                *requirements,
+            ],
+            cwd=tmp,
+            check=True,
+        )
+        env = dict(
+            os.environ,
+            VIRTUAL_ENV=str(venv),
+            PATH=f"{venv}/bin:{os.environ['PATH']}",
+            UV_PROJECT_ENVIRONMENT=str(venv),
+            UV_NO_SYNC="1",
+            UV_NO_SOURCES="1",
+            UV_NO_EDITABLE="1",
+        )
+        for key in ("PYTHONPATH", "PYTHONHOME", "PYTEST_ADDOPTS"):
+            env.pop(key, None)
+        yield ReleasedPackage(root, version, python, tmp, env)
+
+
+class ReleasedPackage:
+    def __init__(self, root, version, python, tmp, env):
+        self.root, self.version, self.python, self.tmp, self.env = root, version, python, tmp, env
+
+    def check(self, action, *args):
+        command = [str(self.python), "-I", str(RUNNER), str(self.root), self.version, action, *args]
+        cwd = self.tmp
+        report = self.tmp / "report.xml"
+        if action == "pytest":
+            report.unlink(missing_ok=True)
+            command += ["-q", f"--junitxml={report}"]
+        if action == "docs":
+            cwd = self.root
+            command = ["make", "docs-lint"]
+        try:
+            result = subprocess.run(
+                command, cwd=cwd, env=self.env, capture_output=True, text=True, timeout=1800
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            return {"check": action, "status": "unavailable", "detail": str(exc)}
+        output = result.stdout + result.stderr
+        status = "passed"
+        if result.returncode == 91:
+            status = "checkout-shadowed"
+        elif result.returncode:
+            status = "failed"
+            if action == "run" and re.search(r"(?m)^Skipped:", result.stderr):
+                status = "skipped"
+            elif "ModuleNotFoundError:" in output or "ConnectionRefusedError:" in output:
+                status = "unavailable"
+        if action == "pytest" and result.returncode in (0, 5):
+            cases = ET.parse(report).findall(".//testcase") if report.exists() else []
+            skipped = [case for case in cases if case.find("skipped") is not None]
+            if len(skipped) == len(cases) or any(
+                "TestSnippetSyntax" not in case.get("classname", "")
+                or case.find("skipped").get("message")
+                != "Placeholder snippet with ellipsis - not runnable Python"
+                for case in skipped
+            ):
+                status = "skipped"
+        if status != "passed":
+            print(output, file=sys.stderr)
+        return {
+            "check": " ".join([action, *args]),
+            "status": status,
+            "detail": output[:500] if status == "passed" else output[-1500:],
+        }
+
+    def gates(self):
+        stale = update_pins(self.root, self.version, check=True)
+        if stale:
+            return [{"check": "pins", "status": "failed", "detail": ", ".join(stale)}]
+        return [
+            {"check": "pins", "status": "passed", "detail": self.version},
+            self.check("pytest", *(str(self.root / p) for p in DOC_TESTS), "-m", "not integration"),
+            self.check("docs"),
+        ]
+
+
+def _status(checks):
+    return next((c["status"] for c in checks if c["status"] != "passed"), "passed")
+
+
+def _runtime(package, change, original):
+    checks = []
+    for path in original:
+        if path.endswith(".py"):
+            checks.append(package.check("run", str(package.root / path)))
+    for test in change.get("tests", []):
+        if not re.fullmatch(r"tests/(docs|examples)/test_\w+\.py(?:::\w+)*", test):
+            raise ValueError(f"invalid test selector: {test}")
+        checks.append(package.check("pytest", str(package.root / test)))
+    # Inline code must have a runnable counterpart. Never execute arbitrary
+    # shell fences or treat snippet syntax checks as execution evidence.
+    blocks = r"(?ms)^(?:\x60{3}python\s*\n(.*?)^\x60{3}|\[source,python.*?\]\n----\n(.*?)^----)"
+    programs = [change["files"][name] for name in original if name.endswith(".py")]
+    for path, before in original.items():
+        if path.endswith((".md", ".adoc")):
+            old = re.findall(blocks, before or "")
+            for block in re.findall(blocks, change["files"][path]):
+                if block not in old and not any("".join(block).strip() in p for p in programs):
+                    checks.append(
+                        {
+                            "check": path,
+                            "status": "unavailable",
+                            "detail": "supply a runnable program for the changed Python block",
+                        }
+                    )
+    return checks
+
+
+def _apply(root, files):
+    for path, text in files.items():
+        file = root / path
+        if text is None:
+            file.unlink(missing_ok=True)
+        else:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+
+
+def verify_changes(package: ReleasedPackage, changes: list[dict], *, pins=()) -> list[dict]:
+    """Apply ordered atomic edits to a candidate. A failed final gate excludes the diff.
+
+    Each change contains id, group (existing/new), files (path to full text),
+    and optional depends_on (prior ids), requires (environment names), tests
+    (relevant pytest node ids, including integration tests). Pin edits are
+    already staged by update_pins. Commit only paths with a passed result.
+    """
+    if not pins and not changes:
+        return []
+    root = package.root
+    probe = package.check("probe")
+    results = []
+    accepted = {}
+    if pins:
+        results.append(
+            {
+                "id": "pins",
+                "group": "pins",
+                "paths": list(pins),
+                "checks": [probe],
+                "status": probe["status"],
+            }
+        )
+    for change in changes:
+        key = change["id"]
+        if (
+            key == "pins"
+            or any(row["id"] == key for row in results)
+            or change["group"] not in {"existing", "new"}
+        ):
+            raise ValueError(f"invalid or duplicate change: {key}")
+        original = {}
+        for path, text in change["files"].items():
+            file = root / path
+            if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
+                raise ValueError(f"invalid content: {path}")
+            before = file.read_text() if file.exists() else None
+            if text != before:
+                original[path] = before
+        checks = [probe]
+        result = {"id": key, "group": change["group"], "paths": list(original), "checks": checks}
+        results.append(result)
+        missing = [d for d in change.get("depends_on", []) if d not in accepted]
+        missing += [name for name in change.get("requires", []) if not package.env.get(name)]
+        if not original:
+            checks.append({"check": "diff", "status": "skipped", "detail": "no changes"})
+        elif missing:
+            checks.append(
+                {"check": "prerequisites", "status": "unavailable", "detail": ", ".join(missing)}
+            )
+        elif change["group"] == "new" and not any(
+            path.endswith(".py") and old is None for path, old in original.items()
+        ):
+            checks.append({"check": "program", "status": "unavailable", "detail": "no new program"})
+        elif probe["status"] == "passed":
+            try:
+                _apply(root, {name: change["files"][name] for name in original})
+                checks.extend(_runtime(package, change, original))
+                if _status(checks) == "passed":
+                    checks.extend(package.gates())
+                if _status(checks) == "passed":
+                    accepted[key] = (change, original)
+            finally:
+                if key not in accepted:
+                    _apply(root, original)
+        result["status"] = _status(checks)
+
+    if (pins or accepted) and probe["status"] == "passed":
+        final = [
+            check for change, old in accepted.values() for check in _runtime(package, change, old)
+        ]
+        final.extend(package.gates())
+        for row in results:
+            if row["status"] == "passed":
+                row["checks"].extend(final)
+                row["status"] = _status(final)
+        if _status(final) != "passed":
+            for _, original in reversed(accepted.values()):
+                _apply(root, original)
+    return results
