@@ -114,6 +114,9 @@ class ReleasedPackage:
                 status = "skipped"
             elif "ModuleNotFoundError:" in output or "ConnectionRefusedError:" in output:
                 status = "unavailable"
+        elif action == "run" and re.search(r"(?im)^\s*skip(?:ped|ping)?\b", output):
+            # Some examples report skipped sections and still exit successfully.
+            status = "skipped"
         if action == "pytest" and result.returncode in (0, 5):
             cases = ET.parse(report).findall(".//testcase") if report.exists() else []
             skipped = [case for case in cases if case.find("skipped") is not None]

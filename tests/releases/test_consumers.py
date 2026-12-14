@@ -210,6 +210,23 @@ def test_verification_runs_program_and_omits_failed_dependencies(package):
     )
 
 
+def test_exit_zero_skipped_program_and_its_instructions_are_omitted(package):
+    rows = verify_changes(
+        package,
+        [
+            change(
+                "partial",
+                {"examples/partial.py": 'print("Section 1 passed\\nSKIPPED — missing service")'},
+                group="new",
+            ),
+            change("instructions", {"README.md": "run partial.py"}, depends_on=["partial"]),
+        ],
+    )
+    assert [row["status"] for row in rows] == ["skipped", "unavailable"]
+    assert not (package.root / "examples/partial.py").exists()
+    assert not (package.root / "README.md").exists()
+
+
 def test_checkout_shadow_and_wrong_version(package):
     write(package.root / "examples/neo4j_agent_memory/__init__.py", '__version__ = "0.9.0"\n')
     result = verify_changes(
