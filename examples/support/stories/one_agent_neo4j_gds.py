@@ -144,10 +144,11 @@ KEY_RUNS: tuple[Run, ...] = (
 
 BROWSER_QUERIES: tuple[tuple[str, str], ...] = (
     ("The entity graph, coloured by community", """\
-MATCH (e:Entity {userId: 'dana'})-[r]-(f:Entity {userId: 'dana'})
+MATCH (e:Entity {userId: 'dana'})-[r]->(f:Entity {userId: 'dana'})
 WHERE e.mergedInto IS NULL AND f.mergedInto IS NULL
 OPTIONAL MATCH (e)-[ic:IN_COMMUNITY]->(c:Community)
-RETURN e, r, f, ic, c"""),
+OPTIONAL MATCH (f)-[fc:IN_COMMUNITY]->(d:Community)
+RETURN e, r, f, ic, c, fc, d"""),
     ("A fact that changed, the messages it came from and what it is about", """\
 MATCH (old:Statement)-[s:SUPERSEDED_BY]->(new:Statement)
 OPTIONAL MATCH (old)-[e1:EXTRACTED_FROM]->(m1:Message)
