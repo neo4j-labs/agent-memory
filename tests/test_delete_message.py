@@ -195,8 +195,11 @@ async def test_rules_and_summaries_drawn_only_from_a_system_message(store):
         "obs-many"]
 
 
-async def test_delete_reselects_reflections_written_after_its_audit_read(store, monkeypatch):
+@pytest.mark.parametrize("period", [False, True])
+async def test_delete_reselects_reflections_written_after_its_audit_read(store, monkeypatch, period):
+    from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
     from neo4j_agent_memory.keys import mint
+    from neo4j_agent_memory.stores.base import write_guarded
 
     memory = await seeded(store)
     read = store.read
@@ -205,12 +208,24 @@ async def test_delete_reselects_reflections_written_after_its_audit_read(store, 
     async def add_reflection(query, params):
         nonlocal late
         rows = await read(query, params)
-        if query == Q.DELETE_MESSAGE_REFLECTIONS and not late:
+        audit = Q.DELETE_MESSAGE_USER_REFLECTIONS if period else Q.DELETE_MESSAGE_REFLECTIONS
+        if query == audit and not late:
             late = True
-            await store.write(Q.REFLECTION_WRITE, {
+            props = {"content": "only from the deleted message", "sourceObsIds": ["obs-only"]}
+            write_params = {
                 **mint("summarize", "test", "test"), "conversationId": "c1", "reflectionId": "late-reflection",
-                "props": {"content": "only from the deleted message", "sourceObsIds": ["obs-only"]}, "now": T0,
-            })
+                "props": props, "now": T0,
+            }
+            if period:
+                version = (await read(Q.REFLECTION_INPUT_VERSION, {"conversationId": "c1"}))[0]
+                props.update(kind="period", userId="u1", sourceIds=["obs-only"])
+                await write_guarded(store, [(Q.USER_REFLECTION_SOURCE_GUARD, {
+                    "summaryVersions": [{"conversationId": "c1", "version": version["version"], "sliceId": version["slice"]}],
+                })], [(Q.USER_REFLECTION_WRITE, write_params), (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, {
+                    "reflectionId": "late-reflection", "userId": "u1", "sourceIds": ["obs-only"],
+                })], reasons=WRITE_GUARD_REASONS)
+            else:
+                await store.write(Q.REFLECTION_WRITE, write_params)
         return rows
 
     monkeypatch.setattr(store, "read", add_reflection)

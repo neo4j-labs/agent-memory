@@ -30,7 +30,7 @@ import json
 import weakref
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, AsyncIterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -349,7 +349,12 @@ class SummarizeStage:
                     progress = replace(progress, finalize=True, close_request=close_request)
                 checkpoint = (UnitAdvance(position, count, progress.encode()) if count is not None else
                               UnitState(progress.encode()))
-                if not await unit.commit(ops, checkpoint):
+                condition = (self._observation_guard(memory, conversation.id, [stretch for stretch, _ in work])
+                             if work else None)
+                outcome = await unit.commit(ops, checkpoint, condition)
+                if outcome is WriteOutcome.PRECONDITION_FAILED:
+                    return True
+                if not outcome:
                     return changed
                 checkpointed = True
                 memo.update(empty)
@@ -413,6 +418,13 @@ class SummarizeStage:
                                              "now": run.memory._now()}))
         return ops
 
+    @staticmethod
+    def _observation_guard(memory: Memory, conversation: str, stretches: Sequence[_Stretch]) -> CommitCondition:
+        ids = {m.id for stretch in stretches for m in (*stretch.window.lead, *stretch.window.messages)}
+        return CommitCondition((Q.OBSERVATION_SOURCE_GUARD, {
+            "conversationId": conversation, "messageIds": sorted(ids), "localSummary": memory.config.local.enabled,
+        }), WriteOutcome.PRECONDITION_FAILED)
+
     async def _finish_conversation(self, run: StageRun, unit: Unit, position: tuple[int, str] | None,
                                    progress: _Progress, placement: dict, *,
                                    checkpointed: bool = True, expected: tuple[str, ...] = ()) -> bool:
@@ -460,7 +472,14 @@ class SummarizeStage:
         if progress.skip_reflection:
             ops.append((Q.REFLECTION_DROP_STALE, {"conversationId": cid}))
         elif "conversation" in self.config.levels:
-            reflection = await self._reflection(run, cid, placement)
+            async def prepare_reflection() -> bool:
+                nonlocal checkpointed, progress
+                if not checkpointed:
+                    progress = replace(progress, finalize=True, swept=True)
+                    checkpointed = bool(await unit.commit([], UnitState(progress.encode())))
+                return checkpointed
+
+            reflection = await self._reflection(run, cid, placement, prepare_reflection)
             if reflection is None:  # the observation batches used the remaining budget
                 return changed
             ops.extend(reflection.ops)
@@ -483,7 +502,8 @@ class SummarizeStage:
     def _observation_id(self, conversation_id: str, stretch: _Stretch) -> str:
         return derived_id("observation", self.prompt, conversation_id, stretch.id_part)
 
-    async def _reflection(self, run: StageRun, conversation_id: str, placement: dict) -> _Reflection | None:
+    async def _reflection(self, run: StageRun, conversation_id: str, placement: dict,
+                          prepare: Callable[[], Awaitable[bool]]) -> _Reflection | None:
         """Page the input and retain only the observation texts used in the prompt."""
         config = self.config
         version = await run.memory._read(Q.REFLECTION_INPUT_VERSION, {"conversationId": conversation_id})
@@ -524,7 +544,7 @@ class SummarizeStage:
         key = digest.hexdigest()
         if count < config.reflect_min_observations or any(row.get("inputKey") == key for row in live):
             return _Reflection([], condition)
-        if not run.checkpoint():
+        if not run.checkpoint() or not await prepare():
             return None
         if last_covered is not None and len(shown) < shown.maxlen:
             shown.appendleft(last_covered)
@@ -571,10 +591,12 @@ class SummarizeStage:
                 written.append(self._observation(run, s, self._observation_id(conversation.id, s), text, vector))
         for row in written:
             row["props"].update(placement)
-        if written and await run.write_for_user(scope.user_id, [
-            (Q.OBSERVATION_WRITE, {"conversationId": conversation.id, "observations": written, "now": memory._now()})
-        ]):
-            run.count("observations", len(written))
+        if written:
+            condition = self._observation_guard(memory, conversation.id, chosen)
+            if await run.write_for_user(
+                scope.user_id, self._observation_ops(run, conversation.id, written, []), condition=condition,
+            ):
+                run.count("observations", len(written))
 
     # --- The finishing step: user-level reflections ---------------------------------------
 
@@ -656,7 +678,9 @@ class SummarizeStage:
                 summaries.append(sorted(reflections, key=lambda r: (r.get("createdAt") is None, r.get("createdAt") or 0, r["id"]))[-1])
             elif len(observations) == 1:
                 summaries.append(observations[0])
-        plan: dict[str, Any] = {"user": user, "write": [], "delete": []}
+        versions = {r["conversationId"]: {"conversationId": r["conversationId"], "version": r["summaryVersion"],
+                                             "sliceId": r["summarySlice"]} for r in summaries}
+        plan: dict[str, Any] = {"user": user, "write": [], "delete": [], "versions": list(versions.values())}
         if len(summaries) < config.min_conversations:
             plan["delete"] = sorted(i for i, r in stored.items() if r.get("kind") in CORE_KINDS)
             return plan
@@ -738,8 +762,11 @@ class SummarizeStage:
                     (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, grounded)]
         if plan["delete"]:
             ops.append((Q.USER_REFLECTIONS_DELETE, {"reflectionIds": list(plan["delete"])}))
-        if ops and not await run.write_for_user(plan["user"], ops, sources=lease_sources):
-            return
+        if ops:
+            condition = (CommitCondition((Q.USER_REFLECTION_SOURCE_GUARD, {"summaryVersions": plan["versions"]}),
+                                         WriteOutcome.PRECONDITION_FAILED) if plan["versions"] else None)
+            if not await run.write_for_user(plan["user"], ops, sources=lease_sources, condition=condition):
+                return
         for reflection in plan["write"]:
             run.count(f"{reflection['kind']}_reflections")
         if plan["delete"]:

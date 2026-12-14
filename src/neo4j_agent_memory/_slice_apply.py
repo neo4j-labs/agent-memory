@@ -7,7 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Sequence, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, Sequence, TypedDict
 from uuid import UUID
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
@@ -334,13 +334,17 @@ class _LinkFields(TypedDict):
     target: list[str]
     pid: str
     identifier: str | None
-    space: str | None
     rev: str | None
     kind: str
     props: dict[str, Any]
 
 
+class _SavedLink(_LinkFields):
+    space: NotRequired[str | None]
+
+
 class _DeferredLink(_LinkFields):
+    space: str | None
     outgoing: bool
 
 
@@ -352,11 +356,11 @@ class _HeldLink:
     props: dict
 
     @classmethod
-    def from_local(cls, row: _LinkFields, outgoing: bool) -> _LocalLink:
+    def from_local(cls, row: _SavedLink, outgoing: bool) -> _LocalLink:
         local = _Endpoint((Q.primary_label(row["source"]), row["lid"]), local=True)
-        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row["space"], row["rev"])
+        held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row.get("space"), row["rev"])
         source, target = (local, held) if outgoing else (held, local)
-        deferred: _DeferredLink = {**row, "outgoing": outgoing}
+        deferred: _DeferredLink = {**row, "space": held.space, "outgoing": outgoing}
         return _LocalLink(source, target, row["kind"], row["props"], local.key, deferred)
 
     @classmethod

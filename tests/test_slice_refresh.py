@@ -96,6 +96,19 @@ async def test_standalone_budget_exceptions_require_a_locally_known_or_explicit_
     assert await cache.lookup(A, entity.identifier)
 
 
+def test_deferred_link_accepts_the_original_shape_without_a_space():
+    from neo4j_agent_memory._slice_apply import _HeldLink
+
+    pending = {
+        "source": ["Entity"], "lid": "local", "target": ["Entity"], "pid": "pulled",
+        "identifier": "remote-identity", "rev": "held-rev", "kind": "KNOWS", "props": {},
+    }
+    link = _HeldLink.from_local(pending, True)
+    assert link.owner == ("Entity", "local")
+    assert link.target.space is None
+    assert link.deferred == {**pending, "space": None, "outgoing": True}
+
+
 async def test_merged_pin_redirects_only_authorized_links(store, cache, config, tmp_path):
     source = await server(store, config)
     old = await source.long_term.add_entity(A, "Acme", "organization", description="obsolete description")

@@ -274,6 +274,15 @@ class _RetentionState(Enum):
     DEFERRED = "deferred"
 
 
+_PENDING_COMMITS: set[asyncio.Task[WriteOutcome]] = set()
+
+
+def _commit_finished(task: asyncio.Task[WriteOutcome]) -> None:
+    _PENDING_COMMITS.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
 @dataclass
 class _Reservation:
     memory: Memory
@@ -303,7 +312,8 @@ class _Reservation:
         if entry is None:
             return await write()
         task = asyncio.create_task(settle())
-        task.add_done_callback(lambda finished: None if finished.cancelled() else finished.exception())
+        _PENDING_COMMITS.add(task)
+        task.add_done_callback(_commit_finished)
         return await asyncio.shield(task)
 
 

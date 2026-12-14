@@ -255,6 +255,45 @@ async def test_reflection_retries_when_peer_forgets_one_of_its_sources(store, mo
     assert forgotten not in (await reflections(store))[0]["sourceObsIds"]
 
 
+async def test_direct_observation_drops_output_after_peer_deletes_the_source(store, monkeypatch):
+    settings = ON.with_values({"summarize.min_open_targets": 1})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 1, word="delete during observation")
+    scope = Scope("u", "c")
+    invoke = llm.ainvoke
+
+    async def delete_source(messages, **kwargs):
+        assert await peer.short_term.delete_message(scope, "c-u000")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", delete_source)
+    await engine.run_stage(memory, "summarize", scope, ["c-u000"])
+    assert calls(llm, OBSERVE_V1)
+    assert not await store.read("MATCH (o:Observation) RETURN o.id AS id", {})
+
+
+async def test_period_drops_output_after_peer_deletes_its_only_source(store, monkeypatch):
+    settings = ON.with_values({"summarize.min_open_targets": 1, "summarize.min_conversations": 1})
+    llm = model()
+    memory = await make(store, llm, cfg=settings)
+    peer = Memory(store, config=settings, clock=lambda: CLOCK)
+    await say(memory, "u", "c", 1, word="delete during the period")
+    scope = Scope("u", "c")
+    invoke = llm.ainvoke
+
+    async def delete_source(messages, **kwargs):
+        if messages[0]["content"] == PERIOD_V1:
+            assert await peer.short_term.delete_message(scope, "c-u000")
+        return await invoke(messages, **kwargs)
+
+    monkeypatch.setattr(llm, "ainvoke", delete_source)
+    await memory.flush()
+    assert calls(llm, PERIOD_V1)
+    assert not await store.read("MATCH (r:Reflection) WHERE r.conversationId IS NULL RETURN r.id AS id", {})
+
+
 async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
     settings = ON.with_values({
         "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,

@@ -2092,12 +2092,30 @@ REFLECTION_INPUT_GUARD = (
     "AND (c.sliceId=$sliceId OR (c.sliceId IS NULL AND $sliceId IS NULL)) "
     "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
 )
+OBSERVATION_SOURCE_GUARD = (
+    "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
+    "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
+    "WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { "
+    "MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) "
+    "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
+USER_REFLECTION_SOURCE_GUARD = (
+    "UNWIND $summaryVersions AS row OPTIONAL MATCH (c:Conversation {id:row.conversationId}) "
+    "WITH row, c ORDER BY row.conversationId "
+    "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
+    "WITH c, c IS NOT NULL AND coalesce(c.summaryInputs,0)=row.version "
+    "AND (c.sliceId=row.sliceId OR (c.sliceId IS NULL AND row.sliceId IS NULL)) AS current "
+    f"FOREACH (_ IN CASE WHEN current THEN [1] ELSE [] END | {_TOUCH_SUMMARY_INPUTS.rstrip()}) "
+    "WITH count(CASE WHEN current THEN 1 END) AS verified "
+    "WITH CASE WHEN verified = size($summaryVersions) THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
+)
 REFLECTION_DROP_STALE = _stage(
     "MATCH (c:Conversation {id:$conversationId}) SET c.summaryInputs=c.summaryInputs WITH c "
     "MATCH (c)-[:HAS_REFLECTION]->(r:Reflection) "
     "WHERE <<derived_reflection>>r.supersededById IS NULL AND any(id IN r.sourceObsIds WHERE "
     "NOT EXISTS { MATCH (c)-[:HAS_OBSERVATION]->(o:Observation {id:id}) "
-    "WHERE coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) }) " + delete_with_revisions("r"),
+    "WHERE coalesce(o.summaryInputVersion,0) <= coalesce(r.summaryInputVersion,0) }) "
+    + _TOUCH_SUMMARY_INPUTS + "WITH r " + delete_with_revisions("r"),
     write=True,
 )
 SUMMARY_CLOSE_REQUEST = "MATCH (c:Conversation {id:$id}) RETURN c.summarizeRequestedAt AS requested"
@@ -2136,7 +2154,8 @@ REFLECTIONS_SUPERSEDE = _stage(
 _SUMMARY_NODES = (
     "MATCH (c:Conversation) WHERE {where} "
     "MATCH (c)-[:HAS_OBSERVATION|HAS_REFLECTION]->(x) WHERE x.supersededById IS NULL "
-    f"RETURN c.id AS conversationId, {_SUMMARY_FIELDS}, x.embedding AS embedding ORDER BY conversationId, id"
+    f"RETURN c.id AS conversationId, {_SUMMARY_FIELDS}, x.embedding AS embedding, "
+    "coalesce(c.summaryInputs,0) AS summaryVersion, c.sliceId AS summarySlice ORDER BY conversationId, id"
 )
 SUMMARY_NODES_USER = _SUMMARY_NODES.format(where="c.userId = $userId")
 SUMMARY_NODES_SHARED = _SUMMARY_NODES.format(where="c.userId IS NULL")

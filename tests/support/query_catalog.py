@@ -212,6 +212,8 @@ SAMPLES = {
     "batchRows": [],
     "inputVersion": 0,
     "sliceId": None,
+    "localSummary": False,
+    "summaryVersions": [{"conversationId": "c-alice", "version": 0, "sliceId": None}],
     "idx": 0,
     "last": "m1",
     "previousReflection": "r-1",

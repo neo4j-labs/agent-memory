@@ -138,6 +138,7 @@ async def test_forget_sends_one_list_whatever_the_switches():
             if scope.conversation_id is None:
                 expected[0].insert(0, Q.FORGET_JOB_GUARD)
                 expected[0].append(Q.FORGET_JOB_DELETE)
+                expected[0].append(Q.FORGET_JOB_ADVANCE)
                 expected.insert(0, [Q.FORGET_JOB_START_REQUEST])
             else:
                 expected[0].insert(0, Q.FORGET_WRITE_GUARD)

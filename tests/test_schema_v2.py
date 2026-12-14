@@ -38,6 +38,7 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
         "Verdict", "RunSet", "JournalEntry", "Proposal", "INCLUDES", "Ontology", "OntologyRevision", "WriteGuardAbort", *REPEATING)),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
+        *(("WriteGuardAbort", (field,)) for field in ("second", "third", "invalid")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS
 
