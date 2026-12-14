@@ -36,6 +36,7 @@ from neo4j_agent_memory.write.resolve import (
     unmerge,
 )
 from neo4j_agent_memory.stores.base import abort_on_refusal
+from neo4j_agent_memory._write_batch import WRITE_GUARD_REASONS
 from support.recording import BrokenLimits, RecordingStore
 from write_fakes import ScriptedLLM, ent, extract_reply, item, items_reply, judge_reply, rel
 
@@ -739,7 +740,9 @@ async def test_explicit_merge_is_unchanged(store):
     recording.calls.clear()
     await memory.long_term.merge_duplicate_entities(Scope("u1"), a.id, b.id)
     batches = [call[1] for call in recording.calls if call[0] == "write_batch"]
-    assert [[cypher for cypher, _ in batch] for batch in batches] == [[abort_on_refusal(Q.FORGET_WRITE_GUARD), Q.ENTITY_MERGE, Q.ENTITY_MERGE_REPOINT]]
+    assert [[cypher for cypher, _ in batch] for batch in batches] == [[
+        abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS), Q.ENTITY_MERGE, Q.ENTITY_MERGE_REPOINT,
+    ]]
     assert await same_as(memory) == []
 
 
@@ -841,13 +844,14 @@ async def test_add_entity_makes_an_extracted_entity_explicit_only_with_a_stage_o
     recording = RecordingStore(store)
     await Memory(recording, None, BASE, clock=lambda: CLOCK).long_term.add_entity(scope, "Ana", "person", description="A friend.")
     (batch,) = [call for call in recording.calls if call[0] == "write_batch"]
-    assert [cypher for cypher, _ in batch[1]] == [abort_on_refusal(Q.FORGET_WRITE_GUARD), Q.ENTITIES_WRITE]
+    guard = abort_on_refusal(Q.FORGET_WRITE_GUARD, WRITE_GUARD_REASONS)
+    assert [cypher for cypher, _ in batch[1]] == [guard, Q.ENTITIES_WRITE]
     assert (await entities(memory))["Ana"]["origin"] == "extract"
     # A stage on: the caller's store makes it explicit.
     recording = RecordingStore(store)
     await Memory(recording, None, ON, clock=lambda: CLOCK).long_term.add_entity(scope, "Ana", "person")
     (batch,) = [call for call in recording.calls if call[0] == "write_batch"]
-    assert [cypher for cypher, _ in batch[1]] == [abort_on_refusal(Q.FORGET_WRITE_GUARD), Q.ENTITIES_WRITE, Q.ENTITY_EXPLICIT_WRITE]
+    assert [cypher for cypher, _ in batch[1]] == [guard, Q.ENTITIES_WRITE, Q.ENTITY_EXPLICIT_WRITE]
     ana = (await entities(memory))["Ana"]
     assert ana.get("origin") is None and ana["description"] == "A friend."
 

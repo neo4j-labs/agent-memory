@@ -255,7 +255,8 @@ async def test_reflection_retries_when_peer_forgets_one_of_its_sources(store, mo
     assert forgotten not in (await reflections(store))[0]["sourceObsIds"]
 
 
-async def test_direct_observation_drops_output_after_peer_deletes_the_source(store, monkeypatch):
+@pytest.mark.parametrize("replace_source", [False, True])
+async def test_direct_observation_drops_output_after_peer_changes_the_source(store, monkeypatch, replace_source):
     settings = ON.with_values({"summarize.min_open_targets": 1})
     llm = model()
     memory = await make(store, llm, cfg=settings)
@@ -264,11 +265,14 @@ async def test_direct_observation_drops_output_after_peer_deletes_the_source(sto
     scope = Scope("u", "c")
     invoke = llm.ainvoke
 
-    async def delete_source(messages, **kwargs):
-        assert await peer.short_term.delete_message(scope, "c-u000")
+    async def change_source(messages, **kwargs):
+        if replace_source:
+            await peer.remember(scope, [{"id": "c-u000", "role": "assistant", "content": "Different text."}])
+        else:
+            assert await peer.short_term.delete_message(scope, "c-u000")
         return await invoke(messages, **kwargs)
 
-    monkeypatch.setattr(llm, "ainvoke", delete_source)
+    monkeypatch.setattr(llm, "ainvoke", change_source)
     await engine.run_stage(memory, "summarize", scope, ["c-u000"])
     assert calls(llm, OBSERVE_V1)
     assert not await store.read("MATCH (o:Observation) RETURN o.id AS id", {})

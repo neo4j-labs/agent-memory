@@ -3191,7 +3191,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "9cd5c092-07fb-4145-b3c5-45e1b9164d0b",
+          "identifier": "148e24c3-d0ca-4186-a699-200dd6aa44aa",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3215,7 +3215,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "f40f5fec8c90418a8ecc1a40b0350df9",
+          "rev": "0704963972394d30b9ac8c1e961f1bc0",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3226,7 +3226,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "ddce8497-5b19-442d-8aeb-cd9d78a62605",
+          "identifier": "8f40de7b-be63-469a-82c9-2e72028449b7",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -3250,7 +3250,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "d85ada99518d4d8fa968ee218a2044c8",
+          "rev": "6bcc6ffdd64d44719eaacc33739dad24",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3343,7 +3343,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "ddf6faa7-fc31-474b-ae1d-520c83be4cd5",
+          "identifier": "df6295b6-5c86-43d9-a32a-e5a2ea89b0d8",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -3367,7 +3367,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "7b461a10bda44b2f8f53885379f8b472",
+          "rev": "43e37b1f977b409f981c8885078d7b21",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3456,7 +3456,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "460ef0d3-3b6c-42d6-98b3-b76b74261f4b",
+          "identifier": "a278b682-feb3-47ee-abb7-b6950e46b596",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -3480,7 +3480,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "c841f36a0bb0479a9f4b6e2e6809d388",
+          "rev": "651f8d962b024902964bab7d3d2f84fb",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3641,14 +3641,41 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c1",
         "localSummary": false,
-        "messageIds": [
-         "c1-m0",
-         "c1-m1",
-         "c1-m2"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:00:00+00:00"
+          },
+          "id": "c1-m0",
+          "length": 49,
+          "position": 0,
+          "prefix": "Please renew my parking permit for the north lot.",
+          "role": "user"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:01:00+00:00"
+          },
+          "id": "c1-m1",
+          "length": 40,
+          "position": 1,
+          "prefix": "I have renewed it until the end of June.",
+          "role": "assistant"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:02:00+00:00"
+          },
+          "id": "c1-m2",
+          "length": 29,
+          "position": 2,
+          "prefix": "Thanks, that is all I needed.",
+          "role": "user"
+         }
         ]
        }
       ],
@@ -3662,7 +3689,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "d59d3ec9-780d-4862-bb40-6a2ab48efdc1",
+          "identifier": "29f2beba-f38f-4e48-86e7-c31176904f4b",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -3689,7 +3716,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "9124442d45e547779355f937bb2f4c4a",
+          "rev": "105acf1ab58d45c4a1e79311caf902b7",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -3972,13 +3999,31 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c2",
         "localSummary": false,
-        "messageIds": [
-         "c2-m3",
-         "c2-m4"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:03:00+00:00"
+          },
+          "id": "c2-m3",
+          "length": 47,
+          "position": 0,
+          "prefix": "Can you renew the permit for my second car too?",
+          "role": "user"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:04:00+00:00"
+          },
+          "id": "c2-m4",
+          "length": 47,
+          "position": 1,
+          "prefix": "The renewal form is not available today, sorry.",
+          "role": "assistant"
+         }
         ]
        }
       ],
@@ -3992,7 +4037,7 @@
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "b8e632c2-7f4e-4487-b45f-b091ce834b2c",
+          "identifier": "4cb8961e-edbb-465f-9a2e-422bac7bf895",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -4018,7 +4063,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "38358829d67d4277b84b124ee867903e",
+          "rev": "3915bcca02794a7bb7160aec87bca549",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -4301,12 +4346,21 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c9",
         "localSummary": false,
-        "messageIds": [
-         "c9-m5"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:05:00+00:00"
+          },
+          "id": "c9-m5",
+          "length": 34,
+          "position": 0,
+          "prefix": "Where is the shared permit office?",
+          "role": "user"
+         }
         ]
        }
       ],
@@ -4320,7 +4374,7 @@
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "f199104b-eb37-4a7d-9df1-0334eb025fc7",
+          "identifier": "431e74b0-9a7a-4d07-bdb9-b5194074ede6",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -4345,7 +4399,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "a391cab7d663456fa71063449dfdf9eb",
+          "rev": "e48b18c09a9f45ff8d446be8ac119852",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9729,7 +9783,7 @@
         "statements": [
          {
           "id": "ad4dbc26-49d3-54c7-bdf9-01c3d2b3a0b7",
-          "identifier": "213f8c99-3b00-4de7-8b04-7857876f3807",
+          "identifier": "9e19791d-8c2a-42f8-a8e1-2ba746e77367",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9753,7 +9807,7 @@
            "subject": "the user",
            "text": "The user said: Please renew my parking permit for the north lot."
           },
-          "rev": "3561f8f5b5a442c9ac01f2b4227af8f7",
+          "rev": "ba0f13f0210548188c96b5ec1ea4554b",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9764,7 +9818,7 @@
          },
          {
           "id": "e867e50d-f8ba-5af6-8d01-e00e21cce426",
-          "identifier": "fae2e3f6-6335-44c2-8dbc-5e6a32335e3b",
+          "identifier": "798c2f2a-3de7-426c-8b96-2ddcf2a19a54",
           "props": {
            "conversationId": "c1",
            "denial": false,
@@ -9788,7 +9842,7 @@
            "subject": "the user",
            "text": "The user said: Thanks, that is all I needed."
           },
-          "rev": "babf4f4022ff47fd920dd16bf695fa34",
+          "rev": "fba0f18892de448ea7125636cd3f59c3",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9881,7 +9935,7 @@
         "statements": [
          {
           "id": "365f8872-9fae-5551-b019-f08b9102a07a",
-          "identifier": "78bfc62b-c110-44c6-abc5-6935fca94ba2",
+          "identifier": "a7b0b743-6635-4f7f-953e-da5838c68334",
           "props": {
            "conversationId": "c2",
            "denial": false,
@@ -9905,7 +9959,7 @@
            "subject": "the user",
            "text": "The user said: Can you renew the permit for my second car too?"
           },
-          "rev": "b085ccaa22f146bd9a36f88c1e3b2b31",
+          "rev": "21c4c17664b045cd8d172ea16d2e99d1",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -9994,7 +10048,7 @@
         "statements": [
          {
           "id": "49c843a1-39e3-52b4-b1b3-97350fd85f83",
-          "identifier": "7c05013b-7d8d-41fd-8154-0532d453fbed",
+          "identifier": "ba5cb084-390f-4b05-bfad-81a1a5582ab0",
           "props": {
            "conversationId": "c9",
            "denial": false,
@@ -10018,7 +10072,7 @@
            "subject": "the user",
            "text": "The user said: Where is the shared permit office?"
           },
-          "rev": "31928f50435445199cbae27a6b7d92d3",
+          "rev": "9c3084a6fe4a4142a0a516408d8da651",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10179,14 +10233,41 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c1",
         "localSummary": false,
-        "messageIds": [
-         "c1-m0",
-         "c1-m1",
-         "c1-m2"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:00:00+00:00"
+          },
+          "id": "c1-m0",
+          "length": 49,
+          "position": 0,
+          "prefix": "Please renew my parking permit for the north lot.",
+          "role": "user"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:01:00+00:00"
+          },
+          "id": "c1-m1",
+          "length": 40,
+          "position": 1,
+          "prefix": "I have renewed it until the end of June.",
+          "role": "assistant"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:02:00+00:00"
+          },
+          "id": "c1-m2",
+          "length": 29,
+          "position": 2,
+          "prefix": "Thanks, that is all I needed.",
+          "role": "user"
+         }
         ]
        }
       ],
@@ -10200,7 +10281,7 @@
         "observations": [
          {
           "id": "497d2b2e-ecfd-500e-860b-5c1cd49f3f46",
-          "identifier": "fe40cd87-b759-4e2e-ba8a-2530b16b47af",
+          "identifier": "49658d73-f98f-4a77-ac5d-219b9c6588ff",
           "props": {
            "content": "Talked about Please renew my parking permit for the north lot. to Thanks, that is all I needed..",
            "embedding": [
@@ -10227,7 +10308,7 @@
             "$datetime": "2026-03-02T09:00:00+00:00"
            }
           },
-          "rev": "e2e6a5f5f8494faaab7f328afff1fa8a",
+          "rev": "101c9f54f71c4626b78638838bd350ef",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10510,13 +10591,31 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c2",
         "localSummary": false,
-        "messageIds": [
-         "c2-m3",
-         "c2-m4"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:03:00+00:00"
+          },
+          "id": "c2-m3",
+          "length": 47,
+          "position": 0,
+          "prefix": "Can you renew the permit for my second car too?",
+          "role": "user"
+         },
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:04:00+00:00"
+          },
+          "id": "c2-m4",
+          "length": 47,
+          "position": 1,
+          "prefix": "The renewal form is not available today, sorry.",
+          "role": "assistant"
+         }
         ]
        }
       ],
@@ -10530,7 +10629,7 @@
         "observations": [
          {
           "id": "a3fd74d9-553e-58df-94cc-0ddb5841d8a8",
-          "identifier": "e21bd7fa-d3a0-4bc1-8ce6-dcb640d7e119",
+          "identifier": "e8e225a6-cf19-4721-bd7b-df83e1de1fb2",
           "props": {
            "content": "Talked about Can you renew the permit for my second car too? to Can you renew the permit for my second car too?.",
            "embedding": [
@@ -10556,7 +10655,7 @@
             "$datetime": "2026-03-02T09:03:00+00:00"
            }
           },
-          "rev": "dc9336d3cf034c4cbf0f79094c279eca",
+          "rev": "f733c2af4305425993245106c7eb67e0",
           "stamp": {
            "model": "fake-model",
            "principalId": null,
@@ -10839,12 +10938,21 @@
      "write_batch",
      [
       [
-       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
+       "OPTIONAL MATCH (c:Conversation {id:$conversationId}) FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role AND size(coalesce(m.content,''))=source.length AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 THEN 'committed' ELSE 'changed' END AS outcome WITH count(*) AS rows, collect(outcome) AS outcomes WITH CASE WHEN rows = 1 AND size(outcomes) = 1 THEN CASE head(outcomes) WHEN 'committed' THEN -1 WHEN \"erased\" THEN 0 WHEN \"superseded\" THEN 1 WHEN \"changed\" THEN 2 ELSE 3 END ELSE 3 END AS slot FOREACH (_ IN CASE WHEN slot = 0 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {id:'refused'}), (:WriteGuardAbort {id:'refused'})) FOREACH (_ IN CASE WHEN slot = 1 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {second:'refused'}), (:WriteGuardAbort {second:'refused'})) FOREACH (_ IN CASE WHEN slot = 2 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {third:'refused'}), (:WriteGuardAbort {third:'refused'})) FOREACH (_ IN CASE WHEN slot = 3 THEN [1] ELSE [] END | CREATE (:WriteGuardAbort {invalid:'refused'}), (:WriteGuardAbort {invalid:'refused'}))",
        {
         "conversationId": "c9",
         "localSummary": false,
-        "messageIds": [
-         "c9-m5"
+        "summaryMessages": [
+         {
+          "createdAt": {
+           "$datetime": "2026-03-02T09:05:00+00:00"
+          },
+          "id": "c9-m5",
+          "length": 34,
+          "position": 0,
+          "prefix": "Where is the shared permit office?",
+          "role": "user"
+         }
         ]
        }
       ],
@@ -10858,7 +10966,7 @@
         "observations": [
          {
           "id": "672a1d96-7ed7-54f4-9a4f-5ff6e31fe247",
-          "identifier": "93a47a48-c9be-42ef-b9ce-8839242c2882",
+          "identifier": "a719b4fe-271a-4959-b3b1-33fd17036d66",
           "props": {
            "content": "Talked about Where is the shared permit office? to Where is the shared permit office?.",
            "embedding": [
@@ -10883,7 +10991,7 @@
             "$datetime": "2026-03-02T09:05:00+00:00"
            }
           },
-          "rev": "4f16d44784dc46d2a3ca689d205f3b30",
+          "rev": "5fd807f9c5224c81b12321032829af4b",
           "stamp": {
            "model": "fake-model",
            "principalId": null,

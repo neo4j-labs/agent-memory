@@ -420,9 +420,13 @@ class SummarizeStage:
 
     @staticmethod
     def _observation_guard(memory: Memory, conversation: str, stretches: Sequence[_Stretch]) -> CommitCondition:
-        ids = {m.id for stretch in stretches for m in (*stretch.window.lead, *stretch.window.messages)}
+        sources = {m.id: m for stretch in stretches for m in (*stretch.window.lead, *stretch.window.messages)}
+        spec = stretches[0].window.spec
+        limit = max(spec.context_chars, spec.max_message_chars)
+        messages = [{"id": m.id, "role": m.role, "length": len(m.content), "prefix": m.content[:limit],
+                     "position": m.index, "createdAt": m.created_at} for m in sorted(sources.values(), key=lambda m: m.id)]
         return CommitCondition((Q.OBSERVATION_SOURCE_GUARD, {
-            "conversationId": conversation, "messageIds": sorted(ids), "localSummary": memory.config.local.enabled,
+            "conversationId": conversation, "summaryMessages": messages, "localSummary": memory.config.local.enabled,
         }), WriteOutcome.PRECONDITION_FAILED)
 
     async def _finish_conversation(self, run: StageRun, unit: Unit, position: tuple[int, str] | None,

@@ -2095,8 +2095,15 @@ REFLECTION_INPUT_GUARD = (
 OBSERVATION_SOURCE_GUARD = (
     "OPTIONAL MATCH (c:Conversation {id:$conversationId}) "
     "FOREACH (_ IN CASE WHEN c IS NULL THEN [] ELSE [1] END | SET c.summaryInputs=c.summaryInputs) "
-    "WITH CASE WHEN c IS NOT NULL AND all(id IN $messageIds WHERE EXISTS { "
-    "MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:id}) WHERE NOT $localSummary OR m.space=c.space }) "
+    "WITH c UNWIND $summaryMessages AS source OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message {id:source.id}) "
+    "WHERE (NOT $localSummary OR m.space=c.space) AND coalesce(m.role,'user')=source.role "
+    "AND size(coalesce(m.content,''))=source.length "
+    "AND substring(coalesce(m.content,''),0,size(source.prefix))=source.prefix "
+    "AND (m.index=source.position OR (m.index IS NULL AND source.position IS NULL)) "
+    "AND ((m.createdAt.epochSeconds=source.createdAt.epochSeconds "
+    "AND m.createdAt.nanosecond=source.createdAt.nanosecond) OR (m.createdAt IS NULL AND source.createdAt IS NULL)) "
+    "WITH count(DISTINCT CASE WHEN m IS NOT NULL THEN source.id END) AS verified "
+    "WITH CASE WHEN verified = size($summaryMessages) AND verified > 0 "
     "THEN 'committed' ELSE 'changed' END AS outcome RETURN outcome"
 )
 USER_REFLECTION_SOURCE_GUARD = (
