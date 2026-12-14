@@ -2,7 +2,7 @@
 
 This is a Neo4j Labs project. For general questions and support, use the [Neo4j Community Forum](https://community.neo4j.com).
 
-The root Python package on this branch is the **unreleased 1.0 rewrite**. Read [README.md](README.md) for its API and current limitations. The 0.8 `MemoryClient` API, root example applications, MCP server and CLI are not part of this branch. The independent TypeScript NAMS client remains in [`typescript/`](typescript/).
+The root Python package on this branch is the **unreleased 1.0 rewrite**. Read [README.md](README.md) for its API and current limitations. The 0.8 `MemoryClient` API, the 0.8 root example applications, MCP server and CLI are not part of this branch; the root [`examples/`](examples/README.md) folder holds Jupyter notebooks for 1.0. The independent TypeScript NAMS client remains in [`typescript/`](typescript/).
 
 ## Development setup
 
@@ -17,7 +17,7 @@ make test
 
 `make install` runs `uv sync --extra relate --extra tck --extra nams --extra server`, including the development dependency group. `make test` runs the root suite on embedded Relate with Neo4j pointed at a closed port, so it needs no database or API key.
 
-Run `make help` for every supported target. The Makefile deliberately has no lint, mypy, example-application or package-publishing targets: this branch does not configure those 0.8 tools or contain those applications.
+Run `make help` for every supported target. The Makefile deliberately has no lint, mypy, example-application or package-publishing targets: this branch does not configure those 0.8 tools or contain those applications. `make test-examples` runs the example notebooks (below).
 
 ## Test suites
 
@@ -28,6 +28,7 @@ make test-library
 make test-tck
 make test-langchain
 make test-pydantic-ai
+make test-examples
 ```
 
 These targets select Python 3.13 and run `.github/scripts/run_suite.sh <suite> relate`. The runner syncs from the relevant lock file, checks expected skips and backend coverage, and rejects a suite with no passing tests. The adapter targets also run the documentation examples that require that adapter.
@@ -69,6 +70,12 @@ Run `NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run pytest -q -m w0_exit` on Relat
 - Add focused tests for the behavior changed, on both engines for store-level behavior.
 
 The LangChain and Pydantic AI adapters are separate distributions with their own `pyproject.toml`, `uv.lock` and tests. They depend on the core through the protocols in `neo4j_agent_memory.api`; do not make them depend on a concrete store.
+
+## Example notebooks
+
+The notebooks in [`examples/`](examples/README.md) show 1.0 at work and double as tests: `make test-examples` runs each one top to bottom in a fresh kernel on the stand-in models of `neo4j_agent_memory.testing`, with no key, as the `relate / examples` CI job does. `examples/README.md` says how to run them with a key or on Neo4j.
+
+To add one, follow "Adding a notebook" in `examples/README.md`: one models cell, tagged `models`, copied from `00-smoke.ipynb`; the engines in the notebook's metadata; checks on structure, never on a model's wording; and a last cell that closes every memory and prints the `USAGE` line. Commit it with the outputs of a run with a model, after checking that they show no local path, user name or secret and removing the cells' execution timings; `tests/test_examples.py` checks the committed outputs for local paths.
 
 ## Architecture decisions
 

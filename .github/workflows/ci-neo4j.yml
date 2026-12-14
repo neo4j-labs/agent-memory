@@ -3,6 +3,8 @@
 # NAM_TEST_REQUIRE_NEO4J=1 so an unreachable database fails instead of skipping.
 # Suites run one after another: two suites sharing one database corrupt each
 # other's results.
+# The last step runs the notebooks in examples/ on the stand-in models, the
+# Neo4j ones against this database.
 #
 # Runs on every push to main or v1.0-graphrag-gds, from nightly.yml (nightly and
 # on demand), and on a pull request into either branch that carries the label
@@ -125,3 +127,6 @@ jobs:
       - name: Pydantic AI adapter (Neo4j and Relate)
         if: ${{ !cancelled() }}
         run: .github/scripts/run_suite.sh pydantic-ai neo4j
+      - name: Example notebooks (Neo4j and Relate)
+        if: ${{ !cancelled() }}
+        run: .github/scripts/run_suite.sh examples neo4j
