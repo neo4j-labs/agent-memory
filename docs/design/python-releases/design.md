@@ -1,6 +1,6 @@
 # Python package releases
 
-**Ready for maintainer review · 2026-12-14**
+**Approved · 2026-12-14**
 
 **Baseline** [main at 98d2e43f](https://github.com/neo4j-labs/agent-memory/tree/98d2e43f0e195d7a2d39a3abc50ba85d0621776a)
 
@@ -110,4 +110,4 @@ Use a separate GitHub-only path with no PyPI upload permissions, no tag creation
 
 ## Review status
 
-All four decision rounds are recorded. Maintainer acceptance of the overall design is pending. Planning should verify the repository and organization settings above and choose how to retain original release evidence across workflow retries. This document describes proposed behavior. No package, workflow, release or setting has been changed.
+The maintainer approved all four decision rounds on 2026-12-14. Implementation must retain release evidence across workflow retries and document how to verify repository and organization settings before rollout. Approval covers the design. Publication, historical recovery and changes to external settings remain separate operations.
