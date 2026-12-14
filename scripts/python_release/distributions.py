@@ -1,8 +1,6 @@
 """Build and test Python distributions, or validate retained files against a release record."""
 
-import argparse
 import hashlib
-import json
 import re
 import subprocess
 import sys
@@ -142,33 +140,3 @@ def build(dist: Path, **identity) -> dict:
         smoke_install(dist / name, version)
     verify_files(dist, record)
     return record
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build", "validate"])
-    parser.add_argument("--dist", type=Path, required=True)
-    parser.add_argument("--record", type=Path, required=True)
-    parser.add_argument("--pr", type=int, required=True)
-    for arg in ("version", "tag", "sha", "notes-sha256", "run-id"):
-        parser.add_argument(f"--{arg}", required=True)
-    args = vars(parser.parse_args())
-    command = args.pop("command")
-    dist = args.pop("dist")
-    path = args.pop("record")
-    if command == "build":
-        if path.resolve().is_relative_to(dist.resolve()):
-            parser.error("Store the record outside the distribution directory")
-        record = build(dist, **args)
-        with path.open("x", encoding="utf-8") as out:
-            json.dump(record, out, indent=2, sort_keys=True)
-    else:
-        record = json.loads(path.read_text(encoding="utf-8"))
-        if record != dict(args, files=record["files"]):
-            parser.error("Release record does not match the expected identity")
-        verify_files(dist, record)
-    print(json.dumps(record, sort_keys=True))
-
-
-if __name__ == "__main__":
-    main()
