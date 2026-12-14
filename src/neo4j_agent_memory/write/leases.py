@@ -52,15 +52,14 @@ class FlushLeases:
         cid = row["id"]
         identity = {"stage": stage, "conversationId": cid, "userId": row.get("userId"),
                     "conversationCreatedAt": row.get("createdAt")}
-        return await self._claim((stage, cid), cursor_id(stage, cid), identity, unit_state=stage == "summarize")
+        return await self._claim((stage, cid), cursor_id(stage, cid), identity)
 
     async def analysis(self, step: str, user: str) -> Mapping[str, Any] | None:
         from neo4j_agent_memory.write.analyse import record_id
 
         return await self._claim((step, user), record_id(step, user), {"step": step, "userId": user or None})
 
-    async def _claim(self, key: tuple[str, str], record: str, identity: dict[str, Any], *,
-                     unit_state: bool = False) -> Mapping[str, Any] | None:
+    async def _claim(self, key: tuple[str, str], record: str, identity: dict[str, Any]) -> Mapping[str, Any] | None:
         if key in self.held:
             return None
         now = self.memory._forget.now()
@@ -72,6 +71,7 @@ class FlushLeases:
             await self.memory._prepare_write([(Q.FLUSH_CLAIM, params)])
         # Include a claim cancelled between commit and receipt of its result in cleanup.
         self._claimed.add(record)
+        unit_state = identity.get("stage") == "summarize"
         returning = getattr(store, "_write_returning", None)
         if returning is None:  # third-party GraphStore with only the public methods
             await store.write(Q.FLUSH_CLAIM, params)
