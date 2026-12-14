@@ -1,0 +1,146 @@
+name: Draft Python release docs
+
+on:
+  workflow_dispatch:
+    inputs: &release
+      tag:
+        description: Verified python-vX.Y.Z tag
+        required: true
+        type: string
+      run_id:
+        description: Original publish-python.yml run ID
+        required: true
+        type: string
+  workflow_call:
+    inputs: *release
+    secrets:
+      OPENAI_API_KEY:
+        required: false
+
+permissions: {}
+concurrency:
+  group: python-docs-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.start.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-release-${{ inputs.tag }}
+          path: ${{ runner.temp }}/followup/publisher
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - uses: astral-sh/setup-uv@v7
+      - id: start
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_RUN: ${{ inputs.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.docs_followup prepare
+      - if: steps.start.outputs.base != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-source-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/followup/context.json
+            ${{ runner.temp }}/followup/prompt.txt
+            ${{ runner.temp }}/followup/dist/*.whl
+
+  draft:
+    needs: prepare
+    if: needs.prepare.outputs.base != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &source
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/followup
+      - run: python3 -m scripts.python_release.docs_followup pins
+      - id: codex
+        uses: openai/codex-action@v1
+        continue-on-error: true
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: read-only
+          prompt-file: ${{ runner.temp }}/followup/prompt.txt
+          output-file: ${{ runner.temp }}/followup/draft.json
+      - if: steps.codex.outcome != 'success'
+        run: echo null > "$RUNNER_TEMP/followup/draft.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-proposals-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/followup/draft.json
+          if-no-files-found: error
+
+  verify:
+    needs: [prepare, draft]
+    if: "!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.base != ''"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *source
+      - &proposals
+        if: needs.draft.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: docs-proposals-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/followup
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: make docs-install docs-render-install
+      - run: python3 -m scripts.python_release.docs_followup verify
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/followup/results.json
+          if-no-files-found: error
+
+  write:
+    needs: [prepare, draft, verify]
+    if: "!cancelled() && needs.verify.result == 'success'"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+      - *source
+      - *proposals
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-checks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/followup
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.docs_followup write
