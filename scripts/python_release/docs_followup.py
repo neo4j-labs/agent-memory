@@ -11,7 +11,7 @@ from . import candidate, publish, pypi
 from .consumers import allowed_content, update_pins
 from .distributions import check_record
 from .evidence import PACKAGE, REPO, git
-from .merge_gate import api, same_repository
+from .merge_gate import api
 from .verification import released_package, verify_changes
 
 ROOT = "docs/modules/ROOT/"
@@ -104,13 +104,7 @@ def recover(record, head, pr):
         return None
     run_id = item["workflow_run"]["id"]
     run = api(f"actions/runs/{run_id}")
-    if (
-        run["path"] != publish.WORKFLOW
-        or run["event"] != "workflow_dispatch"
-        or run["head_branch"] != record["tag"]
-        or run["head_sha"] != record["sha"]
-        or not same_repository(run, int(os.environ["GITHUB_REPOSITORY_ID"]))
-    ):
+    if not publish.matches_publisher(run, record):
         return None
     _, archive = publish.artifact(run_id, name)
     with archive:
@@ -137,11 +131,7 @@ def prepare(directory):
     if (
         tag != os.environ["RELEASE_TAG"]
         or record["run_id"] != os.environ["RELEASE_RUN"]
-        or run["path"] != ".github/workflows/publish-python.yml"
-        or run["event"] != "workflow_dispatch"
-        or run["head_branch"] != tag
-        or run["head_sha"] != sha
-        or not same_repository(run, int(os.environ["GITHUB_REPOSITORY_ID"]))
+        or not publish.matches_publisher(run, record)
         or git("rev-parse", "refs/tags/" + tag).strip() != sha
         or git("merge-base", "HEAD", sha).strip() != sha
         or candidate.digest(git("show", f"{sha}:{candidate.NOTES}")) != record["notes_sha256"]
