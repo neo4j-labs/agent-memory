@@ -3,15 +3,17 @@
 #
 #   .github/scripts/run_suite.sh SUITE MODE
 #
-# SUITE: library | tck | langchain | pydantic-ai
+# SUITE: library | tck | langchain | pydantic-ai | examples
+#   examples runs the notebooks in examples/ (tests/test_examples.py) on the stand-in models:
+#   the test removes every model key from each notebook's kernel.
 # MODE:
 #   relate  Embedded Relate only. NAM_TEST_NEO4J_URI is forced to an address nothing
 #           listens on (bolt://127.0.0.1:1), so the Neo4j half of a suite skips by design
 #           and no database is touched. A skip is accepted only where it is listed below:
 #           its whole reason must match, on the tests named for it (for the Neo4j skip,
 #           tests of the Neo4j half only). Every test of the Relate half must pass.
-#   neo4j   Neo4j with GDS as well (run for library, tck, langchain and
-#           pydantic-ai). NAM_TEST_NEO4J_URI and NAM_TEST_NEO4J_PASSWORD must name a
+#   neo4j   Neo4j with GDS as well (run for library, tck, langchain, pydantic-ai and
+#           examples). NAM_TEST_NEO4J_URI and NAM_TEST_NEO4J_PASSWORD must name a
 #           database that may be WIPED (there is no default: the root suite's default,
 #           bolt://127.0.0.1:17687, is the project's own test container), and
 #           NAM_TEST_REQUIRE_NEO4J=1 is set so an unreachable server fails. No skip is
@@ -73,7 +75,7 @@ args=()
 check=()
 case $suite in
   library)
-    dir=. sync=(--extra relate --extra tck --extra nams --extra server) args=(-p no:cacheprovider tests)
+    dir=. sync=(--extra relate --extra tck --extra nams --extra server) args=(-p no:cacheprovider tests --ignore=tests/test_examples.py)
     # Tests of the Neo4j half that neither a parameter nor a fixture shows as such: they
     # compare the two backends, or probe Neo4j themselves. A new one fails the Relate job
     # (its skip is not accepted) until it is added here.
@@ -94,6 +96,16 @@ case $suite in
     fi
     # The library's environment has neither adapter: their documentation groups skip, in both modes.
     check+=(--allow "$docs_scope" "$docs_needs_pydantic_ai" --allow "$docs_scope" "$docs_needs_langchain")
+    ;;
+  examples)
+    # The notebooks in examples/ on the stand-in models (tests/test_examples.py): the test removes the
+    # stub keys from each kernel's environment, so no notebook takes its OpenAI branch.
+    dir=. sync=(--group examples --extra relate --extra nams --extra server) args=(-p no:cacheprovider tests/test_examples.py)
+    if [[ $mode == relate ]]; then
+      check+=(--half relate --allow neo4j-tests "$library_unreachable")
+    else
+      check+=(--half relate --half neo4j)
+    fi
     ;;
   tck)
     # The kit's own Bronze, Silver and Gold tests (conformance/README.md); 11 Platinum deselected.

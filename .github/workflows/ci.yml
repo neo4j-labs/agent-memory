@@ -3,6 +3,7 @@
 # skips by design, and check_junit.py fails the job on any other skip or when
 # the Relate half did not run (see .github/scripts/run_suite.sh). The langchain
 # and pydantic-ai jobs also run the documentation's examples that use their adapter.
+# The examples job runs the notebooks in examples/ on the stand-in models.
 #
 # Runs on every pull request into main or v1.0-graphrag-gds (pull requests run on
 # embedded Relate only), on every push to either branch, and from nightly.yml.
@@ -35,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [library, tck, langchain, pydantic-ai]
+        suite: [library, tck, langchain, pydantic-ai, examples]
     env:
       UV_PYTHON: "3.13"
     steps:

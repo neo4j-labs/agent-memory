@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install test test-library test-tck test-langchain test-pydantic-ai \
+.PHONY: help install test test-library test-tck test-langchain test-pydantic-ai test-examples \
 	docs-install docs docs-browser docs-clean \
 	ts-install ts-build ts-test ts-test-unit ts-test-integration ts-lint \
 	ts-pack ts-clean build clean
@@ -26,6 +26,9 @@ test-langchain: ## Run the LangChain adapter suite exactly as Relate CI runs it
 
 test-pydantic-ai: ## Run the Pydantic AI adapter suite exactly as Relate CI runs it
 	UV_PYTHON=3.13 .github/scripts/run_suite.sh pydantic-ai relate
+
+test-examples: ## Run the example notebooks on the stand-in models, as Relate CI runs them
+	UV_PYTHON=3.13 .github/scripts/run_suite.sh examples relate
 
 docs-install: ## Install the documentation site's pinned Node dependencies
 	npm ci --prefix docs

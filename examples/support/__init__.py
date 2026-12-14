@@ -1,0 +1,22 @@
+"""Plumbing shared by the notebooks in examples/: story data and printing helpers.
+
+Nothing here makes a call a notebook teaches. A notebook calls the library itself, in its own
+cells, and imports from here only what a reader need not read: the story's text, the cache
+folder, a printing helper, the closing usage line. Each notebook says in its first cell what it
+imports from here.
+
+- `models`: the model-call cache the models cell uses (`model_caller`).
+- `usage`: the last cell's `USAGE` line, read from the call ledger (`print_usage`).
+- `show`: printing helpers every notebook uses (`show_flush`, and `show_rows` for the rows a
+  `graph-view` cell reads). A helper only one notebook uses
+  goes in a module of its own beside its story, not here.
+- `stories`: one module per notebook with its conversations, runs and seed data.
+
+It imports nothing from neo4j-graphrag or a model provider: the models cell builds the models.
+"""
+
+from support.models import cache_directory, model_caller
+from support.show import show_flush, show_rows
+from support.usage import USAGE_KEYS, print_usage, usage
+
+__all__ = ["USAGE_KEYS", "cache_directory", "model_caller", "print_usage", "show_flush", "show_rows", "usage"]

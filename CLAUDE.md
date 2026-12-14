@@ -6,7 +6,7 @@ Guidance for Claude Code in this repository. `AGENTS.md` contains the shared age
 
 The root Python package is the **unreleased 1.0 rewrite** of neo4j-agent-memory. It stores conversations, long-term facts and entities, preferences, reasoning traces and decisions in Neo4j 2026.x or embedded Relate. `Memory` is the async facade, `SyncMemory` its synchronous wrapper, and `MemoryConfig` holds the feature switches. Optional embedders and LLMs come from neo4j-graphrag; the deterministic core needs neither.
 
-The 0.8 `MemoryClient` and `MemorySettings` API, its extraction/ontology stack, MCP server, CLI and root `examples/` applications have been replaced. Do not use examples or instructions for those names when changing this branch.
+The 0.8 `MemoryClient` and `MemorySettings` API, its extraction/ontology stack, MCP server, CLI and the 0.8 root `examples/` applications have been replaced; the root `examples/` folder now holds Jupyter notebooks for 1.0. Do not use examples or instructions for those names when changing this branch.
 
 The independent TypeScript NAMS client still lives in `typescript/`; it is not a TypeScript binding for this Python implementation.
 

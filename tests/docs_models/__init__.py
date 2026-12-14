@@ -24,44 +24,17 @@ A group whose stages need replies the default cannot give adds its own module he
 
 from __future__ import annotations
 
-import hashlib
-import math
 import re
 from typing import Any, Callable, Mapping
 
-from neo4j_graphrag.embeddings.base import Embedder
 from neo4j_graphrag.llm.base import LLMInterfaceV2
 from neo4j_graphrag.llm.types import LLMResponse, LLMUsage
 
-from neo4j_agent_memory import EmbeddingConfig
+# The embedder is the one the package ships (neo4j_agent_memory.testing), so the vectors of the
+# recorded output are the ones a reader gets from it.
+from neo4j_agent_memory.testing import ScriptedEmbedder, scripted_embedding
 
 DIMENSIONS = 256
-_WORD = re.compile(r"[a-z0-9]+")
-
-
-def scripted_embedding(dimensions: int = DIMENSIONS) -> EmbeddingConfig:
-    """The `EmbeddingConfig` that goes with `ScriptedEmbedder`."""
-    return EmbeddingConfig(model="scripted-embedder", dimensions=dimensions)
-
-
-class ScriptedEmbedder(Embedder):
-    """A bag of words: each word of the text (lower-cased letters and digits) adds 1 at
-    a position its hash gives; the vector is scaled to length 1. Texts sharing words are
-    near each other, so a search's order means something, but it is not a model's."""
-
-    def __init__(self, dimensions: int = DIMENSIONS) -> None:
-        super().__init__()
-        self.dimensions = dimensions
-
-    def embed_query(self, text: str, **kwargs: Any) -> list[float]:
-        vector = [0.0] * self.dimensions
-        for word in _WORD.findall(text.lower()):
-            digest = hashlib.blake2b(word.encode(), digest_size=8).digest()
-            vector[int.from_bytes(digest[:4], "big") % self.dimensions] += 1.0 if digest[4] % 2 else -1.0
-        norm = math.sqrt(sum(v * v for v in vector))
-        if norm == 0.0:
-            vector[0], norm = 1.0, 1.0
-        return [v / norm for v in vector]
 
 
 def last_message(input: Any) -> str:

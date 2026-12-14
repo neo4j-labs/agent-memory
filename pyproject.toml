@@ -23,6 +23,16 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=1.0",
 ]
+# The notebooks in examples/ (examples/README.md): the kernel and the runner, the OpenAI provider
+# classes for a run with a key, and the graph view of the Neo4j notebook. Installed only on
+# request: uv sync --group examples (run_suite.sh examples does).
+examples = [
+    "ipykernel>=6.29,<8",
+    "nbclient>=0.10,<1",
+    "nbformat>=5.10,<6",
+    "neo4j-graphrag[openai]>=1.24,<2",
+    "neo4j-viz>=1.14,<2",
+]
 
 [tool.uv.sources]
 # Pinned: the kit is not on PyPI, and a fixed commit keeps the compliance tests the library is checked against the same.

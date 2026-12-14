@@ -46,6 +46,8 @@ The playbook turns off what the UI bundle's page attributes can turn off: its ta
 | Step-through files and the tool that records them | `examples/<group>/*.cypher`, `tools/record_steps.py` |
 | Where 1.0 is installed from (the repository address and branch, the package source, the placeholder for a checkout) | the attributes `repository-url`, `repository-branch`, `package-source` and `checkout-dir` in `antora.yml`, and nowhere else |
 
+The Jupyter notebooks in the repository's root `examples/` folder are not part of the site: they follow their own rules, in `examples/README.md`.
+
 ## The rules that keep the pages true
 
 1. **Every code block is an include of an example file.** No code or output is typed into a page. `tests/test_docs_site.py` fails on a delimited block (`----`, `....`) that holds anything but `include::example$...[]` lines; on any passthrough (`++++`) or quote (`____`) block; on a literal (indented) paragraph; on a `[source]`, `[listing]` or `[literal]` line with no delimited block after it; on a call in inline code in a table cell; on an include of a file other than `.py`, `.cypher`, `.out` or `.sh`; on a `.out` that is not under the include of its own script; and on any block macro but `include`, `image`, the four graph components (`live-cypher`, `memory-explorer`, `schema-diagram`, `step-through`) and the `if` directives. Include a whole file with `[tags=**]` when it has tag lines, so they do not show; include part of one with `[tags=name]` and `# tag::name[]` / `# end::name[]` comments in the file.
