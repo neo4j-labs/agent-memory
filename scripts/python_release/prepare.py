@@ -101,7 +101,7 @@ def review(directory: Path, version: str | None) -> str:
         json.dumps(draft, ensure_ascii=False).encode()
     except (OSError, ValueError, RecursionError):
         draft = None
-    candidate.prepare(data, draft, version)
+    candidate.prepare(data, draft, version, redraft=True)
     record = candidate.check(data["base_sha"], version)
     saved.write_text(json.dumps(state))
     preview = editorial.preview(record, read(NOTES))

@@ -151,6 +151,34 @@ def test_actions_fallback(history, github, monkeypatch, tmp_path, draft):
     assert history["unreleased"] in read(CHANGELOG)
 
 
+@pytest.mark.parametrize("retry", [None, "not JSON", "{}"])
+def test_failed_redraft_updates_existing_pr(history, github, monkeypatch, tmp_path, retry):
+    first = tmp_path / "first"
+    run(monkeypatch, "prompt", first)
+    (first / "draft.json").write_text(json.dumps(response(history)))
+    run(monkeypatch, "review", first)
+    run(monkeypatch, "submit", first)
+    assert "Fallback" not in github[0]["body"]
+    assert "New parser." in read(CHANGELOG)
+
+    if retry is not None:
+        commit("Edit highlights", {NOTES: read(NOTES).replace("Parse files.", "Parse CSV.")})
+        git("push", "origin", f"HEAD:{prepare.REF}")
+        (tmp_path / "draft.json").write_text(retry)
+    git("switch", "--detach", history["base_sha"])
+    run(monkeypatch, "review", tmp_path)
+    run(monkeypatch, "submit", tmp_path)
+    assert len(github) == 2
+    body = github[1]["body"]
+    assert "Fallback" in body and "- [ ] Check breaking changes" in body
+    assert json.loads(read(RECORD))["draft"] is None
+    assert history["unreleased"] in read(CHANGELOG)
+    if retry is None:
+        assert "Feature 0" in body and "Parse files." not in body
+    else:
+        assert "Parse CSV." in body and "Maintainer edits preserved" in body
+
+
 def test_reject_changed_paths_and_concurrent_updates(github, monkeypatch, tmp_path):
     run(monkeypatch, "review", tmp_path)
     other = Path("other")
