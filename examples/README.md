@@ -53,7 +53,9 @@ Set `OPENAI_API_KEY` before starting the kernel and the same models cell builds:
 To use another provider, change only that cell. Every model call goes through a `ModelCaller` with a
 cache on disk, in `NAM_EXAMPLES_CACHE` or by default `examples/.cache` (git-ignored), so running an
 unchanged cell again makes no new call. The last cell of each notebook prints one line, `USAGE` followed by
-the chat and embedding requests and tokens of the run and the calls the cache answered. A notebook never
+the chat and embedding requests and tokens of the run and the calls the cache answered. Run a notebook
+again with the same cache and the cache answers the calls it has seen: the requests fall and
+`cached_requests` rises. A notebook never
 prints a key, a password or the model's name from the environment.
 
 ## With Neo4j
@@ -75,8 +77,11 @@ local path. It never compares outputs with the committed ones. From the reposito
 ```bash
 make test-examples                                   # every notebook on embedded Relate, as CI runs them
 NAM_TEST_NEO4J_URI=bolt://127.0.0.1:1 uv run --group examples --extra relate --extra nams --extra server \
-  pytest -p no:cacheprovider tests/test_examples.py -k 00-smoke   # one notebook
+  pytest -p no:cacheprovider tests/test_examples.py -k relate-00   # one notebook on one engine
 ```
+
+A case's id is the engine and the notebook's number (`relate-00`, `neo4j-02`), not its file name: CI
+counts a case whose id contains `neo4j` as a Neo4j case.
 
 The Neo4j cases run only when `NAM_TEST_NEO4J_URI` names a database that may be wiped (the test wipes it
 first, as the library's tests do) and set the notebook's `NEO4J_*` variables from it:
@@ -96,12 +101,24 @@ a model key.
   engines it runs on, and what it imports from `support`.
 - The first code cell is the models cell, tagged `models`: copy `00-smoke.ipynb`'s and add the teaching
   the story needs. It is the only cell that builds a model or imports `neo4j_agent_memory.testing`.
+  It defines `embedder`, `embedding` (the `EmbeddingConfig`), `llm` and `calls` (the `ModelCaller`).
 - Name the engines in the notebook's metadata, `{"agent_memory": {"engines": ["relate"]}}` (`relate`,
-  `neo4j` or both). The test runs the notebook once per engine named.
-- Open stores in a `tempfile.TemporaryDirectory()`. The last code cell closes every memory, removes the
-  folder and calls `print_usage(calls, embedding)`, and prints nothing else: copy `00-smoke.ipynb`'s.
+  `neo4j` or both). The test runs the notebook once per engine named; a `neo4j` case runs only when the
+  suite has a database it may wipe, and skips otherwise. A notebook on Neo4j reads only `NEO4J_URI`,
+  `NEO4J_USERNAME`, `NEO4J_PASSWORD` and `NEO4J_DATABASE`, which the test sets.
+- Every `Memory` the notebook opens, however many (a central one and several local ones, or two over
+  one store), takes the same `calls=calls` and an `embedder` that matches the same `embedding`, so one
+  ledger counts the whole run.
+- Open stores in a `tempfile.TemporaryDirectory()`. The last code cell closes every memory the notebook
+  opened, removes the folder and calls `print_usage(calls, embedding)` once, and prints nothing else:
+  copy `00-smoke.ipynb`'s.
+- Raw Cypher goes only in a cell tagged `graph-view`, whose point is to show the stored graph. It reads
+  with the store's read call, `rows = await memory.store.read(cypher, params)` (`params` a dict, `{}`
+  when there is none; on Neo4j it runs in a read transaction), and prints with `show_rows(rows)` from
+  `support`. Stored properties are camelCase. Every other cell uses the library's public calls.
 - Call the library from the notebook's own cells. `support/` holds only what a reader need not read: the
-  story's data under `support/stories/`, printing helpers, the cache and the usage line.
+  story's data under `support/stories/`, printing helpers (`show_flush`, `show_rows`), the cache and the
+  usage line.
 - Check structure, never a model's wording: a count is at least one, a section is present, a refused call
   raised the expected error.
 - Print no absolute path, user or host name, secret, model name from the environment or elapsed time.
@@ -109,5 +126,6 @@ a model key.
 
 The test checks the engines in the metadata, the `USAGE` line and that no output shows a local path.
 The other rules above are conventions that no test checks yet: one `models` cell, no import of
-`neo4j_agent_memory.testing` outside it, no private attribute of the library, and connections only to
-the stores the notebook opens.
+`neo4j_agent_memory.testing` outside it, no private attribute of the library, raw Cypher only in
+`graph-view` cells, one `ModelCaller` for every memory, and connections only to the stores the notebook
+opens.

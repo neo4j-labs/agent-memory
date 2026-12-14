@@ -12,9 +12,12 @@ USAGE_KEYS = ("chat_requests", "chat_input_tokens", "chat_output_tokens", "embed
 
 
 def usage(calls: ModelCaller, embedding: EmbeddingConfig) -> dict[str, int]:
-    """Requests and tokens by kind, and the calls the cache answered. Every embedding call is
-    recorded under the embedding model's name (`embedding.model`); every other row is a chat
-    model's. Tokens count requests sent, not cache hits."""
+    """Requests and tokens by kind, and the calls the cache answered, from `calls`' ledger. Every
+    embedding call is recorded under the embedding model's name (`embedding.model`); every other
+    row is a chat model's. Tokens count requests sent, not cache hits.
+
+    A notebook with several memories passes the same `calls` and the same `embedding` to every
+    one of them, so this one ledger counts the whole run."""
     out = dict.fromkeys(USAGE_KEYS, 0)
     for row in calls.ledger.rows():
         kind = "embedding" if row.model == embedding.model else "chat"
@@ -26,5 +29,6 @@ def usage(calls: ModelCaller, embedding: EmbeddingConfig) -> dict[str, int]:
 
 
 def print_usage(calls: ModelCaller, embedding: EmbeddingConfig) -> None:
-    """Print one line, `USAGE` and the counts as JSON."""
+    """Print one line, `USAGE` and the counts as JSON (`usage`). The last cell calls it once,
+    after closing every memory the notebook opened."""
     print("USAGE " + json.dumps(usage(calls, embedding)))
