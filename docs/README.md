@@ -24,13 +24,13 @@ The browser check serves the built site on a free port of its own, so several ch
 2. `npm run build:component`: bundles the graph components' browser code into `build/live-cypher/` (`ui/build.mjs`), with `NOTICES.txt`, the licence of every package whose code is in the bundles (see "Licence notices" below).
 3. `npm run build:site`: Antora, with `--log-failure-level=warn`, into `build/site/`.
 
-The site is built locally and in CI only (the job `docs / site` in `.github/workflows/ci.yml`, which uploads it as the artifact `docs-site`). Nothing is hosted until the project owner decides to publish it.
+The `docs / site` CI job uploads the site as the `docs-site` artifact. Pushes to `v1.0-graphrag-gds` also build, check, and publish the [GitHub Pages preview](https://neo4j-labs.github.io/agent-memory/) through `.github/workflows/docs-preview.yml`.
 
 Antora reads the content through git, from the checkout the playbook is in (`url: ..`, `branches: HEAD`). From a linked worktree or a plain clone it reads the working tree, so uncommitted and untracked pages are built too. The UI bundle is Neo4j's (`ui-bundle-latest.zip`, unversioned); Antora caches it, and `npx antora --fetch antora-playbook.yml` fetches it again. A new bundle can change or break the build with no change here; CI prints the SHA-256 of the one each run used.
 
 ### What the pages load from elsewhere
 
-The playbook turns off what the UI bundle's page attributes can turn off: its tag manager (`page-disabletracking`) and its feedback widget, which posts to an amazonaws.com endpoint (`page-disablefeedback`). `site.url` is the local server's address and `extensions/canonical-url.js` gives every page a canonical link under it, where the bundle would otherwise name neo4j.com/docs. What cannot be turned off, so every page still loads it: the bundle's search script and styles from neo4j.com, fonts from Google Fonts (fonts.googleapis.com, fonts.gstatic.com) and neo4j.com, a logo from dist.neo4j.com, a favicon from neo4j.com, an `og:url` on neo4j.com, and, after a reader consents to marketing cookies, a pixel on static.neo4j.com. `ui/test/browser-check.mjs` fails when a page contacts any host but these. The live Cypher blocks contact none.
+The playbook turns off what the UI bundle's page attributes can turn off: its tag manager (`page-disabletracking`) and its feedback widget, which posts to an amazonaws.com endpoint (`page-disablefeedback`). `extensions/canonical-url.js` gives each page a canonical link based on `site.url`. The playbook defaults to the local server address, and the preview workflow sets Antora's `URL` environment variable to the GitHub Pages address. What cannot be turned off, so every page still loads it: the bundle's search script and styles from neo4j.com, fonts from Google Fonts (fonts.googleapis.com, fonts.gstatic.com) and neo4j.com, a logo from dist.neo4j.com, a favicon from neo4j.com, an `og:url` on neo4j.com, and, after a reader consents to marketing cookies, a pixel on static.neo4j.com. `ui/test/browser-check.mjs` fails when a page contacts any host but these. The live Cypher blocks contact none.
 
 ## Where things go
 

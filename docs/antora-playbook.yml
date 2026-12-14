@@ -1,10 +1,9 @@
 # Builds the documentation site from this checkout: `npm run build` in docs/
-# (docs/README.md). The site is built locally and in CI only; it is not published.
+# (docs/README.md).
 site:
   title: Neo4j Agent Memory
-  # The address of the local server (`npm run serve`). The UI bundle names a page's canonical
-  # home from it; without it every page would name neo4j.com/docs. Set it to the published
-  # address when the owner decides to publish the site.
+  # The default address is the local server (`npm run serve`). The Pages workflow
+  # overrides it via Antora's URL environment variable for canonical links.
   url: http://127.0.0.1:8051
   start_page: neo4j-agent-memory::index.adoc
 
