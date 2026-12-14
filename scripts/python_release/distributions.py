@@ -12,6 +12,8 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
+from .evidence import pin_readme
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "neo4j-agent-memory"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -88,16 +90,8 @@ def check_metadata(text: str, version: str, readme: str):
     description = check_package(text, version).get_payload().strip()
     if description != readme.strip():
         raise ValueError("Packaged description differs from README-pypi.md")
-    # Check the package callout, pip installs and uvx --from, leaving historical prose alone.
-    pins = re.findall(r"neo4j-agent-memory(?:\[[^\]]+\])?\s*==\s*([\w.+*-]+)", description)
-    installs = re.findall(
-        r"(?:pip install|uvx --from)\s+['\"]?neo4j-agent-memory(?:\[[^\]]+\])?([^\s'\x60\"]*)",
-        description,
-    )
-    if set(pins) != {version} or set(installs) != {f"=={version}"}:
-        raise ValueError(
-            f"Expected current install examples for {version}, found {pins}, {installs}"
-        )
+    if pin_readme(description, version) != description:
+        raise ValueError(f"Expected current install examples for {version}")
 
 
 _PROBE = """

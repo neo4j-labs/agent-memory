@@ -8,6 +8,7 @@ import pytest
 
 from scripts.python_release import candidate, editorial
 from scripts.python_release.candidate import NOTES, RECORD, RUNTIME, check, prepare, read
+from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import CHANGELOG, REPO, collect, git
 
 
@@ -143,8 +144,14 @@ def test_prepare_and_override(history):
     preview = editorial.preview(record, notes)
     assert "Check scope." in preview and "Combined small fixes." in preview
     assert "Document parser." in preview and f"/commit/{base}" in preview
-    assert read("README-pypi.md").count("==0.9.0") == 3
-    assert "Historical neo4j-agent-memory==0.7.0 and other==0.8.0" in read("README-pypi.md")
+    readme = read("README-pypi.md")
+    assert readme == (
+        "Python release: neo4j-agent-memory==0.9.0\n"
+        "pip install 'neo4j-agent-memory[nams]==0.9.0'\n"
+        "uvx --from neo4j-agent-memory==0.9.0\n"
+        "Historical neo4j-agent-memory==0.7.0 and other==0.8.0\n"
+    )
+    check_metadata(f"Name: neo4j-agent-memory\nVersion: 0.9.0\n\n{readme}", "0.9.0", readme)
     assert read("uv.lock").count('"0.8.0"') == read("pyproject.toml").count('"0.8.0"') == 1
     with pytest.raises(ValueError, match="approved"):
         check(base, "0.9.1")
