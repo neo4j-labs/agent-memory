@@ -8,7 +8,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .evidence import HISTORY
+from .evidence import rewrite_current
 
 SDK = "neo4j-agent-memory"
 VERSION = r"\d+\.\d+\.\d+"
@@ -72,22 +72,21 @@ def _rewrite(path, text, version, cap):
     def pin(match):
         return match[1] + ("==" + version if match[2] == "==" else f">={version},<{cap}")
 
-    if path.suffix in {".adoc", ".md"}:
-        text = "".join(
-            line if HISTORY.match(line) else PIN.sub(pin, line)
-            for line in text.splitlines(keepends=True)
-        )
-    else:
-        text = PIN.sub(pin, text)
-    if path.suffix == ".adoc":
+    def update(line):
+        line = PIN.sub(pin, line)
+        if path.suffix != ".adoc":
+            return line
         # Explicit setup instructions and the tutorial's observable import check.
-        # Leave claims about behaviour in particular releases for editorial review.
-        text = re.sub(
+        return re.sub(
             rf"""(version\(['"]{SDK}['"]\) == ['"]|SDK (?={VERSION} import verified)|"""
             rf"""Install Python |published Python (?={VERSION} package)){VERSION}""",
             rf"\g<1>{version}",
-            text,
+            line,
         )
+
+    if path.suffix in {".adoc", ".md"}:
+        return rewrite_current(text, update)
+    text = PIN.sub(pin, text)
     if path.name == "pyproject.toml":
         text = re.sub(rf'({SDK} = .*tag = "python-v){VERSION}', rf"\g<1>{version}", text)
     return text
@@ -114,14 +113,15 @@ def update_pins(root: Path, version: str, *, check=False) -> list[str]:
             if SDK in file.read_text():
                 locks.add(path)
             continue
-        before = file.read_text()
+        with file.open(newline="") as source:
+            before = source.read()
         if path.name == "pyproject.toml" and PIN.search(before):
             locks.add(path.with_name("uv.lock"))
         after = _rewrite(path, before, version, cap)
         if before != after:
             changed.append(str(path))
             if not check:
-                file.write_text(after)
+                file.write_text(after, newline="")
     for path in sorted(locks):
         lock = root / path
         if lock.is_symlink():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Callable
 
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
@@ -13,18 +14,38 @@ HISTORY = re.compile(
     r"verified against|in (?:python )?v?\d+\.\d+)\b",
     re.I,
 )
+SPACE = r"(?:[ \t]|\\\r?\n)+"
 # Quoted option values may contain shell separators, for example a URL with '&'.
-PIP_INSTALL = re.compile(
-    r"""\bpip[ \t]+install(?=[ \t])(?:[^'"`#;&|\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*"""
-)
+PIP_INSTALL = re.compile(rf"""\bpip{SPACE}install(?={SPACE})(?:[^'"`#;&|]|"[^"]*"|'[^']*')*""")
 REQUIREMENT = rf"""{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?(?P<pin>[^\s'"\x60]*)"""
-PIP_PIN = re.compile(r"""(?P<install>[ \t]+['"]?)""" + REQUIREMENT)
+PIP_PIN = re.compile(rf"""(?P<install>{SPACE}['"]?)""" + REQUIREMENT)
+UVX_VALUE = r"""(?:[^\s'"`#;&|]+|"[^"]*"|'[^']*')"""
+# Only options taking a value can consume a separate word before the launched command.
+UVX_TAKES_VALUE = (
+    r"(?:-[wcbifPCp]|--(?:with|with-editable|with-requirements|constraints|build-constraints|"
+    r"overrides|env-file|python-platform|torch-backend|index|default-index|index-url|"
+    r"extra-index-url|find-links|index-strategy|keyring-provider|upgrade-package|upgrade-group|"
+    r"resolution|prerelease|fork-strategy|exclude-newer|exclude-newer-package|no-sources-package|"
+    r"reinstall-package|link-mode|config-setting|config-settings-package|no-build-isolation-package|"
+    r"no-build-package|no-binary-package|cache-dir|refresh-package|python|color|allow-insecure-host|"
+    r"directory|project|config-file))"
+)
+UVX_OPTION = (
+    rf"(?:{UVX_TAKES_VALUE}{SPACE}(?!-){UVX_VALUE}|"
+    rf"(?!--from\b)-{{1,2}}\w[\w.-]*(?:={UVX_VALUE})?)"
+)
 README_PIN = re.compile(
     r"(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
-    r"(?P<install>\buvx --from)[ \t]+['\"]?)" + REQUIREMENT
+    rf"""(?P<install>\buvx(?:{SPACE}{UVX_OPTION})*{SPACE}--from)(?:=|{SPACE})['"]?)""" + REQUIREMENT
 )
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
+
+
+def rewrite_current(text: str, update: Callable[[str], str]) -> str:
+    """Keep a shell continuation with its first line when excluding historical examples."""
+    lines = re.split(r"(?<!\\)(?<!\\\r)\n", text)
+    return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
 
 
 def pin_readme(text: str, version: str) -> str:
@@ -40,12 +61,10 @@ def pin_readme(text: str, version: str) -> str:
         return match[0].removesuffix(match["pin"]) + f"=={version}"
 
     def update(line: str) -> str:
-        if HISTORY.match(line):
-            return line
         line = PIP_INSTALL.sub(lambda command: PIP_PIN.sub(replace, command[0]), line)
         return README_PIN.sub(replace, line)
 
-    result = "".join(update(line) for line in text.splitlines(keepends=True))
+    result = rewrite_current(text, update)
     if not has_install:
         raise ValueError("Missing current install examples in README-pypi.md")
     return result
