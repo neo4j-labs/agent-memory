@@ -446,6 +446,13 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=1.0" },
 ]
+examples = [
+    { name = "ipykernel", specifier = ">=6.29,<8" },
+    { name = "nbclient", specifier = ">=0.10,<1" },
+    { name = "nbformat", specifier = ">=5.10,<6" },
+    { name = "neo4j-graphrag", extras = ["openai"], specifier = ">=1.24,<2" },
+    { name = "neo4j-viz", specifier = ">=1.14,<2" },
+]
 
 [[package]]
 name = "neo4j-agent-memory-langchain"
