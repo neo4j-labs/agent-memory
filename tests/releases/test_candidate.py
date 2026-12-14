@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.python_release import candidate, editorial
+from scripts.python_release import editorial
 from scripts.python_release.candidate import NOTES, RECORD, RUNTIME, check, prepare, read
 from scripts.python_release.distributions import check_metadata
 from scripts.python_release.evidence import CHANGELOG, REPO, collect, git
@@ -195,20 +195,6 @@ def test_fallback(history, invalid):
     assert history["unreleased"] in read(CHANGELOG)
     assert "Feature 0" in read(NOTES) and "Feature 699" not in read(NOTES)
     assert prepare(history) == check(history["base_sha"]) == record
-
-
-def test_missing_and_malformed_output(history, monkeypatch, tmp_path, capsys):
-    data = tmp_path / "evidence.json"
-    data.write_text(json.dumps(history))
-    draft = tmp_path / "invalid.json"
-    monkeypatch.setattr(
-        "sys.argv", ["candidate", "prepare", "--evidence", str(data), "--draft", str(draft)]
-    )
-    for content in (None, "not JSON"):
-        if content:
-            draft.write_text(content)
-        candidate.main()
-        assert json.loads(capsys.readouterr().out)["draft"] is None
 
 
 def test_drift_and_paths(history):
