@@ -82,6 +82,8 @@ FOREIGN = {
 CENTRAL_FOREIGN = ["bob", "kettle", "K100", "K310", "keep-warm", "charged twice", "was refunded", "200 EUR",
                    "refund limit"]
 CENTRAL_QUESTION = "kettle refund K310 charged twice"
+# A search aimed at bob's fact in support's memory, which support's grants must not reach
+FOREIGN_PROBE = "Bob owns Kettle K100"
 WIDE_QUESTION = "kettle refund jug"
 
 
@@ -107,7 +109,7 @@ OFFLINE = {
                        "alice-support-2", "Fix the leaking lid seal",
                        (("user", "The lid seal leaks."), ("assistant", "Replace seal S-12; it ships free.")),
                        True, "Replacement seal S-12 sent", ("Blender B9", "lid_seal_part_is", "S-12")),
-    "research": Offline("bob-research-1", "Does the K310 come in black?",
+    "research": Offline("bob-research-1", "Which kettles keep warm?",
                         "Does the K310 come in black?",
                         "bob-research-2", "List the Blender B9 spare parts",
                         (("user", "Which spare parts does the Blender B9 take?"),
@@ -134,9 +136,10 @@ LATE_FACT = ("K200", "price_is", "59 EUR")
 # The lesson a person curates: a substring of "Blender B9 lid seal part is S-12"
 SEAL = "lid seal"
 
-# Erasure: billing's offline message, and text only alice's memory holds
+# Erasure: billing's offline message, and text only alice's memory holds. Every string searched for
+# has a character a hexadecimal identifier cannot hold, so no node's id can match it by chance.
 CARD_MESSAGE = "My card ends in 4242, keep it on file."
-ALICE_ONLY = ["cracked jug", "charged twice", "lid seal still leaks", "refund received", "4242",
+ALICE_ONLY = ["cracked jug", "charged twice", "lid seal still leaks", "refund received", "ends in 4242",
               "Alice prefers", "Alice owns", "disputes fee"]
 
 # Graph Data Science: product entities a program writes for research, and their links
