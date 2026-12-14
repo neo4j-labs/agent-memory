@@ -20,8 +20,20 @@ PIP_INSTALL = re.compile(rf"""\bpip{SPACE}install(?={SPACE})(?:[^'"`#;&|]|"[^"]*
 REQUIREMENT = rf"""{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?(?P<pin>[^\s'"\x60]*)"""
 PIP_PIN = re.compile(rf"""(?P<install>{SPACE}['"]?)""" + REQUIREMENT)
 UVX_VALUE = r"""(?:[^\s'"`#;&|]+|"[^"]*"|'[^']*')"""
-# A flag like --isolated leaves the following positional argument to the launched command.
-UVX_OPTION = rf"(?:--isolated|-(?!-(?:from|isolated)\b)[\w.-]+(?:(?:=|{SPACE})(?!-){UVX_VALUE})?)"
+# Only options taking a value can consume a separate word before the launched command.
+UVX_TAKES_VALUE = (
+    r"(?:-[wcbifPCp]|--(?:with|with-editable|with-requirements|constraints|build-constraints|"
+    r"overrides|env-file|python-platform|torch-backend|index|default-index|index-url|"
+    r"extra-index-url|find-links|index-strategy|keyring-provider|upgrade-package|upgrade-group|"
+    r"resolution|prerelease|fork-strategy|exclude-newer|exclude-newer-package|no-sources-package|"
+    r"reinstall-package|link-mode|config-setting|config-settings-package|no-build-isolation-package|"
+    r"no-build-package|no-binary-package|cache-dir|refresh-package|python|color|allow-insecure-host|"
+    r"directory|project|config-file))"
+)
+UVX_OPTION = (
+    rf"(?:{UVX_TAKES_VALUE}{SPACE}(?!-){UVX_VALUE}|"
+    rf"(?!--from\b)-{{1,2}}\w[\w.-]*(?:={UVX_VALUE})?)"
+)
 README_PIN = re.compile(
     r"(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
     rf"""(?P<install>\buvx(?:{SPACE}{UVX_OPTION})*{SPACE}--from)(?:=|{SPACE})['"]?)""" + REQUIREMENT

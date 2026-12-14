@@ -248,6 +248,18 @@ def test_logical_install_pins(command):
             dist.check_metadata(headers + invalid, "0.9.1", invalid)
 
 
+@pytest.mark.parametrize("flag", ["--offline", "--quiet", "--isolated"])
+def test_uvx_flag_before_launched_command(flag):
+    argument = f"uvx {flag} other --from neo4j-agent-memory==0.7.0"
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(argument, "0.9.1")
+
+    source = f"uvx {flag} --from neo4j-agent-memory==0.7.0 neo4j-agent-memory\n"
+    prepared = pin_readme(source + argument, "0.9.1")
+    assert prepared == source.replace("0.7.0", "0.9.1") + argument
+    dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{prepared}", "0.9.1", prepared)
+
+
 def test_historical_continued_install():
     command = "uvx --isolated \\\n  --from neo4j-agent-memory==0.7.0 neo4j-agent-memory"
     history = "Previously \\\n  " + command + "\n"
