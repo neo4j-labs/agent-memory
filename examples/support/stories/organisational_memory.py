@@ -109,14 +109,16 @@ OFFLINE = {
                        True, "Replacement seal S-12 sent", ("Blender B9", "lid_seal_part_is", "S-12")),
     "research": Offline("bob-research-1", "Does the K310 come in black?",
                         "Does the K310 come in black?",
-                        "bob-research-2", "Compare kettle prices",
-                        (("user", "Cheapest keep-warm kettle?"), ("assistant", "The K200 at 59 EUR.")),
-                        True, "Recommended the K200", ("Blender B9", "lid_seal_part_is", "S-12")),
+                        "bob-research-2", "List the Blender B9 spare parts",
+                        (("user", "Which spare parts does the Blender B9 take?"),
+                         ("assistant", "From the parts catalogue: lid seal part S-12 and jug J-4.")),
+                        True, "Found both parts in the catalogue", ("Blender B9", "lid_seal_part_is", "S-12")),
     "billing": Offline("alice-billing-1", "Was the refund for order 1234 issued?",
                        "Thanks, refund received.",
                        "alice-billing-2", "Explain an invoice line",
                        (("user", "What is fee F-3?"), ("assistant", "A delivery surcharge.")),
-                       False, "Customer still disputes fee F-3", ("Fee F-3", "means", "delivery surcharge")),
+                       False, "Not resolved: the customer still disputes fee F-3",
+                       ("Fee F-3", "means", "delivery surcharge")),
 }
 # The entity support contributes while serving alice: product text only, nothing personal
 CONTRIBUTED_ENTITY = ("Seal S-12", "product", "Replacement lid seal for the Blender B9")
@@ -137,9 +139,9 @@ CARD_MESSAGE = "My card ends in 4242, keep it on file."
 ALICE_ONLY = ["cracked jug", "charged twice", "lid seal still leaks", "refund received", "4242",
               "Alice prefers", "Alice owns", "disputes fee"]
 
-# Graph Data Science: product entities research writes while serving bob, and their links
+# Graph Data Science: product entities a program writes for research, and their links
 PRODUCTS = {"Kettle K310": "product", "Kettle K200": "product", "Kettle K100": "product",
-            "Keep-warm mode": "feature", "Acme Kettles": "organization", "Blender B9": "product"}
-PRODUCT_LINKS = [("Kettle K310", "HAS_FEATURE", "Keep-warm mode"), ("Kettle K200", "HAS_FEATURE", "Keep-warm mode"),
-                 ("Acme Kettles", "MAKES", "Kettle K310"), ("Acme Kettles", "MAKES", "Kettle K200"),
-                 ("Acme Kettles", "MAKES", "Kettle K100")]
+            "Keep-warm mode": "feature", "Acme Kettles": "organization"}
+PRODUCT_LINKS = [("Acme Kettles", "MAKES", "Kettle K310"), ("Acme Kettles", "MAKES", "Kettle K200"),
+                 ("Acme Kettles", "MAKES", "Kettle K100"), ("Kettle K310", "HAS_FEATURE", "Keep-warm mode"),
+                 ("Kettle K310", "REPLACES", "Kettle K100")]
