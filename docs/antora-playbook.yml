@@ -32,6 +32,7 @@ antora:
   # diagrams draw: the schema reference generated from the code (tools/generate_schema_reference.py),
   # the same file the schema reference page publishes (extensions/live-cypher/schema.js).
   - require: ./extensions/canonical-url.js
+  - require: ./extensions/neo4j-ui-links.js
   - require: ./extensions/live-cypher/index.js
     sample_graph: ./build/generated/sample-graph.cypher
     component_dir: ./build/live-cypher
