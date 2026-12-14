@@ -5,14 +5,42 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from conftest import DIM, axis
-from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
+import pytest
+
+from conftest import DIM, _neo4j_schema, axis, open_neo4j, open_store
+from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope, setup
 from neo4j_agent_memory.context import ContextConfig, render_trace, steps_that_mattered
 
 T0 = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
 BASE = MemoryConfig(embedding=EmbeddingConfig(model="test-embedder", dimensions=DIM))
 ON = BASE.with_values({"context.traces": True})
 QUERY = "move my booking"
+
+
+@pytest.fixture(scope="module")
+def _retained_neo4j_schema():
+    snapshot = None
+
+    async def get():
+        nonlocal snapshot
+        if snapshot is None:
+            # Capture a cold schema using the same settings as the trace tests.
+            seed = await open_neo4j()
+            try:
+                await setup(seed, BASE)
+                snapshot = await _neo4j_schema(seed)
+            finally:
+                await seed.close()
+        return snapshot
+
+    return get
+
+
+@pytest.fixture(params=["neo4j", "relate"])
+async def store(request, tmp_path, _retained_neo4j_schema):
+    schema = await _retained_neo4j_schema() if request.param == "neo4j" else None
+    async with open_store(request.param, tmp_path, reuse_schema=schema) as backend:
+        yield backend
 
 
 class Embedder:

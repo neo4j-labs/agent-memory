@@ -8,17 +8,21 @@ project's dedicated test container:
     NAM_TEST_NEO4J_PASSWORD  not-a-real-password
     NAM_TEST_NEO4J_DATABASE  neo4j
 
-The Neo4j database is wiped before every test. The Neo4j half is skipped only
-when the server cannot be reached (connection refused, timed out, no route);
-a wrong password or any other error fails the test. With
-NAM_TEST_REQUIRE_NEO4J=1 an unreachable server fails the tests too, for CI.
+The shared fixtures wipe the Neo4j database before every test. By default,
+only an unreachable server (connection refused, timeout, or no route) skips
+the Neo4j half. Other errors, including a wrong password, fail the test.
+NAM_TEST_REQUIRE_NEO4J=1 makes an unreachable server fail in CI too.
 Every Relate test gets a fresh store file.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import cache
+from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -58,35 +62,71 @@ def neo4j_unreachable() -> str | None:
     return probe_neo4j(NEO4J_URI, NEO4J_AUTH)
 
 
+_CLEAR_GRAPH = "MATCH (n) DETACH DELETE n"
+
+
 async def wipe_neo4j(store: Neo4jStore) -> None:
-    await store.write("MATCH (n) DETACH DELETE n", {})
+    await store.write(_CLEAR_GRAPH, {})
     for row in await store.read("SHOW CONSTRAINTS YIELD name RETURN name", {}):
         await store.write(f"DROP CONSTRAINT `{row['name']}`", {})
     for row in await store.read("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name", {}):
         await store.write(f"DROP INDEX `{row['name']}`", {})
 
 
-async def open_neo4j() -> Neo4jStore:
+_Neo4jSchema = tuple[list[dict], list[dict]]
+
+
+async def _neo4j_schema(store: Neo4jStore) -> _Neo4jSchema:
+    """Compare the definitions and readiness, including vector index options."""
+    indexes = await store.read(
+        "SHOW INDEXES YIELD name, type, state, createStatement WHERE type <> 'LOOKUP' "
+        "RETURN name, type, state, createStatement ORDER BY name",
+        {},
+    )
+    constraints = await store.read(
+        "SHOW CONSTRAINTS YIELD name, createStatement RETURN name, createStatement ORDER BY name", {},
+    )
+    return indexes, constraints
+
+
+async def open_neo4j(*, reuse_schema: _Neo4jSchema | None = None) -> Neo4jStore:
     reason = neo4j_unreachable()
     if reason and REQUIRE_NEO4J:
         pytest.fail(f"{reason} (NAM_TEST_REQUIRE_NEO4J is set)")
     if reason:
         pytest.skip(reason)
     backend = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE)
-    await wipe_neo4j(backend)
+    try:
+        if reuse_schema is not None and await _neo4j_schema(backend) == reuse_schema:
+            await backend.write(_CLEAR_GRAPH, {})
+        else:
+            await wipe_neo4j(backend)
+    except BaseException:
+        await backend.close()
+        raise
     return backend
 
 
-@pytest.fixture(params=["neo4j", "relate"])
-async def store(request, tmp_path):
-    if request.param == "neo4j":
-        backend = await open_neo4j()
-    else:
+@asynccontextmanager
+async def open_store(
+    backend_name: Literal["neo4j", "relate"], tmp_path: Path, *, reuse_schema: _Neo4jSchema | None = None,
+) -> AsyncIterator[Neo4jStore | RelateStore]:
+    if backend_name == "neo4j":
+        backend = await open_neo4j(reuse_schema=reuse_schema)
+    elif backend_name == "relate":
         backend = await RelateStore.open(tmp_path / "store.rl")
+    else:
+        raise ValueError(f"unsupported test backend: {backend_name!r}")
     try:
         yield backend
     finally:
         await backend.close()
+
+
+@pytest.fixture(params=["neo4j", "relate"])
+async def store(request, tmp_path):
+    async with open_store(request.param, tmp_path) as backend:
+        yield backend
 
 
 @pytest.fixture
