@@ -1,0 +1,133 @@
+"""Collect a reproducible Python change range. All remote metadata is supplied as data."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+
+REPO = "https://github.com/neo4j-labs/agent-memory"
+PACKAGE = "neo4j-agent-memory"
+VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+README_PIN = re.compile(
+    rf"(^.*?(?:Python release:|pip install|uvx --from).*?(?<![\w.-]){PACKAGE}(?:\[[^\]\n]+\])?==)({VERSION})\b",
+    re.M,
+)
+PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
+CHANGELOG = "CHANGELOG.md"
+
+
+def git(*args: str) -> str:
+    return subprocess.check_output(["git", *args], encoding="utf-8", errors="replace")
+
+
+def require_sha(sha: str) -> None:
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("expected a full commit SHA")
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    if not re.fullmatch(VERSION, version):
+        raise ValueError("expected X.Y.Z")
+    return tuple(map(int, version.split(".")))
+
+
+def previous_tag(base: str, published: list[str]) -> str:
+    require_sha(base)
+    tags = git("tag", "--merged", base, "--list", "python-v*").splitlines()
+    versions = [
+        tag.removeprefix("python-v")
+        for tag in tags
+        if re.fullmatch("python-v" + VERSION, tag) and tag[8:] in published
+    ]
+    if not versions:
+        raise ValueError("no reachable published Python tag")
+    return "python-v" + max(versions, key=version_tuple)
+
+
+def split_changelog(text: str) -> tuple[str, str, str]:
+    heading = "## [Unreleased]\n"
+    prefix, marker, rest = text.partition(heading)
+    match = re.search(r"^## \[\d", rest, re.MULTILINE)
+    if text.count(heading) != 1 or not match:
+        raise ValueError("expected Unreleased followed by a dated changelog section")
+    return prefix + marker, rest[: match.start()].strip(), rest[match.start() :]
+
+
+def recommend(tag: str, changes: list[dict], entries: str) -> dict:
+    major, minor, patch = version_tuple(tag[8:])
+    titles = "\n".join(change["title"] for change in changes)
+    if re.search(
+        r"(?im)^(?:### Breaking|breaking change|\w+(?:\([^)]*\))?!:)", entries + "\n" + titles
+    ):
+        bump = (major + 1, 0, 0) if major else (0, minor + 1, 0)
+        reason = "Breaking changes are flagged. Review migration and compatibility."
+    elif re.search(r"(?im)^(?:### Added|feat(?:ure)?\b|add\b)", entries + "\n" + titles):
+        bump = (major, minor + 1, 0)
+        reason = "Unreleased or the Python change titles indicate new features."
+    else:
+        bump = (major, minor, patch + 1)
+        reason = "No feature or breaking change is flagged. Check the fixes before merging."
+    return {"version": ".".join(map(str, bump)), "reason": reason}
+
+
+def change_url(sha: str, number: int | None) -> str:
+    if number is None:
+        return f"{REPO}/commit/{sha}"
+    if type(number) is not int or number <= 0:
+        raise ValueError("invalid PR number")
+    return f"{REPO}/pull/{number}"
+
+
+def collect(base: str, pypi: dict, prs: list[dict]) -> dict:
+    """Use PyPI project JSON and GitHub REST PRs. A merge counts once, by its net change."""
+    published = sorted(v for v, files in pypi["releases"].items() if files)
+    tag = previous_tag(base, published)
+    by_sha = {pr["merge_commit_sha"]: pr for pr in prs if pr.get("merged_at")}
+    changes = []
+    patches = []
+    for sha in git("rev-list", "--first-parent", "--reverse", f"{tag}..{base}").splitlines():
+        paths = git(
+            "diff", "--name-only", "--no-renames", sha + "^", sha, "--", *PYTHON
+        ).splitlines()
+        if not paths:
+            continue
+        author, title = git("show", "-s", "--format=%an%n%s", sha).splitlines()[:2]
+        pr = by_sha.get(sha)
+        if pr:
+            author, title = pr["user"]["login"], pr["title"]
+            number = pr["number"]
+        else:
+            match = re.search(r"^Merge pull request #(\d+) from ([\w-]+)/|\(#(\d+)\)$", title)
+            number = int(match[1] or match[3]) if match else None
+            if match and match[2] and match[2] != "neo4j-labs":
+                author = match[2]
+        if (
+            author.lower().endswith("[bot]")
+            or author.lower() in ("dependabot", "renovate")
+            or (not pr and "/dependabot/" in title)
+        ):
+            continue
+        patches.append(
+            f"commit {sha}\n" + git("diff", "--no-ext-diff", sha + "^", sha, "--", *PYTHON)
+        )
+        changes.append(
+            {
+                "sha": sha,
+                "pr": number,
+                "author": author,
+                "title": title,
+                "url": change_url(sha, number),
+                "body": pr.get("body") if pr else None,
+                "paths": paths,
+            }
+        )
+    entries = split_changelog(git("show", f"{base}:{CHANGELOG}"))[1]
+    return {
+        "previous_tag": tag,
+        "base_sha": base,
+        "published": published,
+        "changes": changes,
+        "unreleased": entries,
+        "recommendation": recommend(tag, changes, entries),
+        "diff": "\n".join(patches),
+    }
