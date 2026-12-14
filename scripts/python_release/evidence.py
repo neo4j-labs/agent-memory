@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from itertools import groupby
+from os.path import basename
 
 REPO = "https://github.com/neo4j-labs/agent-memory"
 PACKAGE = "neo4j-agent-memory"
@@ -14,30 +17,67 @@ HISTORY = re.compile(
     r"verified against|in (?:python )?v?\d+\.\d+)\b",
     re.I,
 )
-SPACE = r"(?:[ \t]|\\\r?\n)+"
-# Quoted option values may contain shell separators, for example a URL with '&'.
-PIP_INSTALL = re.compile(rf"""\bpip{SPACE}install(?={SPACE})(?:[^'"`#;&|]|"[^"]*"|'[^']*')*""")
-REQUIREMENT = rf"""{PACKAGE}(?![\w.-])(?:\[[^\]\n]+\])?(?P<pin>[^\s'"\x60]*)"""
-PIP_PIN = re.compile(rf"""(?P<install>{SPACE}['"]?)""" + REQUIREMENT)
-UVX_VALUE = r"""(?:[^\s'"`#;&|]+|"[^"]*"|'[^']*')"""
-# Only options taking a value can consume a separate word before the launched command.
-UVX_TAKES_VALUE = (
-    r"(?:-[wcbifPCp]|--(?:with|with-editable|with-requirements|constraints|build-constraints|"
-    r"overrides|env-file|python-platform|torch-backend|index|default-index|index-url|"
-    r"extra-index-url|find-links|index-strategy|keyring-provider|upgrade-package|upgrade-group|"
-    r"resolution|prerelease|fork-strategy|exclude-newer|exclude-newer-package|no-sources-package|"
-    r"reinstall-package|link-mode|config-setting|config-settings-package|no-build-isolation-package|"
-    r"no-build-package|no-binary-package|cache-dir|refresh-package|python|color|allow-insecure-host|"
-    r"directory|project|config-file))"
+# Keep source offsets. A hash begins a comment only at the start of a word.
+TOKEN = re.compile(
+    r"""
+    (?P<boundary> [#][^`]* | [;&|`] )
+    | (?: '[^'`]*' | "(?:\\.|[^"\\`])*" | \\[^\r\n] | [^\s"'\\`;&|] )+
+    | ['"]
+    """,
+    re.VERBOSE,
 )
-UVX_OPTION = (
-    rf"(?:{UVX_TAKES_VALUE}{SPACE}(?!-){UVX_VALUE}|"
-    rf"(?!--from\b)-{{1,2}}\w[\w.-]*(?:={UVX_VALUE})?)"
-)
-README_PIN = re.compile(
-    r"(?:^[> *\t]*Python release:.*?(?<![\w.-])|"
-    rf"""(?P<install>\buvx(?:{SPACE}{UVX_OPTION})*{SPACE}--from)(?:=|{SPACE})['"]?)""" + REQUIREMENT
-)
+UVX_TAKES_VALUE = {
+    "--allow-insecure-host",
+    "--build-constraints",
+    "--cache-dir",
+    "--color",
+    "--config-file",
+    "--config-setting",
+    "--config-settings-package",
+    "--constraints",
+    "--default-index",
+    "--directory",
+    "--env-file",
+    "--exclude-newer",
+    "--exclude-newer-package",
+    "--extra-index-url",
+    "--find-links",
+    "--fork-strategy",
+    "--index",
+    "--index-strategy",
+    "--index-url",
+    "--keyring-provider",
+    "--link-mode",
+    "--no-binary-package",
+    "--no-build-isolation-package",
+    "--no-build-package",
+    "--no-sources-package",
+    "--overrides",
+    "--prerelease",
+    "--project",
+    "--python",
+    "--python-platform",
+    "--refresh-package",
+    "--reinstall-package",
+    "--resolution",
+    "--torch-backend",
+    "--upgrade-group",
+    "--upgrade-package",
+    "--with",
+    "--with-editable",
+    "--with-requirements",
+    "-C",
+    "-P",
+    "-b",
+    "-c",
+    "-f",
+    "-i",
+    "-p",
+    "-w",
+}
+TARGET = rf"{PACKAGE}(?![\w.-])(?:\[[^\]]+\])?"
+REQUIREMENT = re.compile(TARGET + r"(?P<pin>.*)")
+RELEASE_PIN = re.compile(rf"""^[> *\t]*Python release:.*?(?<![\w.-]){TARGET}(?P<pin>[^\s'"`]*)""")
 PYTHON = ("src/", "tests/", "pyproject.toml", "uv.lock", "README-pypi.md")
 CHANGELOG = "CHANGELOG.md"
 
@@ -48,21 +88,59 @@ def rewrite_current(text: str, update: Callable[[str], str]) -> str:
     return "\n".join(line if HISTORY.match(line) else update(line) for line in lines)
 
 
+def _install_arguments(line: str) -> Iterator[tuple[str, re.Match]]:
+    """Yield decoded install arguments with their original source tokens."""
+    for boundary, tokens in groupby(TOKEN.finditer(line), lambda t: t.lastgroup):
+        if boundary:
+            continue
+        # Decode adjacent quoted and unquoted segments before comparing any words.
+        words = (
+            (shlex.split(token[0])[0], token) for token in tokens if token[0] not in {"'", '"'}
+        )
+        # This also covers python -m pip and Markdown prose before a command.
+        executables = (basename(word) for word, _ in words)
+        tool = next((name for name in executables if name in {"pip", "uvx"}), None)
+        if tool == "pip":
+            # Global options and their values precede the install subcommand.
+            if any(word == "install" for word, _ in words):
+                yield from words
+        elif tool == "uvx":
+            for word, token in words:
+                if word == "--" or not word.startswith("-"):
+                    break  # The launched command owns all remaining arguments.
+                if word == "--from":
+                    value = next(words, None)
+                    if value:
+                        yield value
+                elif word.startswith("--from="):
+                    yield word.removeprefix("--from="), token
+                elif word in UVX_TAKES_VALUE:
+                    next(words, None)
+
+
 def pin_readme(text: str, version: str) -> str:
     """Update current instructions only. Require an install example and exact pins."""
     has_install = False
 
-    def replace(match: re.Match) -> str:
-        nonlocal has_install
-        if match["install"]:
-            has_install = True
+    def replace(match: re.Match, source: str | None = None) -> str:
         if not re.fullmatch("==" + VERSION, match["pin"]):
             raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
-        return match[0].removesuffix(match["pin"]) + f"=={version}"
+        # Replace only the literal version in the original spelling of the word.
+        prefix, old, suffix = (source or match[0]).rpartition(match["pin"][2:])
+        if not old or suffix.strip("\"'"):
+            raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
+        return prefix + version + suffix
 
     def update(line: str) -> str:
-        line = PIP_INSTALL.sub(lambda command: PIP_PIN.sub(replace, command[0]), line)
-        return README_PIN.sub(replace, line)
+        nonlocal has_install
+        line = RELEASE_PIN.sub(replace, line)
+        # Work from the end so changes in version length never shift later offsets.
+        for word, token in reversed(list(_install_arguments(line))):
+            if match := REQUIREMENT.fullmatch(word):
+                has_install = True
+                start, end = token.span()
+                line = line[:start] + replace(match, token[0]) + line[end:]
+        return line
 
     result = rewrite_current(text, update)
     if not has_install:
