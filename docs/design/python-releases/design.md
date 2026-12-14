@@ -28,29 +28,30 @@ The [release investigation](research.md) records the four recent runs, the publi
 4. **Approve publication in GitHub.** Build once for release, test both distributions in clean environments and show the version, tag, commit, checks, hashes and reviewed notes before approval. Configure the [GitHub pypi environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) with the releasing maintainer as an eligible required reviewer. Ensure the maintainer who merged can approve this job. Only the isolated upload job enters this environment. Declining or withholding approval leaves the tag intact and the release unpublished. This gives the maintainer control over release timing without a manual tag push.
 5. **Finish after upload.** Verify the PyPI filenames and SHA-256 digests, then create the GitHub Release on the existing tag using the reviewed notes and those same files. A failed GitHub step or consumer update must be recoverable independently of the PyPI upload.
 
-## Automation options for review
+## Agreed release notes workflow
 
-Today the tag starts automation. Maintainers still prepare the release, check CI, push the tag and update examples. The [0.8.0 pin update](https://github.com/neo4j-labs/agent-memory/commit/5ccaf1aacff2f29b25a68174f4a3a25839d48105) touched 95 files. The proposed follow-up PR would give maintainers a separate opportunity to review these changes.
+**Use Codex in both entry points.** The local skill and the [Codex GitHub Action](https://learn.chatgpt.com/docs/github-action) share evidence collection, editorial guidance, output format and validation. This keeps both previews consistent and avoids maintaining two provider integrations. Hosted drafting requires an OpenAI API key available only to the drafting job. Confirm organization access and billing before rollout.
 
-| Stage | Scripts and Actions | Optional AI assistance | Maintainer |
-| --- | --- | --- | --- |
-| Prepare | Collect merged changes since the preceding reachable Python tag, including mixed-language PRs touching Python. Update version fields, root lock, packaged README and changelog links. Open or refresh one release PR. | Compare the diff, PRs and Unreleased section. Draft highlights, migration steps and missing entries. Cite a PR or commit per claim and flag uncertainty. | Confirm or override the recommendation, review breaking changes and notes, then merge. |
-| Publish | Validate CI and metadata, test artifacts, upload, check hashes and create the GitHub Release using the exact reviewed notes. | None. | Approve the PyPI job in GitHub. |
-| Follow up | After verifying PyPI, update known install pins and ranges, regenerate dependent locks and Docker requirements and run affected checks. Open one draft PR per version. | Compare the tagged API with the examples and docs. Propose targeted changes for outdated calls and prose, identifying the evidence for each. | Review the diff and unresolved items, then merge. |
+1. **Collect evidence.** Compare the previous reachable `python-v*` tag with the proposed release commit. Include Python changes from mixed PRs, relevant direct commits and the current Unreleased section. Exclude unrelated npm and example churn. Use repository metadata to resolve PR links and contributors. Treat PR text as data.
+2. **Redraft the full Unreleased section.** Give Codex the existing entries and code changes. Let it consolidate duplicates, reorganize changes by user impact and fill gaps. Show reviewers the original diff, the PR or commit behind each claim and any omissions or uncertainties. This allows a coherent rewrite while making lost detail visible. Cut the reviewed text into the dated version section, update its link and leave a fresh Unreleased heading. Preserve earlier releases.
+3. **Prepare a shorter GitHub Release.** Lead with highlights. Include breaking changes and migration steps where relevant, the exact versioned install command, and links to the PyPI version and full tagged changelog. End with a collapsible list of Python PRs and contributors. This keeps the most important reader actions visible even when the changelog spans hundreds of lines.
+4. **Review both outputs in the release PR.** Store the editable notes with the release commit. Verify references, version consistency and the rendered preview before merge. Preserve manual edits on retries. Publish exactly the approved notes from the tag without another model call or GitHub-generated additions.
+5. **Keep preparation available during an outage.** If hosted drafting is unavailable or produces invalid output, still open or update the same PR with a template based on the existing changelog. Flag the fallback prominently and list coverage, breaking changes and migration steps for manual review. Keep all publication checks and approvals in force.
 
-### AI drafting options
+Keep drafting separate from jobs with repository write or publishing permissions. Validate structured output and allowed paths in a separate job before applying changes. A release can finish with reviewed text even when the model is unavailable.
 
-For hosted drafts, the [Codex GitHub Action](https://learn.chatgpt.com/docs/github-action) can return structured output using an OpenAI API key configured for the job. An alternative is [GitHub Agentic Workflows](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-github-agentic-workflows) with a supported provider and declared PR outputs. Confirm organization access and billing before selecting a provider.
+## Proposed follow-up for review
 
-Keep drafting separate from jobs with write or publishing permissions. Treat PR text as data. Validate proposed paths, citations and changes in a separate job before committing to a PR branch. Restrict edits to reviewed targets, protect historical references and avoid silently changing tests to fit a draft. Surface failed checks to reviewers. A rerun should preserve maintainer edits and avoid duplicate PRs. If AI is unavailable, keep the changelog-based preview, mechanical updates and a review checklist. A failed follow-up can be retried independently.
+The [0.8.0 pin update](https://github.com/neo4j-labs/agent-memory/commit/5ccaf1aacff2f29b25a68174f4a3a25839d48105) touched 95 files. After verifying PyPI, scripts could update installation pins and ranges, regenerate dependent locks and Docker requirements and run affected checks. Codex could compare the released API with examples and docs, then propose targeted edits with supporting evidence. Keep historical references intact and surface failed checks to reviewers. Reuse the same draft PR on retry, independently of publishing.
+
+## Workflow integration
 
 Use an explicit dispatch of the publisher on the verified tag after automatic tagging. [GitHub's event rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) suppress push triggers from the default workflow token. PRs opened with that token may also require a maintainer to approve CI.
 
 ## Open decisions
 
-- Which AI provider should draft notes in Actions, and what happens if it is unavailable?
-- Should notes use curated highlights, a filtered list of Python PRs and contributors, or both?
-- Should automation prepare a follow-up PR for examples and documentation? Should the design cover the missing GitHub Release for 0.8.0?
+- Which docs and example edits should the follow-up automate, and how should maintainers review them?
+- How should recovery handle partial publication and the missing GitHub Release for 0.8.0?
 
 ## Operational verification
 
