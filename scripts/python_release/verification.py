@@ -188,84 +188,118 @@ def _apply(root, files):
             file.write_text(text)
 
 
-def verify_changes(package: ReleasedPackage, changes: list[dict], *, pins=()) -> list[dict]:
+def _stage(package, change, row, accepted, render, previous=None):
+    """Resolve one edit against its retained predecessors, including on replay."""
+    root = package.root
+    checks = row["checks"]
+    missing = [d for d in change.get("depends_on", []) if d not in accepted]
+    missing += [name for name in change.get("requires", []) if not package.env.get(name)]
+    if missing:
+        checks.append(
+            {"check": "prerequisites", "status": "unavailable", "detail": ", ".join(missing)}
+        )
+        return
+    if render is not None:
+        try:
+            change = dict(change, files=render(change))
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            checks.append({"check": "render", "status": "invalid", "detail": str(exc)})
+            return
+    original = {}
+    for path, text in change["files"].items():
+        file = root / path
+        if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
+            raise ValueError(f"invalid content: {path}")
+        before = file.read_text() if file.exists() else None
+        if text != before:
+            original[path] = before
+    row["paths"] = list(original)
+    if previous is not None and render is None and original != previous:
+        # A full-file snapshot cannot be rebased safely without source excerpts.
+        checks.append({"check": "replay", "status": "unavailable", "detail": "source changed"})
+    elif not original:
+        checks.append({"check": "diff", "status": "skipped", "detail": "no changes"})
+    elif change["group"] == "new" and not any(
+        path.endswith(".py") and old is None for path, old in original.items()
+    ):
+        checks.append({"check": "program", "status": "unavailable", "detail": "no new program"})
+    elif _status(checks) == "passed":
+        key = change["id"]
+        try:
+            _apply(root, {name: change["files"][name] for name in original})
+            if previous is None:
+                checks.extend(_runtime(package, change, original))
+                if _status(checks) == "passed":
+                    checks.extend(package.gates())
+            if _status(checks) == "passed":
+                accepted[key] = (change, original)
+        finally:
+            if key not in accepted:
+                _apply(root, original)
+
+
+def verify_changes(
+    package: ReleasedPackage, changes: list[dict], *, pins=(), render=None
+) -> list[dict]:
     """Apply ordered atomic edits to a candidate. A failed final gate excludes the diff.
 
     Each change contains id, group (existing/new), files (path to full text),
     and optional depends_on (prior ids), requires (environment names), tests
-    (relevant pytest node ids, including integration tests). Pin edits are
-    already staged by update_pins. Commit only paths with a passed result.
+    (relevant pytest node ids, including integration tests). For replacements,
+    render(change) resolves files against the current candidate as the writer does.
+    Pin edits are already staged by update_pins. Commit only passed results.
     """
     if not pins and not changes:
         return []
-    root = package.root
     probe = package.check("probe")
-    results = []
+    results = {}
     accepted = {}
     if pins:
-        results.append(
-            {
-                "id": "pins",
-                "group": "pins",
-                "paths": list(pins),
-                "checks": [probe],
-                "status": probe["status"],
-            }
-        )
+        results["pins"] = {
+            "id": "pins",
+            "group": "pins",
+            "paths": list(pins),
+            "checks": [probe],
+            "status": probe["status"],
+        }
+    proposals = {}
     for change in changes:
         key = change["id"]
-        if (
-            key == "pins"
-            or any(row["id"] == key for row in results)
-            or change["group"] not in {"existing", "new"}
-        ):
+        if key == "pins" or key in results or change["group"] not in {"existing", "new"}:
             raise ValueError(f"invalid or duplicate change: {key}")
-        original = {}
-        for path, text in change["files"].items():
-            file = root / path
-            if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
-                raise ValueError(f"invalid content: {path}")
-            before = file.read_text() if file.exists() else None
-            if text != before:
-                original[path] = before
-        checks = [probe]
-        result = {"id": key, "group": change["group"], "paths": list(original), "checks": checks}
-        results.append(result)
-        missing = [d for d in change.get("depends_on", []) if d not in accepted]
-        missing += [name for name in change.get("requires", []) if not package.env.get(name)]
-        if not original:
-            checks.append({"check": "diff", "status": "skipped", "detail": "no changes"})
-        elif missing:
-            checks.append(
-                {"check": "prerequisites", "status": "unavailable", "detail": ", ".join(missing)}
-            )
-        elif change["group"] == "new" and not any(
-            path.endswith(".py") and old is None for path, old in original.items()
-        ):
-            checks.append({"check": "program", "status": "unavailable", "detail": "no new program"})
-        elif probe["status"] == "passed":
-            try:
-                _apply(root, {name: change["files"][name] for name in original})
-                checks.extend(_runtime(package, change, original))
-                if _status(checks) == "passed":
-                    checks.extend(package.gates())
-                if _status(checks) == "passed":
-                    accepted[key] = (change, original)
-            finally:
-                if key not in accepted:
-                    _apply(root, original)
-        result["status"] = _status(checks)
+        proposals[key] = change
+        row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
+        results[key] = row
+        _stage(package, change, row, accepted, render)
+        row["status"] = _status(row["checks"])
 
-    if (pins or accepted) and probe["status"] == "passed":
-        final = [
-            check for change, old in accepted.values() for check in _runtime(package, change, old)
-        ]
-        final.extend(package.gates())
-        for row in results:
+    while (pins or accepted) and probe["status"] == "passed":
+        failed = False
+        for key, (change, original) in accepted.items():
+            row = results[key]
+            checks = _runtime(package, change, original)
+            row["checks"].extend(checks)
+            row["status"] = _status(checks)
+            failed |= row["status"] != "passed"
+        if not failed:
+            gates = package.gates()
+            for row in results.values():
+                if row["status"] == "passed":
+                    row["checks"].extend(gates)
+                    row["status"] = _status(gates)
+            if _status(gates) == "passed":
+                break
+
+        # Undo in reverse order to recover the pinned baseline, even for shared paths.
+        for _, original in reversed(accepted.values()):
+            _apply(package.root, original)
+        if not failed:
+            break  # Shared gate failure rejects the entire remaining diff.
+
+        previous, accepted = accepted, {}
+        for key, (_, original) in previous.items():
+            row = results[key]
             if row["status"] == "passed":
-                row["checks"].extend(final)
-                row["status"] = _status(final)
-        if _status(final) != "passed":
-            for _, original in reversed(accepted.values()):
-                _apply(root, original)
-    return results
+                _stage(package, proposals[key], row, accepted, render, previous=original)
+                row["status"] = _status(row["checks"])
+    return list(results.values())

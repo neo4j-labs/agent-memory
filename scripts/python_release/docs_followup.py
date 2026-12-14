@@ -259,20 +259,15 @@ def proposals(directory):
 
 def verify(directory, context, edits):
     install(context["pins"])
-    rejected = {}
-
-    def changes():
-        # Resolve each replacement against retained changes only, particularly shared indexes.
-        for edit in edits or []:
-            try:
-                yield dict(edit, files=render(edit, context["evidence"]))
-            except (KeyError, TypeError, ValueError, AttributeError) as exc:
-                rejected[edit["id"]] = {"status": "invalid", "reason": str(exc)}
-
     (wheel,) = (directory / "dist").glob("*.whl")
     with released_package(Path.cwd(), context["version"], wheel) as package:
-        rows = verify_changes(package, changes() if edits else [], pins=context["pins"])
-    results = dict(rejected)
+        rows = verify_changes(
+            package,
+            edits or [],
+            pins=context["pins"],
+            render=lambda edit: render(edit, context["evidence"]),
+        )
+    results = {}
     for row in rows:
         checks = row["checks"]
         results[row["id"]] = {
