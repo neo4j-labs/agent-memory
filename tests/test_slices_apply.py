@@ -7,18 +7,8 @@ import pytest
 from neo4j_agent_memory import LocalStoreError, Memory
 from neo4j_agent_memory.stores.relate_store import RelateStore
 from neo4j_agent_memory.slices import record
-from test_slices_export import NOW, seed, server, session
-
-
-@pytest.fixture
-async def cache(config, tmp_path):
-    store = await RelateStore.open(tmp_path / "local.rl")
-    memory = Memory(store, config=config.with_values({"agents.enabled": True, "local.enabled": True}), clock=lambda: NOW)
-    await memory.setup()
-    try:
-        yield memory
-    finally:
-        await memory.close()
+from support.sync_cases import NOW, seed, server, session
+from support.sync_cases import cache
 
 
 async def test_refresh(store, cache, config, tmp_path):
@@ -65,7 +55,7 @@ async def test_literal_record_ids_and_revisions_do_not_expand_grants(store, cach
 
 async def test_pulled_and_local_lookup_preserve_origins(store, cache, config, tmp_path):
     from neo4j_agent_memory import NotFoundError
-    from test_slices_export import A
+    from support.sync_cases import A
 
     memory = await server(store, config)
     remote = await seed(memory)
@@ -84,7 +74,7 @@ async def test_pulled_and_local_lookup_preserve_origins(store, cache, config, tm
 async def test_local_writes_and_refusals(store, cache, config, tmp_path):
     from neo4j_agent_memory import Scope
     from support.recording import dump
-    from test_slices_export import A
+    from support.sync_cases import A
 
     memory = await server(store, config)
     await seed(memory)
@@ -220,7 +210,7 @@ async def test_derived_output_removed_at_refresh(store, cache, config, tmp_path)
 async def test_refresh_does_not_replace_a_slice_during_an_admitted_write(cache, config, tmp_path, monkeypatch):
     import asyncio
     from neo4j_agent_memory import local
-    from test_slices_export import A
+    from support.sync_cases import A
 
     now = NOW
     memory = await server(await RelateStore.open(tmp_path / "source.rl"), config, clock=lambda: now)
@@ -236,7 +226,7 @@ async def test_refresh_does_not_replace_a_slice_during_an_admitted_write(cache, 
 
         async def pause(memory, op, args):
             await authorize(memory, op, args)
-            if op == "short_term.add_messages":
+            if op.name == "remember":
                 admitted.set()
                 await proceed.wait()
 

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.embedding import _embedding_name, embed_texts
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.model_calls import Usage
@@ -37,6 +38,7 @@ class StageRun:
         self.semaphore = semaphore
         self.selection = selection or FlushSelection()
         self.budget = budget
+        self.lease_stage = stage.name
         self.model = model_name(memory, stage.model) if stage.calls_model else None
         # The LLM the stage calls: memory.llm, or with a mapping its entry for <stage>.model (ADR 0075).
         self.llm = stage_llm(memory, stage.model) if stage.calls_model else None
@@ -172,17 +174,42 @@ class StageRun:
         """Check user eligibility before processing any kind of flush work."""
         return not await self.memory._forget.blocked(user)
 
+    def lease_fence(self, user: str, *, conversation: str | None = None, sources: tuple[str, ...] = ()):
+        if self.budget is None:
+            return None
+        return self.budget.leases.fence(self.lease_stage, user, conversation=conversation, sources=sources)
+
     async def write_for_user(self, user_id: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *,
-                             n: int = 1) -> bool:
-        """Write delayed work, recording in this report when a whole-user forget won instead."""
-        written = await self.memory._write_for_user(user_id, ops)
-        if not written:
-            lost = self.budget is not None and user_id in self.budget.leases.superseded
-            self.drop("the flush claim was lost" if lost else "the user is being forgotten", n)
-        return written
+                             n: int = 1, conversation: str | None = None,
+                             sources: tuple[str, ...] = ()) -> WriteOutcome:
+        """Commit delayed output through the selected work claim."""
+        fence = self.lease_fence(user_id, conversation=conversation, sources=sources)
+        outcome = await self.memory._write_for_user(user_id, ops, fence=fence)
+        if outcome is WriteOutcome.SUPERSEDED:
+            self.drop("the flush claim was lost", n)
+        elif outcome is WriteOutcome.ERASED:
+            self.drop("the user is being forgotten", n)
+        return outcome
+
+    def for_conversation(self, conversation: str):
+        return _ConversationRun(self, conversation)
 
     def report(self) -> StageReport:
         return StageReport(
             self.stage.name, self.windows, self.model_calls, dict(self.written), dict(self.dropped),
             tuple(self.failed), tuple(self.skipped), tuple(self.notes),
         )
+
+
+class _ConversationRun:
+    """A unit stage's write view carries the conversation that was claimed."""
+
+    def __init__(self, run: StageRun, conversation: str):
+        self._run = run
+        self._conversation = conversation
+
+    def __getattr__(self, name: str):
+        return getattr(self._run, name)
+
+    async def write_for_user(self, user_id, ops, **kwargs):
+        return await self._run.write_for_user(user_id, ops, conversation=self._conversation, **kwargs)

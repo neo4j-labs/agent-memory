@@ -12,9 +12,9 @@ from neo4j_agent_memory.slices import record
 from neo4j_agent_memory.snapshot import restore_graph, snapshot_graph
 from neo4j_agent_memory.stores import RelateStore
 from support.recording import RecordingStore, dump
-from test_outbox_push import RUN, pair
-from test_replay import AGENT, GRANTS, event
-from test_slices_export import NOW, server
+from support.sync_cases import RUN, pair
+from support.sync_cases import AGENT, GRANTS, event
+from support.sync_cases import NOW, server
 
 
 @asynccontextmanager
@@ -31,7 +31,10 @@ async def recovered(memory, path, clock):
         await target.close()
 
 
-async def test_cache_recovers_access_expiry_and_journal_order(pair, tmp_path):
+async def test_cache_recovers_access_expiry_and_journal_order(pair, tmp_path, monkeypatch):
+    from neo4j_agent_memory import snapshot
+
+    monkeypatch.setattr(snapshot, "BATCH", 1)
     cache, source, peer = pair
     await source.short_term.add_message(RUN, "assistant", "Welcome")
     await cache.slices.pull(peer, users=["sam"])

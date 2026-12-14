@@ -48,7 +48,7 @@ Raised by: xref:reference/namespaces.adoc#api-long-term-add-entity[`memory.long_
 
 A request to a remote service failed, or the response was invalid.
 
-Raised by no call documented in this reference.
+Raised by: xref:reference/namespaces.adoc#api-slices-pull[`memory.slices.pull()`], xref:reference/namespaces.adoc#api-outbox-push[`memory.outbox.push()`].
 
 .Attributes of `RemoteError`
 [cols="2,3,7",options="header"]

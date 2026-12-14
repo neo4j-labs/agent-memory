@@ -24,12 +24,50 @@ over-fetches.
 
 from __future__ import annotations
 
+import re
+
 from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
-from neo4j_agent_memory._scope_filter import in_conversation, in_user, scoped
+from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
+from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.shared import grounding_id, through_id
 from neo4j_agent_memory.scope import Scope
+
+# Named slots identify the clauses that own local stage filtering.
+_local_reads: dict[str, str] = {}
+_local_writes: dict[str, str] = {}
+_STAGE_SLOT = re.compile(r"<<([a-z_]+)>>")
+_STEPS = "COUNT { (rt)-[:HAS_STEP]->(:AgentStep) }"
+_LOCAL_PREDICATES = {
+    "message_owner": "m.space = 'user:' + m.userId AND ",
+    "run_owner": _RUN_SPACE + " AND ",
+    "message_in_run": "m.space = c.space AND ",
+    "run_filter": "WHERE " + _RUN_SPACE + " ",
+    "with_run_filter": "WITH c WHERE " + _RUN_SPACE + " ",
+    "last_in_run": "AND last.space = c.space ",
+    "trace_owner": "rt.space = 'user:' + rt.userId AND ",
+    "step_in_trace": "s.space = rt.space AND ",
+    "tool_in_step": "WHERE tc.space = s.space ",
+    "derived_entity": "coalesce(e.syncState,'derived') = 'derived' AND ",
+    "derived_live": "WHERE coalesce(live.syncState,'derived') = 'derived' ",
+    "derived_statement": "coalesce(s.syncState,'derived') = 'derived' AND ",
+    "derived_peer": "coalesce(p.syncState,'derived') = 'derived' AND ",
+    "derived_observation": "coalesce(o.syncState,'derived') = 'derived' AND ",
+    "derived_reflection": "coalesce(r.syncState,'derived') = 'derived' AND ",
+    "derived_superseded": "coalesce(x.syncState,'derived') = 'derived' AND ",
+    "steps": "COUNT { MATCH (rt)-[:HAS_STEP]->(child:AgentStep) WHERE child.space=rt.space }",
+}
+
+
+def _stage(text: str, *, bound: bool = False, write: bool = False) -> str:
+    base = _STAGE_SLOT.sub(lambda slot: _STEPS if slot[1] == "steps" else "", text)
+    local = _STAGE_SLOT.sub(lambda slot: _LOCAL_PREDICATES[slot[1]], text)
+    if bound:
+        base, local = scoped(base), scoped(local)
+    (_local_writes if write else _local_reads)[base] = local
+    return base
+
 
 # --- Schema record and introspection ------------------------------------------
 
@@ -231,15 +269,15 @@ MESSAGES_WRITE = scoped(
     "WITH c, m WHERE m.ingestedAt = $now SET c.updatedAt = $now"
 )
 
-MESSAGES_BY_ID = scoped(f"MATCH (m:Message) WHERE m.id IN $ids AND {_in_user('m')} RETURN {_MESSAGE_ROW}")
+MESSAGES_BY_ID = _stage(f"MATCH (m:Message) WHERE <<message_owner>>m.id IN $ids AND {_in_user('m')} RETURN {_MESSAGE_ROW}", bound=True)
 
 CONVERSATION_GET = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} RETURN {_CONVERSATION_ROW}"
 )
 
-CONVERSATION_MESSAGES = scoped(
-    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_MESSAGE]->(m:Message) WHERE {_in_user('c')} "
-    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt, `index`, id"
+CONVERSATION_MESSAGES = _stage(
+    f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_MESSAGE]->(m:Message) WHERE <<run_owner>><<message_in_run>>{_in_user('c')} "
+    f"RETURN {_MESSAGE_ROW} ORDER BY createdAt, `index`, id", bound=True
 )
 
 # The most recent $limit messages, returned oldest first.
@@ -257,11 +295,12 @@ CONVERSATIONS_LIST = scoped(
 # message's time: what orders conversations (sessions) in a context, since
 # Conversation.createdAt is when the conversation was first written. The caller
 # sorts, with createdAt (ingest order) only as a tie-break.
-CONVERSATION_STARTS = scoped(
-    f"MATCH (c:Conversation)-[:HAS_MESSAGE]->(m:Message) WHERE {_in_user('c')} "
+_CONVERSATION_STARTS = (
+    "MATCH (c:Conversation)-[:HAS_MESSAGE]->(m:Message) WHERE {where} "
     "WITH c, min(m.createdAt) AS startedAt "
-    "RETURN c.id AS id, startedAt, c.createdAt AS createdAt"
+    "RETURN {fields}c.id AS id, startedAt, c.createdAt AS createdAt"
 )
+CONVERSATION_STARTS = scoped(_CONVERSATION_STARTS.format(where=_in_user("c"), fields=""))
 
 _SCOPE_MESSAGE = f"MATCH (m:Message {{id: $messageId}}) WHERE {_in_user('m')} AND {_in_conversation('m')} "
 
@@ -353,14 +392,14 @@ _FORGET_FOUND = "($conversationId IS NULL OR $conversationFound)"
 # is changed. A key whose entity was merged away updates the entity it was
 # merged into, not the tombstone (merges re-point tombstones, so there is at
 # most one hop).
-ENTITIES_WRITE = scoped(
+_ENTITIES_WRITE = (
     "UNWIND $entities AS row "
     "MERGE (e:Entity {key: row.key}) "
     "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
     "e.type = row.type, e.userId = $userId, e.space = coalesce('user:' + $userId, 'org:'), e.createdByAgent = row.createdByAgent, e.workspaceId = $workspaceId, e.createdAt = $now "
     f"WITH e, row WHERE {_in_user('e')} "
     f"OPTIONAL MATCH (t:Entity {{id: e.mergedInto}}) WHERE {_in_user('t')} "
-    "WITH row, coalesce(t, e) AS live "
+    "WITH row, coalesce(t, e) AS live <<derived_live>>"
     f"{identity.entity('live', extract=False)}"
     "SET live.updatedAt = $now, live.description = coalesce(row.description, live.description), "
     "live.embedding = CASE WHEN row.description IS NULL AND live.embedding IS NOT NULL THEN live.embedding "
@@ -368,6 +407,8 @@ ENTITIES_WRITE = scoped(
     "live.aliases = CASE WHEN row.name = live.name OR row.name IN coalesce(live.aliases, []) THEN live.aliases "
     "ELSE coalesce(live.aliases, []) + row.name END"
 )
+
+ENTITIES_WRITE = scoped(_STAGE_SLOT.sub("", _ENTITIES_WRITE))
 
 # Sent by add_entity after ENTITIES_WRITE, only while a write stage is enabled (ADR 0084):
 # an entity a caller stores is explicit, so the extract stage's origin marker is cleared on
@@ -487,8 +528,9 @@ def _statement_write(label: str, *, create_only: bool) -> str:
     merge += ", s.space = coalesce(row.props.space, 'user:' + $userId, 'org:')"
     if create_only:
         return merge + ", s.identifier = row.identifier, s.rev = row.rev, s.revAt = row.props.saidAt, s += coalesce(row.stamp, {}), s += row.props"
-    return scoped(merge + f" WITH s, row WHERE s:{label} AND {_in_user('s')} "
-                  + identity.update("s", label, row=True, at="row.props.saidAt") + "SET s += row.props")
+    return _stage(merge + f" WITH s, row WHERE <<derived_statement>>s:{label} AND {_in_user('s')} "
+                  + identity.update("s", label, row=True, at="row.props.saidAt") + "SET s += row.props",
+                  bound=True, write=True)
 
 
 FACTS_WRITE = _statement_write("Fact", create_only=False)
@@ -1016,20 +1058,20 @@ class Gds:
 _CURSOR = "p.workspaceId = '' AND p.id STARTS WITH 'stage:'"
 
 # Every conversation with indexed messages: its highest index and their number.
-FLUSH_CONVERSATIONS = (
-    "MATCH (m:Message) WHERE m.index IS NOT NULL "
+FLUSH_CONVERSATIONS = _stage(
+    "MATCH (m:Message) WHERE <<message_owner>>m.index IS NOT NULL "
     "WITH m.conversationId AS conversationId, max(m.index) AS lastIndex, count(m) AS messages "
-    "MATCH (c:Conversation {id: conversationId}) "
+    "MATCH (c:Conversation {id: conversationId}) <<run_filter>>"
     "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt, "
     "lastIndex, messages ORDER BY id"
 )
 # The conversations of one flush scope, including one with no indexed message so a conversation
 # scope can be validated. The unscoped discovery above stays unchanged for an unscoped flush.
-FLUSH_SCOPED_CONVERSATIONS = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
-    "OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) WHERE m.index IS NOT NULL "
+FLUSH_SCOPED_CONVERSATIONS = _stage(
+    f"MATCH (c:Conversation) WHERE <<run_owner>>{_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:Message) WHERE <<message_in_run>>m.index IS NOT NULL "
     "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt, "
-    "max(m.index) AS lastIndex, count(m) AS messages ORDER BY id"
+    "max(m.index) AS lastIndex, count(m) AS messages ORDER BY id", bound=True
 )
 # A conversation id held by more than one Conversation node (concurrent first writes from
 # separate writers on Neo4j, which has no uniqueness on Conversation.id) gives FLUSH_CONVERSATIONS
@@ -1042,15 +1084,15 @@ FLUSH_SCOPED_CONVERSATIONS = scoped(
 CONVERSATION_EXISTS = "MATCH (c:Conversation) WHERE c.id = $conversationId RETURN count(c) AS n"
 
 # One conversation, for a single-stage call (`write.runner.run_stage`).
-STAGE_CONVERSATION = scoped(
-    f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
-    "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt"
+STAGE_CONVERSATION = _stage(
+    f"MATCH (c:Conversation {{id: $conversationId}}) WHERE <<run_owner>>{_in_user('c')} "
+    "RETURN c.id AS id, c.userId AS userId, c.workspaceId AS workspaceId, c.createdAt AS createdAt", bound=True
 )
 
-UNINDEXED_MESSAGES = "MATCH (m:Message) WHERE m.index IS NULL RETURN count(m) AS n"
-UNINDEXED_MESSAGES_IN_SCOPE = scoped(
-    f"MATCH (m:Message) WHERE m.index IS NULL AND {_in_user('m')} AND {_in_conversation('m')} "
-    "RETURN count(m) AS n"
+UNINDEXED_MESSAGES = _stage("MATCH (m:Message) WHERE <<message_owner>>m.index IS NULL RETURN count(m) AS n")
+UNINDEXED_MESSAGES_IN_SCOPE = _stage(
+    f"MATCH (m:Message) WHERE <<message_owner>>m.index IS NULL AND {_in_user('m')} AND {_in_conversation('m')} "
+    "RETURN count(m) AS n", bound=True
 )
 
 STAGE_CURSORS = (
@@ -1074,22 +1116,22 @@ STAGE_CURSORS_IN_SCOPE = scoped(
 _AFTER_CURSOR = "($afterIndex IS NULL OR m.index > $afterIndex OR (m.index = $afterIndex AND m.id > $afterId))"
 
 # One page of a conversation's messages after a cursor ($afterIndex null: from the start).
-PENDING_MESSAGES = (
-    f"MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+PENDING_MESSAGES = _stage(
+    f"MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     f"RETURN {_MESSAGE_ROW} ORDER BY `index`, id LIMIT $limit"
 )
 
 # The last $limit messages before a position: a window's lead context.
-MESSAGES_BEFORE = (
-    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+MESSAGES_BEFORE = _stage(
+    "MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL "
     "AND (m.index < $beforeIndex OR (m.index = $beforeIndex AND m.id < $beforeId)) "
     f"WITH m ORDER BY m.index DESC, m.id DESC LIMIT $limit RETURN {_MESSAGE_ROW} ORDER BY `index`, id"
 )
 
 # Messages at or before a cursor. More than the cursor's throughCount means one
 # arrived behind it (two concurrent writers can give overlapping indexes).
-MESSAGES_THROUGH_COUNT = (
-    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+MESSAGES_THROUGH_COUNT = _stage(
+    "MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) RETURN count(m) AS n"
 )
 
@@ -1166,10 +1208,12 @@ _DELETE_SCOPE_CURSORS = ForgetStep(
 DELETE_SCOPE_CURSORS = _DELETE_SCOPE_CURSORS.statement
 
 # Retain durable progress, erasures, local access boundaries and delivery state.
+_SNAPSHOT_SYNC_RECORDS = " OR ".join(record.predicate("p") for record in SYNC_RECORDS)
 SNAPSHOT_CURSORS_READ = (
-    f"MATCH (p:PipelineMeta) WHERE ({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) "
-    "OR (p.workspaceId = '' AND (p.id STARTS WITH 'slice:' OR p.id = 'journal:seq' OR p.id STARTS WITH 'replay:')) "
-    "RETURN p.id AS id, properties(p) AS props ORDER BY id"
+    f"MATCH (p:PipelineMeta) WHERE (({_CURSOR}) OR (p.id STARTS WITH 'forget:' AND p.erasedAt IS NOT NULL) "
+    f"OR (p.workspaceId = '' AND ({_SNAPSHOT_SYNC_RECORDS}))) "
+    "AND ($after IS NULL OR p.id > $after OR (p.id = $after AND coalesce(p.workspaceId,'') > $afterWorkspace)) "
+    "RETURN p.id AS id, properties(p) AS props ORDER BY id, p.workspaceId LIMIT $limit"
 )
 SNAPSHOT_CURSORS_WRITE = "UNWIND $rows AS row MERGE (p:PipelineMeta {id: row.id, workspaceId: ''}) SET p += row.props"
 
@@ -1273,18 +1317,18 @@ ENTITIES_BY_KEYS = scoped(
 # the description and its embedding), and the keyed node itself is written even when it is
 # a tombstone, so its own surface forms stay on it and a merge can be undone. A null
 # `row.embedding` keeps the stored one.
-ENTITIES_EXTRACT_WRITE = scoped(
+ENTITIES_EXTRACT_WRITE = _stage(
     "UNWIND $entities AS row "
     "MERGE (e:Entity {key: row.key}) "
     "ON CREATE SET e.id = row.id, e.name = row.name, e.canonicalName = row.name, e.normName = row.normName, "
     "e.type = row.type, e.userId = $userId, e.space = coalesce('user:' + $userId, 'org:'), e.createdByAgent = row.createdByAgent, e.workspaceId = $workspaceId, e.createdAt = $now, "
     f"e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}' "  # ADR 0084: created by the extract stage
-    f"WITH e, row WHERE {_in_user('e')} "
+    f"WITH e, row WHERE <<derived_entity>>{_in_user('e')} "
     f"{identity.entity('e', extract=True)}"
     "SET e.updatedAt = $now, e.description = coalesce(e.description, row.description), "
     "e.embedding = CASE WHEN row.embedding IS NULL THEN e.embedding ELSE row.embedding END, "
     "e.aliases = CASE WHEN row.name = e.name OR row.name IN coalesce(e.aliases, []) THEN e.aliases "
-    "ELSE coalesce(e.aliases, []) + row.name END"
+    "ELSE coalesce(e.aliases, []) + row.name END", bound=True, write=True
 )
 
 # $mentions and $sources rows: {messageId, key}.
@@ -1326,7 +1370,7 @@ def _mention_counts(tombstones: str) -> str:
     Recomputed, not incremented, so writing a window twice does not count it twice. Two
     steps with no OR, so the tombstone lookup seeks idx_entity_user_id."""
     return (
-        f"UNWIND $entityIds AS id MATCH (e:Entity {{id: id}}) WHERE {_in_user('e')} "
+        f"UNWIND $entityIds AS id MATCH (e:Entity {{id: id}}) WHERE <<derived_entity>>{_in_user('e')} "
         "OPTIONAL MATCH (m1:Message)-[:MENTIONS]->(e) "
         "WITH e, collect(DISTINCT m1.id) AS own "
         f"OPTIONAL MATCH (x:Entity) WHERE {tombstones} AND x.mergedInto = e.id "
@@ -1336,8 +1380,8 @@ def _mention_counts(tombstones: str) -> str:
     )
 
 
-MENTION_COUNTS_WRITE_USER = scoped(_mention_counts("x.userId = $userId"))
-MENTION_COUNTS_WRITE_SHARED = scoped(_mention_counts("x.userId IS NULL"))
+MENTION_COUNTS_WRITE_USER = _stage(_mention_counts("x.userId = $userId"), bound=True, write=True)
+MENTION_COUNTS_WRITE_SHARED = _stage(_mention_counts("x.userId IS NULL"), bound=True, write=True)
 
 # --- Write path: entity resolution ------------------------------------------------------
 #
@@ -1352,9 +1396,9 @@ _RESOLVE_FIELDS = (
 
 # A unit's work list: the live entities that messages of the range (after resolve's cursor,
 # up to extract's) mention, in the order they are first mentioned.
-RESOLVE_WORK = (
+RESOLVE_WORK = _stage(
     "MATCH (m:Message)-[:MENTIONS]->(x:Entity) "
-    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    f"WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) AND x.mergedInto IS NULL "
     "WITH x, min(m.index) AS first "
     f"RETURN {_returns(_entity_content('x'))}, {_RESOLVE_FIELDS}, first ORDER BY first, id"
@@ -1663,9 +1707,9 @@ STATEMENTS_OF_MESSAGES_EXCEPT_PROPERTIES = (
     "RETURN s.id AS id, m.id AS messageId, s.text AS text, s.subject AS subject, s.object AS object "
     "ORDER BY id, messageId"
 )
-DISTILLED_STATEMENTS_PRUNE_EXCEPT_PROPERTIES = (
+DISTILLED_STATEMENTS_PRUNE_EXCEPT_PROPERTIES = _stage(
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
-    f"WHERE NOT s.id IN $keep AND NOT coalesce({_PROPERTY_FACT}, false) " + delete_with_revisions("s")
+    f"WHERE <<derived_statement>>NOT s.id IN $keep AND NOT coalesce({_PROPERTY_FACT}, false) " + delete_with_revisions("s"), write=True
 )
 
 # The property facts derived from these messages, and a window's earlier ones it no longer keeps.
@@ -1673,9 +1717,9 @@ PROPERTY_FACTS_OF_MESSAGES = (
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
     f"WHERE {_PROPERTY_FACT} RETURN DISTINCT s.id AS id ORDER BY id"
 )
-PROPERTY_FACTS_PRUNE = (
+PROPERTY_FACTS_PRUNE = _stage(
     "MATCH (m:Message) WHERE m.id IN $messageIds MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
-    f"WHERE {_PROPERTY_FACT} AND NOT s.id IN $keep " + delete_with_revisions("s")
+    f"WHERE <<derived_statement>>{_PROPERTY_FACT} AND NOT s.id IN $keep " + delete_with_revisions("s"), write=True
 )
 
 
@@ -1716,9 +1760,9 @@ RESOLVE_PROPERTY_CANDIDATES_SHARED = scoped(_resolve_property_candidates("s.user
 
 # More of a unit's work list: the live entities a property fact derived from a message of
 # the range is ABOUT, in the order of those messages.
-RESOLVE_PROPERTY_WORK = (
+RESOLVE_PROPERTY_WORK = _stage(
     "MATCH (m:Message) "
-    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    f"WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) "
     f"MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) WHERE {_PROPERTY_FACT} "
     "MATCH (s)-[:ABOUT]->(y:Entity) "
@@ -1730,8 +1774,8 @@ RESOLVE_PROPERTY_WORK = (
 # --- Write path: a unit stage with no upstream ------------------------------------------
 
 # A conversation's last indexed message: where the range of a stage with no upstream ends.
-LAST_MESSAGE = (
-    "MATCH (m:Message) WHERE m.conversationId = $conversationId AND m.index IS NOT NULL "
+LAST_MESSAGE = _stage(
+    "MATCH (m:Message) WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL "
     "RETURN m.index AS `index`, m.id AS id ORDER BY `index` DESC, id DESC LIMIT 1"
 )
 
@@ -1748,14 +1792,16 @@ def _closed_successor(v: str) -> str:
     return f"EXISTS {{ MATCH ({v})-[x:SUPERSEDED_BY]->(:Statement) WHERE x.closed = true }}"
 
 # A unit's new statements: those EXTRACTED_FROM a message of the range, in message order.
-RECONCILE_WORK = (
+_RECONCILE_WORK = (
     "MATCH (m:Message) "
-    f"WHERE m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
+    f"WHERE <<message_owner>>m.conversationId = $conversationId AND m.index IS NOT NULL AND {_AFTER_CURSOR} "
     "AND (m.index < $throughIndex OR (m.index = $throughIndex AND m.id <= $throughId)) "
     "MATCH (s:Statement)-[:EXTRACTED_FROM]->(m) "
     f"RETURN {_CONTEXT_STATEMENT_ROW}, s.embedding AS embedding, m.id AS sourceId, "
     "m.conversationId AS sourceConversationId, m.index AS sourceIndex ORDER BY sourceIndex, sourceId, id"
 )
+
+RECONCILE_WORK = _STAGE_SLOT.sub("", _RECONCILE_WORK)
 
 # The statements derived from these messages, as RECONCILE_WORK returns them (`run_stage`).
 RECONCILE_WORK_OF_MESSAGES = scoped(
@@ -1921,19 +1967,19 @@ class ReconcileGds:
 # side: while `context.outline` is on).
 
 # $observations rows: {id, props}. An id that belongs to another conversation matches no row.
-OBSERVATION_WRITE = (
+OBSERVATION_WRITE = _stage(
     "MATCH (c:Conversation {id: $conversationId}) "
     "UNWIND $observations AS row "
     "MERGE (o:Observation {id: row.id}) "
     "ON CREATE SET o.conversationId = c.id, o.space = c.space, o.createdAt = $now "
-    "WITH c, o, row WHERE o.conversationId = c.id "
+    "WITH c, o, row WHERE <<derived_observation>>o.conversationId = c.id "
     f"{identity.update('o', 'Observation', row=True)}"
     "SET o += row.props "
-    "MERGE (c)-[:HAS_OBSERVATION]->(o)"
+    "MERGE (c)-[:HAS_OBSERVATION]->(o)", write=True
 )
 
-OBSERVATIONS_DELETE = (
-    "MATCH (o:Observation) WHERE o.id IN $observationIds AND o.conversationId = $conversationId " + delete_with_revisions("o")
+OBSERVATIONS_DELETE = _stage(
+    "MATCH (o:Observation) WHERE <<derived_observation>>o.id IN $observationIds AND o.conversationId = $conversationId " + delete_with_revisions("o"), write=True
 )
 
 _SUMMARY_FIELDS = (
@@ -1954,18 +2000,18 @@ CONVERSATION_LIVE_REFLECTIONS = (
 )
 
 # NAMS's pattern: a new reflection, the previous live ones marked superseded and kept.
-REFLECTION_WRITE = (
+REFLECTION_WRITE = _stage(
     "MATCH (c:Conversation {id: $conversationId}) "
     "MERGE (r:Reflection {id: $reflectionId}) "
     "ON CREATE SET r.conversationId = c.id, r.space = c.space, r.createdAt = $now "
-    "WITH c, r WHERE r.conversationId = c.id "
+    "WITH c, r WHERE <<derived_reflection>>r.conversationId = c.id "
     f"{identity.update('r', 'Reflection', changed='false')}"
     "SET r += $props, r.supersededById = null "
-    "MERGE (c)-[:HAS_REFLECTION]->(r)"
+    "MERGE (c)-[:HAS_REFLECTION]->(r)", write=True
 )
-REFLECTIONS_SUPERSEDE = (
+REFLECTIONS_SUPERSEDE = _stage(
     "MATCH (c:Conversation {id: $conversationId})-[:HAS_REFLECTION]->(x:Reflection) "
-    "WHERE x.supersededById IS NULL AND x.id <> $reflectionId SET x.supersededById = $reflectionId"
+    "WHERE <<derived_superseded>>x.supersededById IS NULL AND x.id <> $reflectionId SET x.supersededById = $reflectionId", write=True
 )
 
 # Every live conversation-level summary of a user's conversations (or the shared ones), with
@@ -2001,29 +2047,29 @@ OUTLINE_USER_SUMMARIES = (
 )
 
 # A user-level reflection, rewritten in place. One that has a conversation matches no row.
-USER_REFLECTION_WRITE = (
+USER_REFLECTION_WRITE = _stage(
     "MERGE (r:Reflection {id: $reflectionId}) ON CREATE SET r.createdAt = $now, r.space = coalesce('user:' + $props.userId, 'org:') "
-    "WITH r WHERE r.conversationId IS NULL "
-    f"{identity.update('r', 'Reflection')}SET r += $props"
+    "WITH r WHERE <<derived_reflection>>r.conversationId IS NULL "
+    f"{identity.update('r', 'Reflection')}SET r += $props", write=True
 )
-USER_REFLECTION_GROUNDING_CLEAR = (
-    "MATCH (r:Reflection {id: $reflectionId})-[g:GROUNDED_IN]->() WHERE r.conversationId IS NULL DELETE g"
+USER_REFLECTION_GROUNDING_CLEAR = _stage(
+    "MATCH (r:Reflection {id: $reflectionId})-[g:GROUNDED_IN]->() WHERE <<derived_reflection>>r.conversationId IS NULL DELETE g", write=True
 )
 # A target is linked only when it is the same user's: a user-level reflection of $userId, or
 # a summary of one of $userId's conversations; an id of another user's matches no row.
-USER_REFLECTION_GROUNDED_IN_REFLECTIONS = (
-    "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
+USER_REFLECTION_GROUNDED_IN_REFLECTIONS = _stage(
+    "MATCH (r:Reflection {id: $reflectionId}) WHERE <<derived_reflection>>r.conversationId IS NULL AND r.userId = $userId "
     "MATCH (t:Reflection) WHERE t.id IN $sourceIds AND t.id <> r.id AND ((t.conversationId IS NULL AND t.userId = $userId) "
     "OR EXISTS { MATCH (c:Conversation)-[:HAS_REFLECTION]->(t) WHERE c.userId = $userId }) "
-    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t"), write=True
 )
-USER_REFLECTION_GROUNDED_IN_OBSERVATIONS = (
-    "MATCH (r:Reflection {id: $reflectionId}) WHERE r.conversationId IS NULL AND r.userId = $userId "
+USER_REFLECTION_GROUNDED_IN_OBSERVATIONS = _stage(
+    "MATCH (r:Reflection {id: $reflectionId}) WHERE <<derived_reflection>>r.conversationId IS NULL AND r.userId = $userId "
     "MATCH (c:Conversation)-[:HAS_OBSERVATION]->(t:Observation) WHERE c.userId = $userId AND t.id IN $sourceIds "
-    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t"), write=True
 )
-USER_REFLECTIONS_DELETE = (
-    "MATCH (r:Reflection) WHERE r.id IN $reflectionIds AND r.conversationId IS NULL " + delete_with_revisions("r")
+USER_REFLECTIONS_DELETE = _stage(
+    "MATCH (r:Reflection) WHERE <<derived_reflection>>r.id IN $reflectionIds AND r.conversationId IS NULL " + delete_with_revisions("r"), write=True
 )
 
 # forget(), whatever `summarize.enabled` says (ADR 0100): before DELETE_SCOPE_CONVERSATIONS,
@@ -2589,15 +2635,15 @@ CONTEXT_TRACES_FULLTEXT_JUDGED_PAGED = scoped(_fulltext_paged(
 ))
 
 # Each of these traces' steps with their tool calls, in TRACE_STEPS's pattern.
-TRACES_STEPS = scoped(
-    f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE rt.id IN $ids AND {_in_user('rt')} "
-    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+TRACES_STEPS = _stage(
+    f"MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE <<trace_owner>><<step_in_trace>>rt.id IN $ids AND {_in_user('rt')} "
+    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) <<tool_in_step>>"
     "WITH rt, s, tc ORDER BY tc.createdAt, tc.id "
     "WITH rt, s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, "
     "input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, "
     "createdAt: tc.createdAt, payloadFormat: tc.payloadFormat} END) AS calls "
     f"RETURN rt.id AS traceKey, {_STEP_ROW}, [x IN calls WHERE x IS NOT NULL] AS toolCalls "
-    "ORDER BY traceKey, stepNumber, createdAt"
+    "ORDER BY traceKey, stepNumber, createdAt", bound=True
 )
 
 # The same vector read with the verdict the outcome stage judged (ADR 0144), sent in its place only
@@ -2620,7 +2666,7 @@ CONTEXT_TRACES_JUDGED_SHARED = _CONTEXT_TRACES_JUDGED.format(where="rt.userId IS
 
 # Requested run judgements are independent of the legacy trace and conversation scorers.
 _RUN_DUE = (
-    "MATCH (c:Conversation) WHERE c.judgeRequestedAt IS NOT NULL AND c.judgeError IS NULL "
+    "MATCH (c:Conversation) WHERE <<run_owner>>c.judgeRequestedAt IS NOT NULL AND c.judgeError IS NULL "
     "AND NOT EXISTS { MATCH (c)-[:HAS_VERDICT]->(v:Verdict {source: 'judge'}) "
     "WHERE v.createdAt >= c.judgeRequestedAt } "
 )
@@ -2631,36 +2677,36 @@ _RUN_DETAILS = (
     "c.judgeRequestedAt AS request, toString(c.judgeRequestedAt) AS requestKey, c.judgeFailures AS failures, r.id AS revision, r.criteria AS criteria "
     "ORDER BY userId, id"
 )
-OUTCOME_RUNS = _RUN_DUE + _RUN_DETAILS
-OUTCOME_RUNS_IN_SCOPE = scoped(_RUN_DUE + f"AND {_in_user('c')} AND {_in_conversation('c', 'id')} " + _RUN_DETAILS)
+OUTCOME_RUNS = _stage(_RUN_DUE + _RUN_DETAILS)
+OUTCOME_RUNS_IN_SCOPE = _stage(_RUN_DUE + f"AND {_in_user('c')} AND {_in_conversation('c', 'id')} " + _RUN_DETAILS, bound=True)
 
 
 # Completed traces with no recorded success that need a judgement: never judged, judged under
 # another prompt, or changed since (their `updatedAt`, else `completedAt`, is not the one judged).
 # The version is compared as the engine's own text of the time: a datetime read back by the driver
 # and written again need not compare equal on Neo4j (it did not, in the suite), its text does.
-OUTCOME_TRACES = (
-    "MATCH (rt:ReasoningTrace) WHERE rt.completedAt IS NOT NULL AND rt.success IS NULL "
+OUTCOME_TRACES = _stage(
+    "MATCH (rt:ReasoningTrace) WHERE <<trace_owner>>rt.completedAt IS NOT NULL AND rt.success IS NULL "
     "AND (rt.judgedPrompt IS NULL OR rt.judgedPrompt <> $prompt OR rt.judgedTraceUpdatedAt IS NULL "
     "OR rt.judgedTraceUpdatedAt <> toString(coalesce(rt.updatedAt, rt.completedAt))) "
     "RETURN rt.id AS id, rt.userId AS userId, rt.conversationId AS conversationId, rt.task AS task, "
     "rt.outcome AS outcome, toString(coalesce(rt.updatedAt, rt.completedAt)) AS version, "
     "rt.judgedFailures AS judgedFailures ORDER BY id"
 )
-OUTCOME_TRACES_IN_SCOPE = scoped(
-    f"MATCH (rt:ReasoningTrace) WHERE {_in_user('rt')} AND {_in_conversation('rt')} "
+OUTCOME_TRACES_IN_SCOPE = _stage(
+    f"MATCH (rt:ReasoningTrace) WHERE <<trace_owner>>{_in_user('rt')} AND {_in_conversation('rt')} "
     "AND rt.completedAt IS NOT NULL AND rt.success IS NULL "
     "AND (rt.judgedPrompt IS NULL OR rt.judgedPrompt <> $prompt OR rt.judgedTraceUpdatedAt IS NULL "
     "OR rt.judgedTraceUpdatedAt <> toString(coalesce(rt.updatedAt, rt.completedAt))) "
     "RETURN rt.id AS id, rt.userId AS userId, rt.conversationId AS conversationId, rt.task AS task, "
     "rt.outcome AS outcome, toString(coalesce(rt.updatedAt, rt.completedAt)) AS version, "
-    "rt.judgedFailures AS judgedFailures ORDER BY id"
+    "rt.judgedFailures AS judgedFailures ORDER BY id", bound=True
 )
 
 # Each of these traces' steps with their tool calls, as TRACES_STEPS reads them, for any user.
-OUTCOME_TRACE_STEPS = (
-    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE rt.id IN $ids "
-    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) "
+OUTCOME_TRACE_STEPS = _stage(
+    "MATCH (rt:ReasoningTrace)-[:HAS_STEP]->(s:AgentStep) WHERE <<trace_owner>><<step_in_trace>>rt.id IN $ids "
+    "OPTIONAL MATCH (s)-[:USED_TOOL]->(tc:ToolCall) <<tool_in_step>>"
     "WITH rt, s, tc ORDER BY tc.createdAt, tc.id "
     "WITH rt, s, collect(CASE WHEN tc IS NULL THEN null ELSE {id: tc.id, stepId: tc.stepId, toolName: tc.toolName, "
     "input: tc.input, output: tc.output, status: tc.status, durationMs: tc.durationMs, error: tc.error, "
@@ -2673,59 +2719,59 @@ OUTCOME_TRACE_STEPS = (
 OUTCOME_TRACE_WRITE = "MATCH (rt:ReasoningTrace {id: $traceId}) SET rt += $judged"
 
 # Every conversation holding messages of the shown roles ($roles, `outcome.roles`), with their number.
-OUTCOME_CONVERSATION_COUNTS = (
-    "MATCH (m:Message) WHERE m.index IS NOT NULL AND m.role IN $roles "
+OUTCOME_CONVERSATION_COUNTS = _stage(
+    "MATCH (m:Message) WHERE <<message_owner>>m.index IS NOT NULL AND m.role IN $roles "
     "WITH m.conversationId AS conversationId, count(m) AS shown "
-    "MATCH (c:Conversation {id: conversationId}) "
+    "MATCH (c:Conversation {id: conversationId}) <<run_filter>>"
     "RETURN c.id AS id, c.userId AS userId, shown ORDER BY id"
 )
 # Start from the selected Conversation so its userId or id index bounds the message read.
-OUTCOME_CONVERSATION_COUNTS_IN_SCOPE = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
-    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
-    "RETURN c.id AS id, c.userId AS userId, count(m) AS shown ORDER BY id"
+OUTCOME_CONVERSATION_COUNTS_IN_SCOPE = _stage(
+    f"MATCH (c:Conversation) WHERE <<run_owner>>{_in_user('c')} AND {_in_conversation('c', 'id')} "
+    "MATCH (m:Message) WHERE <<message_in_run>>m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+    "RETURN c.id AS id, c.userId AS userId, count(m) AS shown ORDER BY id", bound=True
 )
 
 # The conversations the stage has judged, tried or given up on, with what each judgement saw.
-OUTCOME_CONVERSATIONS = (
+OUTCOME_CONVERSATIONS = _stage(
     "MATCH (c:Conversation) WHERE c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL "
-    "OR c.judgedVerdict IS NOT NULL "
+    "OR c.judgedVerdict IS NOT NULL <<with_run_filter>>"
     "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
     "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
 )
-OUTCOME_CONVERSATIONS_IN_SCOPE = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+OUTCOME_CONVERSATIONS_IN_SCOPE = _stage(
+    f"MATCH (c:Conversation) WHERE <<run_owner>>{_in_user('c')} AND {_in_conversation('c', 'id')} "
     "AND (c.judgedPrompt IS NOT NULL OR c.judgedFailures IS NOT NULL OR c.judgedVerdict IS NOT NULL) "
     "RETURN c.id AS id, c.userId AS userId, c.judgedPrompt AS judgedPrompt, c.judgedMessageCount AS judgedMessageCount, "
-    "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id"
+    "c.judgedLastMessageId AS judgedLastMessageId, c.judgedFailures AS judgedFailures ORDER BY id", bound=True
 )
 
 # For each conversation whose last judged message still exists, the messages of the shown roles up
 # to it: equal to `judgedMessageCount` while the judged part is as it was judged (nothing removed,
 # replaced or added behind it). A conversation whose last judged message is gone has no row.
-OUTCOME_CONVERSATIONS_THROUGH = (
-    "MATCH (c:Conversation) WHERE c.judgedLastMessageId IS NOT NULL "
-    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
-    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+OUTCOME_CONVERSATIONS_THROUGH = _stage(
+    "MATCH (c:Conversation) WHERE <<run_owner>>c.judgedLastMessageId IS NOT NULL "
+    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id <<last_in_run>>AND last.index IS NOT NULL "
+    "MATCH (m:Message) WHERE <<message_in_run>>m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
     "AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
     "RETURN c.id AS id, count(m) AS through ORDER BY id"
 )
-OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE = scoped(
-    f"MATCH (c:Conversation) WHERE {_in_user('c')} AND {_in_conversation('c', 'id')} "
+OUTCOME_CONVERSATIONS_THROUGH_IN_SCOPE = _stage(
+    f"MATCH (c:Conversation) WHERE <<run_owner>>{_in_user('c')} AND {_in_conversation('c', 'id')} "
     "AND c.judgedLastMessageId IS NOT NULL "
-    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
-    "MATCH (m:Message) WHERE m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
+    "MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id <<last_in_run>>AND last.index IS NOT NULL "
+    "MATCH (m:Message) WHERE <<message_in_run>>m.conversationId = c.id AND m.index IS NOT NULL AND m.role IN $roles "
     "AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
-    "RETURN c.id AS id, count(m) AS through ORDER BY id"
+    "RETURN c.id AS id, count(m) AS through ORDER BY id", bound=True
 )
 
 # The verdicts of these conversations (ADR 0147), for the readable field of `Conversation` and the
 # timeline mark: each with `current`, true while the judged part of the conversation is as it was
 # judged (OUTCOME_CONVERSATIONS_THROUGH's rule). Sent only while a reader of them is on.
-CONVERSATION_JUDGEMENTS = (
-    "MATCH (c:Conversation) WHERE c.id IN $ids AND c.judgedVerdict IS NOT NULL "
-    "OPTIONAL MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id AND last.index IS NOT NULL "
-    "OPTIONAL MATCH (m:Message) WHERE last IS NOT NULL AND m.conversationId = c.id AND m.index IS NOT NULL "
+CONVERSATION_JUDGEMENTS = _stage(
+    "MATCH (c:Conversation) WHERE <<run_owner>>c.id IN $ids AND c.judgedVerdict IS NOT NULL "
+    "OPTIONAL MATCH (last:Message {id: c.judgedLastMessageId}) WHERE last.conversationId = c.id <<last_in_run>>AND last.index IS NOT NULL "
+    "OPTIONAL MATCH (m:Message) WHERE <<message_in_run>>last IS NOT NULL AND m.conversationId = c.id AND m.index IS NOT NULL "
     "AND m.role IN $roles AND (m.index < last.index OR (m.index = last.index AND m.id <= last.id)) "
     "WITH c, last, count(m) AS through "
     "RETURN c.id AS id, c.judgedVerdict AS verdict, c.judgedScore AS score, c.judgedReason AS reason, "
@@ -2747,10 +2793,10 @@ _LEARN_TRACES = (
     "MATCH (rt:ReasoningTrace) WHERE {where} AND rt.completedAt IS NOT NULL "
     "RETURN rt.id AS id, rt.conversationId AS conversationId, rt.task AS task, rt.taskEmbedding AS taskEmbedding, "
     "rt.success AS success, rt.outcome AS outcome, rt.startedAt AS startedAt, rt.completedAt AS completedAt, "
-    "COUNT {{ (rt)-[:HAS_STEP]->(:AgentStep) }} AS steps ORDER BY startedAt, conversationId, id"
+    "{steps} AS steps ORDER BY startedAt, conversationId, id"
 )
-LEARN_TRACES_USER = _LEARN_TRACES.format(where="rt.userId = $userId")
-LEARN_TRACES_SHARED = _LEARN_TRACES.format(where="rt.userId IS NULL")
+LEARN_TRACES_USER = _stage(_LEARN_TRACES.format(where="<<trace_owner>>rt.userId = $userId", steps="<<steps>>"))
+LEARN_TRACES_SHARED = _LEARN_TRACES.format(where="rt.userId IS NULL", steps=_STEPS)
 # The same read with the current judged verdict and reason of each trace whose success the caller
 # left unset (ADR 0153), sent in its place only while `learn.judged_outcomes` is on, so
 # that with it off the statement is the one above, unchanged. A recorded success always wins: such a
@@ -2763,8 +2809,8 @@ _LEARN_TRACES_JUDGED = _LEARN_TRACES.replace(
     f"CASE WHEN {_LEARN_JUDGED} THEN rt.judgedReason ELSE null END AS judgedReason, ",
 )
 assert _LEARN_TRACES_JUDGED != _LEARN_TRACES
-LEARN_TRACES_JUDGED_USER = _LEARN_TRACES_JUDGED.format(where="rt.userId = $userId")
-LEARN_TRACES_JUDGED_SHARED = _LEARN_TRACES_JUDGED.format(where="rt.userId IS NULL")
+LEARN_TRACES_JUDGED_USER = _stage(_LEARN_TRACES_JUDGED.format(where="<<trace_owner>>rt.userId = $userId", steps="<<steps>>"))
+LEARN_TRACES_JUDGED_SHARED = _LEARN_TRACES_JUDGED.format(where="rt.userId IS NULL", steps=_STEPS)
 
 # Trusted text (ADR 0103): the system messages of the conversations of the traces learn read,
 # sent only while `learn.rules` is on.
@@ -2773,7 +2819,7 @@ _LEARN_TRUSTED_TEXTS = (
     "RETURN m.id AS id, m.conversationId AS conversationId, m.content AS content, m.createdAt AS createdAt, "
     "m.index AS `index` ORDER BY conversationId, `index`, createdAt, id"
 )
-LEARN_TRUSTED_TEXTS_USER = _LEARN_TRUSTED_TEXTS.format(where="m.userId = $userId")
+LEARN_TRUSTED_TEXTS_USER = _stage(_LEARN_TRUSTED_TEXTS.format(where="<<message_owner>>m.userId = $userId"))
 LEARN_TRUSTED_TEXTS_SHARED = _LEARN_TRUSTED_TEXTS.format(where="m.userId IS NULL")
 
 # The scope's learned skills, oldest first, with their current version and its surviving members.
@@ -3818,35 +3864,35 @@ QUOTA_CHARGE = (
 
 # The place of one domain fact in its own agent's evidence. A second
 # conversation by the same user is still only one user. No clock decides.
-CORROBORATE_STATEMENTS = (
-    "UNWIND $ids AS id MATCH (s:Statement {id:id}) WHERE s.agentId IS NOT NULL "
-    "MATCH (p:Statement {space:s.space}) WHERE p.id <> s.id AND "
+CORROBORATE_STATEMENTS = _stage(
+    "UNWIND $ids AS id MATCH (s:Statement {id:id}) WHERE <<derived_statement>>s.agentId IS NOT NULL "
+    "MATCH (p:Statement {space:s.space}) WHERE <<derived_peer>>p.id <> s.id AND "
     "((s:Fact AND p:Fact AND toLower(p.subject) = toLower(s.subject) AND toLower(p.predicate) = toLower(s.predicate) "
     "AND toLower(p.object) = toLower(s.object) AND coalesce(p.denial,false) = coalesce(s.denial,false) "
     "AND coalesce(p.eventDate,'') = coalesce(s.eventDate,'')) OR "
     "(s:Decision AND p:Decision AND toLower(p.text) = toLower(s.text) AND p.chosen = s.chosen)) "
     "MATCH (s)-[:EXTRACTED_FROM]->(m:Message), (p)-[:EXTRACTED_FROM]->(n:Message) WHERE m.userId <> n.userId "
-    "MERGE (s)-[:RESTATES]->(p) REMOVE s.boundUserId, p.boundUserId"
+    "MERGE (s)-[:RESTATES]->(p) REMOVE s.boundUserId, p.boundUserId", write=True
 )
 
 # Workspace entities use the same aliases, descriptive fields and revision
 # checks as explicit writes. Keep the extraction marker for later resolution.
-ENTITIES_CONTRIBUTED = scoped(ENTITIES_WRITE.replace(
+ENTITIES_CONTRIBUTED = _stage(_ENTITIES_WRITE.replace(
     "ON CREATE SET e.id", f"ON CREATE SET e.{v1.ENTITY_ORIGIN_PROPERTY} = '{v1.ENTITY_ORIGIN_EXTRACT}', e.id", 1,
 ).replace(
     "SET live.updatedAt = $now", "SET live.updatedAt = CASE WHEN mint THEN $now ELSE live.updatedAt END"
 ).replace(
     "row.description IS NULL AND live.embedding IS NOT NULL",
     "row.embedding IS NULL AND live.embedding IS NOT NULL"
-) + " SET live.ontologyRevision = row.ontologyRevision")
+) + " SET live.ontologyRevision = row.ontologyRevision", bound=True, write=True)
 ENTITY_CONTRIBUTIONS = (
     "MATCH (n:Entity {key:$key}) WHERE n.space = 'org:' "
     "OPTIONAL MATCH (target:Entity {id:n.mergedInto}) WITH coalesce(target, n) AS e "
     "OPTIONAL MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e) "
     "RETURN e.key AS key, e.id AS id, e.name AS name, e.description AS description, collect(properties(c)) AS contributions"
 )
-CONTRIBUTIONS_WRITE = (
-    "UNWIND $contributions AS row MATCH (e:Entity {key:row.key}) WHERE e.space = 'org:' "
+CONTRIBUTIONS_WRITE = _stage(
+    "UNWIND $contributions AS row MATCH (e:Entity {key:row.key}) WHERE <<derived_entity>>e.space = 'org:' "
     "MERGE (c:EntityContribution {id:row.id}) ON CREATE SET c.createdAt = $now, c.entityId = e.id "
     "WITH e, c, row, c.rev AS previous, c.description AS old "
     "SET c.description = row.description, c.source = row.source, c.agentId = row.agentId, "
@@ -3854,17 +3900,17 @@ CONTRIBUTIONS_WRITE = (
     "FOREACH (_ IN CASE WHEN previous IS NULL OR (old IS NULL) <> (row.description IS NULL) OR old <> row.description THEN [1] ELSE [] END | "
     "SET c += coalesce(row.stamp, {}), c.rev = row.rev, c.revAt = $now, "
     "c.parentRevs = CASE WHEN previous IS NULL THEN null ELSE [previous] END) "
-    "MERGE (c)-[:CONTRIBUTES_TO]->(e)"
+    "MERGE (c)-[:CONTRIBUTES_TO]->(e)", write=True
 )
 CONTRIBUTION_ENTITIES = (
     "MATCH (c:EntityContribution)-[:CONTRIBUTES_TO]->(e:Entity) "
     "WHERE c.agentId = $agentId RETURN DISTINCT e.key AS key ORDER BY key"
 )
 CONTRIBUTIONS_DELETE = "UNWIND $ids AS id MATCH (c:EntityContribution {id:id}) DETACH DELETE c"
-CONTRIBUTION_CHOICE = (
-    "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
+CONTRIBUTION_CHOICE = _stage(
+    "MATCH (e:Entity {key:$key}) WHERE <<derived_entity>>e.space = 'org:' "
     + identity.update("e", "Entity", changed=identity.differs("e.description", "$description"))
-    + "SET e.description = $description, e.embedding = $embedding, e.updatedAt = $now"
+    + "SET e.description = $description, e.embedding = $embedding, e.updatedAt = $now", write=True
 )
 UNSUPPORTED_ENTITY_DELETE = (
     "MATCH (e:Entity {key:$key}) WHERE e.space = 'org:' "
@@ -3975,7 +4021,7 @@ CONTRIBUTION_REFRESH = (
 
 # A unit can contain both personal statements and agent statements. The
 # candidate lanes, repair and writes run once for each exact source space.
-RECONCILE_SPACE_WORK = RECONCILE_WORK.replace("RETURN ", "RETURN s.space AS space, ", 1)
+RECONCILE_SPACE_WORK = _stage(_RECONCILE_WORK.replace("RETURN ", "RETURN s.space AS space, ", 1))
 RECONCILE_SPACE_MESSAGES = scoped(RECONCILE_WORK_OF_MESSAGES.replace(
     "MATCH (m:Message) WHERE m.id IN $messageIds", "UNWIND $messageIds AS id MATCH (m:Message {id:id})"
 ).replace(_in_user("s"), _in_user("m")).replace("RETURN ", "RETURN s.space AS space, ", 1))
@@ -3990,13 +4036,13 @@ AGENT_REFLECTIONS = (
 AGENT_SUMMARIES = _SUMMARY_NODES.format(where="coalesce(c.agentId,'') = $agentId").replace(
     "WHERE x.supersededById", "WHERE x.space = $space AND x.supersededById"
 ).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
-AGENT_CONVERSATION_STARTS = CONVERSATION_STARTS.replace(
-    _in_user("c"), "coalesce(c.agentId,'') = $agentId"
-).replace("RETURN c.id", "RETURN c.userId AS userId, c.id")
-AGENT_REFLECTION_GROUNDING = (
-    "MATCH (r:Reflection {id:$reflectionId}) WHERE r.space = $space "
+AGENT_CONVERSATION_STARTS = _stage(_CONVERSATION_STARTS.format(
+    where="<<run_owner>><<message_in_run>>coalesce(c.agentId,'') = $agentId", fields="c.userId AS userId, ",
+))
+AGENT_REFLECTION_GROUNDING = _stage(
+    "MATCH (r:Reflection {id:$reflectionId}) WHERE <<derived_reflection>>r.space = $space "
     "UNWIND $sourceIds AS source MATCH (t:Reflection|Observation {id:source}) WHERE t.space = $space "
-    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t")
+    "MERGE (r)-[g:GROUNDED_IN]->(t) ON CREATE SET g.id = " + grounding_id("r", "t"), write=True
 )
 
 

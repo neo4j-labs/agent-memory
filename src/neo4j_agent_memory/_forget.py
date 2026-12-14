@@ -5,19 +5,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import ScopeError
 from neo4j_agent_memory.schema import manager as schema
 from neo4j_agent_memory.scope import Scope
 from neo4j_agent_memory.stores.base import GraphStore
 
 if TYPE_CHECKING:
-    from neo4j_agent_memory.write.leases import FlushLeases
+    from neo4j_agent_memory.write.leases import FlushLeases, LeaseFence
 
 _FORGET_PREFIX = "forget:"
 _JOB_PAGE = 100
@@ -33,7 +33,6 @@ class ForgetJobs:
     def __init__(self, store: Callable[[], GraphStore], batch_nodes: int | None, now: Callable[[], datetime]) -> None:
         self.now = now
         self._local_holders: set[str] = set()
-        self._leases: ContextVar[FlushLeases | None] = ContextVar("flush_leases", default=None)
         self._store = store
         self.batch_nodes = batch_nodes
         self._active_jobs: set[str] = set()
@@ -84,13 +83,11 @@ class ForgetJobs:
     @asynccontextmanager
     async def flush(self, leases: FlushLeases | None = None) -> AsyncIterator[None]:
         self._flushes += 1
-        token = self._leases.set(leases)
         if leases is not None:
             self._local_holders.add(leases.holder)
         try:
             yield
         finally:
-            self._leases.reset(token)
             if leases is not None:
                 self._local_holders.remove(leases.holder)
             self._flushes -= 1
@@ -111,22 +108,22 @@ class ForgetJobs:
                 del self._intents[user]
 
     async def write(self, user: str, ops: Sequence[tuple[str, Mapping[str, Any]]], *, delayed: bool,
-                    intent: _WriteIntent | None = None) -> bool:
-        leases = self._leases.get() if delayed else None
-        if self.batch_nodes is None and leases is None:
+                    intent: _WriteIntent | None = None, fence: LeaseFence | None = None,
+                    cleanup: bool = False) -> WriteOutcome:
+        if self.batch_nodes is None and fence is None and not cleanup:
             await self.store.write_batch(ops)
-            return True
+            return WriteOutcome.COMMITTED
         finished = asyncio.get_running_loop().create_future()
         writers = self._writers.setdefault(user, set())
         writers.add(finished)
         try:
             hidden = await (self.blocked(user) if delayed else self.hidden(user))
             if hidden or user in self._active_jobs or (intent is not None and intent.forgotten):
-                return False
-            if leases is not None:
-                return await leases.commit(user, ops)
+                return WriteOutcome.ERASED
+            if fence is not None:
+                return await fence.write(ops)
             await self.store.write_batch(ops)
-            return True
+            return WriteOutcome.COMMITTED
         finally:
             writers.remove(finished)
             finished.set_result(None)
@@ -138,21 +135,28 @@ class ForgetJobs:
         user = scope.user_id
         self._active_jobs.add(user)
         try:
-            await schema.require_schema_record(self.store)
-            job = self._key(user)
-            await self.store.write_batch([(Q.FORGET_JOB_START, job)])
-            if self._flushes:
-                self._during_flush.add(user)
-            for intent in self._intents.get(user, ()):
-                intent.forgotten = True
-            hide_retrievals()
-            # Erasing progress also deletes the lease. Drain other workers before
-            # the first deletion, including on resumption of an interrupted job.
-            await self.wait_for_leases(user)
+            def hide():
+                if self._flushes:
+                    self._during_flush.add(user)
+                for intent in self._intents.get(user, ()):
+                    intent.forgotten = True
+                hide_retrievals()
+
+            job = await self.start_erasure(user, on_start=hide)
             await prepare()
             await self._finish(scope, job, context)
         finally:
             self._active_jobs.remove(user)
+
+    async def start_erasure(self, user: str, *, on_start: Callable[[], None] | None = None) -> dict[str, str]:
+        """Write the admission marker and drain peers before deleting any progress."""
+        await schema.require_schema_record(self.store)
+        job = self._key(user)
+        await self.store.write_batch([(Q.FORGET_JOB_START, job)])
+        if on_start is not None:
+            on_start()
+        await self.wait_for_leases(user)
+        return job
 
     async def wait_for_leases(self, user: str) -> None:
         """Local work is already cancelled by the in-process write barrier."""

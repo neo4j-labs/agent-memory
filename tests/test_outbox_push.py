@@ -1,63 +1,14 @@
 """End-to-end journal delivery with both server engines and an embedded client."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 
-from neo4j_agent_memory import Grant, Memory, NotFoundError, Principal, Scope
-from neo4j_agent_memory.outbox import apply, entries
+from neo4j_agent_memory import Grant, NotFoundError
+from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.spaces import grants_user_agent
-from neo4j_agent_memory.stores import RelateStore
-from test_slices_export import NOW, server, session
-
-RUN = Scope("sam", "visit", agent_id="desk")
-
-
-class Loopback:
-    def __init__(self, source):
-        self.source = source
-        self.grants = grants_user_agent("sam","desk")
-        self.calls = []
-        self.lose_response = False
-
-    async def identify(self):
-        self.calls.append("identify")
-        return SimpleNamespace(origin=self.source.origin, agent_id="desk")
-
-    async def push(self, batch):
-        self.calls.append("push")
-        acks = await apply(self.source, Principal("desk","agent"), self.grants, batch)
-        if self.lose_response:
-            raise ConnectionError("response lost")
-        return acks
-
-    async def pull(self, request, path):
-        self.calls.append("pull")
-        return await session(self.source, self.grants).slices.export(
-            users=request.users, pinned=request.pinned, budget=request.budget,
-            personal_vectors=request.personal_vectors, path=path)
-
-
-@pytest.fixture
-async def pair(store, config, tmp_path):
-    now = NOW
-    def clock():
-        nonlocal now
-        now += timedelta(milliseconds=1)
-        return now
-
-    source = await server(store, config, clock=clock)
-    cache = Memory(await RelateStore.open(tmp_path / "cache.rl"), config=config.with_values({
-        "agents.enabled": True, "local.enabled": True, "outbox.enabled": True,
-    }), clock=clock)
-    try:
-        await cache.setup()
-        peer = Loopback(source)
-        yield cache, source, peer
-    finally:
-        await cache.close()
-
+from support.sync_cases import NOW
+from support.sync_cases import RUN, pair
 
 async def test_pull_delivers_and_retries_a_lost_reply(pair):
     cache, source, peer = pair

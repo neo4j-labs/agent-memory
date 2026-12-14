@@ -10,7 +10,7 @@ from neo4j_agent_memory.spaces import grants_workspace, grants_workspace_admin
 from neo4j_agent_memory.write.communities import write_partition
 from support.recording import dump
 from test_community_summaries import llm
-from test_skills_namespace import finish, run, session, setup
+from support.skill_scenarios import finish, run, session, setup
 from test_write_extract import said
 from write_fakes import ScriptedLLM, ent, extract_reply
 

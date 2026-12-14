@@ -20,7 +20,6 @@ import concurrent.futures
 import functools
 import inspect
 import threading
-from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence, TypeVar
 
 from neo4j_agent_memory.api import _session
@@ -36,6 +35,7 @@ T = TypeVar("T")
 # `retention` (ADR 0114) is wrapped like the others; making its namespace reads no retention
 # code (each method imports it when called).
 _NAMESPACES = ("short_term", "long_term", "reasoning", "retention")
+_MEMORY_NAMESPACES = (*_NAMESPACES, *_WORKBENCH, "slices", "outbox")
 
 
 def _is_async(fn: Any) -> bool:
@@ -205,7 +205,7 @@ class SyncMemory:
         if name.startswith("_") or "_memory" not in self.__dict__:
             # Also before the constructor has set _memory (copy, unpickle, a failed __init__).
             raise AttributeError(name)
-        return _wrap(getattr(self.__dict__["_memory"], name), self)
+        return _wrap(getattr(self.__dict__["_memory"], name), self, namespace=name in _MEMORY_NAMESPACES)
 
     def __repr__(self) -> str:
         state = "closed" if self._closed else "open"
@@ -253,10 +253,8 @@ def _sync_method(fn: Callable[..., Any], facade: SyncMemory) -> Callable[..., An
     return call
 
 
-def _wrap(attr: Any, facade: SyncMemory) -> Any:
-    module = type(attr).__module__
-    if (module.startswith("neo4j_agent_memory.namespaces.") or module == "neo4j_agent_memory.slices"
-            or isinstance(attr, SimpleNamespace)):
+def _wrap(attr: Any, facade: SyncMemory, *, namespace: bool = False) -> Any:
+    if namespace:
         return _SyncNamespace(attr, facade)
     return _sync_method(attr, facade) if _is_async(attr) else attr
 
@@ -265,6 +263,8 @@ class _SyncNamespace:
     """A namespace of the wrapped memory (`short_term`, `long_term`, `reasoning`, `retention`) whose
     coroutine methods are synchronous. The methods are made at construction, as real
     attributes, so runtime protocol checks see them."""
+
+    _namespace_attrs: tuple[str, ...] = ()
 
     def __init__(self, target: Any, facade: SyncMemory) -> None:
         self.__dict__["_target"] = target
@@ -281,7 +281,8 @@ class _SyncNamespace:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_") or "_target" not in self.__dict__:
             raise AttributeError(name)
-        return _wrap(getattr(self.__dict__["_target"], name), self.__dict__["_facade"])
+        return _wrap(getattr(self.__dict__["_target"], name), self.__dict__["_facade"],
+                     namespace=name in self._namespace_attrs)
 
     def __repr__(self) -> str:
         return f"<sync {type(self.__dict__['_target']).__name__}>"
@@ -289,6 +290,8 @@ class _SyncNamespace:
 
 class SyncMemorySession(_SyncNamespace):
     """A delegated view that shares its owner's loop and lifecycle."""
+
+    _namespace_attrs = ("slices",)
 
     def __init__(self, session: Any, facade: SyncMemory) -> None:
         super().__init__(session, facade)

@@ -2,10 +2,14 @@
 
 from neo4j_agent_memory import _local_stages, queries as Q, setup
 from neo4j_agent_memory._scope_filter import ScopedStatement
-from support.query_catalog import QUERY_NAMES, SAMPLES, sample_params
+from support.query_catalog import FORBIDDEN, QUERY_NAMES, SAMPLES, sample_params, shapes
 from support.recording import dump
-from test_query_conformance import FORBIDDEN
-from test_query_plans import shapes
+
+
+_LOCAL_SAMPLES = {
+    "LEARN_TRACES_JUDGED_USER": {"userId": SAMPLES["userId"]},
+    "CONVERSATION_JUDGEMENTS": {"ids": SAMPLES["conversationIds"]},
+}
 
 
 def _variants(table):
@@ -19,11 +23,7 @@ def _variants(table):
         assert not broken, (name, broken)
         for shape, scope in shapes(query, name).items():
             # Use the conformance fixture's own ids in the exact shapes.
-            overrides = {key: None for key, value in scope.items() if value is None}
-            if name == "LEARN_TRACES_JUDGED_USER":
-                overrides["userId"] = SAMPLES["userId"]
-            if name == "CONVERSATION_JUDGEMENTS":
-                overrides["ids"] = SAMPLES["conversationIds"]
+            overrides = {**_LOCAL_SAMPLES.get(name, {}), **{key: None for key, value in scope.items() if value is None}}
             yield name, shape, query, sample_params(name, query, overrides)
 
 

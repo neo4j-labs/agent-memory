@@ -6,6 +6,7 @@ import math
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory._scope_filter import RUN_SPACE
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
@@ -99,6 +100,7 @@ class VerdictsMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_unsupported
     async def record(
         self, scope: Scope, *, value: str, score: float | None = None,
         rationale: str | None = None, verdict_id: str | None = None,
@@ -141,6 +143,7 @@ class VerdictsMemory:
                 await refresh(self._m, run["id"])
         return Verdict.from_row(props)
 
+    @local_unsupported
     async def request_judge(self, scope: Scope, *, conversation_id: str | None = None) -> None:
         """Queue a fresh assessment by the next enabled outcome stage."""
         self._m._writable()
@@ -151,15 +154,18 @@ class VerdictsMemory:
                 await commit([("MATCH (c:Conversation {id: $cid}) SET c += $props",
                                {"cid": run["id"], "props": props})])
 
+    @local_read
     async def list(self, scope: Scope, *, conversation_id: str | None = None) -> list[Verdict]:
         """Return all verdicts, newest first."""
         run = await _run(self._m, scope, conversation_id, action="read")
         return (await history(self._m, [run["id"]]))[run["id"]]
 
+    @local_read
     async def effective(self, scope: Scope, *, conversation_id: str | None = None) -> Verdict | None:
         """Return the newest human verdict, otherwise the newest conclusive judge verdict."""
         return choose(await self.list(scope, conversation_id=conversation_id))
 
+    @local_read
     async def state(self, scope: Scope, *, conversation_id: str | None = None) -> str:
         """Return none, waiting, failed or done for the latest judge request."""
         run = await _run(self._m, scope, conversation_id, action="state")

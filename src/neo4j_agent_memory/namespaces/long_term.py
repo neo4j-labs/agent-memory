@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from neo4j_agent_memory._write_batch import WriteEffects
+from neo4j_agent_memory._local_policy import local_read, local_unsupported, local_write
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.config import any_stage_enabled
@@ -22,6 +24,35 @@ if TYPE_CHECKING:
 
 # Kept by the core on every entity relationship; callers cannot set them.
 _RESERVED_RELATIONSHIP_PROPERTIES = frozenset({"space", "createdByAgent", "id", "predicate", "firstSeenAt", "lastSeenAt"})
+
+
+def fact_content(subject: str, predicate: str, obj: str) -> dict[str, str]:
+    text = f"{subject} {predicate.replace('_', ' ').lower()} {obj}"
+    return dict(subject=subject, predicate=predicate, object=obj, text=text)
+
+
+def preference_content(category: str, preference: str, context: str | None) -> dict[str, str | None]:
+    return dict(category=category, preference=preference, context=context, kind="preference", text=preference)
+
+
+def relationship_row(source: str, target: str, kind: str, predicate: str | None, method: str,
+                     props: Mapping[str, Any], *, agent: str | None) -> dict[str, Any]:
+    return {
+        "sourceId": source, "targetId": target, "type": kind, "predicate": predicate,
+        "id": derived_id("relationship", source, kind, predicate or "", target), "method": method,
+        **({"createdByAgent": agent} if agent is not None else {}), "props": props,
+    }
+
+
+def relationship_batch(scope: Scope, now, rows: Sequence[dict]) -> list[tuple[str, dict]]:
+    typed, fallback = [], []
+    for row in rows:
+        (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(row)
+    return [
+        (statement, {**scope.params(), "now": now, "relationships": group})
+        for statement, group in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
+        if group
+    ]
 
 
 class LongTermMemory:
@@ -42,6 +73,7 @@ class LongTermMemory:
             raise VisibilityError("workspace writes require curation.direct_writes")
         return admin
 
+    @local_write(check="add_entity")
     async def add_entity(self, scope: Scope, name: str, entity_type: str, *,
                          description: str | None = None, by: str | None = None) -> Entity:
         """With agents enabled, create or replace the calling agent's contribution.
@@ -94,7 +126,9 @@ class LongTermMemory:
                 ops = [(Q.ENTITIES_WRITE, params), *contributions]
                 if any_stage_enabled(self._m.config):
                     ops.append((Q.ENTITY_EXPLICIT_WRITE, params))  # stored by the caller: explicit (ADR 0084)
-                await commit(ops)
+                marks = {"EntityContribution": [item["id"] for _, data in contributions
+                                                for item in data["contributions"]]} if contributions else {}
+                await commit(ops, effects=WriteEffects(revision=("Entity", row), marks=marks))
                 stored = await self._m._read(Q.ENTITY_BY_KEY, {**scope.params(), "key": key})
         if not stored:
             raise ScopeError(f"entity {key!r} was not written")
@@ -119,6 +153,7 @@ class LongTermMemory:
                 f"{rows[0]['targetMergedInto']}; the update would reach a merged-away entity. Merge chains are not followed."
             )
 
+    @local_read
     async def get_entity(self, scope: Scope, entity_id: str) -> Entity:
         rows = await self._m._read_scoped(scope, Q.ENTITY_BY_ID, {**scope.params(), "entityId": entity_id})
         return self._entity_row(rows, entity_id)
@@ -133,14 +168,17 @@ class LongTermMemory:
             raise NotFoundError(f"no entity {entity_id} in this scope")
         return Entity.from_row(rows[0])
 
+    @local_read
     async def get_entity_by_name(self, scope: Scope, name: str) -> Entity | None:
         """The live entity with this exact name (or alias), or None."""
         rows = await self._m._read_scoped(scope, Q.ENTITIES_BY_NAME, {**scope.params(), "name": name})
         return Entity.from_row(rows[0]) if rows else None
 
+    @local_read
     async def search_entities(self, scope: Scope, query: str, *, limit: int = 10) -> SearchResult:
         return await self._m._search("entity", query, scope, limit=limit)
 
+    @local_write(check="add_relationship")
     async def add_relationship(
         self,
         scope: Scope,
@@ -182,6 +220,7 @@ class LongTermMemory:
                 extra.pop("syncState", None)
             return Relationship(row["id"], row["sourceId"], row["targetId"], row["type"], row["predicate"], extra)
 
+    @local_read
     async def get_related_entities(
         self, scope: Scope, entity_id: str, *, relationship_type: str | None = None, depth: int = 1
     ) -> list[Entity]:
@@ -209,6 +248,7 @@ class LongTermMemory:
             return {"relationType": None, "predicate": predicate}
         return {"relationType": kind, "predicate": None}
 
+    @local_unsupported
     async def merge_duplicate_entities(
         self, scope: Scope, source_id: str, target_id: str, *, canonical_name: str | None = None, by: str | None = None
     ) -> Entity:
@@ -259,39 +299,26 @@ class LongTermMemory:
         *,
         extra: Sequence[tuple[str, Mapping[str, Any]]] = (),
     ) -> None:
-        typed, fallback = [], []
+        rows = []
+        agent = (scope.agent_id or "") if self._m.config.agents.enabled else None
         for source, target, kind, predicate, method, props in edges:
             if kind != NAMS_FALLBACK_RELATION and kind not in self._allowed:
                 raise ValueError(f"relationship type {kind!r} is not on long_term.allowed_relations")
-            row = {
-                "sourceId": source,
-                "targetId": target,
-                "type": kind,
-                "predicate": predicate,
-                "id": derived_id("relationship", source, kind, predicate or "", target),
-                "method": method,
-                **({"createdByAgent": scope.agent_id or ""} if self._m.config.agents.enabled else {}),
-                "props": props,
-            }
-            (fallback if kind == NAMS_FALLBACK_RELATION else typed).append(row)
-        now = self._m._now()
-        ops = [
-            (statement, {**scope.params(), "now": now, "relationships": rows})
-            for statement, rows in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
-            if rows
-        ]
-        await commit([*ops, *extra])
+            rows.append(relationship_row(source, target, kind, predicate, method, props, agent=agent))
+        ops = relationship_batch(scope, self._m._now(), rows)
+        await commit([*ops, *extra], effects=WriteEffects(marks={"relationship": [row["id"] for row in rows]}))
 
+    @local_write(target=("Statement", "statement_id"), generated=("statement_id", None))
     async def add_fact(
         self, scope: Scope, subject: str, predicate: str, obj: str, *, statement_id: str | None = None,
         level: str | None = None, by: str | None = None,
     ) -> Fact:
         """Store a subject-predicate-object fact as a Statement:Fact. Rules of `statement_id` and of
         the scope's conversation: `_add_statement`."""
-        text = f"{subject} {predicate.replace('_', ' ').lower()} {obj}"
-        props = {"subject": subject, "predicate": predicate, "object": obj, "text": text}
+        props = fact_content(subject, predicate, obj)
         return Fact.from_row(await self._add_statement(scope, FACT, props, statement_id, level, by))
 
+    @local_write(target=("Statement", "statement_id"), generated=("statement_id", None))
     async def add_preference(
         self,
         scope: Scope,
@@ -304,15 +331,16 @@ class LongTermMemory:
     ) -> Preference:
         """Store a preference as a Statement:Preference. Rules of `statement_id` and of the scope's
         conversation: `_add_statement`."""
-        props = {"category": category, "preference": preference, "context": context, "kind": "preference"}
-        props["text"] = preference
+        props = preference_content(category, preference, context)
         return Preference.from_row(await self._add_statement(scope, PREFERENCE, props, statement_id, level, by))
 
+    @local_read
     async def search_preferences(
         self, scope: Scope, query: str, *, category: str | None = None, limit: int = 10
     ) -> SearchResult:
         return await self._m._search("preference", query, scope, limit=limit, category=category)
 
+    @local_read
     async def search_facts(self, scope: Scope, query: str, *, limit: int = 10) -> SearchResult:
         return await self._m._search("fact", query, scope, limit=limit)
 
@@ -340,7 +368,7 @@ class LongTermMemory:
                 params = {**scope.params(), "statements": statements}
                 if placement:
                     params["userId"] = None
-                await commit([*conversation, (statement, params)])
+                await commit([*conversation, (statement, params)], effects=WriteEffects(revision=("Statement", statements[0])))
 
             async def read_back(new_id: str) -> dict[str, Any] | None:
                 if placement:

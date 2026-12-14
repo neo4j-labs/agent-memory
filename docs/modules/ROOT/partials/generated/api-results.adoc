@@ -3068,7 +3068,7 @@ The scope, lifetime and counts for one completed transfer.
 |Number of whole-user erasure records.
 
 |[[api-sliceinfo-push-report]]`push_report`
-|`+Any+`
+|`+PushReport \| None+`
 |The preceding push's report when a pull supplies one.
 
 |===
@@ -3156,7 +3156,7 @@ Serialize the operation for replay, omitting local acknowledgement fields.
 [source,python]
 ----
 @classmethod
-def JournalEntry.from_dict(data: Mapping[str, Any]) -> JournalEntry
+def JournalEntry.from_dict(data: Mapping[str, Any]) -> Self
 ----
 
 Read one operation and validate the wire fields before dispatch.
@@ -3173,7 +3173,7 @@ Read one operation and validate the wire fields before dispatch.
 
 |===
 
-*Returns* `+JournalEntry+`. An unacknowledged journal entry.
+*Returns* `+Self+`. An unacknowledged journal entry.
 
 .Errors `from_dict()` raises
 [cols="2,7",options="header"]

@@ -38,58 +38,14 @@ import pytest
 from conftest import DIM, open_neo4j
 from neo4j_agent_memory import EmbeddingConfig, MemoryConfig, setup
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._scope_filter import (
-    CONVERSATION_FRAGMENT, USER_FRAGMENT, ConversationHalf, UserHalf, text_to_run,
-)
+from neo4j_agent_memory._scope_filter import USER_FRAGMENT, text_to_run
 from neo4j_agent_memory.stores import RelateStore
-from support.query_catalog import QUERY_NAMES, SAMPLES, sample_params, statements
+from support.query_catalog import QUERY_NAMES, SHARED, SCOPE_PAIRS, SAMPLES, USER, sample_params, shapes, statements
 from support.space_queries import space_targets
 
 ALLOWLIST = Path(__file__).with_name("plan_allowlist.toml")
 ENGINES = ("neo4j", "relate")
 SCAN = re.compile(r"AllNodesScan|NodeByLabels?Scan|RelationshipTypes?Scan|AllRelationshipsScan")
-USER, SHARED = "user", "shared"
-
-# The pairs of statements `X_USER` and `X_SHARED` that hold the user half of the scope filter, of
-# which callers send the one that fits the scope (`queries.for_user`, `scope.shared`): each member
-# is planned in its own user shape only.
-SCOPE_PAIRS = ("ANCHORED_MESSAGES", "ANCHORED_STATEMENTS", "CONTEXT_ENTITY_STATEMENTS", "DELETE_MESSAGE_MENTION_COUNTS",
-               "FORGET_MENTION_COUNTS", "MENTION_COUNTS_WRITE", "PROPERTY_FACTS_OF_ENTITIES",
-               "RESOLVE_PROPERTY_CANDIDATES", "SPREAD_MESSAGE_LINKS", "SPREAD_STATEMENT_LINKS")
-_SENT_IN = {**{f"{stem}_USER": UserHalf.USER for stem in SCOPE_PAIRS},
-            **{f"{stem}_SHARED": UserHalf.SHARED for stem in SCOPE_PAIRS}}
-_LABELS = {UserHalf.USER: USER, UserHalf.SHARED: SHARED, ConversationHalf.ONE: "conversation",
-           ConversationHalf.ANY: "any conversation"}
-
-
-def _scope(user: UserHalf, conversation: ConversationHalf) -> dict[str, Any]:
-    """A shape's parameters. A half the statement does not hold (UNSENT) is sent as a user's or a
-    conversation's id all the same: statements written with an equality on them take them."""
-    return {"userId": None if user is UserHalf.SHARED else "u1",
-            "conversationId": None if conversation is ConversationHalf.ANY else "u1-c1"}
-
-
-def shapes(cypher: str, name: str = "") -> dict[str, dict[str, Any]]:
-    """Each shape of scope `cypher` is sent in that gives it its own text, by label, with the
-    scope's parameters: both user shapes when it holds the user half of the scope filter (only
-    its own for a member of a pair in SCOPE_PAIRS), both conversation shapes when it holds the
-    conversation half, and the one shape `as written` when it holds neither."""
-    if not USER_FRAGMENT.search(cypher):
-        users = [UserHalf.UNSENT]
-    elif name in _SENT_IN:
-        users = [_SENT_IN[name]]
-    else:
-        users = [UserHalf.USER, UserHalf.SHARED]
-    held = CONVERSATION_FRAGMENT.search(cypher)
-    conversations = [ConversationHalf.ONE, ConversationHalf.ANY] if held else [ConversationHalf.UNSENT]
-    out: dict[str, dict[str, Any]] = {}
-    for user in users:
-        for conversation in conversations:
-            label = "+".join(_LABELS[half] for half in (user, conversation) if half in _LABELS) or "as written"
-            out[label] = _scope(user, conversation)
-    return out
-
-
 def test_the_scope_pairs_are_every_pair_that_holds_the_user_half():
     pairs = {name[:-len("_USER")] for name in QUERY_NAMES
              if name.endswith("_USER") and f"{name[:-len('_USER')]}_SHARED" in QUERY_NAMES}

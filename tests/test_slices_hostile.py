@@ -6,85 +6,12 @@ from hashlib import sha256
 
 import pytest
 
-from neo4j_agent_memory import LocalStoreError, keys
+from neo4j_agent_memory import LocalStoreError
 from neo4j_agent_memory._slice_format import encoded, read
+from support.hostile_slices import payload, tamper
 from support.recording import dump
-from test_slices_apply import cache
-from test_slices_export import NOW, seed, server, session
-
-
-def _payload(header, records):
-    """A correct checksum keeps the tests exercising the other validation checks."""
-    body = b"".join(encoded(r) for r in records)
-    return encoded(header) + body + encoded({"t": "checksum", "sha256": sha256(body).hexdigest()})
-
-
-def _tamper(case, h, rows):
-    fact = next(r["props"] for r in rows if r.get("props", {}).get("space") == "agent:desk")
-    message = next(r for r in rows if "Message" in r.get("labels", ()))
-    team = next(r["props"] for r in rows if r.get("props", {}).get("space") == "team:red")
-    edge = next(r for r in rows if r["t"] == "rel")
-    tombstone = dict(t="tombstone", identifier=fact["identifier"], origin=h["origin"], rev=None,
-                     reason="error", at=NOW)
-    if case in ("space-on-tombstone", "actor", "retired", "rev-retired", "wrong-reason"):
-        if case == "space-on-tombstone":
-            tombstone.update(space="agent:desk")
-        elif case == "actor":
-            tombstone.update(forgottenBy="reviewer")
-        elif case == "rev-retired":
-            tombstone.update(rev=fact["rev"])
-        elif case == "wrong-reason":
-            tombstone.update(reason="none")
-        rows.append(tombstone)
-        h["tombstones"] += 1
-    elif case in ("wrong-erasure", "pre-erasure"):
-        user = "lee" if case == "wrong-erasure" else "sam"
-        rows.append(dict(t="erasure", user=user, reason="error", at=NOW + timedelta(minutes=1)))
-        h["erasures"] += 1
-    elif case in ("withdrawn", "wrong-withdrawal"):
-        rows.append(dict(t="withdrawal", identifier=team["identifier"], rev=team["rev"], at=NOW,
-                         origin=h["origin"], space="team:red" if case == "withdrawn" else "team:blue"))
-        h["withdrawals"] += 1
-    else:
-        mutate = {
-            "format": lambda: h.update(format="other"),
-            "version": lambda: h.update(version=2),
-            "origin": lambda: h.update(origin="store:" + keys.new_id()),
-            "agent": lambda: h.update(agent="other"),
-            "schema": lambda: h["meta"].update(schemaVersion=90),
-            "model": lambda: h["meta"].update(embeddingModel="newer"),
-            "dimensions": lambda: h["meta"].update(embeddingDimensions=1),
-            "unknown-label": lambda: message["labels"].append("Unexpected"),
-            "missing-key": lambda: message.pop("key"),
-            "wrong-key": lambda: message.update(key="different"),
-            "unknown-prop": lambda: message["props"].update(wrongField=1),
-            "sync-state": lambda: message["props"].update(syncState="local"),
-            "user-space": lambda: message["props"].update(space="user:lee", userId="lee"),
-            "wrong-user": lambda: message["props"].update(userId="lee"),
-            "agent-space": lambda: fact.update(space="agent:other", agentId="other"),
-            "wrong-agent": lambda: fact.update(agentId="other"),
-            "merged-member": lambda: fact.update(mergedInto="another"),
-            "empty-merge": lambda: fact.update(mergedInto=""),
-            "proposal": lambda: message["labels"].append("Proposal"),
-            "previous-binding": lambda: fact.update(previousBinding="sam"),
-            "review-link": lambda: edge.update(type="PROMOTED_FROM"),
-            "binding": lambda: fact.update(boundUserId="lee"),
-            "team-space": lambda: team.update(space="team:blue", teamId="blue"),
-            "wrong-team": lambda: team.update(teamId="blue"),
-            "space-header": lambda: h["spaces"].append("agent:other"),
-            "embedding": lambda: fact.update(embedding=[1.0]),
-            "dangling": lambda: edge.update(target="absent"),
-            "unknown-relation": lambda: edge.update(type="NONE"),
-            "count": lambda: h.update(nodes=h["nodes"] + 1),
-            "budget": lambda: h["budget"].update(max_items=0),
-            "byte-budget": lambda: h["budget"].update(max_bytes=1),
-            "identifier": lambda: fact.pop("identifier"),
-            "revision": lambda: fact.pop("rev"),
-            "old": lambda: h.update(issuedAt=NOW - timedelta(days=1)),
-            "expired": lambda: h.update(issuedAt=NOW - timedelta(days=1), expiresAt=NOW),
-            "incomplete": lambda: h.update(complete=False),
-        }
-        mutate[case]()
+from support.sync_cases import cache
+from support.sync_cases import NOW, seed, server, session
 
 
 HOSTILE_CASES = [
@@ -117,8 +44,8 @@ async def test_hostile_slices_leave_cache_untouched(store, cache, config, tmp_pa
     original = read(path)
     for case in cases:
         h, rows = copy.deepcopy(original)
-        _tamper(case, h, rows)
-        path.write_bytes(_payload(h, rows))
+        tamper(case, h, rows)
+        path.write_bytes(payload(h, rows))
         with pytest.raises(LocalStoreError):
             await cache.slices.apply(path)
         assert path.exists() and await dump(cache.store) == before, case

@@ -11,6 +11,7 @@ from types import MethodType
 from typing import TYPE_CHECKING
 
 from neo4j_agent_memory import keys
+from neo4j_agent_memory._local_policy import LocalOperation
 from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
 from neo4j_agent_memory.scope import _SessionScope
 from neo4j_agent_memory.slices import record
@@ -20,41 +21,6 @@ if TYPE_CHECKING:
 
 
 _writing = ContextVar("admitted_local_writer", default=None)
-
-
-_ALLOWED = frozenset((
-    "remember", "forget", "forget_memory", "short_term.add_message", "short_term.add_messages",
-    "short_term.delete_message", "long_term.add_fact", "long_term.add_preference", "long_term.add_relationship",
-    "long_term.add_entity",
-    "reasoning.start_trace", "reasoning.add_step", "reasoning.record_tool_call", "reasoning.complete_trace",
-    "reasoning.record_decision", "runs.start", "runs.complete",
-))
-_OPERATIONS = {
-    "": ("remember", "forget", "forget_memory", "wipe"),
-    "short_term": ("add_message", "add_messages", "delete_message", "clear_session"),
-    "long_term": ("add_entity", "add_relationship", "add_fact", "add_preference", "merge_duplicate_entities"),
-    "reasoning": ("start_trace", "add_step", "record_tool_call", "complete_trace", "record_decision", "set_decision_outcome"),
-    "retention": ("reinstate", "release", "clear"),
-    "runs": ("start", "complete", "assign", "add_marker"),
-    "agents": ("create", "update", "delete"),
-    "skills": ("distill", "publish", "unpublish", "check_drift"),
-    "ontologies": ("create", "revise", "assign", "set_default"),
-    "verdicts": ("record", "request_judge"),
-    "run_sets": ("create",),
-    "curation": ("remove", "demote", "demote_by_agent", "promote"),
-    "review": ("decide", "decide_many", "release", "unmerge", "remove_by_agent"),
-}
-_PROTECTED = {
-    "runs.start": ("Conversation", "conversation_id"),
-    "runs.complete": ("Conversation", "conversation_id"),
-    "reasoning.start_trace": ("ReasoningTrace", "trace_id"),
-    "reasoning.complete_trace": ("ReasoningTrace", "trace_id"),
-    "reasoning.add_step": ("AgentStep", "step_id"),
-    "reasoning.record_tool_call": ("ToolCall", "tool_call_id"),
-    "reasoning.record_decision": ("Statement", "decision_id"),
-    "long_term.add_fact": ("Statement", "statement_id"),
-    "long_term.add_preference": ("Statement", "statement_id"),
-}
 
 
 def _outbox(memory: Memory) -> bool:
@@ -76,24 +42,24 @@ def mark(memory: Memory, ops, *, derived: bool):
     )]
 
 
-async def authorize(memory: Memory, operation: str, supplied: dict) -> None:
-    if operation not in _ALLOWED:
-        raise LocalStoreError(f"{operation} is not available on a local cache")
+async def authorize(memory: Memory, operation: LocalOperation, supplied: dict) -> None:
+    if operation.mode != "write":
+        raise LocalStoreError(f"{operation.name} is not available on a local cache")
     scope = supplied["scope"]
     if not scope.user_id or scope._wide or supplied.get("level") in ("workspace", "team"):
         raise LocalStoreError("local writes require an authorized user and agent, at user or agent level")
-    if operation == "forget" and scope.conversation_id is None:
+    if operation.check == "forget" and scope.conversation_id is None:
         raise LocalStoreError("local forget requires one conversation")
     state = await record(memory)
     if not state or scope.user_id not in state["users"] or scope.agent_id != state["agent"]:
         raise LocalStoreError("the local slice does not cover this user and agent")
-    if operation == "long_term.add_entity":
+    if operation.check == "add_entity":
         key = keys.entity_key(scope, supplied["entity_type"], supplied["name"], level="workspace")
         existing = await memory.store.read(
             "MATCH (e:Entity {key:$key}) RETURN e.syncState AS state, e.space AS space", {"key": key})
         if any(e["state"] == "pulled" or e["space"] == "quarantine:" for e in existing):
             raise LocalStoreError("a pulled or quarantined entity may not be changed")
-    if operation == "long_term.add_relationship":
+    if operation.check == "add_relationship":
         source, target = supplied["source_id"], supplied["target_id"]
         if {"journalId", "syncState", "sliceId", "pulledAt", "priorSpace", "pendingLinks"}.intersection(
                 supplied.get("properties") or {}):
@@ -110,19 +76,19 @@ async def authorize(memory: Memory, operation: str, supplied: dict) -> None:
             {"source": source, "target": target, "kind": kind, "predicate": predicate or ""}):
             raise LocalStoreError("a pulled relationship may not be changed")
     label, ids = None, []
-    if operation in _PROTECTED:
-        label, arg = _PROTECTED[operation]
-        key = scope.conversation_id if arg == "conversation_id" else supplied.get(arg)
-        ids = [key] if key else []
-    elif operation in ("remember", "short_term.add_message", "short_term.add_messages"):
-        messages = supplied.get("messages", [supplied])
+    if operation.message or operation.message_batch:
+        messages = supplied["messages"] if operation.message_batch else [supplied]
         if any(m.get("role") not in ("user", "assistant", "tool") for m in messages):
             raise LocalStoreError("local messages require role user, assistant or tool")
         label = "Message"
-        key = "message_id" if operation == "short_term.add_message" else "id"
+        key = "id" if operation.message_batch else "message_id"
         ids = [m[key] for m in messages if m.get(key) is not None]
         if any(not isinstance(i, str) or not i.strip() for i in ids):
             raise LocalStoreError("local message ids must be non-empty strings")
+    elif operation.target:
+        label, arg = operation.target
+        key = scope.conversation_id if arg == "conversation_id" else supplied.get(arg)
+        ids = [key] if key else []
     if ids and await memory.store.read(
             f"UNWIND $ids AS id MATCH (n:{label} {{id:id}}) "
             "WHERE n.syncState='pulled' OR n.space='quarantine:' RETURN n.id AS id LIMIT 1",
@@ -148,7 +114,7 @@ async def _limit_session(memory: Memory, scope: _SessionScope, *, agent_metadata
     return replace(scope, _session=replace(scope._session, grants=grants))
 
 
-async def dispatch(memory: Memory, operation: str, supplied: dict, fn):
+async def dispatch(memory: Memory, operation: LocalOperation, supplied: dict, fn):
     await authorize(memory, operation, supplied)
     if _outbox(memory):
         from neo4j_agent_memory.journal import dispatch as journal
@@ -166,14 +132,14 @@ def _guard(memory, operation, fn, *, agent_metadata: bool):
     async def guarded(self, *args, **kwargs):
         bound = signature.bind(*args, **kwargs)
         scope = bound.arguments.get("scope")
-        if operation is None:
+        if operation.mode in ("read", "maintenance"):
             await check(memory)
             if isinstance(scope, _SessionScope):
                 bound.arguments["scope"] = await _limit_session(memory, scope, agent_metadata=agent_metadata)
             return await fn(*bound.args, **bound.kwargs)
         writer = (memory, asyncio.current_task())
-        if _writing.get() == writer:  # remember delegates to short_term.add_messages
-            return await dispatch(memory, operation, bound.arguments, fn)
+        if _writing.get() == writer:
+            raise LocalStoreError("a local write cannot start another public write")
         # A refresh must not replace the slice after authorization and before commit.
         async with memory._serial("local-write"):
             await check(memory)
@@ -193,9 +159,10 @@ def protect(memory: Memory, namespace: str, instance):
     for name, method in inspect.getmembers(type(instance), inspect.iscoroutinefunction):
         if name.startswith("_") or name in ("setup", "close"):
             continue
-        operation = None
-        if name in _OPERATIONS[namespace]:
-            operation = f"{namespace}.{name}" if namespace else name
+        policy = getattr(method, "_local_operation", None)
+        if policy is None:
+            raise LocalStoreError(f"missing local operation policy for {type(instance).__name__}.{name}")
+        operation = replace(policy, name=f"{namespace}.{name}" if namespace else name)
         setattr(instance, name, _guard(memory, operation, getattr(instance, name),
                                        agent_metadata=namespace in ("agents", "ontologies")))
     return instance

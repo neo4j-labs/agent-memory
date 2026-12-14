@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import ConfigError
 from neo4j_agent_memory.keys import normalise_name
 from neo4j_agent_memory.write import analyse
@@ -416,12 +417,13 @@ class RetentionStep:
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
-        if not await run.write_for_user(user, ops):
+        outcome = await run.write_for_user(user, ops)
+        if not outcome:
             run.written = before
             # A peer took over after discovery. Keep these reads alongside
             # any newer ones, but never restore reads lost to an erasure.
-            if (recorded is not None and memory._retrievals is not None and run.budget is not None
-                    and user in run.budget.leases.superseded and await run.admits(user)):
+            if (outcome is WriteOutcome.SUPERSEDED and recorded is not None
+                    and memory._retrievals is not None and await run.admits(user)):
                 _merge_back(memory._retrievals, user, recorded)
             return None
         return True

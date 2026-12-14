@@ -480,11 +480,11 @@ async def _entity_keys(store: GraphStore, found: list[str]) -> list[dict]:
             ids[row["id"]] += 1
             user = row["userId"]
             space = row["space"] or ("user:" + user if user else "org:")
-            owner = {"user": "p:", "agent": "a:", "org": "w:"}.get(space.partition(":")[0])
-            if owner is None:
+            try:
+                prefix = keys.entity_owner_prefix(space)
+            except KeyError:
                 bad += 1
                 continue
-            prefix = keys._key_part(owner + space.partition(":")[2])
             old = row["old"]
             if isinstance(old, str) and old.count("|") >= 2:
                 suffix = old.partition("|")[2]

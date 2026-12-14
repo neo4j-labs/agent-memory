@@ -139,6 +139,31 @@ async def _read_record(store: GraphStore) -> _SchemaRecord | None:
                          embedding_dimensions=row["embeddingDimensions"])
 
 
+@dataclass(frozen=True)
+class TransferSchema:
+    version: int
+    embedding_model: str | None
+    embedding_dimensions: int
+
+    def properties(self) -> dict:
+        return dict(schemaVersion=self.version, embeddingModel=self.embedding_model,
+                    embeddingDimensions=self.embedding_dimensions)
+
+
+async def transfer_schema(store: GraphStore) -> TransferSchema:
+    """Read current transfer metadata from the store, including on a reopened workspace."""
+    record = await _read_record(store)
+    version = _recorded_version(record)
+    if version is None:
+        raise SchemaError("the store has no schema record: call setup() before exporting")
+    refusal = _version_refusal(version, record.draft, CURRENT_VERSION)
+    if refusal:
+        raise UpgradeRequiredError(refusal.found, refusal.required)
+    if type(record.embedding_dimensions) is not int or record.embedding_dimensions <= 0:
+        raise SchemaError("the store has no valid embedding dimensions")
+    return TransferSchema(version, record.embedding_model, record.embedding_dimensions)
+
+
 def _recorded_version(record: _SchemaRecord | None) -> int | None:
     """The version a record holds; None for no record, or for the record an interrupted upgrade from
     NAMS left (no version). Raises SchemaError for a version that is not a positive integer."""

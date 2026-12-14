@@ -9,8 +9,8 @@ from neo4j_agent_memory import Grant, Scope, keys, revisions
 from neo4j_agent_memory.outbox import apply
 from neo4j_agent_memory.remote import Ack
 from support.recording import dump
-from test_replay import AGENT, GRANTS, SCOPE, event
-from test_slices_export import NOW, server
+from support.sync_cases import AGENT, GRANTS, SCOPE, event
+from support.sync_cases import NOW, server
 
 
 def fact(seq=1, *, cid="r", **changes):

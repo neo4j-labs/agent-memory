@@ -46,8 +46,8 @@ class SpaceGraph:
     def ops(self, operations):
         return [(self.bind(query, params), params) for query, params in operations]
 
-    async def _write_for_user(self, user_id, operations):
-        return await self.memory._write_for_user(user_id, self.ops(operations))
+    async def _write_for_user(self, user_id, operations, **kwargs):
+        return await self.memory._write_for_user(user_id, self.ops(operations), **kwargs)
 
 
 class _StageStore:

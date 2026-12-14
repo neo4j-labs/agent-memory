@@ -5,7 +5,7 @@ import pytest
 from neo4j_agent_memory import NotFoundError
 from neo4j_agent_memory.outbox import entries
 from support.recording import dump
-from test_outbox_push import RUN, pair
+from support.sync_cases import RUN, pair
 
 
 @pytest.mark.parametrize("prefix", ["none", "pending", "acknowledged"])

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, Sequence, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Protocol, Self, Sequence, runtime_checkable
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.outbox import JournalEntry
@@ -14,6 +16,8 @@ if TYPE_CHECKING:
 API_REVISION = "1.0"
 LIBRARY_VERSION = version("neo4j-agent-memory")
 VERSION_HEADER = "X-Agent-Memory-Version"
+MAX_JOURNAL_ENTRIES = 1_000
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 
 def _ids(name: str, values: Any) -> tuple[str, ...]:
@@ -90,6 +94,57 @@ class RemoteInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class JournalOperation:
+    """The six protocol fields of one offline operation."""
+
+    id: str
+    seq: int
+    op: str
+    scope: dict[str, Any]
+    args: dict[str, Any]
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return only the six allowed wire fields."""
+        return dict(id=self.id, seq=self.seq, op=self.op, scope=self.scope, args=self.args,
+                    created_at=self.created_at.isoformat())
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
+        """Reject injected acknowledgement state, provenance and invalid sequence numbers."""
+        if set(data) != {"id", "seq", "op", "scope", "args", "created_at"}:
+            raise ValueError("invalid journal entry fields")
+        if any(not isinstance(data[k], str) or not data[k].strip() for k in ("id", "op", "created_at")):
+            raise ValueError("invalid journal entry id, operation or time")
+        if type(data["seq"]) is not int or data["seq"] < 1:
+            raise ValueError("invalid journal sequence")
+        if not all(isinstance(data[k], dict) for k in ("scope", "args")):
+            raise ValueError("invalid journal arguments")
+        created = datetime.fromisoformat(data["created_at"])
+        if created.utcoffset() is None:
+            raise ValueError("journal time must be timezone-aware")
+        return cls(data["id"], data["seq"], data["op"], data["scope"], data["args"], created)
+
+
+def journal_json(operation: JournalOperation) -> bytes:
+    return json.dumps(operation.to_dict(), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def journal_payload(entries: Sequence[JournalOperation]) -> bytes:
+    if len(entries) > MAX_JOURNAL_ENTRIES:
+        raise ValueError("too many journal entries in one request")
+    parts = []
+    size = 2
+    for operation in entries:
+        part = journal_json(operation)
+        size += len(part) + bool(parts)
+        if size > MAX_REQUEST_BYTES:
+            raise ValueError("journal request exceeds the byte limit")
+        parts.append(part)
+    return b"[" + b",".join(parts) + b"]"
+
+
+@dataclass(frozen=True, slots=True)
 class Ack:
     """The server's decision on one journal entry."""
 
@@ -102,8 +157,15 @@ class Ack:
             raise ValueError("missing entry id")
         if self.result not in ("applied", "duplicate", "rejected", "blocked"):
             raise ValueError("unknown acknowledgement result")
-        if self.reason is not None and not isinstance(self.reason, str):
-            raise ValueError("invalid acknowledgement reason")
+        if self.accepted:
+            if self.reason is not None:
+                raise ValueError("an accepted acknowledgement cannot have a reason")
+        elif not isinstance(self.reason, str) or not self.reason:
+            raise ValueError("a failed acknowledgement requires a reason")
+
+    @property
+    def accepted(self) -> bool:
+        return self.result in ("applied", "duplicate")
 
     def to_dict(self) -> dict[str, str | None]:
         return asdict(self)

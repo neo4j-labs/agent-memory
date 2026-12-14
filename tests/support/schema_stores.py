@@ -13,6 +13,24 @@ from neo4j_agent_memory.schema.manager import META_WORKSPACE, _await_indexes
 SCHEMA_RECORD = {"id": v1.META_ID, "workspaceId": META_WORKSPACE}
 
 
+# NAMS's range indexes on a key, which version 2's constraints replace.
+REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
+            "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
+            "idx_tool_toolname"}
+KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
+                   "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
+                   "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
+KEY_CONSTRAINTS |= {"journalentry_id", "proposal_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}
+REPEATING = (*v1.NAMS_DEFAULT_ALLOWED_RELATIONS, "RELATED_TO", "THROUGH", "GROUNDED_IN")
+KEY_CONSTRAINTS |= {f"rel_{kind.lower()}_id" for kind in REPEATING}
+KEY_CONSTRAINTS |= {"tombstone_id", "withdrawal_id", "entitycontribution_id", "agent_id", "criteriarevision_id", "marker_id"}
+KEY_CONSTRAINTS |= {"statement_identifier", "entity_identifier", "observation_identifier", "reflection_identifier",
+                    "community_identifier", "skill_identifier", "memoryrevision_identifier_rev"}
+ADDED = {"idx_conversation_agent_started", "idx_tombstone_identifier", "idx_community_user", "idx_entitypath_user",
+         "idx_reflection_user", "idx_skill_user", "idx_entity_merged_into",
+         "idx_alias_user", "idx_reasoningtrace_task_fulltext", "idx_conversation_space", "idx_reasoningtrace_space",
+         "idx_message_space", "idx_statement_space", "idx_entity_space", "idx_reflection_space", "idx_community_space"}
+
 async def schema_snapshot(store) -> dict:
     """Everything setup() could change: indexes, constraints, the record."""
     indexes = await store.read("SHOW INDEXES YIELD name, type RETURN name, type ORDER BY name", {})
@@ -127,3 +145,8 @@ async def contents(store) -> Contents:
     nodes = await store.read("MATCH (n) RETURN labels(n) AS labels, count(n) AS n", {})
     links = await store.read("MATCH ()-[r]->() RETURN type(r) AS type, count(r) AS n", {})
     return Contents({"/".join(sorted(row["labels"])): row["n"] for row in nodes}, {row["type"]: row["n"] for row in links})
+
+
+async def aliases(store) -> list[tuple]:
+    rows = await store.read("MATCH (a:Alias) RETURN a.norm AS norm, a.id AS id, a.userId AS userId ORDER BY norm, id", {})
+    return [(row["norm"], row["id"], row["userId"]) for row in rows]

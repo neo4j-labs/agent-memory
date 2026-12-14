@@ -34,6 +34,7 @@ from typing import IO, Any, Iterator
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.errors import ReadOnlyError, SnapshotError
 from neo4j_agent_memory.schema import manager, v1
+from neo4j_agent_memory.schema.sync_records import SYNC_RECORDS
 from neo4j_agent_memory.schema.manager import META_WORKSPACE
 from neo4j_agent_memory.stores.base import GraphStore, is_read_only
 
@@ -145,22 +146,14 @@ async def _count(store: GraphStore, cypher: str) -> int:
 
 def _durable_metadata(props: dict) -> dict | None:
     """Keep only the fields needed to resume a cache or recognize a duplicate delivery."""
-    key = props["id"]
-    if key.startswith("slice:"):
-        fields = ("sliceId", "issuedAt", "expiresAt", "expired", "origin", "agent", "users", "spaces")
-    elif key == "journal:seq":
-        fields = ("seq",)
-    elif key.startswith("replay:"):
-        fields = ("digest",)
-    else:
-        # A crashed worker's claim belongs to the original process. Keep its
-        # progress if any, and omit a placeholder created solely for a lease.
-        if "leaseHolder" in props or "leaseUntil" in props:
-            if props.get("updatedAt") is None and props.get("throughIndex") is None:
-                return None
-            props = {k: v for k, v in props.items() if k not in ("leaseHolder", "leaseUntil")}
-        return props
-    return {k: props[k] for k in ("id", "workspaceId", *fields) if k in props}
+    for record in SYNC_RECORDS:
+        if record.matches(props["id"]):
+            return {**{k: props[k] for k in ("id", "workspaceId") if k in props}, **record.properties(props)}
+    if "leaseHolder" in props or "leaseUntil" in props:
+        if props.get("updatedAt") is None and props.get("throughIndex") is None:
+            return None
+        return {k: v for k, v in props.items() if k not in ("leaseHolder", "leaseUntil")}
+    return props
 
 
 async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> SnapshotInfo:
@@ -210,9 +203,16 @@ async def snapshot_graph(store: GraphStore, path: str | os.PathLike[str]) -> Sna
                               "targetLabel": Q.primary_label(row["targetLabels"]), "type": row["type"], "props": _encode(row["props"])})
                         relationships += 1
             # Durable PipelineMeta records live outside SNAPSHOT_LABELS.
-            for row in await store.read(Q.SNAPSHOT_CURSORS_READ, {}):
-                if props := _durable_metadata(row["props"]):
-                    emit({"cursor": _encode(props)})
+            after, workspace = None, ""
+            while True:
+                page = await store.read(Q.SNAPSHOT_CURSORS_READ,
+                                        {"after": after, "afterWorkspace": workspace, "limit": BATCH})
+                for row in page:
+                    if props := _durable_metadata(row["props"]):
+                        emit({"cursor": _encode(props)})
+                if len(page) < BATCH:
+                    break
+                after, workspace = page[-1]["id"], page[-1]["props"].get("workspaceId") or ""
             if (nodes, relationships) != (expected_nodes, expected_relationships):
                 raise SnapshotError(
                     f"exported {nodes} nodes and {relationships} relationships but the store holds "
@@ -343,11 +343,20 @@ async def _load(store: GraphStore, source: Path, ledger: _Ledger) -> tuple[int, 
     await _flush(store, pending, Q.snapshot_relationships_write)
 
     await ledger.reselect(store)
-    cursors = [{"id": props["id"], "props": _decode(props)} for record in _records(source)
-               if "cursor" in record and not record["cursor"]["id"].startswith("forget:")
-               and (props := _durable_metadata(record["cursor"])) and props.get("userId") not in ledger.erased]
-    for start in range(0, len(cursors), BATCH):
-        await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": cursors[start : start + BATCH]})
+    cursors = []
+    for record in _records(source):
+        cursor = record.get("cursor")
+        if cursor is None or cursor["id"].startswith("forget:"):
+            continue
+        props = _durable_metadata(cursor)
+        if props is None or props.get("userId") in ledger.erased:
+            continue
+        cursors.append({"id": props["id"], "props": _decode(props)})
+        if len(cursors) == BATCH:
+            await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": cursors})
+            cursors = []
+    if cursors:
+        await store.write(Q.SNAPSHOT_CURSORS_WRITE, {"rows": cursors})
     return await _count(store, Q.SNAPSHOT_COUNT_NODES), await _count(store, Q.SNAPSHOT_COUNT_RELATIONSHIPS)
 
 

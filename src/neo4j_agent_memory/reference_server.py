@@ -30,10 +30,12 @@ except ImportError as exc:
 
 from neo4j_agent_memory._slice_format import string as valid_identity
 from neo4j_agent_memory.config import AgentsConfig, EmbeddingConfig, MemoryConfig
-from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
+from neo4j_agent_memory.errors import ConfigError, SchemaError, ScopeError, VisibilityError
 from neo4j_agent_memory.memory import Memory
-from neo4j_agent_memory.remote import API_REVISION, LIBRARY_VERSION, VERSION_HEADER, PullRequest, RemoteInfo
-from neo4j_agent_memory.schema import manager
+from neo4j_agent_memory.remote import (
+    API_REVISION, LIBRARY_VERSION, MAX_JOURNAL_ENTRIES, MAX_REQUEST_BYTES, VERSION_HEADER, PullRequest, RemoteInfo,
+)
+from neo4j_agent_memory.schema.manager import transfer_schema
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 
 _LOG = logging.getLogger(__name__)
@@ -131,12 +133,12 @@ async def _pull(session: Any, selection: PullRequest, audit: dict[str, Any]) -> 
 
 
 async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
-    from neo4j_agent_memory import outbox
+    from neo4j_agent_memory._replay import replay
 
     if not isinstance(data, list):
         return _error(400, "Expected a list of journal entries")
-    entries = []
-    users = set()
+    if len(data) > MAX_JOURNAL_ENTRIES:
+        return _error(413, "Too many journal entries in one request")
     previous = 0
     for item in data:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
@@ -146,22 +148,40 @@ async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any])
             if seq <= previous:
                 return _error(400, "Journal entries must be in increasing sequence order")
             previous = seq
-        try:
-            entry = outbox.JournalEntry.from_dict(item)
-        except (KeyError, TypeError, ValueError, OverflowError):
-            # Replay acknowledges a malformed operation individually. Never
-            # discard unexpected fields and turn it into a valid write.
-            entries.append(item)
-        else:
-            entries.append(entry)
-            user = entry.scope.get("user_id")
-            if isinstance(user, str) and user:
-                users.add(user)
-    audit.update(entries=len(entries), users=sorted(users))
-    # apply checks every entry's grants and constructs its own user-bound session.
-    acks = await outbox.apply(memory, token.principal, token.grants, entries, team_id=token.team)
-    audit.update(acks=dict(Counter(ack.result for ack in acks)))
+    users: set[str] = set()
+    acks = await replay(memory, token.principal, token.grants, data, team_id=token.team, audit_users=users)
+    audit.update(entries=len(data), users=sorted(users), acks=dict(Counter(ack.result for ack in acks)))
     return JSONResponse([ack.to_dict() for ack in acks])
+
+
+async def _request_body(request: Request):
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_REQUEST_BYTES:
+            return _error(413, "Request exceeds the byte limit")
+        content.extend(chunk)
+    try:
+        return json.loads(content)
+    except ValueError:
+        return _error(400, "Invalid JSON")
+
+
+async def _select_slice(session, token: _Token, data: Any, audit: dict[str, Any]) -> Response:
+    if not isinstance(data, dict):
+        return _error(400, "Expected a slice request")
+    # The token supplies identity. Keep all other fields subject to validation.
+    data.pop("agent_id", None)
+    try:
+        selection = PullRequest.from_dict(data)
+    except (ValueError, TypeError):
+        return _error(400, "Invalid slice request")
+    if "*" not in token.users and not set(selection.users).issubset(token.users):
+        return _error(403, "User outside token grants")
+    audit.update(users=selection.users)
+    try:
+        return await _pull(session, selection, audit)
+    except ValueError:
+        return _error(400, "Invalid slice request")
 
 
 def create_app(memory: Memory, token_file: str | Path) -> Starlette:
@@ -174,67 +194,57 @@ def create_app(memory: Memory, token_file: str | Path) -> Starlette:
     path = Path(token_file)
     _load_tokens(path)  # Refuse to start with a malformed configuration.
 
-    async def dispatch(request: Request) -> Response:
-        # Authenticate against a fresh, complete snapshot, including requests on
-        # existing connections. Never fall back to stale grants on a failed read.
-        try:
-            tokens = await asyncio.to_thread(_load_tokens, path)
-        except ConfigError:
-            return _error(503, "Token configuration unavailable")
-        token = _authenticate(tokens, request)
-        if token is None:
-            return _error(401, "Missing or invalid bearer token")
-        try:
-            session = memory.session(token.session(origin))
-        except ScopeError:
-            return _error(403, "Agent unavailable")
+    def authenticated(handler):
+        async def route(request: Request) -> Response:
+            # Existing connections also need a fresh, complete grant snapshot.
+            try:
+                tokens = await asyncio.to_thread(_load_tokens, path)
+            except ConfigError:
+                return _error(503, "Token configuration unavailable")
+            token = _authenticate(tokens, request)
+            if token is None:
+                return _error(401, "Missing or invalid bearer token")
+            try:
+                session = memory.session(token.session(origin))
+            except ScopeError:
+                return _error(403, "Agent unavailable")
+            return await handler(request, token, session)
+        return route
+
+    async def metadata(request: Request, token: _Token, session) -> Response:
         if request.method == "HEAD":
             return _error(405, "Use GET for metadata")
-        if request.method == "GET":
-            # A reopened workspace may have a recorded model even when the
-            # operator omitted it. Report the same schema as the slice header.
-            record = await manager._read_record(memory.store)
-            if (record is None or record.version != manager.CURRENT_VERSION
-                    or record.draft is not None or not record.embedding_dimensions):
-                return _error(503, "Workspace schema unavailable")
-            info = RemoteInfo(LIBRARY_VERSION, API_REVISION, record.version, record.embedding_model,
-                              record.embedding_dimensions, origin, token.principal.id, token.users)
-            return JSONResponse(info.to_dict(), headers={VERSION_HEADER: LIBRARY_VERSION})
-        operation = "pull" if request.url.path.endswith("/slices") else "push"
-        audit = {"time": datetime.now(timezone.utc).isoformat(), "operation": operation, "agent": token.principal.id,
-                 "users": ()}
         try:
+            schema = await transfer_schema(memory.store)
+        except SchemaError:
+            return _error(503, "Workspace schema unavailable")
+        info = RemoteInfo(LIBRARY_VERSION, API_REVISION, schema.version, schema.embedding_model,
+                          schema.embedding_dimensions, origin, token.principal.id, token.users)
+        return JSONResponse(info.to_dict(), headers={VERSION_HEADER: LIBRARY_VERSION})
+
+    def audited(operation, handler):
+        async def route(request: Request, token: _Token, session) -> Response:
+            audit = {"time": datetime.now(timezone.utc).isoformat(), "operation": operation,
+                     "agent": token.principal.id, "users": ()}
             try:
-                data = await request.json()
-            except ValueError:
-                return _error(400, "Invalid JSON")
-            if operation == "push":
-                return await _push(memory, token, data, audit)
-            if not isinstance(data, dict):
-                return _error(400, "Expected a slice request")
-            # A client-supplied identity has no bearing on the token's session.
-            # Keep all other unknown fields subject to strict request validation.
-            data.pop("agent_id", None)
-            try:
-                selection = PullRequest.from_dict(data)
-            except (ValueError, TypeError):
-                return _error(400, "Invalid slice request")
-            if "*" not in token.users and not set(selection.users).issubset(token.users):
-                return _error(403, "User outside token grants")
-            audit.update(users=selection.users)
-            try:
-                return await _pull(session, selection, audit)
-            except ValueError:
-                return _error(400, "Invalid slice request")
-        except (VisibilityError, ScopeError):
-            return _error(403, "Operation outside token grants")
-        finally:
-            _LOG.info("%s", json.dumps(audit))
+                data = await _request_body(request)
+                return data if isinstance(data, Response) else await handler(token, session, data, audit)
+            except (VisibilityError, ScopeError):
+                return _error(403, "Operation outside token grants")
+            finally:
+                _LOG.info("%s", json.dumps(audit))
+        return route
+
+    async def slices(token, session, data, audit):
+        return await _select_slice(session, token, data, audit)
+
+    async def journal(token, session, data, audit):
+        return await _push(memory, token, data, audit)
 
     app = Starlette(routes=[
-        Route("/v1/meta", dispatch, methods=["GET"]),
-        Route("/v1/slices", dispatch, methods=["POST"]),
-        Route("/v1/journal", dispatch, methods=["POST"]),
+        Route("/v1/meta", authenticated(metadata), methods=["GET"]),
+        Route("/v1/slices", authenticated(audited("pull", slices)), methods=["POST"]),
+        Route("/v1/journal", authenticated(audited("push", journal)), methods=["POST"]),
     ])
     app.router.redirect_slashes = False
     return app

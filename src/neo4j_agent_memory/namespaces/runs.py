@@ -7,6 +7,8 @@ from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from neo4j_agent_memory._write_batch import WriteEffects
+from neo4j_agent_memory._local_policy import local_read, local_unsupported, local_write
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import run_query
 from neo4j_agent_memory.checks import check_count
@@ -131,7 +133,7 @@ def _user_reads(scope: Scope, *, numbers: bool) -> dict[str, str | None]:
 
 async def _select(memory: Memory, scope: Scope, *, conversation_id: str | None = None,
                   limit: int = 1, after: str | None = None, agent_id: str | None = None,
-                  aggregate: bool = False, text_only: bool = False) -> list[dict]:
+                  aggregate: bool = False, text_only: bool = False, paged: bool = False) -> list[dict]:
     """Grant-derived user and agent filters run before the keyset limit."""
     listing = conversation_id is None
     users = _user_reads(scope, numbers=listing and not text_only)
@@ -166,13 +168,13 @@ async def _select(memory: Memory, scope: Scope, *, conversation_id: str | None =
     if agent_id is not None:
         values["agentId"] = agent_id
         values["exactUsers"] = exact_users
-    if listing and not aggregate:
+    if listing and (not aggregate or paged):
         values["limit"] = limit
     elif not listing:
         values["conversationId"] = conversation_id
     if after is not None:
         values.update(_cursor(after))
-    text = run_query(mode="aggregate" if aggregate else "list" if listing else "get", exact=len(users) == 1, wildcard=wildcard,
+    text = run_query(mode="get" if not listing else "aggregate" if aggregate and not paged else "list", exact=len(users) == 1, wildcard=wildcard,
                      agent=agent_id is not None, after=after is not None)
     return [row["run"] for row in await memory._read(text, values)]
 
@@ -285,17 +287,38 @@ async def _transcript(memory: Memory, conversation_id: str) -> tuple[TranscriptI
     return tuple(result)
 
 
+_RUN_FIELDS = ("task", "kind", "subject", "outcome", "success")
+RUN_EDIT_FIELDS = (*_RUN_FIELDS, "startedAt", "completedAt", "durationMs")
+
+
+def run_edit(fields: Mapping, started: datetime | None, completed: datetime | None,
+             *, previous: Mapping | None = None) -> dict:
+    """Apply public edits to a run and derive duration from the resulting times."""
+    props = dict(previous or {})
+    props.update({k: fields[k] if k == "success" else _text_arg(fields[k], k)
+                  for k in _RUN_FIELDS if fields.get(k) is not None})
+    if started is not None:
+        props["startedAt"] = started
+    if completed is not None:
+        props["completedAt"] = completed
+    if props.get("startedAt") and props.get("completedAt"):
+        props["durationMs"] = (props["completedAt"] - props["startedAt"]) // timedelta(milliseconds=1)
+    return props
+
+
 class RunsMemory(RunAggregates):
     """Record, inspect and assign one run per conversation."""
 
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_write(target=("Conversation", "conversation_id"), generated=(None, "started_at"))
     async def start(self, scope: Scope, *, task: str | None = None, kind: str | None = None,
                     subject: str | None = None, started_at: datetime | None = None) -> Run:
         """Create or update a run without closing its conversation."""
         return await self._save(scope, started_at, None, False, dict(task=task, kind=kind, subject=subject))
 
+    @local_write(target=("Conversation", "conversation_id"), generated=(None, "completed_at"))
     async def complete(self, scope: Scope, *, task: str | None = None, outcome: str | None = None,
                        success: bool | None = None, started_at: datetime | None = None,
                        completed_at: datetime | None = None) -> Run:
@@ -313,7 +336,7 @@ class RunsMemory(RunAggregates):
         cid = _conversation(scope)
         _aware(started, "started_at")
         _aware(completed, "completed_at")
-        props = {k: v if k == "success" else _text_arg(v, k) for k, v in fields.items() if v is not None}
+        fields = run_edit(fields, None, None)
         earliest = min((v for v in (started, completed) if v is not None), default=None)
         async with self._m._serial("conversation:" + cid), self._m._scoped_write(scope, earliest) as commit:
             now = self._m._now()
@@ -338,9 +361,8 @@ class RunsMemory(RunAggregates):
                 raise ValueError("started_at is after the first message")
             if end and (end < start or (stored.get("lastAt") and end < stored["lastAt"])):
                 raise ValueError("completed_at is before the start or last message")
-            props.update(startedAt=start, updatedAt=now, tokenCount=stored.get("tokens", 0))
-            if end:
-                props.update(completedAt=end, durationMs=(end - start) // timedelta(milliseconds=1))
+            props = run_edit({}, start, end, previous=fields)
+            props.update(updatedAt=now, tokenCount=stored.get("tokens", 0))
             if finish:
                 props["summarizeRequestedAt"] = now
                 from neo4j_agent_memory.namespaces.agents import agent_record
@@ -351,12 +373,14 @@ class RunsMemory(RunAggregates):
                 if record and record.get("judgeOnComplete"):
                     props.update(await requested(self._m, cid, now))
             ops.append((Q.Workbench.RUN_UPDATE, {"conversationId": cid, "props": props}))
-            await commit(ops)
+            effects = WriteEffects(journal_args={"started_at": start}) if finish else None
+            await commit(ops, effects=effects)
         result = await self.get(scope)
         if result is None:
             raise ScopeError("run is no longer available")
         return result
 
+    @local_read
     async def get(self, scope: Scope, *, conversation_id: str | None = None) -> Run | None:
         """Return the run and its transcript in conversation order."""
         cid = run_id(scope, conversation_id)
@@ -368,6 +392,7 @@ class RunsMemory(RunAggregates):
         [summary] = await _summaries(self._m, scope, rows)
         return Run(**asdict(summary), transcript=await _transcript(self._m, cid))
 
+    @local_read
     async def list(self, scope: Scope, *, limit: int = 50, after: str | None = None,
                    agent_id: str | None = None) -> Page[RunSummary]:
         """List newest first with id breaking ties. The cursor contains no authority."""
@@ -377,6 +402,7 @@ class RunsMemory(RunAggregates):
         cursor = f"{items[-1].started_at.isoformat()}|{items[-1].id}" if len(rows) > limit else None
         return Page(tuple(items), cursor)
 
+    @local_unsupported
     async def assign(self, scope: Scope, conversation_ids: Sequence[str], agent_id: str) -> int:
         """Move runs to an active agent in one transaction."""
         from neo4j_agent_memory.namespaces._assign import assign

@@ -2637,7 +2637,7 @@ ValueError = "An id, time or argument value is invalid."
 VisibilityError = "The caller lacks permission for this operation."
 
 ["RunsMemory.tool_gaps"]
-text = "Finds failed calls, timeouts and empty answers."
+text = "Finds failed calls, timeouts and empty answers. It returns up to 20 excerpts per tool."
 scope = "An agent or workspace read and a read of the selected runs. Numbers-only grants suffice. Only readers of run text see snippets."
 returns = "Tools ordered by decreasing problem count."
 ["RunsMemory.tool_gaps".params]
@@ -3156,6 +3156,7 @@ returns = "A `PushReport` with the counts and failures of this call."
 ["Outbox.push".params]
 remote = "The source of the cache, authenticated for its agent."
 ["Outbox.push".raises]
+RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses delivery."
 ValueError = "A journal entry has invalid fields or a time without a time zone."
 TypeError = "A journalled run update has a non-text value in a text field."
 LocalStoreError = "The local store contains conflicting slice records."
@@ -3296,6 +3297,7 @@ budget = "Limits on the workspace selection. Omit for the server defaults."
 personal_vectors = "Request embeddings for personal content as well."
 
 ["Slices.pull".raises]
+RemoteError = "One journal entry exceeds the transfer byte limit, or the transport refuses the push or pull."
 SchemaError = "Set up the receiving store before applying a slice."
 UpgradeRequiredError = "The receiving store uses an incompatible schema version or draft."
 TypeError = "A journalled run update has a non-text value in a text field."

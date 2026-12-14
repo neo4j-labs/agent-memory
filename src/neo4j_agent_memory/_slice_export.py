@@ -9,14 +9,15 @@ from typing import TYPE_CHECKING, Sequence
 from neo4j_agent_memory import forgetting, keys, queries as Q
 from neo4j_agent_memory._scope_filter import SpaceFilter
 from neo4j_agent_memory._slice_format import (
-    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, SliceBudget, SliceInfo, closure, encoded, group_link, pin_id, require,
+    FORMAT, GRAPH_VECTORS, RESERVED, VERSION, closure, encoded, exact_ids, group_link, require,
     string, write,
 )
-from neo4j_agent_memory.errors import LocalStoreError, VisibilityError
-from neo4j_agent_memory.schema import v1, v2
-from neo4j_agent_memory.schema.manager import require_schema_record
+from neo4j_agent_memory.errors import LocalStoreError, ScopeError, VisibilityError
+from neo4j_agent_memory.schema import v2
+from neo4j_agent_memory.schema.manager import transfer_schema
+from neo4j_agent_memory.slices import SliceBudget, SliceInfo
 from neo4j_agent_memory.schema.slices import LABELS, RELATIONSHIPS
-from neo4j_agent_memory.spaces import _agent_wide, check
+from neo4j_agent_memory.spaces import _agent_wide, _allows, check
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,20 +26,20 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.scope import SessionContext
 
 
-def _ids(values: Sequence[str], name: str) -> tuple[str, ...]:
-    valid = pin_id if name == "pinned" else string
-    if isinstance(values, str) or not isinstance(values, Sequence) or not all(map(valid, values)):
-        raise ValueError(f"{name} must be a sequence of exact ids")
-    return tuple(dict.fromkeys(values))
-
-
-def _authorize(context: SessionContext, users: tuple[str, ...]) -> set[str]:
+def _authorize(context: SessionContext, users: tuple[str, ...], *, programmatic: bool) -> set[str]:
     if not string(context.agent_id):
         raise VisibilityError("a slice requires an agent")
-    check(context, "read", "org:")
-    check(context, "read", "agent:" + context.agent_id)
+    if not programmatic:
+        check(context, "read", "org:")
+        check(context, "read", "agent:" + context.agent_id)
     for user in users:
-        check(context, "write", "user:" + user)
+        if not _allows(context, "write", "user:" + user):
+            if programmatic:
+                raise ScopeError("requested user is outside the agent's authorized set")
+            check(context, "write", "user:" + user)
+    if programmatic:
+        check(context, "read", "org:")
+        check(context, "read", "agent:" + context.agent_id)
     return {g.space for g in context.grants if g.space.startswith("team:") and g.permission in ("read", "write")}
 
 
@@ -55,11 +56,7 @@ async def _deletions(memory: Memory, header: dict) -> list[dict]:
         "RETURN w.identifier AS identifier, w.rev AS rev, w.origin AS origin, w.space AS space, w.withdrawnAt AS at",
         {"spaces": [s for s in header["spaces"] if s.startswith(("org:", "team:"))], "since": since, "at": at})
     records.extend(dict(t="withdrawal", **r) for r in rows)
-    rows = await memory._read(
-        "UNWIND $users AS user MATCH (j:PipelineMeta {id:'forget:' + user, workspaceId:''}) "
-        "WHERE j.erasedAt IS NOT NULL RETURN user, j.erasureReason AS reason, j.erasedAt AS at",
-        {"users": header["users"]})
-    records.extend(dict(t="erasure", **r) for r in rows)
+    records.extend(dict(t="erasure", **r) for r in await forgetting.erasure_evidence(memory, header["users"]))
     return records
 
 
@@ -124,32 +121,35 @@ class _Selection:
                     {**visible.params, "agent": agent}):
                 self._add(row)
 
-        metadata = (
-            "MATCH (n:Agent {id:$agent})",
-            "MATCH (a:Agent {id:$agent})-[:HAS_CRITERIA]->(n:CriteriaRevision) WHERE n.revision=a.criteriaRevision",
-            "MATCH (:Agent {id:$agent})-[:USES_ONTOLOGY]->(n:OntologyRevision)",
-            "MATCH (o:Ontology {workspaceDefault:true})-[:HAS_REVISION]->(n:OntologyRevision) "
-            "WITH n ORDER BY n.revision DESC LIMIT 1",
-            "UNWIND $revisions AS id MATCH (n:Ontology)-[:HAS_REVISION]->(:OntologyRevision {id:id})",
-        ) if agent_metadata else ()
-        for clause in (
-            *metadata,
-            "UNWIND $skills AS id MATCH (s:Skill {id:id})-[:HAS_VERSION]->(n:SkillVersion) "
-            "WHERE n.id=s.publishedVersionId",
-            "UNWIND $versions AS id MATCH (:SkillVersion {id:id})-[:HAS_STEP|HAS_COMPONENT]->(n)",
-            "UNWIND $calls AS id MATCH (:ToolCall {id:id})-[:INSTANCE_OF]->(n:Tool)",
-            "UNWIND $entities AS id MATCH (:Entity {id:id})<-[:ALIAS_OF]-(n:Alias)",
+        if agent_metadata:
+            for clause in (
+                "MATCH (n:Agent {id:$agent})",
+                "MATCH (a:Agent {id:$agent})-[:HAS_CRITERIA]->(n:CriteriaRevision) WHERE n.revision=a.criteriaRevision",
+                "MATCH (:Agent {id:$agent})-[:USES_ONTOLOGY]->(n:OntologyRevision)",
+                "MATCH (o:Ontology {workspaceDefault:true})-[:HAS_REVISION]->(n:OntologyRevision) "
+                "WITH n ORDER BY n.revision DESC LIMIT 1",
+            ):
+                await self._expand(clause, {"agent": agent})
+            await self._expand_ids("OntologyRevision", "MATCH (n:Ontology)-[:HAS_REVISION]->(:OntologyRevision {id:id})")
+        for source_label, clause in (
+            ("Skill", "MATCH (s:Skill {id:id})-[:HAS_VERSION]->(n:SkillVersion) WHERE n.id=s.publishedVersionId"),
+            ("SkillVersion", "MATCH (:SkillVersion {id:id})-[:HAS_STEP|HAS_COMPONENT]->(n)"),
+            ("ToolCall", "MATCH (:ToolCall {id:id})-[:INSTANCE_OF]->(n:Tool)"),
+            ("Entity", "MATCH (:Entity {id:id})<-[:ALIAS_OF]-(n:Alias)"),
         ):
-            params = {"agent": agent}
-            for key, name in (("revisions", "OntologyRevision"), ("skills", "Skill"), ("versions", "SkillVersion"),
-                              ("calls", "ToolCall"), ("entities", "Entity")):
-                if "$" + key in clause:
-                    params[key] = [i for label, i in self.nodes if label == name]
-            for row in await self.memory._read(clause + " RETURN labels(n) AS labels, properties(n) AS props", params):
-                self._add(row)
+            await self._expand_ids(source_label, clause)
 
         self._sources()
         await self._links()
+
+    async def _expand(self, clause: str, params: dict) -> None:
+        for row in await self.memory._read(clause + " RETURN labels(n) AS labels, properties(n) AS props", params):
+            self._add(row)
+
+    async def _expand_ids(self, label: str, clause: str) -> None:
+        ids = [key for source_label, key in self.nodes if source_label == label]
+        if ids:
+            await self._expand("UNWIND $ids AS id " + clause, {"ids": ids})
 
     def _sources(self) -> None:
         """Keep a shared claim readable without disclosing its private source ids."""
@@ -279,12 +279,14 @@ class _Selection:
 
 
 async def export(memory: Memory, context: SessionContext, *, users: Sequence[str], budget: SliceBudget | None,
-                 pinned: Sequence[str], personal_vectors: bool, path: Path) -> SliceInfo:
+                 pinned: Sequence[str], personal_vectors: bool, path: Path, programmatic: bool = False) -> SliceInfo:
     if memory.config.local.enabled:
         raise LocalStoreError("a local cache cannot export server slices")
-    named = _ids(users, "users")
-    pins = _ids(pinned, "pinned")
-    teams = _authorize(context, named)
+    named = exact_ids(users, "users")
+    pins = exact_ids(pinned, "pinned")
+    teams = _authorize(context, named, programmatic=programmatic)
+    if context.agent_id in memory._retired_agents:
+        raise ScopeError("the agent is retired")
     if type(personal_vectors) is not bool:
         raise TypeError("personal_vectors must be a boolean")
     cfg = memory.config.slices
@@ -292,15 +294,16 @@ async def export(memory: Memory, context: SessionContext, *, users: Sequence[str
         budget = SliceBudget(cfg.max_items, cfg.max_bytes)
     if not isinstance(budget, SliceBudget):
         raise TypeError("budget must be a SliceBudget")
-    await require_schema_record(memory.store)
+    meta = await transfer_schema(memory.store)
+    require(memory.origin, "setup is required before export")
     # Selection spans several reads. Serialize transactional deletion, and let
     # the batch eraser signal even a job that starts and ends during selection.
     async with memory._flush_lock(), memory._forget.flush():
-        return await _export(memory, context, named, teams, pins, budget, personal_vectors, path)
+        return await _export(memory, context, named, teams, pins, budget, personal_vectors, path, meta.properties())
 
 
 async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...], teams: set[str],
-                  pins: tuple[str, ...], budget: SliceBudget, personal_vectors: bool, path: Path) -> SliceInfo:
+                  pins: tuple[str, ...], budget: SliceBudget, personal_vectors: bool, path: Path, meta: dict) -> SliceInfo:
     if "team:*" in teams:
         teams.remove("team:*")
         teams.update(r["space"] for r in await memory._read(
@@ -308,10 +311,8 @@ async def _export(memory: Memory, context: SessionContext, named: tuple[str, ...
     if set(named) & await memory._forget.excluded_users():
         raise VisibilityError("cannot export a user while erasure is pending")
     prior = await forgetting.erasures(memory, named)
-    meta = await memory._read(Q.META_READ, {"id": v1.META_ID, "workspaceId": ""})
-    require(memory.origin and meta, "setup is required before export")
     now = memory._now()
-    header = dict(format=FORMAT, version=VERSION, meta={k: meta[0][k] for k in v2.META_PROPERTIES},
+    header = dict(format=FORMAT, version=VERSION, meta=meta,
                   origin=memory.origin, sliceId="sl-" + keys.new_id(), agent=context.agent_id,
                   users=list(named), spaces=["org:", "agent:" + context.agent_id, *sorted(teams),
                                              *("user:" + u for u in named)],

@@ -8,8 +8,8 @@ from neo4j_agent_memory import Grant, NotFoundError, Scope
 from neo4j_agent_memory.outbox import entries
 from neo4j_agent_memory.remote import Ack
 from support.recording import dump
-from test_outbox_push import RUN, pair
-from test_slices_export import NOW
+from support.sync_cases import RUN, pair
+from support.sync_cases import NOW
 
 
 async def test_full_journal_keeps_local_identifiers_timing_and_relationship_attribution(pair):
@@ -69,29 +69,36 @@ async def test_revision_of_offline_decision_preserves_the_exact_head_and_links(p
     assert previous.item.chosen == "bus"
 
 
-@pytest.mark.parametrize("removed", [False, True])
-async def test_links_follow_a_merge_but_not_a_deletion(pair, removed):
+async def _pending_links(pair):
     local, server, remote = pair
-    a = await server.long_term.add_entity(RUN, "Old", "Place")
-    b = await server.long_term.add_entity(RUN, "New", "Place")
-    c = await server.long_term.add_entity(RUN, "Close", "Place")
+    old = await server.long_term.add_entity(RUN, "Old", "Place")
+    close = await server.long_term.add_entity(RUN, "Close", "Place")
     await local.slices.pull(remote, users=["sam"])
-    await local.long_term.add_relationship(RUN, a.id, c.id, "NEAR")
-    decision = await local.reasoning.record_decision(RUN, chosen="walk", entities=[a.id])
-    if removed:
-        await server.forget_memory(RUN, a.identifier, reason="error")
-    else:
-        await server.long_term.merge_duplicate_entities(RUN, a.id, b.id)
+    await local.long_term.add_relationship(RUN, old.id, close.id, "NEAR")
+    decision = await local.reasoning.record_decision(RUN, chosen="walk", entities=[old.id])
+    return old, close, decision
+
+
+async def test_pending_links_follow_a_merge(pair):
+    local, server, remote = pair
+    old, close, decision = await _pending_links(pair)
+    survivor = await server.long_term.add_entity(RUN, "New", "Place")
+    await server.long_term.merge_duplicate_entities(RUN, old.id, survivor.id)
     report = await local.outbox.push(remote)
-    if removed:
-        assert (report.rejected, report.blocked) == (1, 1)
-        assert report.failures[0].error == "forgotten"
-        assert not await server.store.read("MATCH (:Entity)-[r]->(:Entity) RETURN r.id", {})
-    else:
-        assert report.applied == 2, report.failures
-        assert await server.store.read(
-            "MATCH (d:Decision {id:$d})-[:ABOUT]->(b:Entity {id:$b})-->(c:Entity {id:$c}) RETURN b.id AS id",
-            {"b": b.id, "c": c.id, "d": decision.id}) == [{"id": b.id}]
+    assert report.applied == 2, report.failures
+    assert await server.store.read(
+        "MATCH (d:Decision {id:$d})-[:ABOUT]->(b:Entity {id:$b})-->(c:Entity {id:$c}) RETURN b.id AS id",
+        {"b": survivor.id, "c": close.id, "d": decision.id}) == [{"id": survivor.id}]
+
+
+async def test_pending_links_do_not_follow_a_deletion(pair):
+    local, server, remote = pair
+    old, _, _ = await _pending_links(pair)
+    await server.forget_memory(RUN, old.identifier, reason="error")
+    report = await local.outbox.push(remote)
+    assert (report.rejected, report.blocked) == (1, 1)
+    assert report.failures[0].error == "forgotten"
+    assert not await server.store.read("MATCH (:Entity)-[r]->(:Entity) RETURN r.id", {})
 
 
 async def test_entity_revision_keeps_the_same_id_and_agent_contribution(pair):

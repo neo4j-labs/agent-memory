@@ -121,6 +121,14 @@ def _unescape(part: str) -> str:
     return _ESCAPED.sub(lambda m: "%" if m.group(1) == "25" else "|", part)
 
 
+_ENTITY_OWNER_PREFIX = {"user": "p:", "agent": "a:", "org": "w:"}
+
+
+def entity_owner_prefix(space: str) -> str:
+    kind, _, owner = space.partition(":")
+    return _key_part(_ENTITY_OWNER_PREFIX[kind] + owner)
+
+
 def entity_key(scope: Scope, entity_type: str, name: str, *, level: str | None = None) -> str:
     """`Entity.key`: user, lower-cased type and normalised name, joined by '|'.
 
@@ -134,16 +142,17 @@ def entity_key(scope: Scope, entity_type: str, name: str, *, level: str | None =
     kind = entity_type.strip().lower()
     if not norm or not kind:
         raise ValueError(f"an entity needs a name and a type, got name={name!r} type={entity_type!r}")
-    owner = scope.user_id
-    if level == "workspace":
-        owner = "w:"
+    if level is None:
+        owner = _key_part(scope.user_id)
+    elif level == "workspace":
+        owner = entity_owner_prefix("org:")
     elif level == "personal":
-        owner = "p:" + scope.user_id
+        owner = entity_owner_prefix("user:" + scope.user_id)
     elif level == "agent" and scope.agent_id is not None:
-        owner = "a:" + scope.agent_id
-    elif level is not None:
+        owner = entity_owner_prefix("agent:" + scope.agent_id)
+    else:
         raise ValueError("an entity key needs a personal, agent or workspace level and its id")
-    return "|".join(_key_part(part) for part in (owner, kind, norm))
+    return "|".join((owner, _key_part(kind), _key_part(norm)))
 
 
 def qualified_key(key: str, prop: str, value: str) -> str:

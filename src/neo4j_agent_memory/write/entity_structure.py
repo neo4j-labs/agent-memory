@@ -60,7 +60,7 @@ class EntityStructureStep:
 
         async def one(user: str, size: int) -> bool:
             vectors = await compute(memory, user, self.config)
-            if not await write_neighbourhoods(memory, user, vectors, config=config, size=size):
+            if not await write_neighbourhoods(memory, user, vectors, config=config, size=size, fence=run.lease_fence(user)):
                 return False
             run.count("vectors", len(vectors))
             return True
@@ -91,7 +91,7 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, list[floa
 
 
 async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]], *,
-                               config: str = "given", size: int = 0) -> bool:
+                               config: str = "given", size: int = 0, fence=None) -> bool:
     """One transaction for the user: the lock, the vectors set, the stale ones cleared, and the
     record. Also the internal writer the decisions' tests use on both backends. False when a
     whole-user forget won the race."""
@@ -104,4 +104,4 @@ async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, 
         ops.append((Q.NEIGHBOURHOOD_WRITE, {"userId": user, "rows": rows[start:start + CHUNK]}))
     ops.append((Q.NEIGHBOURHOOD_CLEAR, {"userId": user, "ids": [row["id"] for row in rows]}))
     ops.append(analyse.record_op(memory, ENTITY_STRUCTURE, user, config, size, digest))
-    return await memory._write_for_user(user, ops)
+    return bool(await memory._write_for_user(user, ops, fence=fence))

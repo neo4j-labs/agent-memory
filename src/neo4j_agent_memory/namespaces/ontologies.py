@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, VisibilityError
 from neo4j_agent_memory.models import Ontology, OntologyRevision
@@ -95,6 +96,7 @@ class OntologiesMemory:
         o = row["ontology"]
         return Ontology(o["id"], o["name"], o["source"], o["createdAt"], o["workspaceDefault"], _revision(row["rev"]))
 
+    @local_read
     async def list(self, scope: Scope) -> list[Ontology]:
         rows = await self._read(scope, None)
         latest = {}
@@ -102,13 +104,16 @@ class OntologiesMemory:
             latest.setdefault(row["ontology"]["id"], row)
         return [self._ontology(row) for row in latest.values()]
 
+    @local_read
     async def get(self, scope: Scope, ontology_id: str) -> Ontology:
         return self._ontology((await self._read(scope, required_id(ontology_id, "ontology_id")))[0])
 
+    @local_read
     async def revisions(self, scope: Scope, ontology_id: str) -> list[OntologyRevision]:
         rows = await self._read(scope, required_id(ontology_id, "ontology_id"))
         return [_revision(row["rev"]) for row in reversed(rows)]
 
+    @local_unsupported
     async def create(self, scope: Scope, ontology_id: str, *, name: str, schema: str, source: str,
                      by: str | None = None) -> Ontology:
         workspace(scope)
@@ -125,6 +130,7 @@ class OntologiesMemory:
             rev = await self._append(scope, ontology_id, schema, by, 1, [create])
             return Ontology(ontology_id, name, source, now, False, rev)
 
+    @local_unsupported
     async def revise(self, scope: Scope, ontology_id: str, schema: str, *, by: str | None = None) -> OntologyRevision:
         workspace(scope)
         self._m._writable()
@@ -144,6 +150,7 @@ class OntologiesMemory:
         await self._m._write_metadata([*ops, (W.ONTOLOGY_REVISE, {"id": ontology_id, "revision": row})])
         return _revision(row)
 
+    @local_unsupported
     async def assign(self, scope: Scope, agent_id: str, revision_id: str) -> None:
         workspace(scope)
         self._m._writable()
@@ -163,6 +170,7 @@ class OntologiesMemory:
                 (W.ONTOLOGY_ASSIGN, {"agent": agent_id, "revision": revision_id}),
             ])
 
+    @local_unsupported
     async def set_default(self, scope: Scope, ontology_id: str | None) -> None:
         workspace(scope)
         self._m._writable()

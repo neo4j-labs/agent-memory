@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import check_count
@@ -56,6 +57,7 @@ class SkillsMemory:
     def __init__(self, memory: Memory):
         self._m = memory
 
+    @local_unsupported
     async def distill(self, scope: Scope, *, conversation_ids: Sequence[str] | None = None, name: str | None = None,
                       max_runs: int = 12, agent_id: str | None = None) -> DistillJob:
         """Request one draft. Run the job through engine.run_stage with its id."""
@@ -81,6 +83,7 @@ class SkillsMemory:
         await self._m._write_metadata([(Q.WorkbenchSkills.CREATE_JOB, {"props": props})])
         return DistillJob(job_id, "selecting", None, None)
 
+    @local_read
     async def job(self, scope: Scope, job_id: str) -> DistillJob:
         """The stage, skill id and error code only."""
         row = await _load_job(self._m, scope, job_id)
@@ -110,6 +113,7 @@ class SkillsMemory:
             skill.get("publishedByKind") if text else None,
         )
 
+    @local_read
     async def list(self, scope: Scope, *, limit: int = 100) -> list[SkillInfo]:
         """Most recently created skills first, with draft text for reviewers only."""
         from neo4j_agent_memory._levels import filters
@@ -122,10 +126,12 @@ class SkillsMemory:
         rows = await self._m._read(query, {**f.params, "limit": limit})
         return [await self.get(scope, row["id"]) for row in rows]
 
+    @local_read
     async def get(self, scope: Scope, skill_id: str) -> SkillInfo:
         """Return one skill. Only a workbench reviewer receives draft text."""
         return self._info(scope, await self._row(scope, skill_id))
 
+    @local_unsupported
     async def check_drift(self, scope: Scope, skill_id: str) -> SkillInfo:
         """Check the latest version's tools against later runs."""
         self._m._writable()
@@ -150,6 +156,7 @@ class SkillsMemory:
         await self._m._write_metadata([(Q.WorkbenchSkills.DRIFT, {"id": skill_id, "status": status, "reason": reason})])
         return self._info(scope, await self._row(scope, skill_id), review=False)
 
+    @local_read
     async def recall(self, scope: Scope, task: str, *, k: int = 3) -> list[SkillInfo]:
         """Rank published skills with the skill search used by recall_procedures."""
         from neo4j_agent_memory.recall import _fused
@@ -174,12 +181,14 @@ class SkillsMemory:
                     break
         return result
 
+    @local_unsupported
     async def publish(self, scope: Scope, skill_id: str, *, audience: str, by: str | None = None) -> SkillInfo:
         """Publish to the agent or move the one current version to the workspace."""
         if audience not in ("agent", "workspace"):
             raise ValueError("audience must be 'agent' or 'workspace'")
         return await self._publication(scope, skill_id, audience, by)
 
+    @local_unsupported
     async def unpublish(self, scope: Scope, skill_id: str, *, by: str | None = None) -> SkillInfo:
         """Stop recall and return a workspace publication to its owning agent."""
         return await self._publication(scope, skill_id, None, by)

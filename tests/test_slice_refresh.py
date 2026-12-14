@@ -11,9 +11,9 @@ from neo4j_agent_memory.slices import SliceBudget, apply, pinned
 from neo4j_agent_memory.spaces import grants_user_agent
 from support.recording import dump
 from support.schema_stores import make_version_1_store
-from test_outbox_push import Loopback
-from test_slices_apply import cache
-from test_slices_export import A, NOW, seed, server, session
+from support.sync_cases import Loopback
+from support.sync_cases import cache
+from support.sync_cases import A, NOW, seed, server, session
 
 
 ZERO = SliceBudget(0, 0)

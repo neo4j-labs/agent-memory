@@ -8,8 +8,8 @@ from neo4j_agent_memory.schema import v2
 from neo4j_agent_memory.stores.relate_store import RelateStore
 from support.recording import dump
 from support.schema_stores import make_version_1_store, provision_like_nams, record, write_record
-from test_slices_apply import cache
-from test_slices_export import A, NOW, server, session
+from support.sync_cases import cache
+from support.sync_cases import A, NOW, server, session
 
 
 @pytest.mark.parametrize("draft", [None, 1, 18], ids=["version-1", "obsolete-draft", "journal-draft"])

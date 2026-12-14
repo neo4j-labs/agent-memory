@@ -375,7 +375,7 @@ async def forget_gone(memory: Memory, runs: Sequence[StageRun]) -> None:
         scope = Scope(gone[conversation_id] or "", conversation_id=conversation_id)
         if await memory._forget.hidden(scope.user_id):
             continue
-        if await memory._write_for_user(scope.user_id, await memory._forget_transaction_ops(scope)):
+        if await memory._write_for_user(scope.user_id, await memory._forget_transaction_ops(scope), cleanup=True):
             runs[0].notes.append(f"conversation {conversation_id}: deleted while a flush wrote it; "
                                  "what was written for it was forgotten again")
 
@@ -481,7 +481,7 @@ async def _record_failure(run: StageRun, window: Window | Unit, state: _Cursor, 
     failures, skip = give_up(verdict, state.failures, memory.config.flush.max_failures)
     moved = failed_cursor(state, window, message, failures, skip)
     cursor = _cursor_op(memory, stage, moved)
-    if not await run.write_for_user(run.scope(conversation).user_id, [cursor.op]):
+    if not await run.write_for_user(run.scope(conversation).user_id, [cursor.op], conversation=conversation.id):
         return state
     pass_state.cursor_written(stage.name, cursor)
     line = verdict.line(f"conversation {conversation.id}, messages {window.describe()}: {message}")
@@ -585,7 +585,7 @@ async def _rounds(run: StageRun, windows: AsyncIterator[Window], states: dict[st
             from neo4j_agent_memory.errors import QuotaError
 
             try:
-                if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids)):
+                if not await run.write_for_user(scope.user_id, [*ops, cursor.op], n=len(window.target_ids), conversation=key):
                     continue
             except QuotaError as error:
                 # Keep the cursor and model-failure counter unchanged for a retry tomorrow.
@@ -689,7 +689,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
             return worked
         try:
             with run.user_work(scope.user_id), run.evidence.window() as fresh:
-                done = await stage.resolve_unit(run, unit, state.position, end)
+                done = await stage.resolve_unit(run.for_conversation(conversation.id), unit, state.position, end)
         except UserForgotten:
             run.drop("the user is being forgotten")
             continue
@@ -711,7 +711,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
         else:
             moved = replace(state, position=end, through_count=through, failures=0, last_error=None)
         cursor = _cursor_op(memory, stage, moved)
-        if not await run.write_for_user(scope.user_id, [cursor.op]):
+        if not await run.write_for_user(scope.user_id, [cursor.op], conversation=conversation.id):
             continue
         run.windows += 1
         pass_state.cursor_written(stage.name, cursor)

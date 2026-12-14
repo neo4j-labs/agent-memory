@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory.checks import check_count
 from neo4j_agent_memory.namespaces._args import _list_arg
 from neo4j_agent_memory.scope import Scope
@@ -29,6 +30,7 @@ class RetentionMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_read
     async def archived(
         self,
         scope: Scope,
@@ -57,6 +59,7 @@ class RetentionMemory:
             hidden=[],
         )
 
+    @local_unsupported
     async def reinstate(self, scope: Scope, ids: Sequence[str]) -> int:
         """Mark the given items of the scope user `kept`: no policy changes them until
         `release`. Ids that are not the scope user's messages, statements or observations are
@@ -67,6 +70,7 @@ class RetentionMemory:
         async with self._m._scoped_write(scope) as commit:
             return await _retention.reinstate(self._m, scope, _list_arg(ids, "ids"), commit)
 
+    @local_unsupported
     async def release(self, scope: Scope, ids: Sequence[str]) -> int:
         """Give the given `kept` items of the scope user back to the policies; the next flush
         with the step on decides them. Returns how many were released."""
@@ -75,6 +79,7 @@ class RetentionMemory:
         async with self._m._scoped_write(scope) as commit:
             return await _retention.release(self._m, scope, _list_arg(ids, "ids"), commit)
 
+    @local_unsupported
     async def clear(self, scope: Scope) -> int:
         """Remove every state but `kept` from the scope user's items, for instance after
         switching `retention.enabled` off, when the step no longer runs and leaves its states.

@@ -43,7 +43,11 @@ async def memory(store, config):
     return m
 
 
-async def test_aggregate_values(memory):
+@pytest.mark.parametrize("page_size", [1, 128])
+async def test_aggregate_values(memory, monkeypatch, page_size):
+    from neo4j_agent_memory.namespaces import aggregates
+
+    monkeypatch.setattr(aggregates, "_PAGE_SIZE", page_size)
     m = memory
     stats = await m.runs.stats(A)
     assert stats == await m.runs.stats(W, agent_id="a")

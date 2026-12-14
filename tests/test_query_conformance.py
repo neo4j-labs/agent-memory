@@ -13,8 +13,6 @@ compares every deterministic read's rows between Neo4j and Relate.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from conftest import open_neo4j
@@ -22,7 +20,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import setup
 from neo4j_agent_memory.stores import RelateStore
 from support.fulltext import bound
-from support.query_catalog import QUERY_NAMES, SAMPLES, built_queries, parameters
+from support.query_catalog import FORBIDDEN, QUERY_NAMES, SAMPLES, built_queries, parameters
 from support.query_run import T0, is_read, run_all
 
 def test_queries_are_discovered():
@@ -34,19 +32,6 @@ def test_every_parameter_has_a_sample_value():
     missing = {name: sorted(parameters(getattr(Q, name)) - SAMPLES.keys()) for name in QUERY_NAMES}
     missing = {name: params for name, params in missing.items() if params}
     assert not missing, f"add sample values to SAMPLES for: {missing}"
-
-
-FORBIDDEN = {
-    "APOC": re.compile(r"\bapoc\.", re.I),
-    "elementId": re.compile(r"\belementId\s*\(", re.I),
-    "CALL IN TRANSACTIONS": re.compile(r"\bIN\s+TRANSACTIONS\b", re.I),
-    "db.index procedures (use SEARCH)": re.compile(r"\bdb\.index\.", re.I),
-    "unbounded variable-length path": re.compile(r"\*\s*\]|\*\s*\d*\s*\.\.\s*\]"),
-    # A quantifier is written straight after the group's parenthesis; the
-    # query module writes arithmetic with spaces (`coalesce(x, 0) + 1`).
-    "unbounded quantified path": re.compile(r"\)[+*]|\{\s*\d*\s*,\s*\}"),
-    "id() function": re.compile(r"(?<![.\w])id\s*\("),
-}
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, Sequence
 
+from neo4j_agent_memory._local_policy import local_read, local_unsupported
 from neo4j_agent_memory import keys
 from neo4j_agent_memory.errors import NotFoundError, VisibilityError
 from neo4j_agent_memory.models import RunSet, RunSetComparison, RunSetMetrics, RunSummary
@@ -53,6 +54,7 @@ class RunSetsMemory:
     def __init__(self, memory: Memory) -> None:
         self._m = memory
 
+    @local_unsupported
     async def create(
         self, scope: Scope, *, name: str, conversation_ids: Sequence[str], description: str | None = None,
         filter: str | None = None, held_out: bool = False, agent_id: str | None = None,
@@ -92,6 +94,7 @@ class RunSetsMemory:
                         row.get("filter"), row["heldOut"], tuple(c["id"] for c in runs), held, row["erasedMembers"])
         return result, runs
 
+    @local_read
     async def list(self, scope: Scope) -> list[RunSet]:
         """All sets in the caller's readable agent spaces."""
         agents = _readers(scope)
@@ -108,6 +111,7 @@ class RunSetsMemory:
             raise NotFoundError("run set not found")
         return await self._resolve(rows[0]["item"])
 
+    @local_read
     async def get(self, scope: Scope, run_set_id: str) -> RunSet:
         """Current surviving members and counts of members moved or erased."""
         return (await self._find(scope, run_set_id))[0]
@@ -132,12 +136,14 @@ class RunSetsMemory:
             item.held_elsewhere, item.erased_members,
         )
 
+    @local_read
     async def compare(self, scope: Scope, left_id: str, right_id: str) -> RunSetComparison:
         """Report both sides and right minus left. Undefined rates have no delta."""
         left = await self._metrics(scope, left_id)
         right = await self._metrics(scope, right_id)
         return RunSetComparison(left, right, _delta(left, right))
 
+    @local_read
     async def export(self, scope: Scope, run_set_id: str, path: str | os.PathLike[str]) -> int:
         """Create a private JSON Lines file, refusing existing paths and numbers-only reads."""
         item, runs = await self._members(scope, run_set_id, export=True)

@@ -68,12 +68,12 @@ class StructuralStep:
                 nodes += int((await memory._read(Q.STRUCT_NODE_COUNT[label], {"userId": user}))[0]["n"])
             if nodes > self.config.max_nodes:
                 run.notes.append(f"user {user}: {nodes:,} nodes, above structural.max_nodes")
-                if not await write_structure(memory, user, {}, [], config=config, size=size):
+                if not await write_structure(memory, user, {}, [], config=config, size=size, fence=run.lease_fence(user)):
                     return False
                 run.count("users_too_large")
                 return True
             vectors, edges = await compute(memory, user, self.config, self.features(memory))
-            if not await write_structure(memory, user, vectors, edges, config=config, size=size):
+            if not await write_structure(memory, user, vectors, edges, config=config, size=size, fence=run.lease_fence(user)):
                 return False
             run.count("vectors", len(vectors))
             run.count("neighbours", len(edges))
@@ -129,7 +129,7 @@ def _labelled(label: str) -> str:
 
 async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
                           edges: Sequence[tuple[str, str, str, str, float]], *, config: str = "given",
-                          size: int = 0) -> bool:
+                          size: int = 0, fence=None) -> bool:
     """One transaction for the user: the lock, the user's earlier edges deleted, the
     vectors set and the stale ones cleared, the edges created, and the record. Also the internal
     writer the readers' tests use on both backends. False when a whole-user forget won the race."""
@@ -150,4 +150,4 @@ async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple
         for start in range(0, len(rows), CHUNK):
             ops.append((Q.STRUCT_EDGES_WRITE[pair], {"userId": user, "rows": rows[start:start + CHUNK], "runHash": digest}))
     ops.append(analyse.record_op(memory, STRUCTURAL, user, config, size, digest))
-    return await memory._write_for_user(user, ops)
+    return bool(await memory._write_for_user(user, ops, fence=fence))

@@ -17,6 +17,60 @@ from typing import Any, Mapping
 
 from conftest import DIM, axis
 from neo4j_agent_memory import queries as Q
+from neo4j_agent_memory._scope_filter import CONVERSATION_FRAGMENT, USER_FRAGMENT, ConversationHalf, UserHalf
+
+FORBIDDEN = {
+    "APOC": re.compile(r"\bapoc\.", re.I),
+    "elementId": re.compile(r"\belementId\s*\(", re.I),
+    "CALL IN TRANSACTIONS": re.compile(r"\bIN\s+TRANSACTIONS\b", re.I),
+    "db.index procedures (use SEARCH)": re.compile(r"\bdb\.index\.", re.I),
+    "unbounded variable-length path": re.compile(r"\*\s*\]|\*\s*\d*\s*\.\.\s*\]"),
+    # A quantifier is written straight after the group's parenthesis; the
+    # query module writes arithmetic with spaces (`coalesce(x, 0) + 1`).
+    "unbounded quantified path": re.compile(r"\)[+*]|\{\s*\d*\s*,\s*\}"),
+    "id() function": re.compile(r"(?<![.\w])id\s*\("),
+}
+
+USER, SHARED = "user", "shared"
+
+# The pairs of statements `X_USER` and `X_SHARED` that hold the user half of the scope filter, of
+# which callers send the one that fits the scope (`queries.for_user`, `scope.shared`): each member
+# is planned in its own user shape only.
+SCOPE_PAIRS = ("ANCHORED_MESSAGES", "ANCHORED_STATEMENTS", "CONTEXT_ENTITY_STATEMENTS", "DELETE_MESSAGE_MENTION_COUNTS",
+               "FORGET_MENTION_COUNTS", "MENTION_COUNTS_WRITE", "PROPERTY_FACTS_OF_ENTITIES",
+               "RESOLVE_PROPERTY_CANDIDATES", "SPREAD_MESSAGE_LINKS", "SPREAD_STATEMENT_LINKS")
+_SENT_IN = {**{f"{stem}_USER": UserHalf.USER for stem in SCOPE_PAIRS},
+            **{f"{stem}_SHARED": UserHalf.SHARED for stem in SCOPE_PAIRS}}
+_LABELS = {UserHalf.USER: USER, UserHalf.SHARED: SHARED, ConversationHalf.ONE: "conversation",
+           ConversationHalf.ANY: "any conversation"}
+
+
+def _scope(user: UserHalf, conversation: ConversationHalf) -> dict[str, Any]:
+    """A shape's parameters. A half the statement does not hold (UNSENT) is sent as a user's or a
+    conversation's id all the same: statements written with an equality on them take them."""
+    return {"userId": None if user is UserHalf.SHARED else "u1",
+            "conversationId": None if conversation is ConversationHalf.ANY else "u1-c1"}
+
+
+def shapes(cypher: str, name: str = "") -> dict[str, dict[str, Any]]:
+    """Each shape of scope `cypher` is sent in that gives it its own text, by label, with the
+    scope's parameters: both user shapes when it holds the user half of the scope filter (only
+    its own for a member of a pair in SCOPE_PAIRS), both conversation shapes when it holds the
+    conversation half, and the one shape `as written` when it holds neither."""
+    if not USER_FRAGMENT.search(cypher):
+        users = [UserHalf.UNSENT]
+    elif name in _SENT_IN:
+        users = [_SENT_IN[name]]
+    else:
+        users = [UserHalf.USER, UserHalf.SHARED]
+    held = CONVERSATION_FRAGMENT.search(cypher)
+    conversations = [ConversationHalf.ONE, ConversationHalf.ANY] if held else [ConversationHalf.UNSENT]
+    out: dict[str, dict[str, Any]] = {}
+    for user in users:
+        for conversation in conversations:
+            label = "+".join(_LABELS[half] for half in (user, conversation) if half in _LABELS) or "as written"
+            out[label] = _scope(user, conversation)
+    return out
 
 SAMPLES = {
     "counterId": "outbox-counter",
@@ -119,6 +173,7 @@ SAMPLES = {
     "nextStatement": 0,
     "batchNodes": 1000,
     "after": None,
+    "afterWorkspace": "",
     "keys": ["m1"],
     # The write path's stage runner.
     "stage": "probe",

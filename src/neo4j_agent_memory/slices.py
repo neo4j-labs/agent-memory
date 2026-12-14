@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
-from neo4j_agent_memory._slice_format import SliceBudget, SliceInfo, read_info
+from neo4j_agent_memory._slice_format import read_info
+from neo4j_agent_memory.outbox import PushReport
 from neo4j_agent_memory.errors import ConfigError, LocalStoreError, ScopeError
+from neo4j_agent_memory.schema.sync_records import SLICE
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext
 
 if TYPE_CHECKING:
@@ -17,10 +21,43 @@ if TYPE_CHECKING:
 __all__ = ["SliceBudget", "SliceInfo", "apply", "read_info"]
 
 
+@dataclass(frozen=True, slots=True)
+class SliceBudget:
+    """Only workspace items and the links between them use this allowance."""
+
+    max_items: int
+    max_bytes: int
+
+    def __post_init__(self) -> None:
+        if not all(type(v) is int and v >= 0 for v in (self.max_items, self.max_bytes)):
+            raise ValueError("slice limits must be non-negative integers")
+
+
+@dataclass(frozen=True, slots=True)
+class SliceInfo:
+    """The scope and record counts of one complete slice."""
+
+    slice_id: str
+    agent_id: str
+    users: tuple[str, ...]
+    spaces: tuple[str, ...]
+    issued_at: datetime
+    expires_at: datetime
+    nodes: int
+    relationships: int
+    withdrawn: tuple[str, ...]
+    complete: bool
+    origin: str
+    tombstones: int
+    withdrawals: int
+    erasures: int
+    push_report: PushReport | None = None
+
+
 async def record(memory: Memory) -> dict | None:
     """Return the single local slice record, separate from the store's own origin."""
     rows = await memory.store.read(
-        "MATCH (p:PipelineMeta {workspaceId:''}) WHERE p.id STARTS WITH 'slice:' "
+        f"MATCH (p:PipelineMeta {{workspaceId:''}}) WHERE {SLICE.predicate('p')} "
         "RETURN properties(p) AS slice LIMIT 2", {})
     if len(rows) > 1:
         raise LocalStoreError("multiple local slice records")
@@ -38,11 +75,10 @@ async def pinned(memory: Memory) -> tuple[str, ...]:
         ids.update(link["pid"] for link in json.loads(row["links"]))
     # A local relationship can join two pulled nodes. Neither endpoint
     # then has a local node from which the first query can discover it.
-    links = await memory.store.read(
-        "MATCH (j:JournalEntry {op:'long_term.add_relationship'}) "
-        "WHERE j.state IN ['pending','rejected','blocked'] RETURN j.args AS args", {})
-    if links:
-        endpoints = {i for row in links for i in json.loads(row["args"]).get("references", {})}
+    from neo4j_agent_memory.journal import pending_relationship_endpoints
+
+    endpoints = await pending_relationship_endpoints(memory)
+    if endpoints:
         local = await memory.store.read(
             "UNWIND $ids AS id MATCH (e:Entity {id:id, syncState:'local'}) RETURN e.id AS id",
             {"ids": sorted(endpoints)})
@@ -93,25 +129,13 @@ class Slices:
                      users: Sequence[str] = (), budget: SliceBudget | None = None, pinned: Sequence[str] = (),
                      personal_vectors: bool = False, path: str | Path) -> SliceInfo:
         """Export on behalf of an authenticated agent using the caller's current grants."""
-        from neo4j_agent_memory._slice_export import _authorize, _ids
-        from neo4j_agent_memory.schema.manager import require_schema_record
-        from neo4j_agent_memory.spaces import _allows
+        from neo4j_agent_memory._slice_export import export
 
         if not isinstance(principal, Principal) or principal.kind != "agent" or principal.id != agent_id:
             raise ScopeError("the authenticated agent must match the requested slice")
-        origin = self._m.origin
-        context = SessionContext("export", "", agent_id, origin or "uninitialized", principal, tuple(grants))
-        named = _ids(users, "users")
-        if any(not _allows(context, "write", "user:" + user) for user in named):
-            raise ScopeError("requested user is outside the agent's authorized set")
-        if not origin:
-            # An interrupted upgrade also leaves origin unset. Grant checks
-            # still precede even the diagnostic schema read.
-            _authorize(context, named)
-            await require_schema_record(self._m.store)
-            raise LocalStoreError("setup is required before export")
-        return await self._m.session(context).slices.export(
-            users=named, budget=budget, pinned=pinned, personal_vectors=personal_vectors, path=path)
+        context = SessionContext("export", "", agent_id, self._m.origin or "uninitialized", principal, tuple(grants))
+        return await export(self._m, context, users=users, budget=budget, pinned=pinned,
+                            personal_vectors=personal_vectors, path=Path(path), programmatic=True)
 
     async def apply(self, path: str | Path, *, pinned: Sequence[str] | None = None) -> SliceInfo:
         return await apply(self._m, path, pinned=pinned)

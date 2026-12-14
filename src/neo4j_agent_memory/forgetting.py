@@ -52,12 +52,25 @@ async def forgotten(memory: Memory, refs: Iterable[Ref]) -> set[Ref]:
     return {(i, rev) for i, rev in requested if (i, None) in held or (i, rev) in held}
 
 
-async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
-    rows = await memory._read(
-        "UNWIND $ids AS id MATCH (j:PipelineMeta {id:id, workspaceId:''}) WHERE j.erasedAt IS NOT NULL "
-        "RETURN j.id AS id, j.erasedAt AS at", {"ids": ["forget:" + u for u in user_ids]},
+def erasure_id(user: str) -> str:
+    return "forget:" + user
+
+
+def erasure_op(user: str, at: datetime, reason: str) -> Op:
+    return ("MERGE (n:PipelineMeta {id:$id, workspaceId:''}) SET n.erasedAt=$at, n.erasureReason=$reason",
+            {"id": erasure_id(user), "at": at, "reason": reason})
+
+
+async def erasure_evidence(memory: Memory, user_ids: Iterable[str]) -> list[dict]:
+    return await memory._read(
+        "UNWIND $refs AS ref MATCH (j:PipelineMeta {id:ref.id, workspaceId:''}) "
+        "WHERE j.erasedAt IS NOT NULL RETURN ref.user AS user, j.erasureReason AS reason, j.erasedAt AS at",
+        {"refs": [dict(id=erasure_id(u), user=u) for u in user_ids]},
     )
-    return {r["id"][7:]: r["at"] for r in rows}
+
+
+async def erasures(memory: Memory, user_ids: Iterable[str]) -> dict[str, datetime]:
+    return {r["user"]: r["at"] for r in await erasure_evidence(memory, user_ids)}
 
 
 async def tombstones(memory: Memory, *, spaces: Iterable[str], since: datetime | None = None):
@@ -90,6 +103,16 @@ async def write_withdrawal(memory: Memory, *, identifier: str, rev: str, space: 
     await memory._write_metadata([await withdrawal_op(memory, identifier=identifier, rev=rev, space=space, by=by)])
 
 
+def tombstone_id(origin: str, identifier: str, rev: str | None) -> str:
+    return keys.derived_id("tombstone", origin, identifier, rev or "")
+
+
+def confirm_tombstone(origin: str, identifier: str, rev: str | None) -> Op:
+    """A confirmed deletion cannot be undone by discarding blocked work."""
+    return ("MATCH (t:Tombstone {id:$id}) REMOVE t.provisionalEntry",
+            {"id": tombstone_id(origin, identifier, rev)})
+
+
 def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str, at: datetime,
               by: str | None, by_kind: str | None) -> Op:
     rows = []
@@ -97,7 +120,7 @@ def record_op(records: Iterable[Mapping[str, Any]], *, origin: str, reason: str,
         identifier = item.get("identifier")
         if identifier:
             rev = item.get("revision")
-            rows.append({"tombstoneId": keys.derived_id("tombstone", origin, identifier, rev or ""),
+            rows.append({"tombstoneId": tombstone_id(origin, identifier, rev),
                          "identifier": identifier, "space": item["space"], "rev": rev})
     return (
         Q.TOMBSTONE_RECORD,

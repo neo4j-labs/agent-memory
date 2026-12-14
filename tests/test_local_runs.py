@@ -3,7 +3,7 @@
 import pytest
 
 from neo4j_agent_memory import Grant, NotFoundError, Scope, ScopeError, engine
-from test_outbox_push import RUN, pair
+from support.sync_cases import RUN, pair
 from test_write_outcome import judge
 from write_fakes import ScriptedLLM, ent, extract_reply, item, items_reply, targets
 

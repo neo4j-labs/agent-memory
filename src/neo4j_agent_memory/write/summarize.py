@@ -27,7 +27,7 @@ import hashlib
 import weakref
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, AsyncIterator, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -194,7 +194,7 @@ class SummarizeStage:
 
     # --- A unit: one conversation's observations and its reflection ---------------------
 
-    async def _stretches(self, run: Any, unit: Any, after: tuple[int, str] | None) -> list[_Stretch]:
+    async def _stretches(self, run: Any, unit: Any, after: tuple[int, str] | None) -> AsyncIterator[_Stretch]:
         from neo4j_agent_memory.write.runner import _pending  # one page reader for every stage
 
         memory, conversation = run.memory, unit.conversation
@@ -209,12 +209,12 @@ class SummarizeStage:
                                                               "beforeId": page[0].id, "limit": self.windows.overlap})
                 lead = [WindowMessage.from_row(row) for row in rows]
         builder = WindowBuilder(self.name, conversation, self.windows, lead, base)
-        out: list[_Stretch] = []
         from neo4j_agent_memory.write.runner import PAGE
 
         while page:
             for message in page:
-                out.extend(_Stretch(w, False) for w in builder.add(message))
+                for window in builder.add(message):
+                    yield _Stretch(window, False)
             if len(page) < PAGE:
                 break
             page = await _pending(memory, conversation.id, (page[-1].index, page[-1].id))
@@ -222,54 +222,47 @@ class SummarizeStage:
             "MATCH (c:Conversation {id: $conversationId}) WHERE c.summarizeRequestedAt IS NOT NULL RETURN c.id AS id",
             {"conversationId": conversation.id},
         )
-        out.extend(_Stretch(w, not close) for w in builder.finish())
-        return out
+        for window in builder.finish():
+            yield _Stretch(window, not close)
 
     async def resolve_unit(self, run: Any, unit: Any, after: tuple[int, str] | None, through: tuple[int, str]) -> Any:
         memory, config, conversation = run.memory, self.config, unit.conversation
-        stretches = await self._stretches(run, unit, after)
         existing = {row["id"]: row for row in await memory._read(Q.CONVERSATION_OBSERVATIONS, {"conversationId": conversation.id})}
         memo = _EMPTY.setdefault(memory, set())
-        expected = {self._observation_id(conversation.id, s) for s in stretches}
+        expected: set[str] = set()
         work: list[tuple[_Stretch, str]] = []
-        for stretch in stretches:
-            targets = len(stretch.window.target_ids)
-            if not targets or (stretch.open and targets < config.min_open_targets):
-                continue
-            oid = self._observation_id(conversation.id, stretch)
-            known = existing.get(oid)
-            if known is not None and (known.get("sourceMsgIds") or [None])[-1] == stretch.window.last.id:
-                continue  # written before and not grown since
-            if stretch.open and (oid, stretch.window.last.id, self.prompt) in memo:
-                continue  # judged empty before, in this process, and not grown since
-            work.append((stretch, oid))
-        replies = await asyncio.gather(*(self._ask(run, self.prompts["observe"], "Messages:\n\n" + s.window.render())
-                                         for s, _ in work), return_exceptions=True)
-        for reply in replies:
-            if isinstance(reply, BaseException):
-                raise reply
-        texts = [self._kept(run, reply) for reply in replies]  # type: ignore[arg-type]
-        vectors = await run.embed(texts)
-        now = memory._now()
         written: list[dict[str, Any]] = []
         deleted: list[str] = []
-        for (stretch, oid), text, vector in zip(work, texts, vectors):
-            w = stretch.window
-            if not text:
-                if oid in existing:
-                    deleted.append(oid)
-                if stretch.open:
-                    memo.add((oid, w.last.id, self.prompt))
+        last_closed = None
+        has_open = False
+        async for stretch in self._stretches(run, unit, after):
+            window = stretch.window
+            oid = self._observation_id(conversation.id, stretch)
+            expected.add(oid)
+            if stretch.open:
+                has_open = True
+            else:
+                last_closed = window.last
+            targets = len(window.target_ids)
+            if not targets or (stretch.open and targets < config.min_open_targets):
                 continue
-            written.append({**mint("summarize", self.prompt, run.model), "id": oid, "props": {
-                "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
-                "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
-                "embedding": vector}})
+            known = existing.get(oid)
+            if known is not None and (known.get("sourceMsgIds") or [None])[-1] == window.last.id:
+                continue
+            if stretch.open and (oid, window.last.id, self.prompt) in memo:
+                continue
+            work.append((stretch, oid))
+            if len(work) == memory.config.flush.batch_windows:
+                await self._observe(run, work, existing, memo, written, deleted)
+                work.clear()
+        if work:
+            await self._observe(run, work, existing, memo, written, deleted)
+        now = memory._now()
         if after is None:  # from the start, stale core observations of other stretches go
             deleted += [i for i, row in existing.items() if row.get("startIndex") is not None and i not in expected
                         and i not in deleted]
         ops: list[tuple[str, dict[str, Any]]] = []
-        if memory.config.agents.enabled and stretches and not stretches[-1].open:
+        if memory.config.agents.enabled and expected and not has_open:
             ops.append(("MATCH (c:Conversation {id: $conversationId}) REMOVE c.summarizeRequestedAt",
                         {"conversationId": conversation.id}))
         if deleted:
@@ -297,14 +290,34 @@ class SummarizeStage:
         run.count("observations", len(written))
         if reflection_ops:
             run.count("reflections")
-        closed = [s for s in stretches if not s.open]
-        has_open = any(s.open for s in stretches)
         if not has_open:
             return None  # every pending message is in a closed stretch: the cursor goes to the end
-        if closed:
-            last = closed[-1].window.last
-            return (last.index, last.id)
+        if last_closed is not None:
+            return last_closed.index, last_closed.id
         return True if ops else False
+
+    async def _observe(self, run, work, existing, memo, written, deleted) -> None:
+        replies = await asyncio.gather(*(self._ask(run, self.prompts["observe"], "Messages:\n\n" + stretch.window.render())
+                                         for stretch, _ in work), return_exceptions=True)
+        for reply in replies:
+            if isinstance(reply, BaseException):
+                raise reply
+        texts = [self._kept(run, reply) for reply in replies]
+        for (stretch, oid), text, vector in zip(work, texts, await run.embed(texts)):
+            if text:
+                written.append(self._observation(run, stretch, oid, text, vector))
+            else:
+                if oid in existing:
+                    deleted.append(oid)
+                if stretch.open:
+                    memo.add((oid, stretch.window.last.id, self.prompt))
+
+    def _observation(self, run, stretch: _Stretch, oid: str, text: str, vector) -> dict:
+        window = stretch.window
+        return {**mint("summarize", self.prompt, run.model), "id": oid, "props": {
+            "content": text, "sourceMsgIds": [m.id for m in window.messages], "startIndex": window.first.index,
+            "endIndex": window.last.index, "startTime": window.first.created_at, "endTime": window.last.created_at,
+            "embedding": vector}}
 
     def _observation_id(self, conversation_id: str, stretch: _Stretch) -> str:
         return derived_id("observation", self.prompt, conversation_id, stretch.id_part)
@@ -354,21 +367,17 @@ class SummarizeStage:
         params = {**scope.params(), "conversationId": found[0]["conversationId"]}
         conversation = ConversationRef.from_row((await run.memory._read(Q.STAGE_CONVERSATION, params))[0])
         unit = Unit(conversation, WindowMessage("", None, "", "", None), WindowMessage("", None, "", "", None), 0)
-        stretches = await self._stretches(run, unit, None)
         wanted = set(message_ids)
         memory = run.memory
-        chosen = [s for s in stretches if wanted & {m.id for m in s.window.messages} and s.window.target_ids]
+        chosen = [s async for s in self._stretches(run, unit, None)
+                  if wanted & {m.id for m in s.window.messages} and s.window.target_ids]
         replies = [self._kept(run, await self._ask(run, self.prompts["observe"], "Messages:\n\n" + s.window.render()))
                    for s in chosen]
         vectors = await run.embed(replies)
         written = []
         for s, text, vector in zip(chosen, replies, vectors):
             if text:
-                w = s.window
-                written.append({**mint("summarize", self.prompt, run.model), "id": self._observation_id(conversation.id, s), "props": {
-                    "content": text, "sourceMsgIds": [m.id for m in w.messages], "startIndex": w.first.index,
-                    "endIndex": w.last.index, "startTime": w.first.created_at, "endTime": w.last.created_at,
-                    "embedding": vector}})
+                written.append(self._observation(run, s, self._observation_id(conversation.id, s), text, vector))
         if memory.config.agents.enabled and written:
             from neo4j_agent_memory.write.contributions import agent_of
 
@@ -409,11 +418,7 @@ class SummarizeStage:
                 else:
                     prior = await memory._read(Q.AGENT_REFLECTIONS, {"space": space})
                     plan = await self._plan(run, space, {r["id"]: r for r in prior}, starts=starts)
-                    if run.budget is None:
-                        await self._apply(run, plan)
-                    else:
-                        with run.budget.leases.sources(owners):
-                            await self._apply(run, plan)
+                    await self._apply(run, plan, lease_sources=owners)
             return
         reflections = selection.query(Q.USER_REFLECTIONS, Q.USER_REFLECTIONS_IN_SCOPE)
         stored = {row["userId"] for row in await memory._read(reflections, selection.params())}
@@ -516,7 +521,7 @@ class SummarizeStage:
         for (rid, _, _, _), reply in zip(jobs, replies):
             into[rid]["text"] = self._kept(run, reply)  # type: ignore[arg-type]
 
-    async def _apply(self, run: Any, plan: Mapping[str, Any]) -> None:
+    async def _apply(self, run: Any, plan: Mapping[str, Any], *, lease_sources: tuple[str, ...] = ()) -> None:
         """One user's writes in one batch. An empty summary is written with its inputKey too, so the
         same input is not summarised again."""
         memory = run.memory
@@ -546,7 +551,7 @@ class SummarizeStage:
                     (Q.USER_REFLECTION_GROUNDED_IN_OBSERVATIONS, grounded)]
         if plan["delete"]:
             ops.append((Q.USER_REFLECTIONS_DELETE, {"reflectionIds": list(plan["delete"])}))
-        if ops and not await run.write_for_user(plan["user"], ops):
+        if ops and not await run.write_for_user(plan["user"], ops, sources=lease_sources):
             return
         for reflection in plan["write"]:
             run.count(f"{reflection['kind']}_reflections")
