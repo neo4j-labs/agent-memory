@@ -477,7 +477,7 @@ async def test_retrievals_survive_a_lost_commit_only_when_the_user_remains(store
     successor = FlushLeases(peer)
     write = memory._write_for_user
 
-    async def interrupt(user, ops):
+    async def interrupt(user, ops, **kwargs):
         nonlocal now
         # The pending reads are already in this transaction's proposed counts.
         assert user == "u1" and not memory._retrievals
@@ -488,7 +488,7 @@ async def test_retrievals_survive_a_lost_commit_only_when_the_user_remains(store
             await memory.context("walrus", Scope(user))
         else:
             await peer.forget(Scope(user))
-        return await write(user, ops)
+        return await write(user, ops, **kwargs)
 
     try:
         with monkeypatch.context() as patch:

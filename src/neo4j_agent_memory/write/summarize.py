@@ -225,38 +225,53 @@ class SummarizeStage:
         for window in builder.finish():
             yield _Stretch(window, not close)
 
+    async def _stretch_batches(self, run, unit, after) -> AsyncIterator[list[_Stretch]]:
+        batch: list[_Stretch] = []
+        async for stretch in self._stretches(run, unit, after):
+            batch.append(stretch)
+            if len(batch) == run.memory.config.flush.batch_windows:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+
     async def resolve_unit(self, run: Any, unit: Any, after: tuple[int, str] | None, through: tuple[int, str]) -> Any:
         memory, config, conversation = run.memory, self.config, unit.conversation
+        batches = self._stretch_batches(run, unit, after)
+        first = await anext(batches, None)
         existing = {row["id"]: row for row in await memory._read(Q.CONVERSATION_OBSERVATIONS, {"conversationId": conversation.id})}
         memo = _EMPTY.setdefault(memory, set())
         expected: set[str] = set()
-        work: list[tuple[_Stretch, str]] = []
         written: list[dict[str, Any]] = []
         deleted: list[str] = []
         last_closed = None
         has_open = False
-        async for stretch in self._stretches(run, unit, after):
-            window = stretch.window
-            oid = self._observation_id(conversation.id, stretch)
-            expected.add(oid)
-            if stretch.open:
-                has_open = True
-            else:
-                last_closed = window.last
-            targets = len(window.target_ids)
-            if not targets or (stretch.open and targets < config.min_open_targets):
-                continue
-            known = existing.get(oid)
-            if known is not None and (known.get("sourceMsgIds") or [None])[-1] == window.last.id:
-                continue
-            if stretch.open and (oid, window.last.id, self.prompt) in memo:
-                continue
-            work.append((stretch, oid))
-            if len(work) == memory.config.flush.batch_windows:
-                await self._observe(run, work, existing, memo, written, deleted)
-                work.clear()
-        if work:
-            await self._observe(run, work, existing, memo, written, deleted)
+        batch = first
+        try:
+            while batch is not None:
+                work: list[tuple[_Stretch, str]] = []
+                for stretch in batch:
+                    window = stretch.window
+                    oid = self._observation_id(conversation.id, stretch)
+                    expected.add(oid)
+                    if stretch.open:
+                        has_open = True
+                    else:
+                        last_closed = window.last
+                    targets = len(window.target_ids)
+                    if not targets or (stretch.open and targets < config.min_open_targets):
+                        continue
+                    known = existing.get(oid)
+                    if known is not None and (known.get("sourceMsgIds") or [None])[-1] == window.last.id:
+                        continue
+                    if stretch.open and (oid, window.last.id, self.prompt) in memo:
+                        continue
+                    work.append((stretch, oid))
+                if work:
+                    await self._observe(run, work, existing, memo, written, deleted)
+                batch = await anext(batches, None)
+        finally:
+            await batches.aclose()
         now = memory._now()
         if after is None:  # from the start, stale core observations of other stretches go
             deleted += [i for i, row in existing.items() if row.get("startIndex") is not None and i not in expected

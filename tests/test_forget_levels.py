@@ -176,12 +176,12 @@ async def test_delayed_agent_period_cannot_restore_erased_inputs(store, config, 
     paused, resume = asyncio.Event(), asyncio.Event()
     candidate = []
 
-    async def delay(user, ops):
+    async def delay(user, ops, **kwargs):
         if user == "agent:a" and any(q == Q.USER_REFLECTION_WRITE for q, _ in ops):
             candidate.extend(p["props"] for q, p in ops if q == Q.USER_REFLECTION_WRITE)
             paused.set()
             await resume.wait()
-        return await write(user, ops)
+        return await write(user, ops, **kwargs)
 
     monkeypatch.setattr(worker, "_write_for_user", delay)
     flush = asyncio.create_task(worker.flush())

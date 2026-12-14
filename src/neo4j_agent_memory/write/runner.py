@@ -689,7 +689,7 @@ async def _unit_pass(run: StageRun, failed_call: set[str], pass_state: _PassStat
             return worked
         try:
             with run.user_work(scope.user_id), run.evidence.window() as fresh:
-                done = await stage.resolve_unit(run.for_conversation(conversation.id), unit, state.position, end)
+                done = await stage.resolve_unit(run.for_conversation(conversation), unit, state.position, end)
         except UserForgotten:
             run.drop("the user is being forgotten")
             continue
@@ -786,7 +786,7 @@ async def run_stage(memory: Memory, stage: str | WindowStage, scope: Scope, mess
                     output = await chosen.run(run, window)
                     ops = list(await chosen.write(run, window, output))
                     if ops:
-                        written = await run.write_for_user(scope.user_id, ops, n=len(wanted))
+                        written = bool(await run.write_for_user(scope.user_id, ops, n=len(wanted)))
         except UserForgotten:
             run.drop("the user is being forgotten", len(wanted))
             return run.report()

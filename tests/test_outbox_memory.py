@@ -240,3 +240,47 @@ async def test_blocking_by_trace_survives_request_boundaries_and_partial_retry(p
     await local.outbox.retry([start.id, complete.id])
     assert (await local.outbox.push(remote)).applied == 2
     assert await server.store.read("MATCH (t:ReasoningTrace) RETURN t.outcome AS result", {}) == [{"result": "done"}]
+
+
+async def test_expired_cache_retains_trace_dependencies_across_delivery_pages(pair, monkeypatch):
+    from neo4j_agent_memory.remote import Ack
+
+    local, _, remote = pair
+    info = await local.slices.pull(remote, users=["sam"])
+    local.config = local.config.with_values({"outbox.batch": 1})
+    trace = await local.reasoning.start_trace(RUN, "check")
+    step = await local.reasoning.add_step(RUN, trace.id)
+    await local.reasoning.complete_trace(RUN, trace.id, outcome="done")
+    await local.reasoning.record_tool_call(Scope("sam", agent_id="desk"), step.id, "check", {})
+    monkeypatch.setattr(local, "_clock", lambda: info.expires_at + timedelta(seconds=1))
+    delivered = []
+
+    async def push(batch):
+        [entry] = batch
+        delivered.append(entry.op)
+        if entry.op == "reasoning.complete_trace":
+            return [Ack(entry.id, "rejected", "invalid")]
+        return [Ack(entry.id, "applied")]
+
+    monkeypatch.setattr(remote, "push", push)
+    report = await local.outbox.push(remote)
+    assert (report.applied, report.rejected, report.blocked) == (2, 1, 1)
+    assert delivered == ["reasoning.start_trace", "reasoning.add_step", "reasoning.complete_trace"]
+    assert not await local.store.read("MATCH (s:AgentStep) RETURN s.id", {})
+
+
+async def test_oversized_entry_does_not_prevent_delivery_of_its_valid_prefix(pair, monkeypatch):
+    from neo4j_agent_memory import RemoteError, outbox
+    from neo4j_agent_memory.remote import journal_json
+
+    local, server, remote = pair
+    await local.slices.pull(remote, users=["sam"])
+    await local.short_term.add_message(RUN, "user", "First")
+    await local.short_term.add_message(RUN, "user", "Second" * 100)
+    first, second = await entries(local, ["pending"])
+    monkeypatch.setattr(outbox, "MAX_REQUEST_BYTES", len(journal_json(first)) + 2)
+    with pytest.raises(RemoteError) as exc:
+        await local.outbox.push(remote)
+    assert exc.value.status == 413
+    assert [e.id for e in await entries(local, ["pending"])] == [second.id]
+    assert [m.content for m in (await server.short_term.get_conversation(RUN)).messages] == ["First"]

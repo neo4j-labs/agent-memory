@@ -74,6 +74,23 @@ async def test_oversized_requests_are_rejected_before_replay(store, config, tmp_
     assert not await memory.store.read("MATCH (p:PipelineMeta) WHERE p.id STARTS WITH 'replay:' RETURN p.id", {})
 
 
+async def test_failed_replay_still_audits_request_users(store, config, tmp_path, monkeypatch, caplog):
+    memory = await server(store, config)
+    app = create_app(memory, _file(tmp_path))
+
+    async def fail(*args):
+        raise RuntimeError("injected store failure")
+
+    monkeypatch.setattr("neo4j_agent_memory._replay._one", fail)
+    caplog.set_level(logging.INFO, logger="neo4j_agent_memory.reference_server")
+    data = [_entry().to_dict(), {**_entry(2).to_dict(), "scope": {"user_id": "lee"}}]
+    transport = httpx.ASGITransport(app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url=URL, headers=AUTH) as client:
+        assert (await client.post("/v1/journal", json=data)).status_code == 500
+    [audit] = [json.loads(row.message) for row in caplog.records if row.name == "neo4j_agent_memory.reference_server"]
+    assert audit["entries"] == 2 and audit["users"] == ["lee", "sam"]
+
+
 async def test_meta_binding_and_only_three_routes(store, config, tmp_path):
     memory = await server(store, config)
     app = create_app(memory, _file(tmp_path))

@@ -495,6 +495,14 @@ async def _dispatch(memory, session, fn, entry, args, previous, receipt):
         _PENDING.reset(token)
 
 
+def _envelope(raw):
+    data = raw.to_dict() if isinstance(raw, JournalOperation) else raw
+    try:
+        return data, JournalOperation.from_dict(data)
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return data, None
+
+
 async def replay(memory, principal, grants, entries, *, team_id=None, audit_users: set[str] | None = None):
     from neo4j_agent_memory.errors import ConfigError, QuotaError
     from neo4j_agent_memory.remote import Ack
@@ -508,15 +516,18 @@ async def replay(memory, principal, grants, entries, *, team_id=None, audit_user
     replies = []
     blocked = set()
     async with memory._serial("replay"):
-        batch = [raw.to_dict() if isinstance(raw, JournalOperation) else raw for raw in entries]
+        batch = [_envelope(raw) for raw in entries]
+        if audit_users is not None:
+            audit_users.update(user for _, entry in batch if entry is not None
+                               and isinstance(user := entry.scope.get("user_id"), str) and user)
         users = {g.space for g in grants if g.permission == "write"}
         traces = await _step_traces(memory, [
-            row for row in batch if isinstance(row, dict) and isinstance(scope := row.get("scope"), dict)
+            row for row, _ in batch if isinstance(row, dict) and isinstance(scope := row.get("scope"), dict)
             and not scope.keys() - _SCOPE_FIELDS and scope.get("agent_id") == principal.id
             and scope.get("team_id") in (None, team_id) and scope.get("workspace_id") is None
             and _space_id(scope.get("user_id")) and ("user:*" in users or "user:" + scope["user_id"] in users)
         ], principal.id)
-        for data in batch:
+        for data, entry in batch:
             if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
                 raise ValueError("a journal entry needs an id to acknowledge")
             # Even a malformed envelope can identify a dependent conversation.
@@ -524,14 +535,6 @@ async def replay(memory, principal, grants, entries, *, team_id=None, audit_user
             dependencies = _dependencies(scope if isinstance(scope, dict) else {},
                                          args if isinstance(args, dict) else {}, traces)
             reason = None
-            try:
-                entry = JournalOperation.from_dict(data)
-            except (TypeError, ValueError, KeyError, OverflowError):
-                entry = None
-            if entry is not None and audit_users is not None:
-                user = entry.scope.get("user_id")
-                if isinstance(user, str) and user:
-                    audit_users.add(user)
             if dependencies & blocked:
                 blocked.update(dependencies)
                 replies.append(Ack(data["id"], "blocked", "blocked"))

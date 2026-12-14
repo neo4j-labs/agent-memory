@@ -191,7 +191,7 @@ class StageRun:
             self.drop("the user is being forgotten", n)
         return outcome
 
-    def for_conversation(self, conversation: str):
+    def for_conversation(self, conversation: ConversationRef):
         return _ConversationRun(self, conversation)
 
     def report(self) -> StageReport:
@@ -204,7 +204,7 @@ class StageRun:
 class _ConversationRun:
     """A unit stage's write view carries the conversation that was claimed."""
 
-    def __init__(self, run: StageRun, conversation: str):
+    def __init__(self, run: StageRun, conversation: ConversationRef):
         self._run = run
         self._conversation = conversation
 
@@ -212,4 +212,6 @@ class _ConversationRun:
         return getattr(self._run, name)
 
     async def write_for_user(self, user_id, ops, **kwargs):
-        return await self._run.write_for_user(user_id, ops, conversation=self._conversation, **kwargs)
+        # Resolution can write shared entities while processing a user-owned run.
+        return await self._run.write_for_user(self._conversation.user_id or "", ops,
+                                              conversation=self._conversation.id, **kwargs)

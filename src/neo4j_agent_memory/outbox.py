@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import ChainMap
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -51,18 +52,32 @@ async def entries(memory: Memory, states: Sequence[str]) -> list[JournalEntry]:
     return [JournalEntry._stored(r["entry"]) for r in rows]
 
 
-async def _entry_pages(memory: Memory, states: Sequence[str], size: int):
+async def _entry_pages(memory: Memory, states: Sequence[str], size: int, *, operation: str | None = None):
     after = 0
     while True:
         rows = await memory._read(
             "MATCH (j:JournalEntry) WHERE j.state IN $states AND j.seq > $after "
+            "AND ($operation IS NULL OR j.op = $operation) "
             "RETURN properties(j) AS entry ORDER BY j.seq LIMIT $size",
-            {"states": list(states), "after": after, "size": size},
+            {"states": list(states), "after": after, "size": size, "operation": operation},
         )
         if not rows:
             return
         after = rows[-1]["entry"]["seq"]
         yield rows
+
+
+async def _journal_step_parents(memory: Memory, size: int) -> dict[str, str]:
+    """Keep step identities across pages, even after expiry removed their local nodes."""
+    parents = {}
+    for states in (("pending",), ("rejected", "blocked")):
+        async for page in _entry_pages(memory, states, size, operation="reasoning.add_step"):
+            for row in page:
+                args = json.loads(row["entry"]["args"])
+                step, trace = args.get("step_id"), args.get("trace_id")
+                if isinstance(step, str) and step and isinstance(trace, str) and trace:
+                    parents[step] = trace
+    return parents
 
 
 async def _pending_batches(memory: Memory, size: int):
@@ -72,11 +87,11 @@ async def _pending_batches(memory: Memory, size: int):
             props = row["entry"]
             entry = JournalEntry._stored(props)
             encoded_size = len(journal_json(entry))
-            if encoded_size + 2 > MAX_REQUEST_BYTES:
-                raise RemoteError("A journal entry exceeds the request byte limit", status=413)
-            if length + encoded_size + bool(batch) > MAX_REQUEST_BYTES:
+            if batch and length + encoded_size + 1 > MAX_REQUEST_BYTES:
                 yield batch, uncertain
                 batch, uncertain, length = [], set(), 2
+            if encoded_size + 2 > MAX_REQUEST_BYTES:
+                raise RemoteError("A journal entry exceeds the request byte limit", status=413)
             length += encoded_size + bool(batch)
             batch.append(entry)
             if props.get("deliveryUncertain"):
@@ -84,7 +99,7 @@ async def _pending_batches(memory: Memory, size: int):
         yield batch, uncertain
 
 
-def _dependencies(scope: dict, args: dict, traces: dict) -> set[tuple[str, str]]:
+def _dependencies(scope: dict, args: dict, traces: Mapping[str, str]) -> set[tuple[str, str]]:
     """Conversation and trace are independent chains. A tool call names only its step."""
     keys = {"conversation": scope.get("conversation_id"), "trace": args.get("trace_id")}
     if isinstance(step := args.get("step_id"), str):
@@ -343,15 +358,16 @@ class Outbox:
             if not source or peer.origin != source["origin"] or peer.agent_id != source["agent"]:
                 raise ScopeError("remote does not match the local slice")
 
+            step_parents = await _journal_step_parents(memory, size)
             blocked: dict[tuple[str, str], int] = {}
 
-            def block(entry: JournalEntry, traces: dict[str, str]) -> None:
+            def block(entry: JournalEntry, traces: Mapping[str, str]) -> None:
                 for key in _dependencies(entry.scope, entry.args, traces):
                     blocked[key] = min(entry.seq, blocked.get(key, entry.seq))
 
             async for page in _entry_pages(memory, ["rejected", "blocked"], size):
                 failed_before = [JournalEntry._stored(row["entry"]) for row in page]
-                traces = await _step_traces(memory, [e.to_dict() for e in failed_before], peer.agent_id)
+                traces = ChainMap(await _step_traces(memory, [e.to_dict() for e in failed_before], peer.agent_id), step_parents)
                 for failure in failed_before:
                     block(failure, traces)
             totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
@@ -359,7 +375,7 @@ class Outbox:
             next_batch = first
             while next_batch is not None:
                 batch, uncertain = next_batch
-                traces = await _step_traces(memory, [e.to_dict() for e in batch], peer.agent_id)
+                traces = ChainMap(await _step_traces(memory, [e.to_dict() for e in batch], peer.agent_id), step_parents)
                 deferred = set()
                 for entry in batch:
                     if any(blocked.get(k, entry.seq) < entry.seq for k in _dependencies(entry.scope, entry.args, traces)):

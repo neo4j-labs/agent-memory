@@ -149,8 +149,12 @@ async def _push(memory: Memory, token: _Token, data: Any, audit: dict[str, Any])
                 return _error(400, "Journal entries must be in increasing sequence order")
             previous = seq
     users: set[str] = set()
-    acks = await replay(memory, token.principal, token.grants, data, team_id=token.team, audit_users=users)
-    audit.update(entries=len(data), users=sorted(users), acks=dict(Counter(ack.result for ack in acks)))
+    audit["entries"] = len(data)
+    try:
+        acks = await replay(memory, token.principal, token.grants, data, team_id=token.team, audit_users=users)
+    finally:
+        audit["users"] = sorted(users)
+    audit["acks"] = dict(Counter(ack.result for ack in acks))
     return JSONResponse([ack.to_dict() for ack in acks])
 
 
