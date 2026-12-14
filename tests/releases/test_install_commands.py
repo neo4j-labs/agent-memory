@@ -17,8 +17,22 @@ HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
         "pip install --index-url https://example.org/simple#mirror neo4j-agent-memory{pin}",
         'pip install -i "https://example.org/?a=1&b=2#mirror" "neo4j-agent-memory{pin}"',
         "uvx --index https://example.org/simple#mirror --from=neo4j-agent-memory{pin} tool",
+        'pip install "neo4j-agent-memory[nams]"{pin}',
+        'uvx --from="neo4j-agent-memory[mcp]"{pin} tool',
+        'pip install "neo4j-agent-memory"{pin}',
+        "uvx --from neo4j-'agent-memory''{pin}' tool",
     ],
-    ids=["python-quiet", "pip-timeout", "fragment", "quoted-fragment", "uvx-fragment"],
+    ids=[
+        "python-quiet",
+        "pip-timeout",
+        "fragment",
+        "quoted-fragment",
+        "uvx-fragment",
+        "pip-quoted-extras",
+        "uvx-quoted-extras",
+        "pip-quoted-name",
+        "uvx-split-name",
+    ],
 )
 def test_current_install(command):
     stale = CURRENT + command.format(pin="==0.7.0")

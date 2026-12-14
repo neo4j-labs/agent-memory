@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 from collections.abc import Callable, Iterator
 from itertools import groupby
@@ -118,22 +119,28 @@ def pin_readme(text: str, version: str) -> str:
     """Update current instructions only. Require an install example and exact pins."""
     has_install = False
 
-    def replace(match: re.Match) -> str:
+    def replace(match: re.Match, source: str | None = None) -> str:
         if not re.fullmatch("==" + VERSION, match["pin"]):
             raise ValueError(f"Expected an exact README-pypi.md pin in {match[0]!r}")
-        return match[0].removesuffix(match["pin"]) + f"=={version}"
+        # Replace only the literal version in the original spelling of the word.
+        prefix, old, suffix = (source or match[0]).rpartition(match["pin"][2:])
+        if not old or suffix.strip("\"'"):
+            raise ValueError(f"Expected a literal README-pypi.md version in {source!r}")
+        return prefix + version + suffix
 
     def update(line: str) -> str:
         nonlocal has_install
         line = RELEASE_PIN.sub(replace, line)
         # Work from the end so changes in version length never shift later offsets.
         for start, end in reversed(list(_install_arguments(line))):
-            if start < end and line[start] in {"'", '"'} and line[end - 1] == line[start]:
-                start += 1
-                end -= 1
-            if match := REQUIREMENT.fullmatch(line, start, end):
+            source = line[start:end]
+            if source in {"", "'", '"'}:
+                continue
+            # Adjacent quoted and unquoted segments form one shell argument.
+            (word,) = shlex.split(source)
+            if match := REQUIREMENT.fullmatch(word):
                 has_install = True
-                line = line[:start] + replace(match) + line[end:]
+                line = line[:start] + replace(match, source) + line[end:]
         return line
 
     result = rewrite_current(text, update)
