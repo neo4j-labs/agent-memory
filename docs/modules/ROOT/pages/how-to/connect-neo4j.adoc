@@ -105,6 +105,7 @@ Some off-by-default features run graph algorithms with the Graph Data Science (G
 They are the configuration values `communities.enabled`, `structural.enabled`, `link_prediction.enabled`, `betweenness.enabled`, `resolve.structure`, `resolve.clusters`, `resolve.node_similarity`, `salience.enabled` with a PageRank or ArticleRank method, `path_embeddings.enabled` with the random-walk method, `learn.grouping = "gds"`, `reconcile.candidates = "knn"` and `context.pagerank_leg`.
 Switch one on over a database without GDS and the call that would use it, `flush()`, `learn()` or `context()`, raises a `ConfigError` that names the value, before it reads or writes anything.
 xref:how-to/graph-legs.adoc[] covers these features.
+The notebook `examples/02-one-agent-neo4j-gds.ipynb` in your checkout of the repository switches each of them on, one after another, against a database it creates its own driver for.
 
 To find out whether a database has GDS, call `gds.version()` in it:
 
