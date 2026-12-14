@@ -8,7 +8,9 @@ project's dedicated test container:
     NAM_TEST_NEO4J_PASSWORD  not-a-real-password
     NAM_TEST_NEO4J_DATABASE  neo4j
 
-The Neo4j database is wiped before every test. The Neo4j half is skipped only
+The Neo4j database is wiped before every test. A module whose behavior tests
+use a fixed schema can opt in to retaining that schema while clearing all data.
+The Neo4j half is skipped only
 when the server cannot be reached (connection refused, timed out, no route);
 a wrong password or any other error fails the test. With
 NAM_TEST_REQUIRE_NEO4J=1 an unreachable server fails the tests too, for CI.
@@ -18,11 +20,12 @@ Every Relate test gets a fresh store file.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from functools import cache
 
 import pytest
 
-from neo4j_agent_memory import EmbeddingConfig, MemoryConfig
+from neo4j_agent_memory import EmbeddingConfig, MemoryConfig, setup
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 
 DIM = 8
@@ -58,29 +61,79 @@ def neo4j_unreachable() -> str | None:
     return probe_neo4j(NEO4J_URI, NEO4J_AUTH)
 
 
+_CLEAR_GRAPH = "MATCH (n) DETACH DELETE n"
+
+
 async def wipe_neo4j(store: Neo4jStore) -> None:
-    await store.write("MATCH (n) DETACH DELETE n", {})
+    await store.write(_CLEAR_GRAPH, {})
     for row in await store.read("SHOW CONSTRAINTS YIELD name RETURN name", {}):
         await store.write(f"DROP CONSTRAINT `{row['name']}`", {})
     for row in await store.read("SHOW INDEXES YIELD name, type WHERE type <> 'LOOKUP' RETURN name", {}):
         await store.write(f"DROP INDEX `{row['name']}`", {})
 
 
-async def open_neo4j() -> Neo4jStore:
+_Neo4jSchema = tuple[list[dict], list[dict]]
+
+
+async def _neo4j_schema(store: Neo4jStore) -> _Neo4jSchema:
+    """Compare the definitions and readiness, including vector index options."""
+    indexes = await store.read(
+        "SHOW INDEXES YIELD name, type, state, createStatement WHERE type <> 'LOOKUP' "
+        "RETURN name, type, state, createStatement ORDER BY name",
+        {},
+    )
+    constraints = await store.read(
+        "SHOW CONSTRAINTS YIELD name, createStatement RETURN name, createStatement ORDER BY name", {},
+    )
+    return indexes, constraints
+
+
+async def open_neo4j(*, reuse_schema: _Neo4jSchema | None = None) -> Neo4jStore:
     reason = neo4j_unreachable()
     if reason and REQUIRE_NEO4J:
         pytest.fail(f"{reason} (NAM_TEST_REQUIRE_NEO4J is set)")
     if reason:
         pytest.skip(reason)
     backend = Neo4jStore.connect(NEO4J_URI, NEO4J_AUTH, NEO4J_DATABASE)
-    await wipe_neo4j(backend)
+    try:
+        if reuse_schema is not None and await _neo4j_schema(backend) == reuse_schema:
+            await backend.write(_CLEAR_GRAPH, {})
+        else:
+            await wipe_neo4j(backend)
+    except BaseException:
+        await backend.close()
+        raise
     return backend
 
 
+@dataclass
+class _RetainedNeo4jSchema:
+    snapshot: _Neo4jSchema | None = None
+
+    async def get(self, config: MemoryConfig) -> _Neo4jSchema:
+        if self.snapshot is None:
+            # Seed from a cold store so leftovers from other modules cannot become the baseline.
+            seed = await open_neo4j()
+            try:
+                await setup(seed, config)
+                self.snapshot = await _neo4j_schema(seed)
+            finally:
+                await seed.close()
+        return self.snapshot
+
+
+@pytest.fixture(scope="module")
+def _retained_neo4j_schema():
+    return _RetainedNeo4jSchema()
+
+
 @pytest.fixture(params=["neo4j", "relate"])
-async def store(request, tmp_path):
+async def store(request, tmp_path, _retained_neo4j_schema):
     if request.param == "neo4j":
-        backend = await open_neo4j()
+        schema = None
+        if request.node.get_closest_marker("reuse_store_schema"):
+            schema = await _retained_neo4j_schema.get(request.getfixturevalue("config"))
+        backend = await open_neo4j(reuse_schema=schema)
     else:
         backend = await RelateStore.open(tmp_path / "store.rl")
     try:
@@ -127,6 +180,11 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "own_cypher: the test sends Cypher of its own (a caller's, or a statement as "
                                        "a recording holds it) that holds scope fragment text, which the stores run "
                                        "as written")
+    config.addinivalue_line(
+        "markers",
+        "reuse_store_schema: behavior tests that always set up the fixed default test schema "
+        "and never alter DDL or create GDS projections",
+    )
 
 
 @pytest.fixture(autouse=True)
