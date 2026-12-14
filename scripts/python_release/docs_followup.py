@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import candidate, pypi
+from . import candidate, publish, pypi
 from .consumers import allowed_content, update_pins
 from .distributions import check_record
 from .evidence import PACKAGE, REPO, git
@@ -69,6 +69,61 @@ def protected(pr):
     )
 
 
+def remote_head(tag):
+    name = "heads/" + branch(tag)
+    refs = api("git/matching-refs/" + name)
+    return next((r["object"]["sha"] for r in refs if r["ref"] == "refs/" + name), None)
+
+
+def snapshot(pr):
+    return pr and {
+        "number": pr["number"],
+        "head": pr["head"]["sha"],
+        "body": pr["body"],
+        "title": pr.get("title"),
+    }
+
+
+def unchanged(pr, previous, head):
+    """Only the push may have changed the PR since the verified draft was prepared."""
+    if not previous or not pr:
+        return previous is None and pr is None
+    return snapshot(pr) == dict(previous, head=head) and not protected(
+        dict(pr, head={"sha": previous["head"]})
+    )
+
+
+def recover(record, head, pr):
+    # Only trust an immutable artifact from this repository's tagged publisher.
+    name = "docs-intent-" + head
+    matches = api("actions/artifacts?name=" + name)
+    if matches["total_count"] != 1:
+        return None
+    (item,) = matches["artifacts"]
+    if item["expired"]:
+        return None
+    run_id = item["workflow_run"]["id"]
+    run = api(f"actions/runs/{run_id}")
+    if (
+        run["path"] != publish.WORKFLOW
+        or run["event"] != "workflow_dispatch"
+        or run["head_branch"] != record["tag"]
+        or run["head_sha"] != record["sha"]
+        or not same_repository(run, int(os.environ["GITHUB_REPOSITORY_ID"]))
+    ):
+        return None
+    _, archive = publish.artifact(run_id, name)
+    with archive:
+        intent = json.loads(archive.read("intent.json"))
+    if (
+        intent["release"] == record
+        and intent["head"] == head
+        and unchanged(pr, intent["previous"], head)
+    ):
+        return intent
+    return None
+
+
 def summary(text):
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as out:
         print(text, file=out)
@@ -98,8 +153,14 @@ def prepare(directory):
     dist = directory / "dist"
     pypi.download_verified(version, record["files"], dist)
     pr = current_pr(tag)
-    if protected(pr):
-        summary(f"Preserved completed, closed or edited PR for {tag} — {pr['html_url']}")
+    head = remote_head(tag)
+    if protected(pr) or head != (pr and pr["head"]["sha"]):
+        intent = recover(record, head, pr) if head else None
+        if intent:
+            (directory / "intent.json").write_text(json.dumps(intent))
+            publish.output(base=git("rev-parse", "HEAD").strip(), resume="true")
+        else:
+            summary(f"Preserved existing PR or branch for {tag} — {pr['html_url'] if pr else head}")
         return
     if json.loads(Path(candidate.RECORD).read_text())["version"] != version:
         raise ValueError("main has moved to a different release")
@@ -114,12 +175,12 @@ def prepare(directory):
         "version": version,
         "evidence": evidence,
         "pins": {path: Path(path).read_text() for path in paths},
-        "pr": pr and {"head": pr["head"]["sha"], "body": pr["body"]},
+        "release": record,
+        "pr": snapshot(pr),
     }
     (directory / "context.json").write_text(json.dumps(context))
     (directory / "prompt.txt").write_text(PROMPT + json.dumps(evidence))
-    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
-        print("base=" + git("rev-parse", "HEAD").strip(), file=out)
+    publish.output(base=git("rev-parse", "HEAD").strip())
 
 
 def install(files):
@@ -315,8 +376,7 @@ def compose(context, edits, results):
     return "\n\n".join(report)
 
 
-def write_pr(context, edits, results):
-    tag = context["evidence"]["tag"]
+def plan_pr(context, edits, results):
     base = git("rev-parse", "HEAD").strip()
     body = compose(context, edits, results)
     head = git("rev-parse", "HEAD").strip()
@@ -324,25 +384,34 @@ def write_pr(context, edits, results):
     if head == base:
         summary("No verified changes. No PR created.")
         return
-    pr = current_pr(tag)
-    previous = context["pr"]
-    if (
-        protected(pr)
-        or bool(pr) != bool(previous)
-        or pr
-        and (pr["head"]["sha"] != previous["head"] or pr["body"] != previous["body"])
-    ):
-        summary("PR changed. Preserving reviewer work.")
-        return
+    pr = context["pr"]
     if pr:
         # A temporary service outage must never remove previously verified work.
         old = set(re.findall(r"(?m)^- `([a-z0-9-]+)` — ", pr["body"]))
         if not old <= set(re.findall(r"(?m)^- `([a-z0-9-]+)` — ", body)):
             summary("Preserved the previous PR with more verified changes.")
             return
-    ref = f"refs/heads/{branch(tag)}"
-    expected = previous["head"] if previous else ""
-    git("push", f"--force-with-lease={ref}:{expected}", "origin", f"HEAD:{ref}")
+    return {"head": head, "body": body, "release": context["release"], "previous": pr}
+
+
+def write_pr(intent, *, resume=False):
+    tag = intent["release"]["tag"]
+    head, previous, body = intent["head"], intent["previous"], intent["body"]
+    if not resume:
+        expected = previous["head"] if previous else ""
+        if git("rev-parse", "HEAD").strip() != head or not unchanged(
+            current_pr(tag), previous, expected
+        ):
+            summary("PR changed. Preserving reviewer work.")
+            return
+        ref = f"refs/heads/{branch(tag)}"
+        git("push", f"--force-with-lease={ref}:{expected}", "origin", f"HEAD:{ref}")
+    else:
+        summary(body)
+    pr = current_pr(tag)
+    if remote_head(tag) != head or not unchanged(pr, previous, head):
+        summary("PR or branch changed. Preserving reviewer work.")
+        return
     description = marker(head, body) + "\n" + body
     if pr:
         subprocess.run(
@@ -378,15 +447,21 @@ def main():
     if command == "prepare":
         prepare(directory)
         return
+    if command in ("write", "resume"):
+        write_pr(json.loads((directory / "intent.json").read_text()), resume=command == "resume")
+        return
     context = json.loads((directory / "context.json").read_text())
     if command == "pins":
         install(context["pins"])
     elif command == "verify":
         verify(directory, context, proposals(directory))
-    elif command == "write":
-        write_pr(
+    elif command == "plan":
+        intent = plan_pr(
             context, proposals(directory), json.loads((directory / "results.json").read_text())
         )
+        if intent:
+            (directory / "intent.json").write_text(json.dumps(intent))
+            publish.output(head=intent["head"])
     else:
         raise ValueError(command)
 

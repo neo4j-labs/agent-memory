@@ -2,8 +2,11 @@
 
 import json
 import shutil
+import sys
+import zipfile
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -42,6 +45,7 @@ def new_lesson():
             "",
             """import neo4j_agent_memory as sdk
 from pathlib import Path
+from types import SimpleNamespace
 assert "site-packages" in sdk.__file__
 assert sdk.__version__ == "0.9.0"
 print(sdk.__version__)
@@ -76,7 +80,14 @@ Expected output is 0.9.0
 
 
 @pytest.fixture
-def release(package, tmp_path, monkeypatch):
+def service():
+    return SimpleNamespace(
+        head=None, pushes=[], writes=[], fail=False, workflow=docs.publish.WORKFLOW
+    )
+
+
+@pytest.fixture
+def release(package, tmp_path, monkeypatch, service):
     directory = tmp_path / "followup"
     monkeypatch.chdir(package.root)
     git("init", "-q", "-b", "main")
@@ -102,11 +113,13 @@ def release(package, tmp_path, monkeypatch):
     )
     git("tag", TAG)
     shutil.copytree(package.root, tmp_path / "writer")
+    shutil.copytree(package.root, tmp_path / "fresh")
     for key, value in {
         "GITHUB_OUTPUT": tmp_path / "out",
         "GITHUB_STEP_SUMMARY": tmp_path / "summary",
         "GITHUB_REPOSITORY_ID": 1,
         "RELEASE_TAG": TAG,
+        "RUNNER_TEMP": tmp_path,
         "RELEASE_RUN": 123,
     }.items():
         monkeypatch.setenv(key, str(value))
@@ -123,9 +136,20 @@ def release(package, tmp_path, monkeypatch):
     prs = []
 
     def remote(path, data=None):
-        if path == "actions/runs/123":
+        if path == f"git/matching-refs/heads/docs/{TAG}":
+            sha = service.head or (prs and prs[0]["head"]["sha"])
+            return [{"ref": f"refs/heads/docs/{TAG}", "object": {"sha": sha}}] if sha else []
+        if path.startswith("actions/artifacts?name="):
+            items = []
+            if (
+                path.endswith("docs-intent-" + str(service.head))
+                and (tmp_path / "intent.zip").exists()
+            ):
+                items.append({"expired": False, "workflow_run": {"id": 789}})
+            return {"total_count": len(items), "artifacts": items}
+        if path in ("actions/runs/123", "actions/runs/789"):
             return {
-                "path": ".github/workflows/publish-python.yml",
+                "path": docs.publish.WORKFLOW if path.endswith("123") else service.workflow,
                 "event": "workflow_dispatch",
                 "head_branch": TAG,
                 "head_sha": head,
@@ -133,6 +157,9 @@ def release(package, tmp_path, monkeypatch):
                 "head_repository": {"id": 1},
             }
         if path == "pulls":
+            service.writes.append(("POST", data["body"]))
+            if service.fail:
+                raise RuntimeError("API failure")
             prs.append(data)
             return {"html_url": URL}
         assert path == f"pulls?base=main&head=neo4j-labs:docs/{TAG}&state=all"
@@ -145,11 +172,21 @@ def release(package, tmp_path, monkeypatch):
 
     def local_git(*args):
         if args[0] == "push":
-            assert args[1].startswith(f"--force-with-lease=refs/heads/docs/{TAG}:")
+            expected = prs[0]["head"]["sha"] if prs else ""
+            assert args[1] == f"--force-with-lease=refs/heads/docs/{TAG}:{expected}"
             assert args[-1] == f"HEAD:refs/heads/docs/{TAG}"
+            service.head = git("rev-parse", "HEAD").strip()
+            service.pushes.append(service.head)
+            if prs:
+                prs[0]["head"]["sha"] = service.head
             return ""
         return git(*args)
 
+    def artifact(run_id, name):
+        assert run_id == 789 and name == "docs-intent-" + service.head
+        return {}, zipfile.ZipFile(tmp_path / "intent.zip")
+
+    monkeypatch.setattr(docs.publish, "artifact", artifact)
     monkeypatch.setattr(docs, "git", local_git)
     monkeypatch.setattr(docs, "api", remote)
     monkeypatch.setattr(docs.pypi, "download_verified", verified)
@@ -168,7 +205,14 @@ def run(release, monkeypatch, proposals):
     docs.verify(directory, context, edits)
     results = json.loads((directory / "results.json").read_text())
     monkeypatch.chdir(directory.parent / "writer")
-    docs.write_pr(context, edits, results)
+    monkeypatch.setattr(sys, "argv", ["docs_followup", "plan"])
+    docs.main()
+    intent = directory / "intent.json"
+    if intent.exists():
+        with zipfile.ZipFile(directory.parent / "intent.zip", "w") as archive:
+            archive.write(intent, intent.name)
+        monkeypatch.setattr(sys, "argv", ["docs_followup", "write"])
+        docs.main()
     return prs, results
 
 
@@ -296,6 +340,114 @@ def test_refresh_unedited_pending_pr(release, monkeypatch):
     assert "New material" in patch[0][-1] and "## Pending" not in patch[0][-1]
 
 
+def interrupt(release, service, monkeypatch, update):
+    directory, prs = release
+    if update:
+        prs.append(pending())
+    original = docs.subprocess.run
+
+    def patch(command, *args, **kwargs):
+        if command[0] != "gh":
+            return original(command, *args, **kwargs)
+        assert "PATCH" in command and command[-3].endswith("/pulls/123")
+        description = command[-1].removeprefix("body=")
+        service.writes.append(("PATCH", description))
+        if service.fail:
+            raise RuntimeError("API failure")
+        prs[0]["body"] = description
+
+    monkeypatch.setattr(docs.subprocess, "run", patch)
+    service.fail = True
+    with pytest.raises(RuntimeError, match="API failure"):
+        run(release, monkeypatch, [new_lesson()])
+    service.fail = False
+    assert len(service.writes) == len(service.pushes) == 1
+    monkeypatch.chdir(directory.parent / "fresh")
+
+
+def retry(release, monkeypatch):
+    directory, _ = release
+    # A new runner sees only the publisher record, remote PR/ref and uploaded artifact.
+    record = (directory / "publisher/record.json").read_text()
+    shutil.rmtree(directory)
+    write(directory / "publisher/record.json", record)
+    docs.prepare(directory)
+    assert not (directory / "context.json").exists()
+    if (directory / "intent.json").exists():
+        monkeypatch.setattr(sys, "argv", ["docs_followup", "resume"])
+        docs.main()
+
+
+@pytest.mark.parametrize("update", [False, True], ids=["create", "update"])
+def test_resume_interrupted_pr(release, service, monkeypatch, update):
+    interrupt(release, service, monkeypatch, update)
+    retry(release, monkeypatch)
+    (pr,) = release[1]
+    if not update:
+        assert pr["head"] == docs.branch(TAG)
+        pr.update(number=123, state="open", head={"sha": service.head}, html_url=URL)
+    assert pr["draft"] and pr["head"]["sha"] == service.head
+    first, body = pr["body"].split("\n", 1)
+    assert first == docs.marker(service.head, body)
+    assert "New material" in body and "## Pending" not in body
+    retry(release, monkeypatch)
+    assert service.pushes == [service.head]
+    assert service.writes == [("PATCH" if update else "POST", pr["body"])] * 2
+    assert len(release[1]) == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["head", "body", "closed", "ready", "workflow", "release", "unknown"]
+)
+def test_preserve_changes_after_interruption(release, service, monkeypatch, change):
+    interrupt(release, service, monkeypatch, change != "unknown")
+    prs = release[1]
+    if change == "head":
+        service.head = prs[0]["head"]["sha"] = "b" * 40
+    elif change == "body":
+        prs[0]["body"] += "Reviewer notes"
+    elif change == "closed":
+        prs[0]["state"] = "closed"
+    elif change == "ready":
+        prs[0]["draft"] = False
+    elif change == "workflow":
+        service.workflow = "unrelated.yml"
+    elif change == "release":
+        path = release[0] / "intent.json"
+        intent = json.loads(path.read_text())
+        intent["release"]["run_id"] = "999"
+        with zipfile.ZipFile(path.parent.parent / "intent.zip", "w") as archive:
+            archive.writestr(path.name, json.dumps(intent))
+    else:
+        service.head = "c" * 40
+    retry(release, monkeypatch)
+    assert len(service.writes) == len(service.pushes) == 1
+
+
+def test_preserve_edit_between_recovery_and_write(release, service, monkeypatch):
+    interrupt(release, service, monkeypatch, True)
+    prepare = docs.prepare
+
+    def edit_after_prepare(directory):
+        prepare(directory)
+        assert (directory / "intent.json").exists()
+        release[1][0]["body"] += "Reviewer notes"
+
+    monkeypatch.setattr(docs, "prepare", edit_after_prepare)
+    retry(release, monkeypatch)
+    assert len(service.writes) == len(service.pushes) == 1
+
+
+def test_preserve_more_verified_work(release, service, monkeypatch):
+    pr = pending()
+    body = "- `repair` — Passed\n\n## Pending\n\nRetry"
+    pr["body"] = docs.marker(pr["head"]["sha"], body) + "\n" + body
+    release[1].append(pr)
+    run(release, monkeypatch, None)
+    assert not service.pushes and not service.writes
+    assert not (release[0] / "intent.json").exists()
+
+
 def test_wrong_release_fails_before_drafting(release, monkeypatch):
     monkeypatch.setenv("RELEASE_TAG", "python-v0.8.0")
     with pytest.raises(ValueError, match="mismatch"):
@@ -320,3 +472,12 @@ def test_workflow_isolates_credentials():
         assert ("OPENAI_API_KEY" in str(job)) == (name == "draft")
         assert ("write" in job["permissions"].values()) == (name == "write")
     assert "needs.verify.result == 'success'" in jobs["write"]["if"]
+    for job in ("draft", "verify"):
+        assert "needs.prepare.outputs.resume != 'true'" in jobs[job]["if"]
+    steps = jobs["write"]["steps"]
+    archive = next(s for s in steps if "docs-intent-" in str(s))
+    assert archive["with"]["if-no-files-found"] == "error"
+    assert steps.index(archive) < next(
+        i for i, s in enumerate(steps) if "docs_followup write" in str(s)
+    )
+    assert "docs_followup resume" in str(steps)

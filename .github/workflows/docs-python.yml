@@ -32,6 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       base: ${{ steps.start.outputs.base }}
+      resume: ${{ steps.start.outputs.resume }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,13 +57,14 @@ jobs:
         with:
           name: docs-source-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/followup/intent.json
             ${{ runner.temp }}/followup/context.json
             ${{ runner.temp }}/followup/prompt.txt
             ${{ runner.temp }}/followup/dist/*.whl
 
   draft:
     needs: prepare
-    if: needs.prepare.outputs.base != ''
+    if: needs.prepare.outputs.base != '' && needs.prepare.outputs.resume != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -97,7 +99,7 @@ jobs:
 
   verify:
     needs: [prepare, draft]
-    if: "!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.base != ''"
+    if: "!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.base != '' && needs.prepare.outputs.resume != 'true'"
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -126,7 +128,7 @@ jobs:
 
   write:
     needs: [prepare, draft, verify]
-    if: "!cancelled() && needs.verify.result == 'success'"
+    if: "!cancelled() && needs.prepare.result == 'success' && (needs.verify.result == 'success' || needs.prepare.outputs.resume == 'true')"
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -137,10 +139,25 @@ jobs:
           ref: ${{ needs.prepare.outputs.base }}
       - *source
       - *proposals
-      - uses: actions/download-artifact@v8
+      - if: needs.verify.result == 'success'
+        uses: actions/download-artifact@v8
         with:
           name: docs-checks-${{ github.run_attempt }}
           path: ${{ runner.temp }}/followup
-      - env:
+      - id: plan
+        if: needs.verify.result == 'success'
+        run: python3 -m scripts.python_release.docs_followup plan
+      - if: steps.plan.outputs.head != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-intent-${{ steps.plan.outputs.head }}
+          path: ${{ runner.temp }}/followup/intent.json
+          if-no-files-found: error
+      - if: steps.plan.outputs.head != ''
+        env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -m scripts.python_release.docs_followup write
+      - if: needs.prepare.outputs.resume == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.python_release.docs_followup resume
