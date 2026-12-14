@@ -89,7 +89,9 @@ def validate_version(version: str, tag: str, published: list[str]) -> None:
         raise ValueError("version must be newer and unpublished")
 
 
-def prepare(evidence: dict, draft: dict | None = None, version: str | None = None) -> dict:
+def prepare(
+    evidence: dict, draft: dict | None = None, version: str | None = None, *, redraft: bool = False
+) -> dict:
     """Run on a disposable checkout at the reviewed base, or refresh its release PR."""
     ensure_paths()
     base, tag = evidence["base_sha"], evidence["previous_tag"]
@@ -117,8 +119,17 @@ def prepare(evidence: dict, draft: dict | None = None, version: str | None = Non
         manual = old["manual"] or any(
             digest(read(p)) != old["sha256"][p] for p in (CHANGELOG, NOTES)
         )
-        if manual or (draft is None and base == old["base_sha"]):
-            body, highlights = old_body, old_notes.replace(old_tail, "").rstrip()
+        old_highlights = old_notes.replace(old_tail, "").rstrip()
+        if redraft and draft is None and old["draft"]:
+            # A failed new attempt uses the fallback for each unedited file.
+            if manual:
+                generated_body, generated_highlights = editorial.render("", old["draft"])
+                if old_body != generated_body:
+                    body = old_body
+                if old_highlights != generated_highlights:
+                    highlights = old_highlights
+        elif manual or (draft is None and base == old["base_sha"]):
+            body, highlights = old_body, old_highlights
             draft = old["draft"]
             if draft:
                 editorial.validate(draft, urls)
