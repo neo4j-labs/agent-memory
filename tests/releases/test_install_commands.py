@@ -1,0 +1,59 @@
+"""README install instructions must agree during preparation and package validation."""
+
+import pytest
+
+from scripts.python_release.distributions import check_metadata
+from scripts.python_release.evidence import pin_readme
+
+CURRENT = "pip install neo4j-agent-memory==0.9.1\n"
+HEADERS = "Name: neo4j-agent-memory\nVersion: 0.9.1\n\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -m pip --quiet install neo4j-agent-memory{pin}",
+        "pip --timeout 30 --quiet install -U 'neo4j-agent-memory[nams]{pin}'",
+        "pip install --index-url https://example.org/simple#mirror neo4j-agent-memory{pin}",
+        'pip install -i "https://example.org/?a=1&b=2#mirror" "neo4j-agent-memory{pin}"',
+        "uvx --index https://example.org/simple#mirror --from=neo4j-agent-memory{pin} tool",
+    ],
+    ids=["python-quiet", "pip-timeout", "fragment", "quoted-fragment", "uvx-fragment"],
+)
+def test_current_install(command):
+    stale = CURRENT + command.format(pin="==0.7.0")
+    with pytest.raises(ValueError, match="current install"):
+        check_metadata(HEADERS + stale, "0.9.1", stale)
+
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == CURRENT + command.format(pin="==0.9.1")
+    assert pin_readme(prepared, "0.9.1") == prepared
+    check_metadata(HEADERS + prepared, "0.9.1", prepared)
+
+    for pin in ("", ">=0.7.0", "==$VERSION"):
+        invalid = CURRENT + command.format(pin=pin)
+        with pytest.raises(ValueError, match="exact"):
+            pin_readme(invalid, "0.9.1")
+        with pytest.raises(ValueError, match="exact"):
+            check_metadata(HEADERS + invalid, "0.9.1", invalid)
+
+
+def test_preserve_install_text():
+    template = (
+        "> **Python release:** Use `neo4j-agent-memory=={version}` here.\n"
+        "Previously use `pip --quiet install neo4j-agent-memory==0.7.0`.\n"
+        "Use `python -m pip --log 'my log; file' install  \\\n"
+        '  "neo4j-agent-memory[nams]=={version}" other==0.7.0  '
+        "'neo4j-agent-memory=={version}'` here.\n"
+        "pip install neo4j-agent-memory=={version} # neo4j-agent-memory>=0.7.0\n"
+        "pip install other # pip install neo4j-agent-memory==0.7.0\n"
+    )
+    assert pin_readme(template.format(version="0.7.0"), "0.9.1") == template.format(version="0.9.1")
+
+
+def test_uvx_launched_arguments():
+    command = (
+        "uvx --quiet --python 3.12 --from='neo4j-agent-memory[mcp]=={version}' "
+        "tool --from neo4j-agent-memory==0.7.0 pip install neo4j-agent-memory\n"
+    )
+    assert pin_readme(command.format(version="0.7.0"), "0.9.1") == command.format(version="0.9.1")
