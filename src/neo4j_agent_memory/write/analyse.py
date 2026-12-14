@@ -29,11 +29,11 @@ import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
 from neo4j_agent_memory.write.llm import UserForgotten
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.errors import AnalyticsUnavailableError, ConfigError
 from neo4j_agent_memory.models import StageReport
 from neo4j_agent_memory.schema.v1 import ANALYSIS_ID_PREFIX
@@ -251,10 +251,17 @@ def is_current(record: Mapping[str, Any] | None, config: str, size: int, fractio
     return abs(size - record["runSize"]) < max(1, fraction * record["runSize"])
 
 
+class AnalysisResult(Enum):
+    COMMITTED = "committed"
+    PREPARED = "prepared"
+    SUPERSEDED = "superseded"
+    ERASED = "erased"
+
+
 async def each_user(run: StageRun, step: str, config: str, fraction: float,
-                    body: Callable[[str, int], Awaitable[bool | WriteOutcome]]) -> None:
+                    body: Callable[[str, int], Awaitable[AnalysisResult]]) -> None:
     """Run `body(user, size)` for every user that is not current, in `userId` order. The body
-    returns whether its work was written; False records a forget-winning drop, not a user run.
+    reports whether its work committed, prepared inputs, or was refused by the writer.
     One user's failure (a GDS timeout among them) is recorded and leaves it as it was; the others
     go on, and `flush()` raises `ProcessingError` at the end (ADR 0076)."""
     memory = run.memory
@@ -277,9 +284,7 @@ async def each_user(run: StageRun, step: str, config: str, fraction: float,
                 continue
             with run.user_work(user):
                 written = await body(user, sizes[user])
-            if not written:
-                if written is False:  # legacy direct writers do not report a reason
-                    run.drop("the user is being forgotten")
+            if written in (AnalysisResult.SUPERSEDED, AnalysisResult.ERASED):
                 continue
             run.windows += 1
             run.count("users_run")

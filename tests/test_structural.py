@@ -10,7 +10,7 @@ from conftest import DIM, axis
 from graph_seed import CONFIG, RecordingStore, entity, fact, say
 from neo4j_agent_memory import ConfigError, FlushResult, Memory, ProcessingError, Scope
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.write.structural import write_structure
+from support.analysis_seeds import write_structure
 
 ON = CONFIG.with_values({"structural.enabled": True, "structural.dimension": 16, "structural.neighbours": 3,
                          "structural.similarity_cutoff": 0.0})

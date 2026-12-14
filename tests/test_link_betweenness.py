@@ -10,9 +10,9 @@ from graph_seed import CONFIG, RecordingStore, entity, fact, say
 from neo4j_agent_memory import ConfigError, Memory, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.stores import RelateStore
-from neo4j_agent_memory.write.betweenness import write_betweenness
-from neo4j_agent_memory.write.entity_structure import write_neighbourhoods
-from neo4j_agent_memory.write.link_prediction import write_suggestions
+from support.analysis_seeds import write_betweenness
+from support.analysis_seeds import write_neighbourhoods
+from support.analysis_seeds import write_suggestions
 
 LINKS = CONFIG.with_values({"link_prediction.enabled": True, "link_prediction.similarity_cutoff": 0.5})
 BRIDGES = CONFIG.with_values({"betweenness.enabled": True})

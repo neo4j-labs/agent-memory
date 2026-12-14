@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence
 
-from neo4j_agent_memory._write_batch import RevisionEffect, WriteEffects, WrittenRecord
+from neo4j_agent_memory._write_batch import WriteEffects, WrittenRecord
 from neo4j_agent_memory._local_policy import (
     ArgumentTarget, GeneratedFields, local_read, local_unsupported, local_write,
 )
@@ -401,9 +401,11 @@ class ReasoningMemory:
                 if held:
                     candidate["identifier"] = held["identifier"]
             record = Q.PlacedDecision.RECORD if placed else Q.DECISION_RECORD
-            # A replay binds its local identity to this same candidate before
-            # commit. Read back the identifier that was actually written.
-            candidate.update(one, now=now, props=props)
+            from neo4j_agent_memory.revisions import write_candidate
+
+            candidate, revision = write_candidate(
+                self._m, "Decision", decision_id, {**candidate, **one, "now": now, "props": props}, props,
+            )
             ops: list[tuple[str, Mapping[str, Any]]] = [
                 *conversation,
                 (record, candidate),
@@ -420,7 +422,6 @@ class ReasoningMemory:
             if precedent is not None:
                 ops.append((Q.DECISION_EXPLICIT_PRECEDENT_WRITE, {**user, "id": decision_id, "precedentId": precedent}))
             try:
-                revision = RevisionEffect.from_candidate("Decision", decision_id, candidate, props)
                 await commit(ops, effects=WriteEffects(revision=revision))
             except Exception:
                 if placed and supplied_id:

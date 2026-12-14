@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import aclosing
 import hashlib
 import json
 import weakref
@@ -37,14 +38,15 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.config import SUMMARIZE_PROMPTS
 from neo4j_agent_memory.keys import derived_id, mint, new_id
 from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.write.cursors import Unit, UnitAdvance, UnitState
 from neo4j_agent_memory.write.llm import UserForgotten, parse, with_retries
 from neo4j_agent_memory._quote import cut, cut_at_sentence, indent_block
-from neo4j_agent_memory.write.windows import Window, WindowBuilder, WindowMessage, WindowSpec
+from neo4j_agent_memory.write import windows
+from neo4j_agent_memory.write.windows import Window, WindowBuilder, WindowMessage, WindowSpec, pending_page
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.config import SummarizeConfig
     from neo4j_agent_memory.memory import Memory
-    from neo4j_agent_memory.write.runner import Unit
     from neo4j_agent_memory.write.stage_run import StageRun
     from neo4j_agent_memory.write.windows import ConversationRef
 
@@ -99,6 +101,8 @@ Rules:
 PROMPT_SETS = {"summarize-v1": {"observe": OBSERVE_V1, "reflect": REFLECT_V1, "period": PERIOD_V1, "recurring": RECURRING_V1}}
 assert tuple(PROMPT_SETS) == SUMMARIZE_PROMPTS
 
+OBSERVATION_PAGE = 1000
+
 CORE_KINDS = ("period", "recurring")  # the user-level reflections this stage writes
 
 # Open stretches judged empty, per Memory object, so a later flush in the same
@@ -116,9 +120,16 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _add_input(digest, identifier: str, content: str | None) -> None:
+    digest.update(f"\x1f{identifier}\x1e{_sha(content or '')}".encode())
+
+
 def input_key(prompt: str, items: Sequence[tuple[str, str]]) -> str:
     """A hash of the prompt set and each (id, content) drawn from, in order."""
-    return _sha("\x1f".join([prompt, *(f"{i}\x1e{_sha(content or '')}" for i, content in items)]))
+    digest = hashlib.sha256(prompt.encode())
+    for identifier, content in items:
+        _add_input(digest, identifier, content)
+    return digest.hexdigest()
 
 
 def _shown(text: str | None, limit: int) -> str:
@@ -163,8 +174,11 @@ class _Progress:
     finalize: bool = False
     close_request: str | None = None
 
+    skip_reflection: bool = False
+
     def encode(self) -> str:
-        return json.dumps(dict(generation=self.generation, finalize=self.finalize, close_request=self.close_request))
+        return json.dumps(dict(generation=self.generation, finalize=self.finalize,
+                               close_request=self.close_request, skip_reflection=self.skip_reflection))
 
 
 async def _placement(memory: Memory, conversation: ConversationRef) -> dict:
@@ -180,7 +194,7 @@ async def _close_request(memory: Memory, conversation: str) -> datetime | None:
     if not memory.config.agents.enabled:
         return None
     rows = await memory._read(
-        "MATCH (c:Conversation {id:$id}) RETURN c.summarizeRequestedAt AS requested", {"id": conversation},
+        Q.SUMMARY_CLOSE_REQUEST, {"id": conversation},
     )
     return rows[0]["requested"] if rows else None
 
@@ -230,10 +244,9 @@ class SummarizeStage:
     async def _stretches(self, run: StageRun, conversation: ConversationRef,
                          after: tuple[int, str] | None, through: tuple[int, str],
                          *, after_count: int = 0, closing: bool = False) -> AsyncIterator[_Stretch]:
-        from neo4j_agent_memory.write.runner import PAGE, _pending
 
         memory = run.memory
-        page = await _pending(memory, conversation.id, after, through)
+        page = await pending_page(memory, conversation.id, after, through)
         lead: list[WindowMessage] = []
         if after is not None and page and self.windows.overlap:
             rows = await memory._read(Q.MESSAGES_BEFORE, {"conversationId": conversation.id, "beforeIndex": page[0].index,
@@ -244,9 +257,9 @@ class SummarizeStage:
             for message in page:
                 for window in builder.add(message):
                     yield _Stretch(window, False)
-            if len(page) < PAGE:
+            if len(page) < windows.MESSAGE_PAGE:
                 break
-            page = await _pending(memory, conversation.id, (page[-1].index, page[-1].id), through)
+            page = await pending_page(memory, conversation.id, (page[-1].index, page[-1].id), through)
         for window in builder.finish():
             yield _Stretch(window, not closing)
 
@@ -265,10 +278,6 @@ class SummarizeStage:
 
     async def resolve_unit(self, run: StageRun, unit: Unit, after: tuple[int, str] | None,
                            through: tuple[int, str]) -> bool:
-        from contextlib import aclosing
-        from neo4j_agent_memory.write.runner import UnitProgress
-
-        assert unit.commit is not None
         memory, conversation = run.memory, unit.conversation
         progress = _Progress(**json.loads(unit.state)) if unit.state else _Progress(new_id() if after is None else None)
         placement = await _placement(memory, conversation)
@@ -311,12 +320,11 @@ class SummarizeStage:
                     count = last.through_count
                 if following is None:
                     open_stretch = batch[-1].open
-                    if not open_stretch:
-                        position = through
-                        count = unit.through_count
                     close_request = request.isoformat() if request is not None and not open_stretch else None
                     progress = _Progress(progress.generation, finalize=True, close_request=close_request)
-                if not await unit.commit(ops, UnitProgress(position, progress.encode(), count)):
+                checkpoint = (UnitAdvance(position, count, progress.encode()) if count is not None else
+                              UnitState(progress.encode()))
+                if not await unit.commit(ops, checkpoint):
                     return changed
                 memo.update(empty)
                 run.count("observations", len(written))
@@ -325,6 +333,15 @@ class SummarizeStage:
 
         finished = await self._finish_conversation(run, unit, position, progress, placement)
         return changed or finished
+
+    @staticmethod
+    def abandon_progress(unit: Unit, state: str) -> UnitState | UnitAdvance:
+        progress = _Progress(**json.loads(state))
+        cleanup = _Progress(progress.generation, finalize=True, close_request=progress.close_request,
+                            skip_reflection=True).encode()
+        if progress.finalize:
+            return UnitState(cleanup)
+        return UnitAdvance((unit.last.index, unit.last.id), unit.through_count, cleanup)
 
     def _needs_summary(self, stretch: _Stretch, oid: str, existing: dict, memo: set) -> bool:
         targets = len(stretch.window.target_ids)
@@ -370,55 +387,49 @@ class SummarizeStage:
     async def _finish_conversation(self, run: StageRun, unit: Unit, position: tuple[int, str] | None,
                                    progress: _Progress, placement: dict, *,
                                    unchanged_open: list[str] | None = None) -> bool:
-        from neo4j_agent_memory.write.runner import PAGE, UnitProgress
-
-        assert unit.commit is not None
         memory, cid = run.memory, unit.conversation.id
-        pending = UnitProgress(position, progress.encode())
+
+        async def commit(ops, *, finished=False):
+            if unchanged_open is not None:
+                return not ops or await run.write_in_scope(run.scope(unit.conversation), ops)
+            return await unit.commit(ops, UnitState(None if finished else progress.encode()))
+
         after = None
         changed = False
         if progress.generation or unchanged_open:
-            while True:
+            while run.checkpoint():
                 rows = await memory._read(Q.OBSERVATION_SWEEP_PAGE, {
-                    "conversationId": cid, "generation": progress.generation, "after": after, "limit": PAGE,
+                    "conversationId": cid, "generation": progress.generation, "after": after, "limit": OBSERVATION_PAGE,
                     "expected": unchanged_open or [],
                 })
                 if not rows:
                     break
                 ids = [row["id"] for row in rows]
                 ops = self._observation_ops(run, cid, [], ids)
-                outcome = (await unit.commit(ops, pending) if unchanged_open is None else
-                           await run.write_in_scope(run.scope(unit.conversation), ops))
-                if not outcome:
+                if not await commit(ops):
                     return changed
                 after = ids[-1]
                 changed = True
+            else:
+                return changed
 
         ops = []
         if progress.close_request is not None and position is not None:
             ops.append((
-                "MATCH (c:Conversation {id:$id}) "
-                "WHERE c.summarizeRequestedAt.epochSeconds=$request.epochSeconds "
-                "AND c.summarizeRequestedAt.nanosecond=$request.nanosecond "
-                "AND NOT EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
-                "WHERE m.index > $idx OR (m.index=$idx AND m.id>$last) } REMOVE c.summarizeRequestedAt",
+                Q.SUMMARY_COMPLETE_REQUEST,
                 {"id": cid, "request": datetime.fromisoformat(progress.close_request), "idx": position[0], "last": position[1]},
             ))
         reflection = []
-        if "conversation" in self.config.levels:
+        if progress.skip_reflection:
+            ops.append((Q.REFLECTION_DROP_STALE, {"conversationId": cid}))
+        elif "conversation" in self.config.levels:
             reflection = await self._reflection(run, cid)
             if reflection is None:  # the observation batches used the remaining budget
                 return changed
             if reflection:
                 reflection[0][1]["props"].update(placement)
                 ops.extend(reflection)
-        if unchanged_open is not None:
-            if not ops:
-                return changed
-            outcome = await run.write_in_scope(run.scope(unit.conversation), ops)
-        else:
-            outcome = await unit.commit(ops, UnitProgress(position))
-        if not outcome:
+        if not await commit(ops, finished=True):
             return changed
         if reflection:
             run.count("reflections")
@@ -436,40 +447,38 @@ class SummarizeStage:
 
     async def _reflection(self, run: StageRun, conversation_id: str) -> list[tuple[str, dict]] | None:
         """Page the input and retain only the observation texts used in the prompt."""
-        from neo4j_agent_memory.write.runner import PAGE
-
         config = self.config
-        live = await run.memory._read(Q.CONVERSATION_LIVE_REFLECTIONS, {"conversationId": conversation_id})
+        live = await run.memory._read(Q.REFLECTION_INPUT_STATE, {"conversationId": conversation_id})
         earlier = live[0] if live and live[0].get("content") else None
-        covered = earlier.get("sourceObsIds") or [] if earlier else []
-        previous = set(covered)
         last_covered = None
         shown = deque(maxlen=config.reflect_max_inputs)
-        ids = []
+        count = 0
         digest = hashlib.sha256(self.prompt.encode())
         start = end = None
         after_index = after_id = None
-        while True:
+        while run.checkpoint():
             page = await run.memory._read(Q.REFLECTION_OBSERVATIONS_PAGE, {
-                "conversationId": conversation_id, "afterIndex": after_index, "afterId": after_id, "limit": PAGE,
+                "conversationId": conversation_id, "afterIndex": after_index, "afterId": after_id,
+                "limit": OBSERVATION_PAGE, "previousReflection": earlier["id"] if earlier else None,
             })
             if not page:
                 break
             for row in page:
-                oid = row["id"]
-                ids.append(oid)
-                digest.update(f"\x1f{oid}\x1e{_sha(row['content'])}".encode())
+                count += 1
+                _add_input(digest, row["id"], row["content"])
                 if row["startTime"] is not None and (start is None or row["startTime"] < start):
                     start = row["startTime"]
                 if row["endTime"] is not None and (end is None or row["endTime"] > end):
                     end = row["endTime"]
-                if covered and oid == covered[-1]:
+                if row["lastCovered"]:
                     last_covered = row
-                elif oid not in previous:
+                elif not row["covered"]:
                     shown.append(row)
             after_index, after_id = page[-1]["position"], page[-1]["id"]
+        else:
+            return None
         key = digest.hexdigest()
-        if len(ids) < config.reflect_min_observations or any(row.get("inputKey") == key for row in live):
+        if count < config.reflect_min_observations or any(row.get("inputKey") == key for row in live):
             return []
         if not run.checkpoint():
             return None
@@ -482,11 +491,11 @@ class SummarizeStage:
             return []
         vector = (await run.embed([text]))[0]
         rid = derived_id("reflection", "conversation", self.prompt, conversation_id, key)
-        props = {"content": text, "sourceObsIds": ids, "embedding": vector, "inputKey": key,
+        props = {"content": text, "embedding": vector, "inputKey": key,
                  "startTime": start, "endTime": end}
         params = {**mint("summarize", self.prompt, run.model), "conversationId": conversation_id,
                   "reflectionId": rid, "props": props, "now": run.memory._now()}
-        return [(Q.REFLECTION_WRITE, params), (Q.REFLECTIONS_SUPERSEDE, params)]
+        return [(Q.REFLECTION_WRITE, params), (Q.REFLECTION_SET_OBSERVATIONS, params), (Q.REFLECTIONS_SUPERSEDE, params)]
 
     async def resolve_messages(self, run: Any, scope: Scope, message_ids: Sequence[str]) -> None:
         """For `run_stage`: the stretches that hold these messages, formed from the conversation's

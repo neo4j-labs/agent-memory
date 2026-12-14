@@ -8,7 +8,7 @@ from __future__ import annotations
 from graph_seed import CONFIG, RecordingStore
 from neo4j_agent_memory import Memory, Scope
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory.write.structural import write_structure
+from support.analysis_seeds import write_structure
 from test_path_embeddings import Embedder, graph
 from support.recording_forget import bounded_forget_statement
 

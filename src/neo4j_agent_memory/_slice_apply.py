@@ -334,14 +334,13 @@ class _HeldLink:
     target: _Endpoint
     kind: str
     props: dict
-    deferred: dict | None = None
 
     @classmethod
-    def from_local(cls, row: dict, outgoing: bool) -> _HeldLink:
+    def from_local(cls, row: dict, outgoing: bool) -> _LocalLink:
         local = _Endpoint((Q.primary_label(row["source"]), row["lid"]), local=True)
         held = _Endpoint((Q.primary_label(row["target"]), row["pid"]), row["identifier"], row.get("space"), row["rev"])
         source, target = (local, held) if outgoing else (held, local)
-        return cls(source, target, row["kind"], row["props"], dict(row, outgoing=outgoing))
+        return _LocalLink(source, target, row["kind"], row["props"], local.key, dict(row, outgoing=outgoing))
 
     @classmethod
     def between_held_entities(cls, row: dict) -> _HeldLink:
@@ -349,12 +348,11 @@ class _HeldLink:
         target = _Endpoint(("Entity", row["target"]), row["dst"], row["dstSpace"])
         return cls(source, target, row["type"], row["props"])
 
-    @property
-    def owner(self) -> _NodeKey | None:
-        for endpoint in (self.source, self.target):
-            if endpoint.local:
-                return endpoint.key
-        return None
+
+@dataclass(frozen=True)
+class _LocalLink(_HeldLink):
+    owner: _NodeKey
+    deferred: dict
 
 
 async def _held_links(memory, local, accepted, *, relationships: bool):
@@ -403,8 +401,7 @@ async def _preserve_links(memory, records, nodes, retired, local, lost, journal:
     restore = {}
     pending = defaultdict(list)
     async for link in _held_links(memory, local, accepted, relationships=journal.has_relationships):
-        owner = link.owner
-        if owner in lost or link.props.get("journalId") in journal.discard:
+        if (isinstance(link, _LocalLink) and link.owner in lost) or link.props.get("journalId") in journal.discard:
             continue
         a, b = resolve(link.source), resolve(link.target)
         if isinstance(a, tuple) and isinstance(b, tuple):
@@ -415,13 +412,13 @@ async def _preserve_links(memory, records, nodes, retired, local, lost, journal:
                 props = dict(props, id=keys.relationship_id(a[1], link.kind, props.get("predicate"), b[1]))
             if props.get("id") not in authoritative:
                 restore[a, b, link.kind, props.get("id")] = dict(source=a[1], target=b[1], type=link.kind, props=props)
-        elif owner is not None:
+        elif isinstance(link, _LocalLink):
             if _Unmatched.INVALIDATED in (a, b):
-                label, key = owner
+                label, key = link.owner
                 ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) "
                             "SET n.priorSpace=coalesce(n.priorSpace,n.space), n.space='quarantine:'", {"key": key}))
             else:
-                pending[owner].append(link.deferred)
+                pending[link.owner].append(link.deferred)
     for (label, key), rows in pending.items():
         ops.append((f"MATCH (n:{label} {{{Q.snapshot_key(label)}:$key}}) SET n.pendingLinks=$links",
                     {"key": key, "links": encoded(rows).decode()}))

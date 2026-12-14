@@ -148,6 +148,11 @@ class RelateStore:
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         await self._write_guarded((), ops)
 
+    async def write_guarded(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
+                            ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Check each guard and commit the batch in the same transaction."""
+        await self._write_guarded(guards, ops)
+
     async def _write_guarded(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
                              ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         self._refuse_if_read_only()

@@ -17,7 +17,7 @@ SCHEMA_RECORD = {"id": v1.META_ID, "workspaceId": META_WORKSPACE}
 REPLACED = {"idx_conversation_id", "idx_message_id", "idx_reasoningtrace_id", "idx_agentstep_id", "idx_toolcall_id",
             "idx_observation_id", "idx_reflection_id", "idx_skill_id", "idx_skillversion_id", "idx_distillationrun_id",
             "idx_tool_toolname"}
-KEY_CONSTRAINTS = {"conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
+KEY_CONSTRAINTS = {"write_guard_abort_key", "conversation_id", "message_id", "reasoningtrace_id", "agentstep_id", "toolcall_id", "observation_id",
                    "reflection_id", "skill_id", "skillversion_id", "skillstep_id", "skillcomponent_id",
                    "distillationrun_id", "community_id", "entitypath_id", "tool_toolname", "alias_id"}
 KEY_CONSTRAINTS |= {"journalentry_id", "proposal_id", "verdict_id", "runset_id", "includes_id", "ontology_id", "ontologyrevision_id"}

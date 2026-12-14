@@ -134,22 +134,34 @@ class JournalRequestLimit(ValueError):
     """The encoded journal does not fit in a single transport request."""
 
 
-class JournalRequest:
-    """Account for the wire framing while collecting an ordered request."""
+class JournalSize:
+    """Account for an ordered journal array without retaining its encoded entries."""
 
     def __init__(self) -> None:
-        self._parts: list[bytes] = []
+        self._count = 0
         self._size = 2  # array brackets
 
-    def append(self, operation: JournalOperation) -> None:
-        if len(self._parts) >= MAX_JOURNAL_ENTRIES:
+    def append(self, operation: JournalOperation) -> bytes:
+        if self._count >= MAX_JOURNAL_ENTRIES:
             raise JournalRequestLimit("too many journal entries in one request")
         part = journal_json(operation)
-        size = self._size + len(part) + bool(self._parts)
+        size = self._size + len(part) + bool(self._count)
         if size > MAX_REQUEST_BYTES:
             raise JournalRequestLimit("journal request exceeds the byte limit")
         self._size = size
-        self._parts.append(part)
+        self._count += 1
+        return part
+
+
+class JournalRequest:
+    """Encode an ordered request using the planner's framing and limits."""
+
+    def __init__(self) -> None:
+        self._size = JournalSize()
+        self._parts: list[bytes] = []
+
+    def append(self, operation: JournalOperation) -> None:
+        self._parts.append(self._size.append(operation))
 
     def encode(self) -> bytes:
         return b"[" + b",".join(self._parts) + b"]"

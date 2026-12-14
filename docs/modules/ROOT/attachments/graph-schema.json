@@ -907,14 +907,14 @@
         {
           "name": "eraseRequestedAt",
           "type": "ZONED DATETIME",
-          "present": "while an erasure with explicit requester or reason is pending",
+          "present": "while a whole-partition erasure is pending",
           "always": false,
           "about": "Time of the original erasure request."
         },
         {
           "name": "eraseRequestedReason",
           "type": "STRING",
-          "present": "while an erasure with explicit requester or reason is pending",
+          "present": "while a whole-partition erasure is pending",
           "always": false,
           "about": "The original reason code carried into recovery."
         },
@@ -5534,6 +5534,23 @@
           "about": "Previous promotion needed to restore a team item."
         }
       ]
+    },
+    {
+      "name": "WriteGuardAbort",
+      "about": "An internal label used to abort a write when a transaction guard refuses it.",
+      "written": "A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.",
+      "writtenByLibrary": true,
+      "writtenByDefault": false,
+      "extends": null,
+      "properties": [
+        {
+          "name": "id",
+          "type": "STRING",
+          "present": "during a refused transaction",
+          "always": false,
+          "about": "The reserved refusal key checked by the uniqueness constraint."
+        }
+      ]
     }
   ],
   "relationshipTypes": [
@@ -8994,6 +9011,15 @@
       "properties": [
         "identifier",
         "rev"
+      ]
+    },
+    {
+      "name": "write_guard_abort_key",
+      "type": "uniqueness",
+      "entity": "node",
+      "on": "WriteGuardAbort",
+      "properties": [
+        "id"
       ]
     }
   ],

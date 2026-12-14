@@ -606,6 +606,14 @@ updatedAt = { type = "ZONED DATETIME", present = "always", about = "When it was 
 
 # --- Bookkeeping ----------------------------------------------------------------------------
 
+[label.WriteGuardAbort]
+about = "An internal label used to abort a write when a transaction guard refuses it."
+written = "A refused guarded write attempts duplicate keys. The transaction rolls back both nodes."
+default = false
+
+[label.WriteGuardAbort.properties]
+id = { type = "STRING", present = "during a refused transaction", about = "The reserved refusal key checked by the uniqueness constraint." }
+
 [label.PipelineMeta]
 about = "Bookkeeping: the store identity (`id` `store`), the schema record (`id` `schema`), one cursor per write stage and conversation (`id` `stage:<stage>:<conversation id>`), one record per analysis step and user (`id` `analysis:<step>:<user id>`), one pending forget job per user (`id` `forget:<user id>`), and two evidence records per write stage, for its model (`id` `evidence:<stage>`) and its embedder (`id` `evidence:<stage>:embedder`), saying when each last answered."
 written = "The store and schema records by `setup()`; cursors by `flush()` while a write stage is on, and evidence records when a stage's model or the embedder answered a call of it; analysis records while a graph analysis step or retention is on; forget jobs by whole-user `forget()` while deletion is pending."
@@ -614,8 +622,8 @@ default = true
 [label.PipelineMeta.properties]
 unitState = { type = "STRING", present = "during a resumable summary unit", about = "Internal state for resuming observation reconciliation or conversation reflection." }
 eraseGeneration = { type = "INTEGER", present = "after a whole-partition erasure starts", about = "Generation that fences erasure recovery and writes admitted before erasure." }
-eraseRequestedAt = { type = "ZONED DATETIME", present = "while an erasure with explicit requester or reason is pending", about = "Time of the original erasure request." }
-eraseRequestedReason = { type = "STRING", present = "while an erasure with explicit requester or reason is pending", about = "The original reason code carried into recovery." }
+eraseRequestedAt = { type = "ZONED DATETIME", present = "while a whole-partition erasure is pending", about = "Time of the original erasure request." }
+eraseRequestedReason = { type = "STRING", present = "while a whole-partition erasure is pending", about = "The original reason code carried into recovery." }
 eraseRequestedBy = { type = "STRING", present = "while an erasure with known requester is pending", about = "The original requester, retained through recovery." }
 eraseRequestedByKind = { type = "STRING", present = "while an erasure with known requester kind is pending", about = "The kind of requester retained through recovery." }
 sliceId = { type = "STRING", present = "after a refresh", about = "Identifier of the most recent slice." }

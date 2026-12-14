@@ -460,28 +460,22 @@ class Memory:
         from neo4j_agent_memory import forgetting
         from neo4j_agent_memory._erase_levels import across_levels
         from neo4j_agent_memory.schema.erasure_records import erasure_id
-        recovering = context is None
         if context is None:
             context = await forgetting.deletion_context(self, scope, "user_request", None)
 
-        async def delete_batches(job: EraseJob) -> None:
-            deletion = {**context, **(job.request or {})}
+        async def delete_batches(job: EraseJob, deletion: dict) -> None:
             for ops in await across_levels(self, scope, deletion):
                 await self._forget.write_erasure(job, await self._prepare_batch(ops, "metadata"))
             await self._forget.delete_batches(scope, job, deletion)
 
-        async def delete_transaction(job: EraseJob) -> None:
+        async def delete_transaction(job: EraseJob, deletion: dict) -> None:
             await self._forget.drain_writers(scope.user_id)
-            deletion = {**context, **(job.request or {})}
             ops = await self._forget_transaction_ops(scope, deletion)
             batch = await self._prepare_batch([*ops, forgetting.completed(scope.user_id, deletion)], "metadata")
             await self._forget.write_erasure(job, batch)
 
         async def erase(delete) -> bool:
-            nonlocal context
             async with self._serial(erasure_id(scope.user_id)):
-                if recovering:
-                    context = await self._forget.recover_request(scope.user_id, context)
                 return await self._forget.erase(scope.user_id, context, lambda: self._clear_retrievals(scope.user_id),
                                                 delete, generation=generation)
 

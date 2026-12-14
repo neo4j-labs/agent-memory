@@ -5,19 +5,16 @@ that build data, twice, then every read, then the writes that remove or merge da
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 
 from conftest import axis
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory import setup
-from support.query_catalog import QUERY_NAMES, sample_params
+from support.query_catalog import Execution, QUERY_NAMES, execution, sample_params
 
 
 def is_read(cypher: str) -> bool:
-    returning_writes = (Q.FLUSH_CLAIM, Q.FLUSH_UNIT_CLAIM, Q.FLUSH_GUARD_RESULT,
-                        Q.FORGET_WRITE_GUARD, Q.FORGET_JOB_GUARD)
-    return cypher not in returning_writes and re.search(r"\bRETURN\b", cypher) is not None
+    return execution(cypher) is Execution.READ
 
 
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=timezone.utc)
@@ -126,12 +123,14 @@ async def run_all(store, config, params_of=sample_params) -> tuple[dict[str, lis
         cypher = getattr(Q, name)
         params = params_of(name, cypher)
         try:
-            if is_read(cypher):
-                rows = await store.read(cypher, params)
+            mode = execution(cypher)
+            if mode is Execution.WRITE:
+                await store.write(cypher, params)
+            else:
+                query = store.read if mode is Execution.READ else store._write_returning
+                rows = await query(cypher, params)
                 assert isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
                 results[name] = rows
-            else:
-                await store.write(cypher, params)
         except Exception as error:  # noqa: BLE001 - collected and reported together
             failures[name] = f"{type(error).__name__}: {error}"
     return results, failures

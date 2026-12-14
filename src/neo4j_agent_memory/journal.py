@@ -10,6 +10,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import forgetting, keys, queries as Q
+from neo4j_agent_memory._journal_dependencies import References, step_traces
 from neo4j_agent_memory._local_policy import LocalOperation
 from neo4j_agent_memory._write_batch import WriteEffects
 from neo4j_agent_memory.schema.sync_records import JOURNAL_COUNTER
@@ -95,17 +96,8 @@ def _written(pending: _Pending, effects: WriteEffects) -> dict[str, list[str]]:
 
 
 async def _step_reference(memory: Memory, operation: str, scope: Scope, args: dict) -> dict[str, str]:
-    if operation == "reasoning.add_step":
-        return {"stepId": args["step_id"], "traceId": args["trace_id"]}
-    if operation == "reasoning.record_tool_call":
-        rows = await memory._read(
-            "MATCH (s:AgentStep {id:$step})<-[:HAS_STEP]-(t:ReasoningTrace {userId:$user}) "
-            "MATCH (:Conversation {id:t.conversationId, agentId:$agent}) RETURN t.id AS trace",
-            {"step": args["step_id"], "user": scope.user_id, "agent": scope.agent_id},
-        )
-        if rows:
-            return {"traceId": rows[0]["trace"]}
-    return {}
+    refs = References.from_fields(operation, {"user_id": scope.user_id, "agent_id": scope.agent_id}, args)
+    return refs.step_record(await step_traces(memory, [refs], scope.agent_id))
 
 
 def _marks(nodes: dict, entry_id: str) -> list:
@@ -139,7 +131,9 @@ async def _identities(memory: Memory, effects: WriteEffects, args: dict) -> None
         old = previous[0]
         identity = old["identifier"]
         parents = [old["rev"]]
-        if not pending.changes(old["props"]):
+        from neo4j_agent_memory.revisions import has_edit
+
+        if not has_edit(pending, old["props"]):
             revision, parents = old["rev"], old["parents"] or []
     args.update(identifier=identity, rev=revision, parentRevs=parents)
 
@@ -314,3 +308,57 @@ async def pending_relationship_endpoints(memory: Memory) -> set[str]:
         "WHERE j.state IN ['pending','rejected','blocked'] RETURN j.args AS args", {},
     )
     return {endpoint for row in rows for endpoint in json.loads(row["args"]).get("references", {})}
+
+
+def run_edit_fields(fields: dict, args: dict) -> dict:
+    from neo4j_agent_memory.namespaces.runs import run_edit
+
+    start = datetime.fromisoformat(args["started_at"]) if args.get("started_at") else None
+    end = datetime.fromisoformat(args["completed_at"]) if args.get("completed_at") else None
+    return run_edit(args, start, end, previous=fields)
+
+
+async def run_ack_state(memory: Memory, ids: Sequence[str]) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Use the acknowledged projection, rebuilding older caches a page at a time."""
+    rows = await memory._read(
+        "UNWIND $ids AS id CALL (id) { MATCH (j:JournalEntry {conversationId:id}) "
+        "WHERE j.runProjection IS NOT NULL AND j.state IN ['applied','duplicate'] "
+        "RETURN j.id AS entry, j.seq AS seq, j.runProjection AS fields ORDER BY j.seq DESC LIMIT 1 } "
+        "RETURN id, entry, seq, fields", {"ids": list(ids)},
+    )
+    checkpoints = {row["id"]: row for row in rows}
+    fields = {cid: {} for cid in ids}
+    for cid, row in checkpoints.items():
+        values = json.loads(row["fields"])
+        for key in ("startedAt", "completedAt"):
+            if values.get(key) is not None:
+                values[key] = datetime.fromisoformat(values[key])
+        fields[cid] = values
+    legacy = sorted(set(ids) - checkpoints.keys())
+    if legacy:
+        after = 0
+        while True:
+            page = await memory._read(
+                "MATCH (j:JournalEntry) WHERE j.conversationId IN $ids AND j.op IN ['runs.start','runs.complete'] "
+                "AND j.state IN ['applied','duplicate'] AND j.seq>$after "
+                "RETURN j.conversationId AS id, j.id AS entry, j.seq AS seq, j.args AS args ORDER BY j.seq LIMIT 100",
+                {"ids": legacy, "after": after},
+            )
+            if not page:
+                break
+            for row in page:
+                cid = row["id"]
+                fields[cid] = run_edit_fields(fields[cid], json.loads(row["args"]))
+                checkpoints[cid] = row
+            after = page[-1]["seq"]
+    return fields, checkpoints
+
+def run_projection_ops(old: dict, checkpoints: dict, changes: dict) -> list:
+    """Move the projection to the acknowledged journal entry within its commit."""
+    ops = []
+    if obsolete := [entry for cid, entry in old.items() if checkpoints[cid]["entry"] != entry]:
+        ops.append(("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) REMOVE j.runProjection", {"ids": obsolete}))
+    if settled := [{"entry": row["entry"], "fields": dumps(changes[cid])} for cid, row in checkpoints.items()]:
+        ops.append(("UNWIND $rows AS row MATCH (j:JournalEntry {id:row.entry}) SET j.runProjection=row.fields",
+                    {"rows": settled}))
+    return ops

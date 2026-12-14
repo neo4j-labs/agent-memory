@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Mapping
 
 from conftest import DIM, axis
@@ -71,6 +72,25 @@ def shapes(cypher: str, name: str = "") -> dict[str, dict[str, Any]]:
             label = "+".join(_LABELS[half] for half in (user, conversation) if half in _LABELS) or "as written"
             out[label] = _scope(user, conversation)
     return out
+
+class Execution(Enum):
+    READ = "read"
+    WRITE = "write"
+    RETURNING_WRITE = "returning_write"
+
+
+_STRING_OR_QUOTED_NAME = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\\.)*\"|`[^`]*`")
+_RETURN = re.compile(r"\bRETURN\b", re.I)
+_MUTATION = re.compile(r"\b(?:CREATE|MERGE|SET|REMOVE|DELETE|DROP)\b", re.I)
+
+
+def execution(cypher: str) -> Execution:
+    clauses = _STRING_OR_QUOTED_NAME.sub(" ", cypher)
+    returns = _RETURN.search(clauses) is not None
+    if _MUTATION.search(clauses):
+        return Execution.RETURNING_WRITE if returns else Execution.WRITE
+    return Execution.READ if returns else Execution.WRITE
+
 
 SAMPLES = {
     "counterId": "outbox-counter",
@@ -187,6 +207,11 @@ SAMPLES = {
     "generation": "test-generation",
     "expected": [],
     "jobGeneration": 1,
+    "batchIds": [],
+    "idx": 0,
+    "last": "m1",
+    "previousReflection": "r-1",
+    "request": datetime(2026, 11, 24, 12, 5, tzinfo=timezone.utc),
     "at": datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc),  # an evidence record's answer (ADR 0235)
     "cursor": {"stage": "probe", "conversationId": "c-alice", "userId": "alice", "throughIndex": 0, "throughId": "m9",
                "throughCount": 1, "prompt": "probe-v1", "failures": 0, "lastError": None,
@@ -305,6 +330,8 @@ def _links(rows, source):
 # A sample for one constant only, where the shared one would not do: DECISIONS_WRITE sorts
 # before FACTS_WRITE, so with the shared sample it would claim st-1 as a Decision first.
 OVERRIDES = {
+    "FLUSH_GUARD": {"jobGeneration": 0},
+    "FLUSH_GUARD_RESULT": {"jobGeneration": 0},
     "TOMBSTONE_RECORD": {"origin": "store:fixture", "rows": [
         {"identifier": "public-id", "rev": "rev-1", "space": "user:alice", "tombstoneId": "mark-1"}]},
     "WITHDRAWAL_RECORD": {"id": "withdrawal-1", "props": {

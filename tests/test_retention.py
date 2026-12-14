@@ -420,7 +420,7 @@ async def test_retention_preserves_retrievals_and_the_original_error_during_an_o
     memory = memory_of(store, {**AGE, "retention.record_retrievals": True})
     await memory.setup()
     mid = await message(memory, "u", "Read before outage", LAST)
-    buffered = {"ids": {mid: (1, LAST)}, "reads": 1}
+    buffered = {"ids": {mid: (1, LAST)}, "reads": 1, "generation": 0}
     memory._retrievals = {"u": buffered}
     step = W.RetentionStep(memory)
     run = StageRun(memory, step, asyncio.Semaphore(1))

@@ -10,13 +10,12 @@ recording (`_judge_by_hand`), with the property names the stage writes, so the s
 reads past them too. Do not rewrite the recording to make this test pass: a difference is a change
 in what the library does with the stage off. Every model is a scripted fake; none is called.
 
-The statements a later change replaced are expected in their current form through the one
-translation table, `tests/support/recording_compatibility.py`; every result must still be what
-was recorded."""
+The recording includes the complete summary and distill statement sequences."""
 
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +28,7 @@ from neo4j_agent_memory.write import runner
 from support.recording import RecordingStore, plain
 from write_fakes import ScriptedLLM, distill_reply, targets
 from support.recording_flush import before_leases, stage_claims
-from support.recording_compatibility import assert_as_recorded, expected_recording
+from support.recording_compatibility import assert_as_recorded
 
 pytestmark = pytest.mark.w0_exit
 
@@ -144,10 +143,13 @@ def _requests(model: ScriptedLLM) -> list[Any]:
 
 async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     import neo4j_agent_memory.keys as keys_module
+    from neo4j_agent_memory.write import summarize
 
     counter = iter(range(10000))
     monkeypatch.setattr(keys_module, "new_origin", lambda: "store:recorded")
     monkeypatch.setattr(keys_module, "new_id", lambda: f"fixed-{next(counter):04d}")
+    generations = iter(range(1000))
+    monkeypatch.setattr(summarize, "new_id", lambda: f"generation-{next(generations):04d}")
     ticks = iter(range(100000))
 
     def clock() -> datetime:
@@ -227,54 +229,15 @@ async def record(backend: Any, monkeypatch: Any) -> dict[str, Any]:
     return out
 
 
-def _without_summary_progress(recording):
-    """Compare domain writes and the other stages across the summary batching change."""
-    from neo4j_agent_memory import queries as Q
-
-    summary_reads = {
-        Q.LAST_MESSAGE, Q.FORGET_JOB, Q.PENDING_MESSAGES, Q.PENDING_MESSAGES_THROUGH,
-        Q.MESSAGES_THROUGH_COUNT, Q.CONVERSATION_OBSERVATIONS, Q.OBSERVATIONS_FOR_BATCH,
-        Q.OBSERVATION_SWEEP_PAGE, Q.CONVERSATION_LIVE_REFLECTIONS, Q.REFLECTION_OBSERVATIONS_PAGE,
-    }
-    projected = dict(recording)
-    for section in ("flush-stages", "flush-again"):
-        calls = []
-        summarizing = False
-        for call in recording[section]["calls"]:
-            if call[0] == "read":
-                query, params = call[1:]
-                if query == Q.FLUSH_CONVERSATIONS:
-                    summarizing = False
-                if query in (Q.STAGE_CURSORS, Q.SUMMARY_CURSORS) and params["stage"] == "summarize":
-                    summarizing = True
-                    continue
-                if summarizing and query in summary_reads:
-                    continue
-            elif call[0] == "write_batch":
-                checked = []
-                for query, params in call[1]:
-                    if query == Q.EVIDENCE_WRITE and params["id"].startswith("evidence:summarize"):
-                        continue
-                    if summarizing and query == Q.CURSOR_WRITE and params["cursor"]["stage"] == "summarize":
-                        continue
-                    if summarizing and query == Q.OBSERVATION_SWEEP_MARK:
-                        continue
-                    if summarizing and query == Q.OBSERVATION_WRITE:
-                        params = {key: value for key, value in params.items() if key != "now"}
-                    checked.append([query, params])
-                if not checked:
-                    continue
-                call = ["write_batch", checked]
-            calls.append(call)
-        projected[section] = {**recording[section], "calls": calls}
-    return projected
-
-
 async def test_with_the_outcome_stage_off_everything_is_byte_identical_to_the_recording(store, monkeypatch):
     recording = await record(store, monkeypatch)
     backend = type(store).__name__
-    expected = expected_recording("outcome_off", FIXTURE, recording, "NAM_RECORD_OUTCOME_FIXTURE", backend)
-    assert_as_recorded(_without_summary_progress(recording), _without_summary_progress(expected))
+    fixtures = json.loads(FIXTURE.read_text())
+    if os.environ.get("NAM_RECORD_OUTCOME_FIXTURE") == "1":
+        fixtures[backend] = recording
+        FIXTURE.write_text(json.dumps(fixtures, indent=1, sort_keys=True) + "\n")
+    expected = fixtures[backend]
+    assert_as_recorded(recording, expected)
     # The script exercises what it claims: model calls were made, and every kind of trace line shown.
     assert expected["flush-stages"]["requests"]
     texts = " ".join(json.dumps(v["sections"]) for k, v in expected.items() if k.startswith("context/on/"))

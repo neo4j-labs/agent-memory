@@ -32,6 +32,7 @@ from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.shared import (
     BACKFILL_BATCH, SchemaKind, SchemaObject, constraint_names, grounding_id, index_names, statements_of, through_id,
 )
+from neo4j_agent_memory.stores.base import GUARD_ABORT_KEY, GUARD_ABORT_LABEL
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.stores.base import GraphStore
@@ -229,6 +230,7 @@ KEY_CONSTRAINT_OBJECTS: tuple[SchemaObject, ...] = (
     *(_relationship_key(kind) for kind in REPEATABLE_RELATIONS),
     *(_key(f"{label.lower()}_identifier", label, "identifier", "n") for label in MEMORY_LABELS),
     SchemaObject("memoryrevision_identifier_rev", SchemaKind.UNIQUE, MEMORY_REVISION_LABEL, ("identifier", "rev"), "r"),
+    _key(GUARD_ABORT_KEY, GUARD_ABORT_LABEL, "id", "g"),
 )
 
 # What each key's constraint replaces: NAMS's range index on the same label and property, by the

@@ -1489,10 +1489,21 @@ async def assemble(
     config = memory.config.context
     tokens = token_budget if token_budget is not None else config.token_budget
     plan = _leg_plan(config)
-    return await memory._read_scope(
-        scope, lambda: _assemble(memory, query, scope, config, tokens, plan),
-        hidden=Context("", (), plan.forgotten, 0, tokens),
-    )
+    async def read() -> Context:
+        retention = memory.config.retention
+        if scope.shared or not (retention.record_retrievals and retention.enabled and not memory.read_only):
+            return await _assemble(memory, query, scope, config, tokens, plan)
+        from neo4j_agent_memory import retention as recorder
+
+        generation = await memory._forget.generation(scope.user_id)
+        if generation is None:
+            return Context("", (), plan.forgotten, 0, tokens)
+        context = await _assemble(memory, query, scope, config, tokens, plan)
+        if await memory._forget.generation(scope.user_id) == generation:
+            recorder.record(memory, scope, context, generation)
+        return context
+
+    return await memory._read_scope(scope, read, hidden=Context("", (), plan.forgotten, 0, tokens))
 
 
 async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextConfig, tokens: int,
@@ -1660,9 +1671,4 @@ async def _assemble(memory: Memory, query: str, scope: Scope, config: ContextCon
         view.count_marks(sections)
         reports.extend(view.reports())
     context = Context(text, sections, tuple(reports), estimate_tokens(text), tokens)
-    retention = memory.config.retention
-    if retention.record_retrievals and retention.enabled and not memory.read_only:  # otherwise no store call
-        from neo4j_agent_memory import retention as _recorder
-
-        _recorder.record(memory, scope, context)
     return context

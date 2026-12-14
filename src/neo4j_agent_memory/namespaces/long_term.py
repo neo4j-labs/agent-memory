@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from neo4j_agent_memory._write_batch import RevisionEffect, WriteEffects
+from neo4j_agent_memory._write_batch import WriteEffects
 from neo4j_agent_memory._local_policy import (
     ArgumentTarget, GeneratedFields, check_entity, check_relationship, local_read, local_unsupported, local_write,
 )
@@ -105,6 +105,9 @@ class LongTermMemory:
                     canonical = row.pop("canonical", name)
                     text = f"{canonical}: {row['description']}" if row["description"] else canonical
                 row["embedding"] = (await self._m._embed([text]))[0]
+                from neo4j_agent_memory.revisions import write_candidate
+
+                row, revision = write_candidate(self._m, "Entity", row["id"], row, row)
                 params = {**scope.params(), "now": now if level else self._m._now(), "entities": [row]}
                 ops = [(Q.ENTITIES_WRITE, params), *contributions]
                 if any_stage_enabled(self._m.config):
@@ -112,7 +115,7 @@ class LongTermMemory:
                 marks = {"EntityContribution": [item["id"] for _, data in contributions
                                                 for item in data["contributions"]]} if contributions else {}
                 await commit(ops, effects=WriteEffects(
-                    revision=RevisionEffect.from_candidate("Entity", row["id"], row, row), marks=marks))
+                    revision=revision, marks=marks))
                 stored = await self._m._read(Q.ENTITY_BY_KEY, {**scope.params(), "key": key})
         if not stored:
             raise ScopeError(f"entity {key!r} was not written")
@@ -348,12 +351,16 @@ class LongTermMemory:
                 now = self._m._now()
                 conversation = await ensure_conversation(self._m._read, scope, now, agents=self._m.config.agents.enabled)
                 stored = {**given, **placement, "saidAt": now, "embedding": (await self._m._embed([props["text"]]))[0]}
-                statements = [{**mint("explicit", scope=scope, by=by), "id": new_id, "props": stored}]
+                from neo4j_agent_memory.revisions import write_candidate
+
+                candidate, revision = write_candidate(
+                    self._m, "Preference" if rule is PREFERENCE else "Fact", new_id,
+                    {**mint("explicit", scope=scope, by=by), "id": new_id, "props": stored}, stored,
+                )
+                statements = [candidate]
                 params = {**scope.params(), "statements": statements}
                 if placement:
                     params["userId"] = None
-                revision = RevisionEffect.from_candidate("Preference" if rule is PREFERENCE else "Fact",
-                                                         new_id, statements[0], stored)
                 await commit([*conversation, (statement, params)], effects=WriteEffects(revision=revision))
 
             async def read_back(new_id: str) -> dict[str, Any] | None:

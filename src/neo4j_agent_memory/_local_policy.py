@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from neo4j_agent_memory.scope import Scope
 
 _Node = Literal["Message", "Conversation", "Statement", "ReasoningTrace", "AgentStep", "ToolCall"]
-Admission = Callable[["Memory", dict], Awaitable[None]]
+Admission = Callable[..., Awaitable[None]]
 
 
 class Target(Protocol):
@@ -73,8 +73,8 @@ class MessageBatch:
     def ids(self, scope: Scope, args: dict) -> list[str]:
         return [row["id"] for row in args["messages"] if row.get("id") is not None]
 
-    async def check(self, memory: Memory, args: dict) -> None:
-        for row in args["messages"]:
+    async def check(self, memory: Memory, *, messages) -> None:
+        for row in messages:
             _message(row.get("role"), row.get("id"))
 
     def apply(self, args: dict, now: datetime) -> None:
@@ -90,17 +90,17 @@ def _message(role, message_id) -> None:
         raise LocalStoreError("local message ids must be non-empty strings")
 
 
-async def check_message(memory: Memory, args: dict) -> None:
-    _message(args.get("role"), args.get("message_id"))
+async def check_message(memory: Memory, *, role, message_id=None) -> None:
+    _message(role, message_id)
 
 
-async def check_conversation(memory: Memory, args: dict) -> None:
-    if args["scope"].conversation_id is None:
+async def check_conversation(memory: Memory, *, scope: Scope) -> None:
+    if scope.conversation_id is None:
         raise LocalStoreError("local forget requires one conversation")
 
 
-async def check_entity(memory: Memory, args: dict) -> None:
-    key = keys.entity_key(args["scope"], args["entity_type"], args["name"], level="workspace")
+async def check_entity(memory: Memory, *, scope: Scope, entity_type: str, name: str) -> None:
+    key = keys.entity_key(scope, entity_type, name, level="workspace")
     rows = await memory.store.read(
         "MATCH (e:Entity {key:$key}) RETURN e.syncState AS state, e.space AS space", {"key": key},
     )
@@ -108,17 +108,18 @@ async def check_entity(memory: Memory, args: dict) -> None:
         raise LocalStoreError("a pulled or quarantined entity may not be changed")
 
 
-async def check_relationship(memory: Memory, args: dict) -> None:
-    source, target = args["source_id"], args["target_id"]
+async def check_relationship(memory: Memory, *, source_id: str, target_id: str,
+                             relationship_type: str, properties=None) -> None:
+    source, target = source_id, target_id
     if {"journalId", "syncState", "sliceId", "pulledAt", "priorSpace", "pendingLinks"}.intersection(
-            args.get("properties") or {}):
+            properties or {}):
         raise LocalStoreError("local relationship metadata is reserved")
     if await memory.store.read(
         "UNWIND $ids AS id MATCH (e:Entity {id:id, space:'quarantine:'}) RETURN e.id AS id LIMIT 1",
         {"ids": [source, target]},
     ):
         raise LocalStoreError("a relationship cannot reference a quarantined entity")
-    kind, predicate = keys.relation_type(args["relationship_type"], memory.config.long_term.allowed_relations)
+    kind, predicate = keys.relation_type(relationship_type, memory.config.long_term.allowed_relations)
     if await memory.store.read(
         "MATCH (s:Entity {id:$source})-[r]->(t:Entity {id:$target}) "
         "WHERE type(r)=$kind AND coalesce(r.predicate,'')=$predicate "
@@ -137,11 +138,15 @@ class LocalOperation:
     deletes: bool = False
     check: Admission | None = None
 
+    @property
+    def check_fields(self) -> tuple[str, ...]:
+        return tuple(signature(self.check).parameters)[1:] if self.check is not None else ()
+
 
 def _declare(policy: LocalOperation):
     def declare(method):
         if policy.mode == "write":
-            parameters = {"scope", *policy.defaults.parameters}
+            parameters = {"scope", *policy.defaults.parameters, *policy.check_fields}
             if policy.target is not None:
                 parameters.update(policy.target.parameters)
             if unknown := parameters.difference(signature(method).parameters):

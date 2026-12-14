@@ -114,6 +114,11 @@ class Neo4jStore:
             rows = await execute(_ended_after(work, timeout))
         return [to_native(row) for row in rows]
 
+    async def write_guarded(self, guards: Sequence[tuple[str, Mapping[str, Any]]],
+                            ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Check each guard and commit the batch in the same transaction."""
+        await self._write_guarded(guards, ops)
+
     async def _write_guarded(self, guards, ops) -> None:
         await self._write(ops, guards=guards)
 

@@ -25,7 +25,7 @@ from neo4j_agent_memory.errors import EmbeddingMismatchError, ReadOnlyError, Sch
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema import v2 as current
 from neo4j_agent_memory.schema.shared import SchemaKind
-from neo4j_agent_memory.stores.base import GraphStore, is_read_only
+from neo4j_agent_memory.stores.base import ENSURE_GUARD_ABORT, GUARD_ABORT_KEY, GraphStore, is_read_only
 
 if TYPE_CHECKING:  # config imports schema.v1, so a runtime import here would be circular
     from neo4j_agent_memory.config import MemoryConfig
@@ -76,7 +76,19 @@ class _Registry:
 
 
 _SET_UP = _Registry()
+_BATCH_GUARDS = _Registry()
 _LEVEL_KEYS: weakref.WeakKeyDictionary[GraphStore, bool] = weakref.WeakKeyDictionary()
+
+
+async def ensure_batch_guard(store: GraphStore, names: frozenset[str] | None = None) -> None:
+    """Install the additive rollback constraint for stores using the batch protocol."""
+    if store in _BATCH_GUARDS:
+        return
+    if names is None:
+        names = frozenset(row["name"] for row in await store.read(Q.SHOW_CONSTRAINTS, {}))
+    if GUARD_ABORT_KEY not in names:
+        await store.write(ENSURE_GUARD_ABORT, {})
+    _BATCH_GUARDS.add(store)
 
 
 def remember_key_format(store: GraphStore, level_keys: bool) -> None:
@@ -329,6 +341,7 @@ async def setup(
         remember_key_format(store, False)
         await _write_record(store, CURRENT_VERSION, config.embedding.model, config.embedding.dimensions)
         applied = await _run(store, config, CURRENT_VERSION, target, migrations, config.embedding.model, index_timeout)
+        _BATCH_GUARDS.add(store)
         _SET_UP.add(store)
         return SchemaStatus(target, config.embedding.model, config.embedding.dimensions, "created", applied)
     if version == PRE_VERSION:
@@ -348,6 +361,8 @@ async def setup(
     dimensions = record.embedding_dimensions if record.embedding_dimensions is not None else config.embedding.dimensions
     if version == CURRENT_VERSION:
         await _check_declared(store, state, index_timeout)
+        if not read_only:
+            await ensure_batch_guard(store, state.constraint_names)
         await current.check_node_keys(store)
         missing = [key for key in current.additional_relationship_keys(config.long_term.allowed_relations)
                    if key.name not in state.constraint_names]
@@ -395,7 +410,11 @@ async def migrate(
     model = config.embedding.model if config.embedding.model is not None else recorded_model
     applied = await _run(store, config, version, target, migrations, model, index_timeout, convert_judgements)
     if not applied:
+        if not is_read_only(store):
+            await ensure_batch_guard(store, state.constraint_names)
         model = await _pin_model(store, state.record, config, version, config.embedding.dimensions)
+    else:
+        _BATCH_GUARDS.add(store)
     _SET_UP.add(store)
     return SchemaStatus(target, model, config.embedding.dimensions, "migrated" if applied else "current", applied)
 
@@ -479,7 +498,8 @@ async def _check_declared(store: GraphStore, state: _StoreState, timeout: float)
     """Raise SchemaError, changing nothing, when an index or constraint the current schema version
     declares is missing or failed; wait for one Neo4j is still building."""
     gaps = state.schema_gaps()
-    named = (("missing indexes", gaps.missing_indexes), ("missing constraints", gaps.missing_constraints),
+    missing_constraints = tuple(name for name in gaps.missing_constraints if name != GUARD_ABORT_KEY)
+    named = (("missing indexes", gaps.missing_indexes), ("missing constraints", missing_constraints),
              ("indexes that failed to build", gaps.failed_indexes))
     phrases = [f"{what}: {', '.join(names)}" for what, names in named if names]
     if phrases:

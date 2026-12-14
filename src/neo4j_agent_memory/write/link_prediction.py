@@ -61,12 +61,12 @@ class LinkPredictionStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> bool:
+        async def one(user: str, size: int) -> analyse.AnalysisResult:
             rows = await suggestions(memory, user, self.config)
-            if not await write_suggestions(memory, user, rows, config=config, size=size):
-                return False
-            run.count("suggestions", len(rows))
-            return True
+            outcome = await run.write_for_user(user, suggestion_ops(memory, user, rows, config, size))
+            if outcome:
+                run.count("suggestions", len(rows))
+            return analyse.AnalysisResult(outcome.value)
 
         await analyse.each_user(run, LINK_PREDICTION, config, self.config.rerun_fraction, one)
 
@@ -133,12 +133,8 @@ async def suggestions(memory: Memory, user: str, config: Any) -> list[dict[str, 
     return [{**row, "id": derived_id("suggested-relation", user, row["a"], row["b"])} for row in rows]
 
 
-async def write_suggestions(memory: Memory, user: str, rows: Sequence[Mapping[str, Any]], *, config: str = "given",
-                            size: int = 0) -> bool:
-    """One transaction for the user (A.4): the lock, the user's suggestions replaced, the record.
-    Also the internal writer the readers' tests use on both backends. False when a whole-user
-    forget won the race."""
-    memory._writable()
+def suggestion_ops(memory: Memory, user: str, rows: Sequence[Mapping[str, Any]], config: str,
+                            size: int) -> list[tuple[str, Mapping[str, Any]]]:
     rows = [{"common": 0, "score": 0.0, **r, "id": r.get("id") or derived_id("suggested-relation", user, r["a"], r["b"])}
             for r in rows]
     digest = hashlib.sha256(json.dumps({"config": config, "rows": [dict(r) for r in rows]}, sort_keys=True,
@@ -149,4 +145,4 @@ async def write_suggestions(memory: Memory, user: str, rows: Sequence[Mapping[st
         ops.append((Q.SUGGESTIONS_WRITE, {"userId": user, "rows": [dict(r) for r in rows], "runHash": digest,
                                           "now": memory._now()}))
     ops.append(analyse.record_op(memory, LINK_PREDICTION, user, config, size, digest))
-    return await memory._write_for_user(user, ops)
+    return ops

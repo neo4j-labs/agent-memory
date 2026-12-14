@@ -51,7 +51,7 @@ async def authorize(memory: Memory, operation: LocalOperation, supplied: dict) -
     if not state or scope.user_id not in state["users"] or scope.agent_id != state["agent"]:
         raise LocalStoreError("the local slice does not cover this user and agent")
     if operation.check is not None:
-        await operation.check(memory, supplied)
+        await operation.check(memory, **{field: supplied[field] for field in operation.check_fields if field in supplied})
     if operation.target is None:
         return
     label = operation.target.label

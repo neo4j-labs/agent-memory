@@ -21,11 +21,10 @@ def test_the_translation_tables_evidence_entries_land_where_the_recordings_hold_
     """The table holds the evidence writes and records ADR 0235 adds to the stages-on recordings:
     each entry is on a path the committed fixture has, on both engines, and they count as measured,
     the write batches and the stored records apart."""
-    loaded = {"key_scope": json.loads((FIXTURES / "key_scope_off_unchanged.json").read_text()),
-              "outcome_off": json.loads((FIXTURES / "outcome_off_unchanged.json").read_text())}
+    loaded = {"key_scope": json.loads((FIXTURES / "key_scope_off_unchanged.json").read_text())}
     parts = {name: [loaded[name]["RelateStore"], loaded[name]["Neo4jStore"]] for name in loaded}
     parts["write_stages"] = [json.loads((FIXTURES / "write_stages_unchanged.json").read_text())]
-    assert Counter(a.recording for a in RECORDING_ADDED) == {"key_scope": 6, "outcome_off": 1, "write_stages": 2}
+    assert Counter(a.recording for a in RECORDING_ADDED) == {"key_scope": 6, "write_stages": 2}
     assert Counter(n.recording for n in RECORDING_STORE if n.adr == "0235") == {"key_scope": 14, "write_stages": 10}
     assert Counter(n.recording for n in RECORDING_STORE if n.adr == "erasure") == {
         "default": 7, "reasoning": 1, "key_scope": 2}
@@ -100,7 +99,7 @@ def _store_calls(value):
 def test_each_trace_fulltext_read_has_a_recorded_vector_read_and_is_translated_in():
     """Each trace fulltext `After` entry matches a real recorded call and adds only its fulltext read."""
     for entry in RECORDING_AFTER:
-        for name in entry.recordings:
+        for name in entry.recordings - {"outcome_off"}:
             loaded = json.loads((FIXTURES / _FILES[name]).read_text())
             parts = [loaded[engine] for engine in sorted(loaded)] if name not in ("default", "reasoning", "write_stages") \
                 else [loaded]
@@ -128,6 +127,8 @@ def test_each_statement_sent_before_a_recorded_one_lands_before_each_of_them():
         ("batched-forget", Placed.READ): sum(b.adr == "batched-forget" for b in RECORDING_BEFORE),
     }
     for name, file in _FILES.items():
+        if name == "outcome_off":
+            continue  # this fixture now records the current statements in full
         loaded = json.loads((FIXTURES / file).read_text())
         parts = [loaded[engine] for engine in sorted(loaded)] if name not in ("default", "reasoning", "write_stages") \
             else [loaded]

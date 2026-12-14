@@ -228,14 +228,16 @@ def recording(memory: Memory) -> bool:
     return config.record_retrievals and config.enabled and not memory.read_only
 
 
-def record(memory: Memory, scope: Scope, context: Context) -> None:
+def record(memory: Memory, scope: Scope, context: Context, generation: int) -> None:
     """Add the returned context's line sources to the in-process buffer (no store call)."""
     if scope.shared:
         return  # the shared scope is never subject to retention
     if memory._retrievals is None:
         memory._retrievals = {}
     buffer = memory._retrievals
-    entry = buffer.setdefault(scope.user_id, {"reads": 0, "ids": {}})
+    entry = buffer.get(scope.user_id)
+    if entry is None or entry.get("generation", 0) != generation:
+        entry = buffer[scope.user_id] = {"generation": generation, "reads": 0, "ids": {}}
     entry["reads"] += 1
     at = memory._now() if memory.config.retention.reference == "clock" else None
     cap = memory.config.retention.buffer_ids

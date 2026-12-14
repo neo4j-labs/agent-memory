@@ -10,7 +10,7 @@ from uuid import uuid4
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.stores.base import GuardRefused
-from neo4j_agent_memory.write.cursors import cursor_id
+from neo4j_agent_memory.write.cursors import cursor_id, cursor_queries
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -22,6 +22,7 @@ class LeaseClaim:
     key: tuple[str, str]
     user: str
     prior_erasure: Any
+    generation: int
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,7 @@ class FlushLeases:
         self.held: dict[tuple[str, str], None] = {}
         self._claimed: set[str] = set()
         self._claims: dict[str, LeaseClaim] = {}
-        self._erased_at: dict[str, Any] = {}
+        self._admitted: dict[str, tuple[Any, int]] = {}
 
     async def conversation(self, stage: str, row: Mapping[str, Any]) -> Mapping[str, Any] | None:
         cid = row["id"]
@@ -71,20 +72,20 @@ class FlushLeases:
             await self.memory._prepare_write([(Q.FLUSH_CLAIM, params)])
         # Include a claim cancelled between commit and receipt of its result in cleanup.
         self._claimed.add(record)
-        unit_state = identity.get("stage") == "summarize"
+        queries = cursor_queries(identity.get("stage"))
         returning = getattr(store, "_write_returning", None)
         if returning is None:  # third-party GraphStore with only the public methods
             await store.write(Q.FLUSH_CLAIM, params)
-            query = Q.FLUSH_UNIT_CLAIM_READ if unit_state else Q.FLUSH_CLAIM_READ
-            rows = await store.read(query, {"recordId": record, "leaseHolder": self.holder, "jobId": params["jobId"]})
+            rows = await store.read(queries.claim_read, {"recordId": record, "leaseHolder": self.holder,
+                                                       "jobId": params["jobId"]})
         else:
-            rows = await returning(Q.FLUSH_UNIT_CLAIM if unit_state else Q.FLUSH_CLAIM, params)
+            rows = await returning(queries.claim, params)
         if rows and rows[0]["leaseHolder"] == self.holder:
             if rows[0]["erasing"] is not None:
                 return None
             user = identity["userId"] or ""
-            self._erased_at.setdefault(user, rows[0]["erasedAt"])
-            self._claims[record] = LeaseClaim(record, key, user, self._erased_at[user])
+            admitted = self._admitted.setdefault(user, (rows[0]["erasedAt"], rows[0].get("generation", 0)))
+            self._claims[record] = LeaseClaim(record, key, user, *admitted)
             return rows[0]
         self._claimed.discard(record)
         self.held[key] = None
@@ -106,52 +107,28 @@ class FlushLeases:
         """Fence delayed output by the item's claims and any source claims."""
         jobs = self.memory._forget
         params = [{"recordId": claim.record, "leaseHolder": self.holder,
-                   "priorErasure": claim.prior_erasure, **jobs._key(claim.user)} for claim in claims]
-        store = self.memory.store
-        guarded = getattr(store, "_write_guarded", None)
-        if guarded is not None:
-            try:
-                await guarded([(Q.FLUSH_GUARD_RESULT, values) for values in params], ops)
-            except GuardRefused as refusal:
+                   "priorErasure": claim.prior_erasure, "jobGeneration": claim.generation,
+                   **jobs._key(claim.user)} for claim in claims]
+        try:
+            await jobs.guarded_write([(Q.FLUSH_GUARD_RESULT, values) for values in params], ops)
+        except GuardRefused as refusal:
+            if refusal.index >= 0:
                 self.held[claims[refusal.index].key] = None
                 return WriteOutcome(refusal.reason)
-            return WriteOutcome.COMMITTED
-
-        # The public GraphStore protocol cannot return rows inside a batch.
-        # Its guard aborts against the permanent schema key on refusal.
-        try:
-            await store.write_batch([*((Q.FLUSH_GUARD, values) for values in params), *ops])
-        except Exception as error:
-            if not _legacy_guard_error(error):
-                raise
-            outcome = None
+            # Only the dedicated refusal constraint reaches this path. A
+            # subsequent read can refine the reason without hiding a write error.
             for claim in claims:
                 key = jobs._key(claim.user)
-                params = {"recordId": claim.record, "leaseHolder": self.holder, **key}
-                rows = await self.memory.store.read(Q.FLUSH_CLAIM_READ, params)
-                if rows and rows[0]["erasing"] is None and rows[0]["erasedAt"] == claim.prior_erasure:
-                    continue
-                job = await self.memory.store.read(Q.FORGET_ADMISSION, key)
+                job = await self.memory.store.read(Q.FORGET_WRITE_ADMISSION, key)
                 current = job[0] if job else {}
-                self.held[claim.key] = None
                 if (jobs.interrupted(claim.user) or current.get("nextStatement") is not None
-                        or current.get("erasedAt") != claim.prior_erasure):
+                        or current.get("generation", 0) != claim.generation):
+                    self.held[claim.key] = None
                     return WriteOutcome.ERASED
-                outcome = WriteOutcome.SUPERSEDED
-            if outcome is not None:
-                return outcome
-            raise
+            self.held.update((claim.key, None) for claim in claims)
+            return WriteOutcome.SUPERSEDED
         return WriteOutcome.COMMITTED
 
     async def release(self) -> None:
         if self._claimed:
             await self.memory.store.write(Q.FLUSH_RELEASE, {"ids": sorted(self._claimed), "leaseHolder": self.holder})
-
-
-def _legacy_guard_error(error: Exception) -> bool:
-    if getattr(error, "committed", False):
-        return False
-    message = str(error).lower()
-    if "constraintvalidationfailed: `pipeline_meta_key` uniqueness" in message:
-        return True
-    return ("constraint" in message or "unique" in message) and "pipelinemeta" in message and "schema" in message

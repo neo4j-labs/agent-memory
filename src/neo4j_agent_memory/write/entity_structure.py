@@ -19,7 +19,6 @@ import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory.write.salience import analysis_types
 
@@ -59,12 +58,12 @@ class EntityStructureStep:
         if memory.embedder is None:
             run.notes.append(NO_EMBEDDER)
 
-        async def one(user: str, size: int) -> WriteOutcome:
+        async def one(user: str, size: int) -> analyse.AnalysisResult:
             vectors = await compute(memory, user, self.config)
             outcome = await run.write_for_user(user, neighbourhood_ops(memory, user, vectors, config, size))
             if outcome:
                 run.count("vectors", len(vectors))
-            return outcome
+            return analyse.AnalysisResult(outcome.value)
 
         await analyse.each_user(run, ENTITY_STRUCTURE, config, self.config.structure_rerun_fraction, one)
 
@@ -89,12 +88,6 @@ async def compute(memory: Memory, user: str, config: Any) -> dict[str, list[floa
             "features": ["embedding"] if features else [],
             "propertyRatio": config.structure_property_ratio if features else 0.0})
     return {row["id"]: [float(x) for x in row["embedding"]] for row in rows if row["id"] is not None}
-
-
-async def write_neighbourhoods(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]], *,
-                               config: str = "given", size: int = 0) -> bool:
-    """Seed neighbourhood vectors outside a scheduled analysis run."""
-    return bool(await memory._write_for_user(user, neighbourhood_ops(memory, user, vectors, config, size)))
 
 
 def neighbourhood_ops(memory: Memory, user: str, vectors: Mapping[str, Sequence[float]],

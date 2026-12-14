@@ -78,9 +78,11 @@ class _PassState:
 
     async def cursors(self, stage: str) -> dict[str, Mapping[str, Any]]:
         if stage not in self._cursors:
-            pair = ((Q.SUMMARY_CURSORS, Q.SUMMARY_CURSORS_IN_SCOPE) if stage == "summarize"
-                    else (Q.STAGE_CURSORS, Q.STAGE_CURSORS_IN_SCOPE))
-            rows = await self.memory._read(self.selection.query(*pair), self.selection.params({"stage": stage}))
+            from neo4j_agent_memory.write.cursors import cursor_queries
+
+            queries = cursor_queries(stage)
+            rows = await self.memory._read(self.selection.query(queries.discover, queries.discover_in_scope),
+                                           self.selection.params({"stage": stage}))
             self._cursors[stage] = {row["conversationId"]: row for row in rows}
         return self._cursors[stage]
 

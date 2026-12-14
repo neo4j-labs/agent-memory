@@ -36,7 +36,7 @@ def test_version_2_keys_every_label_the_core_writes_and_the_tools_name():
         "Conversation", "Message", "ReasoningTrace", "AgentStep", "ToolCall", "Observation", "Reflection", "Skill",
         "SkillVersion", "SkillStep", "SkillComponent", "DistillationRun", "Community", "EntityPath", "Alias",
         "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal",
-        "Verdict", "RunSet", "JournalEntry", "Proposal", "INCLUDES", "Ontology", "OntologyRevision", *REPEATING)),
+        "Verdict", "RunSet", "JournalEntry", "Proposal", "INCLUDES", "Ontology", "OntologyRevision", "WriteGuardAbort", *REPEATING)),
         ("Tool", ("toolName",)), ("MemoryRevision", ("identifier", "rev")),
         *((label, ("identifier",)) for label in ("Statement", "Entity", "Observation", "Reflection", "Community", "Skill"))}
     assert {c.name for c in v2.KEY_CONSTRAINT_OBJECTS} == KEY_CONSTRAINTS

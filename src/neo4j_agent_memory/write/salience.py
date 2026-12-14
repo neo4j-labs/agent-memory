@@ -24,7 +24,6 @@ from collections import defaultdict
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory._render import is_user
 from neo4j_agent_memory.write.communities import relation_types
@@ -71,7 +70,7 @@ class SalienceStep:
         memory = run.memory
         config = self.run_config(memory)
 
-        async def one(user: str, size: int) -> WriteOutcome:
+        async def one(user: str, size: int) -> analyse.AnalysisResult:
             if self.config.method == "degree":
                 scores = await degree_scores(memory, user)
             else:
@@ -80,7 +79,7 @@ class SalienceStep:
             if outcome:
                 for label, rows in scores.items():
                     run.count(label, len(rows))
-            return outcome
+            return analyse.AnalysisResult(outcome.value)
 
         await analyse.each_user(run, SALIENCE, config, self.config.rerun_fraction, one)
 

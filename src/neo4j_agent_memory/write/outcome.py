@@ -385,7 +385,7 @@ class OutcomeStage:
 
     async def _render(self, run: Any, batch: Sequence[_Unit]) -> None:
         """Each unit's record, read and rendered before its call (the calls never touch the store)."""
-        from neo4j_agent_memory.write.runner import PAGE, _pending
+        from neo4j_agent_memory.write import windows
 
         memory = run.memory
         traces = [u for u in batch if u.kind == "trace"]
@@ -403,12 +403,12 @@ class OutcomeStage:
                 unit.text, unit.left = render_trace(unit.row, steps.get(unit.id, []), self.config)
                 continue
             messages: list[dict[str, Any]] = []
-            page = await _pending(memory, unit.id, None)
+            page = await windows.pending_page(memory, unit.id, None)
             while page:
                 messages += [{"id": m.id, "role": m.role, "content": m.content} for m in page]
-                if len(page) < PAGE:
+                if len(page) < windows.MESSAGE_PAGE:
                     break
-                page = await _pending(memory, unit.id, (page[-1].index, page[-1].id))
+                page = await windows.pending_page(memory, unit.id, (page[-1].index, page[-1].id))
             shown = [m for m in messages if m["role"] in self.config.roles]
             unit.marker = (len(shown), shown[-1]["id"] if shown else None)  # what the judgement sees
             unit.text, unit.left = render_conversation(messages, self.config)

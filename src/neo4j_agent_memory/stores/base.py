@@ -21,7 +21,7 @@ class GuardRefused(Exception):
 
 
 def require_guard(index: int, rows: Sequence[dict[str, Any]]) -> None:
-    if len(rows) != 1 or rows[0].get("outcome") not in ("committed", "erased", "superseded"):
+    if len(rows) != 1 or not isinstance(rows[0].get("outcome"), str) or not rows[0]["outcome"]:
         raise StoreError("Invalid write guard result")
     if rows[0]["outcome"] != "committed":
         raise GuardRefused(index, rows[0]["outcome"])
@@ -48,6 +48,9 @@ class GraphStore(Protocol):
       properties may hold on its engine, two positive integers. A long query is cut to them
       (ADR 0245). A store that does not declare it gets `DEFAULT_FULLTEXT_LIMITS` on every
       index; one that returns anything else, or raises, makes the search raise StoreError.
+    - `write_guarded(guards, ops)`: run guard queries before the writes in the same transaction.
+      Each guard returns one outcome, either "committed" to permit the writes or an opaque
+      refusal reason. Abort with GuardRefused on refusal and preserve other store errors.
 
     These are not required members, so any object with the four coroutines is still a store.
     """
@@ -59,6 +62,33 @@ class GraphStore(Protocol):
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None: ...
 
     async def close(self) -> None: ...
+
+
+# Only a refused guard can violate this constraint. The two nodes are rolled back.
+GUARD_ABORT_KEY = "write_guard_abort_key"
+GUARD_ABORT_LABEL = "WriteGuardAbort"
+ENSURE_GUARD_ABORT = (
+    f"CREATE CONSTRAINT {GUARD_ABORT_KEY} IF NOT EXISTS FOR (g:{GUARD_ABORT_LABEL}) REQUIRE g.id IS UNIQUE"
+)
+
+
+def abort_on_refusal(query: str) -> str:
+    prefix, outcome = query.rsplit(" RETURN outcome", 1)
+    if outcome:
+        raise ValueError("A batch guard must return its outcome")
+    return prefix + (
+        " FOREACH (_ IN CASE WHEN outcome = 'committed' THEN [] ELSE [1] END | "
+        f"CREATE (:{GUARD_ABORT_LABEL} {{id:'refused'}}), (:{GUARD_ABORT_LABEL} {{id:'refused'}}))"
+    )
+
+
+def guard_aborted(error: Exception) -> bool:
+    if getattr(error, "committed", False):
+        return False
+    message = str(error).lower()
+    return "constraintvalidationfailed" in message and (
+        GUARD_ABORT_KEY in message or (GUARD_ABORT_LABEL.lower() in message and "refused" in message)
+    )
 
 
 # What a store that does not declare `fulltext_limits` is held to: FULLTEXT_CLAUSES terms, repeats

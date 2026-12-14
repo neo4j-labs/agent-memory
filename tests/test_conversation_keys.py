@@ -619,7 +619,7 @@ async def test_the_hold_is_not_lifted_by_structure(store):
     import asyncio
 
     from neo4j_agent_memory.write import analyse
-    from neo4j_agent_memory.write.entity_structure import write_neighbourhoods
+    from support.analysis_seeds import write_neighbourhoods
     from neo4j_agent_memory.write.resolve_structure import ResolveStructureStep
 
     model = llm(naming(("Ana", "person")))

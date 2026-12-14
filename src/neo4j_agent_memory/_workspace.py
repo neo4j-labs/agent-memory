@@ -56,10 +56,7 @@ async def wipe(memory: Memory, scope: Scope, keep_workbench: bool) -> int:
         while (batch := (await memory._read(match + "RETURN count(n) AS total", params))[0]["total"]):
             await memory._write_metadata([(match + "DETACH DELETE n", params)])
             deleted += batch
-        await memory._write_metadata([(
-            f"MATCH (j:PipelineMeta) WHERE j.id STARTS WITH '{ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL "
-            "SET j.erasedAt=$now, j.erasureReason=coalesce(j.erasureReason,'user_request') REMOVE j.nextStatement",
-            {"now": memory._now()})])
+        await memory._write_metadata([(Q.WIPE_FINISH_ERASURES, {"now": memory._now()})])
         if memory._retrievals is not None:
             memory._retrievals.clear()
         if not keep_workbench:

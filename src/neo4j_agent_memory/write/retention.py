@@ -15,11 +15,13 @@ no Graph Data Science; portable Cypher on both backends. Imported only while
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
@@ -265,6 +267,14 @@ def check(memory: Memory) -> None:
                           "or leave the rule out")
 
 
+class RetentionResult(Enum):
+    CURRENT = "current"
+    COMMITTED = "committed"
+    DEFERRED = "deferred"
+    SUPERSEDED = "superseded"
+    ERASED = "erased"
+
+
 class RetentionStep:
     """The runner's view of the step: no model, no embedding, no GDS (no `gds_value`)."""
 
@@ -316,37 +326,39 @@ class RetentionStep:
                 if latest > now:
                     run.count("users_future_reference")  # bounded by the clock
             recorded = buffer.pop(user, None) if buffer is not None else None
-
-            async def restore() -> None:
-                if recorded is None or buffer is None:
-                    return
-                try:
-                    admitted = await run.admits(user)
-                except Exception:
-                    # The failed batch may have taken the store offline.
-                    # Retain uncommitted reads unless erasure is already known.
-                    admitted = not memory._forget.interrupted(user)
-                if admitted:
-                    _merge_back(buffer, user, recorded)
-
+            outcome = RetentionResult.DEFERRED
             try:
-                wrote = await self._one(run, user, ref, fingerprint, recorded)
-            except Exception as error:  # noqa: BLE001 - one user's failure leaves it as it was; the others go on
-                if not getattr(error, "committed", False):
-                    await restore()
+                if recorded is not None:
+                    generation = await memory._forget.generation(user)
+                    if generation is None:
+                        outcome = RetentionResult.ERASED
+                        continue
+                    if generation != recorded.get("generation", 0):
+                        recorded = None
+                outcome = await self._one(run, user, ref, fingerprint, recorded)
+            except Exception as error:  # noqa: BLE001 - report this user's failure and continue
+                if getattr(error, "committed", False):
+                    outcome = RetentionResult.COMMITTED
                 run.failed.append(f"user {user}: {type(error).__name__}: {error}"[:analyse.ERROR_CHARS])
                 continue
-            if wrote is None or wrote is WriteOutcome.SUPERSEDED:
-                await restore()
-                continue
-            if wrote is WriteOutcome.ERASED:
-                continue
-            run.count("users_run" if wrote else "users_current")
-            if wrote:
+            except asyncio.CancelledError as cancelled:
+                if getattr(cancelled, "committed", False):
+                    outcome = RetentionResult.COMMITTED
+                raise
+            finally:
+                if (recorded is not None and buffer is not None and outcome in
+                        (RetentionResult.DEFERRED, RetentionResult.SUPERSEDED)
+                        and not memory._forget.interrupted(user)):
+                    _merge_back(buffer, user, recorded)
+
+            if outcome is RetentionResult.CURRENT:
+                run.count("users_current")
+            elif outcome is RetentionResult.COMMITTED:
+                run.count("users_run")
                 run.windows += 1
 
     async def _one(self, run: StageRun, user: str, ref: datetime, fingerprint: str,
-                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> bool | WriteOutcome | None:
+                   recorded: Mapping[str, Any] | None, *, claimed: bool = False) -> RetentionResult:
         memory, config = run.memory, self.config
         params = {"userId": user}
         record_id = analyse.record_id(RETENTION, user)
@@ -415,13 +427,15 @@ class RetentionStep:
                 ops += _chunks(statement[label], {**params, **extra}, label_rows, config.batch_rows)
         current = (record is not None and record.get("runConfig") == fingerprint and record.get("runHash") == digest)
         if not ops and current:
-            return False
+            return RetentionResult.CURRENT
         # Retention discovers pending work by comparing decisions with stored
         # marks. A peer holding the claim must leave our retrieval buffer intact.
         if not claimed and run.budget is not None:
             latest = await run.claim_user(user)
             if latest is None:
-                return None
+                return RetentionResult.DEFERRED
+            if recorded is not None and latest.get("generation", 0) != recorded.get("generation", 0):
+                return RetentionResult.ERASED
             if latest["runHash"] != (record or {}).get("runHash"):
                 # Another worker made progress during discovery. Recompute once
                 # with its committed marks, still holding the claim.
@@ -430,12 +444,25 @@ class RetentionStep:
         ops = [analyse.lock_op(memory, RETENTION, user), *ops,
                analyse.record_op(memory, RETENTION, user, fingerprint, size, digest),
                (Q.RETENTION_RECORD_EXTRA, {"recordId": record_id, "reference": ref, "reads": reads})]
-        outcome = await run.write_for_user(user, ops)
-        if not outcome:
-            return outcome
-        for name, count in counts.items():
-            run.count(name, count)
-        return True
+        if recorded is None:
+            outcome = await run.write_for_user(user, ops)
+        else:
+            commit = asyncio.create_task(run.write_for_user(user, ops))
+            try:
+                outcome = await asyncio.shield(commit)
+            except asyncio.CancelledError as cancelled:
+                # A thread or a server might have committed before the receipt
+                # reached this task. Settle the reservation against the result.
+                try:
+                    outcome = await asyncio.shield(commit)
+                    cancelled.committed = outcome in (WriteOutcome.COMMITTED, WriteOutcome.ERASED)
+                except Exception as error:
+                    cancelled.committed = getattr(error, "committed", False)
+                raise
+        if outcome is WriteOutcome.COMMITTED:
+            for name, count in counts.items():
+                run.count(name, count)
+        return RetentionResult(outcome.value)
 
 
 def _chunks(statement: str, params: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
@@ -444,7 +471,10 @@ def _chunks(statement: str, params: Mapping[str, Any], rows: Sequence[Mapping[st
 
 
 def _merge_back(buffer: dict[str, Any], user: str, recorded: Mapping[str, Any]) -> None:
-    entry = buffer.setdefault(user, {"reads": 0, "ids": {}})
+    generation = recorded.get("generation", 0)
+    entry = buffer.setdefault(user, {"reads": 0, "ids": {}, "generation": generation})
+    if entry.get("generation", 0) != generation:
+        return
     entry["reads"] += int(recorded.get("reads", 0))
     for i, (count, at) in recorded.get("ids", {}).items():
         old = entry["ids"].get(i, (0, None))

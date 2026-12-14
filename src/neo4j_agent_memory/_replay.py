@@ -14,7 +14,7 @@ from neo4j_agent_memory._slice_format import string as _space_id
 from neo4j_agent_memory._write_batch import WriteEffects
 from neo4j_agent_memory.errors import IdConflictError, NotFoundError, ScopeError, VisibilityError
 from neo4j_agent_memory.journal import dumps
-from neo4j_agent_memory.outbox import _dependencies, _step_traces
+from neo4j_agent_memory._journal_dependencies import References, step_traces
 from neo4j_agent_memory.remote import JournalOperation
 from neo4j_agent_memory.schema.sync_records import REPLAY_RECEIPT
 from neo4j_agent_memory.scope import Grant, Principal, SessionContext, _SessionScope
@@ -202,11 +202,30 @@ def _write_scope(memory: Memory, data: dict, principal: Principal, grants: tuple
     return _session_scope(memory, context, conversation)
 
 
-def _session(memory: Memory, entry: JournalOperation, scope: _SessionScope | None, refusal: str | None):
+@dataclass(frozen=True, slots=True)
+class _Admitted:
+    scope: _SessionScope
+
+
+@dataclass(frozen=True, slots=True)
+class _Refused:
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class _AuthorizedEntry:
+    id: str
+    decoded: JournalOperation | None
+    references: References
+    admission: _Admitted | _Refused
+
+
+def _session(memory: Memory, entry: JournalOperation, admission: _Admitted | _Refused):
     if entry.op not in _WIRE:
         raise Reject("forbidden" if entry.op.startswith(("verdicts.", "review.", "curation.")) else "invalid")
-    if scope is None:
-        raise Reject(refusal)
+    if isinstance(admission, _Refused):
+        raise Reject(admission.reason)
+    scope = admission.scope
     if entry.op == "forget" and scope.conversation_id is None:
         raise Reject("forbidden")
     namespace, _, name = entry.op.rpartition(".")
@@ -342,9 +361,8 @@ def augment(memory: Memory, ops, effects: WriteEffects | None):
         effect = effects.revision
         if effect is None or effect.kind != _KINDS[entry.op]:
             raise Reject("invalid")
-        effect.bind_identity(entry.args["identifier"], entry.args["rev"])
         if pending.previous:
-            before = _receive(effect.kind, pending.previous, entry, effect.stamp, effect.content_update(pending.previous))
+            before = _receive(effect.kind, pending.previous, entry, effect.stamp, revisions.edit_content(effect, pending.previous))
         after.append(_check_head(effect.label, entry))
     pending.written = True
     added = [("CREATE (m:PipelineMeta {id:$id,workspaceId:'',digest:$digest})", pending.receipt)]
@@ -419,8 +437,8 @@ async def _revision(memory: Memory, session, entry, args, identity: dict) -> tup
     return None, row
 
 
-async def _one(memory, principal, grants, entry, scope, refusal):
-    session, fn = _session(memory, entry, scope, refusal)
+async def _one(memory, principal, grants, entry, admission):
+    session, fn = _session(memory, entry, admission)
     now = memory._now()
     args, identity = _arguments(entry, now, memory.config.outbox)
     await _check_times(memory, entry, args, now)
@@ -486,10 +504,14 @@ async def _dispatch(memory, session, fn, entry, args, previous, receipt):
         return "applied"
     receiving = _Receiving(memory, entry, receipt, previous)
     token = _PENDING.set(receiving)
+    identity = ((memory, _KINDS[entry.op], entry.args["identifier"], entry.args["rev"])
+                if entry.op in _WRITES_MEMORY else None)
+    identity_token = revisions.receiving_identity.set(identity)
     try:
         result = await fn(**args)
         return "duplicate" if result is False or not receiving.written else "applied"
     finally:
+        revisions.receiving_identity.reset(identity_token)
         _PENDING.reset(token)
 
 
@@ -514,15 +536,15 @@ def prepare_batch(entries: Sequence) -> PreparedBatch:
     return PreparedBatch(items, tuple(sorted(users)))
 
 
-def _admitted_scope(memory, data, principal, grants, team_id) -> tuple[_SessionScope | None, str | None]:
+def _admitted_scope(memory, data, principal, grants, team_id) -> _Admitted | _Refused:
     try:
-        return _write_scope(memory, data, principal, grants, team_id), None
+        return _Admitted(_write_scope(memory, data, principal, grants, team_id))
     except Reject as error:
-        return None, error.args[0]
+        return _Refused(error.args[0])
     except (ScopeError, VisibilityError):
-        return None, "forbidden"
+        return _Refused("forbidden")
     except (ValueError, TypeError, KeyError):
-        return None, "invalid"
+        return _Refused("invalid")
 
 
 async def replay(memory, principal, grants, entries: Sequence | PreparedBatch, *, team_id=None):
@@ -543,23 +565,22 @@ async def replay(memory, principal, grants, entries: Sequence | PreparedBatch, *
         for data, entry in batch.items:
             if not isinstance(data, dict) or not isinstance(data.get("id"), str) or not data["id"]:
                 raise ValueError("a journal entry needs an id to acknowledge")
-            scope, refusal = _admitted_scope(memory, data, principal, grants, team_id)
-            authorized.append((data, entry, scope, refusal))
-        traces = await _step_traces(memory, [data for data, _, scope, _ in authorized if scope is not None], principal.id)
-        for data, entry, writable_scope, refusal in authorized:
-            # Even a malformed envelope can identify a dependent conversation.
-            scope, args = data.get("scope"), data.get("args")
-            dependencies = _dependencies(scope if isinstance(scope, dict) else {},
-                                         args if isinstance(args, dict) else {}, traces)
+            authorized.append(_AuthorizedEntry(data["id"], entry, References.from_envelope(data),
+                                               _admitted_scope(memory, data, principal, grants, team_id)))
+        traces = await step_traces(memory, [
+            item.references for item in authorized if isinstance(item.admission, _Admitted)
+        ], principal.id)
+        for item in authorized:
+            dependencies = item.references.keys(traces)
             reason = None
             if dependencies & blocked:
                 blocked.update(dependencies)
-                replies.append(Ack(data["id"], "blocked", "blocked"))
+                replies.append(Ack(item.id, "blocked", "blocked"))
                 continue
             try:
-                if entry is None:
+                if item.decoded is None:
                     raise Reject("invalid")
-                result = await _one(memory, principal, grants, entry, writable_scope, refusal)
+                result = await _one(memory, principal, grants, item.decoded, item.admission)
             except Reject as exc:
                 reason = exc.args[0]
             except NotFoundError:
@@ -572,7 +593,7 @@ async def replay(memory, principal, grants, entries: Sequence | PreparedBatch, *
                 reason = "invalid"
             if reason:
                 blocked.update(dependencies)
-                replies.append(Ack(data["id"], "rejected", reason))
+                replies.append(Ack(item.id, "rejected", reason))
             else:
-                replies.append(Ack(data["id"], result))
+                replies.append(Ack(item.id, result))
     return replies

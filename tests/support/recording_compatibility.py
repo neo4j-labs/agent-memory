@@ -76,7 +76,7 @@ def expected_recording(name: str, fixture: Path, recording: dict, env: str, back
         fixture.parent.mkdir(exist_ok=True)
         fixture.write_text(json.dumps(saved, indent=1, sort_keys=True) + "\n")
     loaded = json.loads(fixture.read_text())
-    return translate(name, loaded if backend is None else loaded[backend])
+    return translate(name, loaded if backend is None else loaded[backend], generation_guarded=True)
 
 
 def assert_as_recorded(recording: dict, expected: dict) -> None:

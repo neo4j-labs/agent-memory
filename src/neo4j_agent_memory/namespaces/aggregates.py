@@ -111,32 +111,38 @@ class _Usage:
     expected: bool = True
 
 
-async def _entity_words(memory: Memory, ids: list[str]) -> AsyncIterator[tuple[str, set[str]]]:
-    """Read distinct names by run and retain only the current run's token set."""
+async def _entity_overlap(memory: Memory, base: dict[str, set[str]], terms: set[str]) -> dict[str, tuple[int, int]]:
+    """Compute exact token counts without holding a run's entity vocabulary in memory."""
+    from contextlib import closing
+    import sqlite3
+
     from neo4j_agent_memory.write.linking import tokens
 
     after_run = after_name = ""
-    current = None
-    words = set()
-    while True:
-        rows = await memory._read(
-            "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
-            "(e:Entity {space:'org:'}) WHERE m.space=c.space "
-            "AND (c.id > $run OR (c.id=$run AND e.name > $name)) "
-            "RETURN DISTINCT c.id AS runId, e.name AS name ORDER BY runId, name LIMIT $limit",
-            {"ids": ids, "run": after_run, "name": after_name, "limit": _PAGE_SIZE},
-        )
-        if not rows:
-            break
-        for row in rows:
-            if current != row["runId"]:
-                if current is not None:
-                    yield current, words
-                current, words = row["runId"], set()
-            words.update(tokens(row["name"]))
-        after_run, after_name = rows[-1]["runId"], rows[-1]["name"]
-    if current is not None:
-        yield current, words
+    with closing(sqlite3.connect("")) as distinct:
+        distinct.execute("PRAGMA cache_size=-512")
+        distinct.execute("CREATE TABLE word (run TEXT, term TEXT, PRIMARY KEY (run, term)) WITHOUT ROWID")
+        distinct.execute("CREATE TABLE query_term (term TEXT PRIMARY KEY) WITHOUT ROWID")
+        distinct.executemany("INSERT INTO query_term VALUES (?)", ((term,) for term in terms))
+        distinct.executemany("INSERT OR IGNORE INTO word VALUES (?,?)",
+                             ((run, term) for run, words in base.items() for term in words))
+        while True:
+            rows = await memory._read(
+                "UNWIND $ids AS id MATCH (c:Conversation {id:id})-[:HAS_MESSAGE]->(m:Message)-[:MENTIONS]->"
+                "(e:Entity {space:'org:'}) WHERE m.space=c.space "
+                "AND (c.id > $run OR (c.id=$run AND e.name > $name)) "
+                "RETURN DISTINCT c.id AS runId, e.name AS name ORDER BY runId, name LIMIT $limit",
+                {"ids": list(base), "run": after_run, "name": after_name, "limit": _PAGE_SIZE},
+            )
+            if not rows:
+                break
+            distinct.executemany("INSERT OR IGNORE INTO word VALUES (?,?)",
+                                 ((row["runId"], term) for row in rows for term in tokens(row["name"])))
+            after_run, after_name = rows[-1]["runId"], rows[-1]["name"]
+        return {run: (overlap, n) for run, overlap, n in distinct.execute(
+            "SELECT w.run, count(q.term), count(*) FROM word AS w "
+            "LEFT JOIN query_term AS q ON q.term = w.term GROUP BY w.run"
+        )}
 
 
 @dataclass
@@ -362,17 +368,15 @@ class RunAggregates:
         with_entities = any(s.space == "org:" for s in readable(scope))
         best: list[tuple[float, str, RunSummary]] = []
 
-        def ranked(run: RunSummary, entities: set[str]) -> tuple[float, str, RunSummary]:
-            words = set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) | entities
-            score = -len(terms & words) / max(1, len(terms | words))
-            return score, run.id, run
-
         async for page in self._run_pages(scope, agent, text=True):
-            runs = {run.id: run for run in await _summaries(self._m, scope, page)}
-            if with_entities:
-                async for run_id, entities in _entity_words(self._m, list(runs)):
-                    best.append(ranked(runs.pop(run_id), entities))
-            best.extend(ranked(run, set()) for run in runs.values())
+            runs = await _summaries(self._m, scope, page)
+            base = {run.id: set(tokens(run.task or run.first_user_message)) | set(tokens(run.kind)) for run in runs}
+            counts = (await _entity_overlap(self._m, base, terms) if with_entities else
+                      {cid: (len(terms & words), len(words)) for cid, words in base.items()})
+            for run in runs:
+                overlap, vocabulary = counts.get(run.id, (0, 0))
+                score = -overlap / max(1, len(terms) + vocabulary - overlap)
+                best.append((score, run.id, run))
             best = nsmallest(k, best, key=lambda item: item[:2])
         return [run for _, _, run in best]
 

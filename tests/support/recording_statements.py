@@ -899,10 +899,6 @@ RECORDING_ADDED: tuple[Added, ...] = (
     Added("0235", "key_scope", ('schema-free/judge-on/flush-2', 'calls'), 36, (
         _evidence('evidence:extract', 'fake-model', '2026-04-06T09:00:16+00:00'),
     )),
-    Added("0235", "outcome_off", ('flush-stages', 'calls'), 54, (
-        _evidence('evidence:distill', 'fake-model', '2026-03-02T09:00:36+00:00'),
-        _evidence('evidence:distill:embedder', 'fixed-embedder', '2026-03-02T09:00:36+00:00'),
-    )),
     Added("0235", "write_stages", ('general', 'calls'), 136, (
         _evidence('evidence:distill', 'fake-model', '2030-01-01T00:00:00+00:00'),
         _evidence('evidence:distill:embedder', 'test-embedder', '2030-01-01T00:00:00+00:00'),

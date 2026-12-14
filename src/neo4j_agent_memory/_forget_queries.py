@@ -47,6 +47,10 @@ class ForgetStep:
 
     @cached_property
     def bounded(self) -> str:
+        if self.revisions:
+            return self._statement(
+                self._before_limit() + f"WITH DISTINCT {self.target} WHERE {self.target}.id IN $batchIds " + self.action
+            )
         return self._statement(self._batch() + self.action)
 
     @cached_property
@@ -54,7 +58,8 @@ class ForgetStep:
         refs = ""
         if self.revisions:
             v = self.target
-            refs = (f", collect(CASE WHEN {v}.identifier IS NOT NULL AND NOT {v}:MemoryRevision THEN "
+            refs = (f", collect({v}.id) AS batchIds, "
+                    f"collect(CASE WHEN {v}.identifier IS NOT NULL AND NOT {v}:MemoryRevision THEN "
                     f"{{identifier: {v}.identifier, space: {v}.space}} END) AS refs")
         return self._statement(self._batch() + f"RETURN count({self.target}) AS n" + refs)
 

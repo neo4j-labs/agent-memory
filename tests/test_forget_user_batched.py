@@ -12,6 +12,7 @@ from neo4j_agent_memory import engine
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._erase_levels import _SETS, _TRIM_RELATION_SOURCES, _VERDICTS
 from support.recording import RecordingStore
+from neo4j_agent_memory.stores.base import abort_on_refusal
 
 
 class BatchStore:
@@ -30,9 +31,9 @@ class BatchStore:
         await self.inner.write(cypher, params)
 
     async def write_batch(self, ops: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
-        bounded = any("$batchNodes" in cypher and " RETURN count(" not in cypher for cypher, _ in ops)
+        params = next((params for query, params in ops if "$batchNodes" in query or "$batchIds" in query), None)
+        bounded = params is not None
         before = 0
-        params = ops[0][1] if ops else {}
         if bounded:
             before = await self._messages(params)
         await self.inner.write_batch(ops)
@@ -229,10 +230,15 @@ async def test_a_custom_store_uses_the_explicit_transaction_strategy(store):
     recording = RecordingStore(store)
     await Memory(recording, config=config).forget(Scope(user))
     writes = [call for call in recording.calls if call[0] != "read"]
-    assert writes[0] == ["write_batch", [[Q.FORGET_JOB_START, {"jobId": "forget:u-custom"}]]]
+    assert writes[0][0] == "write_batch"
+    [start] = writes[0][1]
+    assert start[0] == Q.FORGET_JOB_START_REQUEST
+    assert start[1]["jobId"] == "forget:u-custom" and start[1]["jobGeneration"] == 1
+    assert start[1]["reason"] == "user_request" and start[1]["at"] is not None
     assert len(writes) == 2 and writes[1][0] == "write_batch"
     assert [query for query, _ in writes[1][1]] == [
-        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
+        abort_on_refusal(Q.FORGET_JOB_GUARD), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS,
+        *Q.forget_statements(Scope(user)), Q.FORGET_JOB_DELETE]
     assert not await store.read(Q.FORGET_JOBS, {})
 
 
@@ -293,11 +299,13 @@ async def test_stale_reclaim_does_not_start_another_erasure(store, monkeypatch, 
     assert await store.read("MATCH (m:Message {id:$id}) RETURN m.id AS id", {"id": kept.id}) == [{"id": kept.id}]
 
 
-async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, monkeypatch):
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, monkeypatch, wrapped):
     user = "admitted-before-erase"
     await seed_messages(store, user, 1)
     config = MemoryConfig().with_values({"forget.batch_nodes": None})
-    writer, eraser = Memory(store, config=config), Memory(store, config=config)
+    writer_store = BatchStore(store) if wrapped else store
+    writer, eraser = Memory(writer_store, config=config), Memory(store, config=config)
     entered, continue_write = asyncio.Event(), asyncio.Event()
     original = store._write_guarded
 
@@ -307,7 +315,18 @@ async def test_direct_write_admitted_before_peer_erasure_cannot_commit(store, mo
             await continue_write.wait()
         await original(guards, ops)
 
-    monkeypatch.setattr(store, "_write_guarded", pause)
+    if wrapped:
+        send = writer_store.write_batch
+
+        async def pause_batch(ops):
+            if ops and ops[0][0] == abort_on_refusal(Q.FORGET_WRITE_GUARD):
+                entered.set()
+                await continue_write.wait()
+            await send(ops)
+
+        monkeypatch.setattr(writer_store, "write_batch", pause_batch)
+    else:
+        monkeypatch.setattr(store, "_write_guarded", pause)
     pending = asyncio.create_task(writer.short_term.add_message(Scope(user, "stale"), "user", "old"))
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
@@ -343,8 +362,43 @@ async def test_conversation_forget_checks_admission_before_committing_one_batch(
 
     *reads, batch = recording.calls
     assert all(call[0] == "read" for call in reads)
-    admission = (Q.FORGET_JOB, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
-    assert [call[1] for call in reads if call[1] in admission] == [*admission, Q.FORGET_JOB]
+    admission = (Q.FORGET_WRITE_ADMISSION, Q.FORGET_CONVERSATION_FOUND, Q.META_READ)
+    assert [call[1] for call in reads if call[1] in admission] == list(admission)
     assert batch[0] == "write_batch"
     assert [query for query, _ in batch[1]] == [
-        _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(scope)]
+        abort_on_refusal(Q.FORGET_WRITE_GUARD), _TRIM_RELATION_SOURCES, _SETS, _VERDICTS, *Q.forget_statements(scope)]
+
+
+async def test_parallel_bounded_page_keeps_tombstones_for_the_actual_targets(store, monkeypatch):
+    from neo4j_agent_memory._forget import EraseJob
+    from neo4j_agent_memory import forgetting
+
+    user = "overlapping-pages"
+    await seed_messages(store, user, 1)
+    config = MemoryConfig().with_values({"forget.batch_nodes": 1})
+    first, second = Memory(store, config=config), Memory(store, config=config)
+    scope = Scope(user)
+    facts = [await first.long_term.add_fact(scope, "user", "HAS_NOTE", text) for text in ("one", "two")]
+    step = next(step for step in Q.user_forget_steps() if step.statement == Q.DELETE_SCOPE_STATEMENTS)
+    read = store.read
+    interleaved = False
+
+    async def read_then_advance(query, params):
+        nonlocal interleaved
+        rows = await read(query, params)
+        if query == step.remaining and rows[0]["n"] and not interleaved:
+            interleaved = True
+            selected = rows[0]
+            context = await forgetting.deletion_context(second, scope, "user_request", None)
+            await second._forget.write_erasure(EraseJob({"jobId": "forget:" + user}, 1), [
+                (step.bounded, {**params, "batchIds": selected["batchIds"]}),
+                forgetting.record_op(selected["refs"], **context),
+            ])
+        return rows
+
+    monkeypatch.setattr(store, "read", read_then_advance)
+    await first.forget(scope)
+    assert interleaved
+    assert await read("MATCH (s:Statement {userId:$user}) RETURN s.id AS id", {"user": user}) == []
+    rows = await read("MATCH (t:Tombstone) RETURN t.identifier AS id", {})
+    assert {fact.identifier for fact in facts} <= {row["id"] for row in rows}

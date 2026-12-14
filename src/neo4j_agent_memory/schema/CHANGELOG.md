@@ -367,3 +367,7 @@ Whole-partition erasure records keep an `eraseGeneration` and optional
 job and preserves the original explicit deletion reason and requester. These
 additions require no DDL, workspace migration, or change to NAMS. See ADRs
 0359, 0360 and 0361.
+
+Version 2 installs `write_guard_abort_key` on `WriteGuardAbort(id)`. A
+protocol-only store can use that constraint to abort an entire guarded batch.
+Refused writes leave no guard nodes behind.

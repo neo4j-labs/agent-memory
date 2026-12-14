@@ -6,7 +6,6 @@ from typing import Any, Mapping
 
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._scope_filter import stage_space
-from neo4j_agent_memory.scope import Scope
 
 
 class SpaceGraph:
@@ -68,18 +67,3 @@ class _StageStore:
         if callable(bounded):
             return await bounded(self.graph.bind(query, params), params, timeout)
         return await self.read(query, params)
-
-
-class StatementRun:
-    """The original run's reporting, cancellation and session, in a single space."""
-
-    def __init__(self, run, user_id: str):
-        self.run = run
-        self.user_id = user_id
-        self.memory = SpaceGraph(run.memory, statements=True)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.run, name)
-
-    async def write_in_scope(self, scope, ops, **kwargs):
-        return await self.run.write_in_scope(Scope(self.user_id), self.memory.ops(ops), **kwargs)

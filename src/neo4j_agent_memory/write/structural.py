@@ -19,7 +19,6 @@ import json
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from neo4j_agent_memory import queries as Q
-from neo4j_agent_memory._write_batch import WriteOutcome
 from neo4j_agent_memory.queries import primary_label
 from neo4j_agent_memory.write import analyse
 from neo4j_agent_memory.write.salience import analysis_types
@@ -63,7 +62,7 @@ class StructuralStep:
         if self.config.text_features and memory.embedder is None and self.config.algorithm != "node2vec":
             run.notes.append("no embedder: the structural embeddings are computed from the graph alone")
 
-        async def one(user: str, size: int) -> WriteOutcome:
+        async def one(user: str, size: int) -> analyse.AnalysisResult:
             nodes = 0
             for label in LABELS:
                 nodes += int((await memory._read(Q.STRUCT_NODE_COUNT[label], {"userId": user}))[0]["n"])
@@ -78,7 +77,7 @@ class StructuralStep:
                 run.count("users_too_large", int(too_large))
                 run.count("vectors", len(vectors))
                 run.count("neighbours", len(edges))
-            return outcome
+            return analyse.AnalysisResult(outcome.value)
 
         await analyse.each_user(run, STRUCTURAL, config, self.config.rerun_fraction, one)
 
@@ -126,13 +125,6 @@ async def compute(memory: Memory, user: str, config: Any, features: bool
 
 def _labelled(label: str) -> str:
     return label if label in LABELS else "Statement"  # Fact, Preference and Decision are statements
-
-
-async def write_structure(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],
-                          edges: Sequence[tuple[str, str, str, str, float]], *, config: str = "given",
-                          size: int = 0) -> bool:
-    """Seed a structural result outside a scheduled analysis run."""
-    return bool(await memory._write_for_user(user, structure_ops(memory, user, vectors, edges, config, size)))
 
 
 def structure_ops(memory: Memory, user: str, vectors: Mapping[str, tuple[str, Sequence[float]]],

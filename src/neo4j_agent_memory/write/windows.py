@@ -37,10 +37,16 @@ import re
 from collections import deque
 from dataclasses import dataclass, fields
 from datetime import datetime
-from typing import Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Mapping
 
+from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory._quote import cut, quote_block, quote_line
 from neo4j_agent_memory.keys import derived_id
+
+if TYPE_CHECKING:
+    from neo4j_agent_memory.memory import Memory
+
+MESSAGE_PAGE = 1000
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
@@ -252,3 +258,14 @@ class WindowBuilder:
         self._before.extend(self._range)
         self._range, self._targets, self._chars, self._trivial = [], [], 0, 0
         return window
+
+
+async def pending_page(memory: Memory, conversation_id: str, after: tuple[int, str] | None,
+                   through: tuple[int, str] | None = None) -> list[WindowMessage]:
+    params = {"conversationId": conversation_id, "afterIndex": after[0] if after else None,
+              "afterId": after[1] if after else None, "limit": MESSAGE_PAGE}
+    query = Q.PENDING_MESSAGES
+    if through is not None:
+        params.update(throughIndex=through[0], throughId=through[1])
+        query = Q.PENDING_MESSAGES_THROUGH
+    return [WindowMessage.from_row(row) for row in await memory._read(query, params)]

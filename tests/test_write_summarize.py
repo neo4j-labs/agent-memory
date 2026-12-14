@@ -17,7 +17,7 @@ from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.keys import derived_id
 from neo4j_agent_memory.stores import Neo4jStore, RelateStore
 from neo4j_agent_memory import engine
-from neo4j_agent_memory.write import runner
+from neo4j_agent_memory.write import runner, windows
 from neo4j_agent_memory.write.summarize import OBSERVE_V1, PERIOD_V1, RECURRING_V1, REFLECT_V1
 from support.recording import RecordingStore
 from test_write_reconcile import sent
@@ -162,7 +162,7 @@ async def test_summary_pages_stop_at_the_selected_message_during_a_model_call(st
             await say(memory, "u", "c", 3, start=5, word="later")
         return await invoke(*args, **kwargs)
 
-    monkeypatch.setattr(runner, "PAGE", 2)
+    monkeypatch.setattr(windows, "MESSAGE_PAGE", 2)
     monkeypatch.setattr(llm, "ainvoke", append_on_first_call)
     await memory.flush()
     assert all("later" not in prompt for prompt in calls(llm, OBSERVE_V1))
@@ -192,7 +192,7 @@ async def test_summary_cursor_does_not_count_a_late_message_it_never_read(store,
             )
         return await invoke(*args, **kwargs)
 
-    monkeypatch.setattr(runner, "PAGE", 2)
+    monkeypatch.setattr(windows, "MESSAGE_PAGE", 2)
     monkeypatch.setattr(llm, "ainvoke", insert_behind_cursor)
     await memory.flush()
     assert all("late arrival" not in prompt for prompt in calls(llm, OBSERVE_V1))
@@ -223,6 +223,27 @@ async def test_deferred_reflection_leaves_close_request_for_a_new_tail(store):
     ))[0]["request"] == CLOCK
     await memory.flush()
     assert "tail" in calls(llm, OBSERVE_V1)[-1]
+
+
+async def test_empty_deferred_reflection_keeps_the_flush_running_for_new_messages(store):
+    settings = ON.with_values({
+        "agents.enabled": True, "flush.batch_windows": 1, "flush.max_model_calls": 1,
+        "summarize.stretch_targets": 2, "summarize.levels": ["observation", "conversation"],
+    })
+    memory = await make(store, model(), cfg=settings)
+    scope = Scope("u", "c", agent_id="desk")
+    await memory.remember(scope, [{"role": "user", "content": f"original {i}"} for i in range(4)])
+    await memory.runs.complete(scope)
+    for _ in range(2):
+        assert (await memory.flush()).deferred
+
+    await memory.short_term.add_message(scope, "user", "new tail")
+    await memory.runs.complete(scope)
+    llm = model(lambda text: '{"summary":""}' if "STRETCHES:" in text else summarizer(text))
+    resumed = Memory(store, config=settings.with_values({"flush.max_model_calls": None}), llm=llm,
+                     clock=lambda: CLOCK)
+    assert (await resumed.flush()).complete
+    assert "new tail" in calls(llm, OBSERVE_V1)[-1]
 
 
 async def test_open_stretch_is_rewritten_not_added(store, tmp_path):

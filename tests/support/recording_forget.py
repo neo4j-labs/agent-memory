@@ -195,3 +195,66 @@ def erasure_calls(calls: list[Any], recording: str, variant: str) -> list[Any]:
             ops = [[query, {**params, "at": {"$datetime": at}, "reason": "user_request", "by": None, "byKind": None}]]
         out.append(["write_batch", ops])
     return out
+
+
+def generation_guards(calls: list[Any], recording: str) -> list[Any]:
+    """Update the older recordings for generation-checked direct and erasure transactions."""
+    from neo4j_agent_memory.stores.base import abort_on_refusal
+    from support.recording_flush import _recorded_call
+
+    if not calls or any(_recorded_call(call) is None for call in calls):
+        return calls
+
+    direct = abort_on_refusal(Q.FORGET_WRITE_GUARD)
+    guarded = abort_on_refusal(Q.FORGET_JOB_GUARD)
+    revision_batches = {step.bounded for step in Q.user_forget_steps() if step.revisions}
+    entity_batch = bounded_forget_statement(Q.DELETE_SCOPE_ENTITIES)
+    completion = next((params for call in calls if call[0] == "write_batch"
+                       for query, params in call[1] if query == Q.FORGET_JOB_DELETE), None)
+    out: list[Any] = []
+    job = None
+    for call in calls:
+        if call[0] != "write_batch":
+            out.append(call)
+            continue
+        ops = call[1]
+        if ops[0][0] == Q.FORGET_JOB_START:
+            assert completion is not None
+            key = ops[0][1]
+            job = {**key, "jobGeneration": 1}
+            out.extend([
+                ["read", Q.FORGET_WRITE_ADMISSION, key],
+                ["write_batch", [[Q.FORGET_JOB_START_REQUEST, {**completion, **job}]]],
+                ["read", Q.FORGET_JOB_REQUEST, job],
+            ])
+            continue
+        if job is not None:
+            exact = []
+            for query, params in ops:
+                if query in revision_batches:
+                    ids = []
+                    if recording == "default" and query == entity_batch and any(q == Q.TOMBSTONE_RECORD for q, _ in ops):
+                        ids = ["6ed57a23-2dbd-5dee-96f3-7ac0d6ac40ca", "cdc7a7c9-1259-5ef2-a680-5c93e7d4d058"]
+                    params = {**params, "batchIds": ids}
+                exact.append([query, params])
+            out.append(["write_batch", [[guarded, job], *exact]])
+            if any(query == Q.FORGET_JOB_DELETE for query, _ in ops):
+                job = None
+            continue
+        stage_write = any(query in (Q.SAME_AS_UPDATE, Q.CURSOR_WRITE) for query, _ in ops)
+        direct_operation = next((params for query, params in ops if
+                                 (query in _DIRECT_WRITES and not stage_write)
+                                 or (query == Q.DELETE_SCOPE_SKILL_STEPS and params.get("conversationId") is not None)), None)
+        if direct_operation is not None:
+            pending = job_lookup(direct_operation["userId"])
+            assert out[-1] == pending
+            out.pop()
+            for i in range(len(out) - 1, -1, -1):
+                if out[i] == pending or out[i] == ["read", Q.FORGET_ADMISSION, pending[2]]:
+                    out[i] = ["read", Q.FORGET_WRITE_ADMISSION, pending[2]]
+                    break
+            else:
+                raise AssertionError(f"missing caller admission in {recording}")
+            ops = [[direct, {**pending[2], "priorErasure": None, "jobGeneration": 0}], *ops]
+        out.append(["write_batch", ops])
+    return out

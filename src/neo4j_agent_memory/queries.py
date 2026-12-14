@@ -28,6 +28,7 @@ import re
 
 from neo4j_agent_memory import _identity as identity
 from neo4j_agent_memory._forget_queries import ForgetStep, delete_with_revisions
+from neo4j_agent_memory.stores.base import abort_on_refusal
 from neo4j_agent_memory._scope_filter import RUN_SPACE as _RUN_SPACE, in_conversation, in_user, scoped
 from neo4j_agent_memory.schema import v1
 from neo4j_agent_memory.schema.erasure_records import ERASURE_PREFIX as _ERASURE_PREFIX
@@ -1147,6 +1148,7 @@ _LEASE_ROW = (
     # in the claim statement so the worker does not start stale delayed work.
     "WITH p OPTIONAL MATCH (job:PipelineMeta {id: $jobId, workspaceId: ''}) "
     "RETURN job.nextStatement AS erasing, job.erasedAt AS erasedAt, "
+    "coalesce(job.eraseGeneration,0) AS generation, "
     "p.leaseHolder AS leaseHolder, p.leaseUntil AS leaseUntil, p.userId AS userId, "
     "p.conversationCreatedAt AS conversationCreatedAt, p.throughIndex AS throughIndex, p.throughId AS throughId, "
     "p.throughCount AS throughCount, p.failures AS failures, p.lastError AS lastError, p.skipped AS skipped, "
@@ -1188,18 +1190,12 @@ FORGET_WRITE_GUARD = (
 )
 FLUSH_GUARD_RESULT = _FLUSH_GUARD_LOCKS + (
     "WITH j, CASE "
-    f"WHEN j.nextStatement IS NOT NULL OR NOT coalesce({_FLUSH_ERASURE_UNCHANGED},false) THEN 'erased' "
+    f"WHEN j.nextStatement IS NOT NULL OR coalesce(j.eraseGeneration,0)<>$jobGeneration "
+    f"OR NOT coalesce({_FLUSH_ERASURE_UNCHANGED},false) THEN 'erased' "
     "WHEN p.leaseHolder = $leaseHolder THEN 'committed' ELSE 'superseded' END AS outcome "
     + _FLUSH_GUARD_CLEANUP + " RETURN outcome"
 )
-FLUSH_GUARD = _FLUSH_GUARD_LOCKS + (
-    "FOREACH (_ IN CASE WHEN p.leaseHolder = $leaseHolder AND j.nextStatement IS NULL "
-    f"AND {_FLUSH_ERASURE_UNCHANGED} "
-    # Relate checks uniqueness at commit, so use the permanent schema key,
-    # never the job key that this statement can remove.
-    "THEN [] ELSE [1] END | CREATE (:PipelineMeta {id: 'schema', workspaceId: ''})) "
-    + _FLUSH_GUARD_CLEANUP
-)
+FLUSH_GUARD = abort_on_refusal(FLUSH_GUARD_RESULT)
 FLUSH_RELEASE = (
     "UNWIND $ids AS id MATCH (p:PipelineMeta {id: id, workspaceId: ''}) "
     "SET p.id = p.id WITH p WHERE p.leaseHolder = $leaseHolder "
@@ -2037,8 +2033,35 @@ REFLECTION_OBSERVATIONS_PAGE = (
     "WHERE o.content IS NOT NULL AND o.content <> '' "
     "WITH o, coalesce(o.startIndex, -1) AS position "
     "WHERE $afterIndex IS NULL OR position > $afterIndex OR (position = $afterIndex AND o.id > $afterId) "
-    "RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime "
+    "OPTIONAL MATCH (r:Reflection {id:$previousReflection}) "
+    "RETURN o.id AS id, position, o.content AS content, o.startTime AS startTime, o.endTime AS endTime, "
+    "o.id IN coalesce(r.sourceObsIds,[]) AS covered, o.id = last(r.sourceObsIds) AS lastCovered "
     "ORDER BY position, id LIMIT $limit"
+)
+REFLECTION_INPUT_STATE = (
+    "MATCH (:Conversation {id:$conversationId})-[:HAS_REFLECTION]->(r:Reflection) "
+    "WHERE r.supersededById IS NULL RETURN r.id AS id, r.content AS content, r.inputKey AS inputKey "
+    "ORDER BY r.createdAt DESC, id"
+)
+REFLECTION_SET_OBSERVATIONS = (
+    "MATCH (:Conversation {id:$conversationId})-[:HAS_OBSERVATION]->(o:Observation) "
+    "WHERE o.content IS NOT NULL AND o.content <> '' "
+    "WITH o ORDER BY coalesce(o.startIndex,-1), o.id "
+    "WITH collect(o.id) AS ids MATCH (r:Reflection {id:$reflectionId}) SET r.sourceObsIds=ids"
+)
+REFLECTION_DROP_STALE = _stage(
+    "MATCH (c:Conversation {id:$conversationId})-[:HAS_REFLECTION]->(r:Reflection) "
+    "WHERE <<derived_reflection>>r.supersededById IS NULL AND any(id IN r.sourceObsIds WHERE "
+    "NOT EXISTS { MATCH (c)-[:HAS_OBSERVATION]->(:Observation {id:id}) }) " + delete_with_revisions("r"),
+    write=True,
+)
+SUMMARY_CLOSE_REQUEST = "MATCH (c:Conversation {id:$id}) RETURN c.summarizeRequestedAt AS requested"
+SUMMARY_COMPLETE_REQUEST = (
+    "MATCH (c:Conversation {id:$id}) "
+    "WHERE c.summarizeRequestedAt.epochSeconds=$request.epochSeconds "
+    "AND c.summarizeRequestedAt.nanosecond=$request.nanosecond "
+    "AND NOT EXISTS { MATCH (c)-[:HAS_MESSAGE]->(m:Message) "
+    "WHERE m.index > $idx OR (m.index=$idx AND m.id>$last) } REMOVE c.summarizeRequestedAt"
 )
 
 # Any writer's live reflections of a conversation (NAMS's read: supersededById IS NULL).
@@ -3180,23 +3203,37 @@ FORGET_JOB_START = _FORGET_LOCK + (
     "SET j.eraseGeneration=coalesce(j.eraseGeneration,0) + CASE WHEN j.nextStatement IS NULL THEN 1 ELSE 0 END, "
     "j.nextStatement = coalesce(j.nextStatement, 0)"
 )
-FORGET_JOB_START_REQUEST = FORGET_JOB_START + (
-    " WITH j FOREACH (_ IN CASE WHEN j.eraseRequestedAt IS NULL THEN [1] ELSE [] END | "
+FORGET_JOB_START_REQUEST = _FORGET_LOCK + (
+    "MERGE (j:PipelineMeta {id:$jobId, workspaceId:''}) SET j.id=j.id WITH j "
+    "WHERE coalesce(j.eraseGeneration,0) + CASE WHEN j.nextStatement IS NULL THEN 1 ELSE 0 END = $jobGeneration "
+    "SET j.eraseGeneration=$jobGeneration, j.nextStatement=coalesce(j.nextStatement,0) "
+    "FOREACH (_ IN CASE WHEN j.eraseRequestedAt IS NULL THEN [1] ELSE [] END | "
     "SET j.eraseRequestedAt=$at, j.eraseRequestedReason=$reason, "
     "j.eraseRequestedBy=$by, j.eraseRequestedByKind=$byKind)"
 )
 FORGET_JOB_REQUEST = (
     "MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) WHERE j.nextStatement IS NOT NULL "
-    "AND j.eraseRequestedAt IS NOT NULL RETURN j.eraseRequestedAt AS at, j.eraseRequestedReason AS reason, "
-    "j.eraseRequestedBy AS by, j.eraseRequestedByKind AS byKind"
+    "AND coalesce(j.eraseGeneration,0)=$jobGeneration "
+    "RETURN j.eraseRequestedAt AS at, j.eraseRequestedReason AS reason, "
+    "j.eraseRequestedBy AS by, j.eraseRequestedByKind AS by_kind"
 )
 FORGET_JOB_ADVANCE = (
     "MATCH (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.nextStatement = $nextStatement"
 )
-FORGET_JOB_DELETE = (
-    "MERGE (j:PipelineMeta {id: $jobId, workspaceId: ''}) SET j.erasedAt=$at, j.erasureReason=$reason, "
-    "j.erasedBy=$by, j.erasedByKind=$byKind "
+_FINISH_ERASURE = (
+    "SET j.erasedAt=CASE WHEN j.erasedAt > at THEN j.erasedAt ELSE at END, "
+    "j.erasureReason=reason, j.erasedBy=actor, j.erasedByKind=actorKind "
     "REMOVE j.nextStatement, j.eraseRequestedAt, j.eraseRequestedReason, j.eraseRequestedBy, j.eraseRequestedByKind"
+)
+FORGET_JOB_DELETE = (
+    "MERGE (j:PipelineMeta {id:$jobId, workspaceId:''}) "
+    "WITH j, $at AS at, $reason AS reason, $by AS actor, $byKind AS actorKind " + _FINISH_ERASURE
+)
+WIPE_FINISH_ERASURES = (
+    f"MATCH (j:PipelineMeta) WHERE j.workspaceId='' AND j.id STARTS WITH '{_ERASURE_PREFIX}' "
+    "AND j.nextStatement IS NOT NULL "
+    "WITH j, $now AS at, coalesce(j.eraseRequestedReason,'user_request') AS reason, "
+    "j.eraseRequestedBy AS actor, j.eraseRequestedByKind AS actorKind " + _FINISH_ERASURE
 )
 FORGET_JOBS = (
     f"MATCH (j:PipelineMeta) WHERE j.workspaceId = '' AND j.id STARTS WITH '{_ERASURE_PREFIX}' AND j.nextStatement IS NOT NULL RETURN j.id AS id"
@@ -3211,8 +3248,8 @@ FORGET_JOBS_PAGE = (
 FORGET_JOB_GUARD = (
     "OPTIONAL MATCH (j:PipelineMeta {id:$jobId, workspaceId:''}) "
     "FOREACH (_ IN CASE WHEN j IS NULL THEN [] ELSE [1] END | SET j.id=j.id) "
-    "RETURN CASE WHEN j.nextStatement IS NOT NULL AND coalesce(j.eraseGeneration,0)=$jobGeneration "
-    "THEN 'committed' ELSE 'superseded' END AS outcome"
+    "WITH CASE WHEN j.nextStatement IS NOT NULL AND coalesce(j.eraseGeneration,0)=$jobGeneration "
+    "THEN 'committed' ELSE 'superseded' END AS outcome RETURN outcome"
 )
 
 

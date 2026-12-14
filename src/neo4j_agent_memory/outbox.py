@@ -10,8 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from neo4j_agent_memory._journal_dependencies import References, step_traces
 from neo4j_agent_memory.errors import ConfigError, RemoteError, ScopeError
-from neo4j_agent_memory.remote import Ack, JournalOperation, JournalRequest, JournalRequestLimit, MAX_JOURNAL_ENTRIES
+from neo4j_agent_memory.remote import Ack, JournalOperation, JournalSize, JournalRequestLimit, MAX_JOURNAL_ENTRIES
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -94,7 +95,8 @@ async def _index_legacy_steps(memory: Memory, size: int) -> None:
 async def _page_dependencies(memory: Memory, page: Sequence[dict], agent: str):
     records = [row["entry"] for row in page]
     entries = [JournalEntry._stored(record) for record in records]
-    traces = await _step_traces(memory, [entry.to_dict() for entry in entries], agent)
+    refs = [References.from_fields(entry.op, entry.scope, entry.args) for entry in entries]
+    traces = await step_traces(memory, refs, agent)
     missing = set()
     for entry, record in zip(entries, records):
         step = entry.args.get("step_id")
@@ -113,41 +115,16 @@ async def _page_dependencies(memory: Memory, page: Sequence[dict], agent: str):
         )
         for row in rows:
             traces.setdefault(row["step"], row["trace"])
-    return [(entry, _dependencies(entry.scope, entry.args, traces), bool(record.get("deliveryUncertain")))
-            for entry, record in zip(entries, records)]
+    return [Delivery(entry, ref.keys(traces), bool(record.get("deliveryUncertain")))
+            for entry, ref, record in zip(entries, refs, records)]
 
 
-def _dependencies(scope: dict, args: dict, traces: Mapping[str, str]) -> set[tuple[str, str]]:
-    """Conversation and trace are independent chains. A tool call names only its step."""
-    keys = {"conversation": scope.get("conversation_id"), "trace": args.get("trace_id")}
-    if isinstance(step := args.get("step_id"), str):
-        keys["step"] = step
-        if not keys["trace"]:
-            keys["trace"] = traces.get(step)
-    return {(k, v) for k, v in keys.items() if isinstance(v, str) and v}
-
-
-async def _step_traces(memory: Memory, data: Sequence[dict], agent: str) -> dict[str, str]:
-    """Include steps accepted in an earlier request and steps not yet created."""
-    traces, refs = {}, []
-    for row in data:
-        if not isinstance(row, dict) or not isinstance(args := row.get("args"), dict):
-            continue
-        step, trace = args.get("step_id"), args.get("trace_id")
-        if not isinstance(step, str) or not step:
-            continue
-        if row.get("op") == "reasoning.add_step" and isinstance(trace, str) and trace:
-            traces[step] = trace
-        elif row.get("op") == "reasoning.record_tool_call" and isinstance(scope := row.get("scope"), dict):
-            if scope.get("agent_id") == agent and isinstance(scope.get("user_id"), str):
-                refs.append({"step": step, "user": scope["user_id"]})
-    if refs:
-        found = await memory._read(
-            "UNWIND $refs AS ref MATCH (s:AgentStep {id:ref.step})<-[:HAS_STEP]-(t:ReasoningTrace {userId:ref.user}) "
-            "MATCH (:Conversation {id:t.conversationId, agentId:$agent}) RETURN s.id AS step, t.id AS trace",
-            {"refs": refs, "agent": agent})
-        traces.update((r["step"], r["trace"]) for r in found)
-    return traces
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    entry: JournalEntry
+    dependencies: set[tuple[str, str]]
+    uncertain: bool
+    blocked: bool = False
 
 
 _ACK = (
@@ -218,54 +195,10 @@ def _trace_updates(batch: Sequence[JournalEntry], accepted: set[str]) -> list:
              "SET rt += row.fields", {"rows": rows})] if rows else []
 
 
-def _run_edit(fields: dict, args: dict) -> dict:
-    from neo4j_agent_memory.namespaces.runs import run_edit
-
-    start = datetime.fromisoformat(args["started_at"]) if args.get("started_at") else None
-    end = datetime.fromisoformat(args["completed_at"]) if args.get("completed_at") else None
-    return run_edit(args, start, end, previous=fields)
-
-
-async def _run_ack_state(memory: Memory, ids: Sequence[str]) -> tuple[dict[str, dict], dict[str, dict]]:
-    """Use the acknowledged projection, rebuilding older caches a page at a time."""
-    rows = await memory._read(
-        "UNWIND $ids AS id CALL (id) { MATCH (j:JournalEntry {conversationId:id}) "
-        "WHERE j.runProjection IS NOT NULL AND j.state IN ['applied','duplicate'] "
-        "RETURN j.id AS entry, j.seq AS seq, j.runProjection AS fields ORDER BY j.seq DESC LIMIT 1 } "
-        "RETURN id, entry, seq, fields", {"ids": list(ids)},
-    )
-    checkpoints = {row["id"]: row for row in rows}
-    fields = {cid: {} for cid in ids}
-    for cid, row in checkpoints.items():
-        values = json.loads(row["fields"])
-        for key in ("startedAt", "completedAt"):
-            if values.get(key) is not None:
-                values[key] = datetime.fromisoformat(values[key])
-        fields[cid] = values
-    legacy = sorted(set(ids) - checkpoints.keys())
-    if legacy:
-        after = 0
-        while True:
-            page = await memory._read(
-                "MATCH (j:JournalEntry) WHERE j.conversationId IN $ids AND j.op IN ['runs.start','runs.complete'] "
-                "AND j.state IN ['applied','duplicate'] AND j.seq>$after "
-                "RETURN j.conversationId AS id, j.id AS entry, j.seq AS seq, j.args AS args ORDER BY j.seq LIMIT 100",
-                {"ids": legacy, "after": after},
-            )
-            if not page:
-                break
-            for row in page:
-                cid = row["id"]
-                fields[cid] = _run_edit(fields[cid], json.loads(row["args"]))
-                checkpoints[cid] = row
-            after = page[-1]["seq"]
-    return fields, checkpoints
-
-
 async def _run_updates(memory: Memory, batch: Sequence[JournalEntry], accepted: set[str]) -> list:
     """A rejected run edit must not quarantine its accepted parent or leave its changes visible."""
     from neo4j_agent_memory.namespaces.runs import RUN_EDIT_FIELDS
-    from neo4j_agent_memory.journal import dumps
+    from neo4j_agent_memory.journal import run_ack_state, run_edit_fields, run_projection_ops
 
     edits = [e for e in batch if e.op in ("runs.start", "runs.complete")]
     if not edits:
@@ -279,20 +212,15 @@ async def _run_updates(memory: Memory, batch: Sequence[JournalEntry], accepted: 
         "MATCH (j:JournalEntry) WHERE j.conversationId IN $ids AND j.op IN ['runs.start','runs.complete'] "
         "AND j.state='pending' AND j.seq>$last RETURN DISTINCT j.conversationId AS id",
         {"ids": list(owners), "last": batch[-1].seq})
-    changes, checkpoints = await _run_ack_state(memory, list(owners))
+    changes, checkpoints = await run_ack_state(memory, list(owners))
     old = {cid: row["entry"] for cid, row in checkpoints.items()}
     for entry in edits:
         cid = entry.scope["conversation_id"]
         if entry.id in accepted:
-            changes[cid] = _run_edit(changes[cid], entry.args)
+            changes[cid] = run_edit_fields(changes[cid], entry.args)
             if cid not in checkpoints or entry.seq > checkpoints[cid]["seq"]:
                 checkpoints[cid] = {"entry": entry.id, "seq": entry.seq}
-    ops = []
-    if obsolete := [entry for cid, entry in old.items() if checkpoints[cid]["entry"] != entry]:
-        ops.append(("UNWIND $ids AS id MATCH (j:JournalEntry {id:id}) REMOVE j.runProjection", {"ids": obsolete}))
-    if settled := [{"entry": row["entry"], "fields": dumps(changes[cid])} for cid, row in checkpoints.items()]:
-        ops.append(("UNWIND $rows AS row MATCH (j:JournalEntry {id:row.entry}) SET j.runProjection=row.fields",
-                    {"rows": settled}))
+    ops = run_projection_ops(old, checkpoints, changes)
     for row in pending:
         if row["id"] not in rollback:
             changes.pop(row["id"], None)
@@ -428,12 +356,14 @@ class Outbox:
                     blocked[key] = min(seq, blocked.get(key, seq))
 
             async for page in _entry_pages(memory, ["rejected", "blocked"], size):
-                for entry, dependencies, _ in await _page_dependencies(memory, page, peer.agent_id):
-                    block(entry.seq, dependencies)
+                for planned in await _page_dependencies(memory, page, peer.agent_id):
+                    block(planned.entry.seq, planned.dependencies)
             totals = {"applied": 0, "duplicate": 0, "rejected": 0, "blocked": 0}
             failures = []
 
-            async def settle(batch, send, uncertain) -> None:
+            async def settle(batch: list[Delivery]) -> None:
+                send = [planned.entry for planned in batch if not planned.blocked]
+                uncertain = {planned.entry.id for planned in batch if planned.uncertain}
                 # A crash or lost reply can leave a committed operation pending.
                 # Mark it before handing it to the transport, in durable storage.
                 submitted = [e.id for e in send if "parentRevs" in e.args]
@@ -445,22 +375,22 @@ class Outbox:
                 if len(received) != len(send):
                     raise ScopeError("remote returned invalid acknowledgements")
                 stream = iter(received)
-                acks = [Ack(e.id, "blocked", "blocked") if deferred else next(stream)
-                        for e, _, deferred in batch]
+                acks = [Ack(p.entry.id, "blocked", "blocked") if p.blocked else next(stream) for p in batch]
                 # A flush that read pending work must finish before its outputs
                 # can be invalidated. Hold no processing lock over the network.
                 async with memory._flush_lock():
-                    failed = await _acknowledge(memory, [e for e, _, _ in batch], acks, uncertain)
+                    failed = await _acknowledge(memory, [planned.entry for planned in batch], acks, uncertain)
                 failures.extend(failed)
-                for (entry, dependencies, _), ack in zip(batch, acks):
+                for planned, ack in zip(batch, acks):
                     if ack.result in ("rejected", "blocked"):
-                        block(entry.seq, dependencies)
+                        block(planned.entry.seq, planned.dependencies)
                     totals[ack.result] += 1
 
             page = first
             while page is not None:
-                batch, send, uncertain, request = [], [], set(), JournalRequest()
-                for entry, dependencies, delivery_uncertain in await _page_dependencies(memory, page, peer.agent_id):
+                batch, request = [], JournalSize()
+                for planned in await _page_dependencies(memory, page, peer.agent_id):
+                    entry, dependencies = planned.entry, planned.dependencies
                     while True:
                         deferred = any(blocked.get(key, entry.seq) < entry.seq for key in dependencies)
                         if deferred:
@@ -471,16 +401,13 @@ class Outbox:
                             except JournalRequestLimit:
                                 if not batch:
                                     raise RemoteError("A journal entry exceeds the request byte limit", status=413) from None
-                                await settle(batch, send, uncertain)
-                                batch, send, uncertain, request = [], [], set(), JournalRequest()
+                                await settle(batch)
+                                batch, request = [], JournalSize()
                                 continue
-                            send.append(entry)
-                        batch.append((entry, dependencies, deferred))
-                        if delivery_uncertain:
-                            uncertain.add(entry.id)
+                        batch.append(replace(planned, blocked=deferred))
                         break
                 if batch:
-                    await settle(batch, send, uncertain)
+                    await settle(batch)
                 page = await anext(pages, None)
             return PushReport(**totals, failures=tuple(failures))
 

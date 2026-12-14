@@ -2,12 +2,12 @@
 // src/neo4j_agent_memory/queries.py and docs/tools/graph_schema_notes.toml. Do not edit: change those and run the script.
 // tag::count[]
 :schema-version: 2
-:schema-label-count: 36
-:schema-written-label-count: 36
+:schema-label-count: 37
+:schema-written-label-count: 37
 :schema-relationship-type-count: 54
 :schema-index-count: 72
-:schema-constraint-count: 50
-:schema-statement-count: 122
+:schema-constraint-count: 51
+:schema-statement-count: 123
 :schema-embedding-dimensions: 1536
 :schema-default-labels: `Conversation`, `Message`, `Entity`, `PipelineMeta`, `ReasoningTrace`, `AgentStep`, `ToolCall`, `Tool`, `Statement`, `Fact`, `Preference`, `Decision`, `MemoryRevision`, `Tombstone` and `Withdrawal`
 // end::count[]
@@ -160,6 +160,10 @@
 |<<schema-label-proposal,`Proposal`>>
 |A candidate for publication and the decision on that candidate. Its inputs hold counts and evidence ids.
 |When curation finds eligible memories. Review and erasure update the record.
+
+|<<schema-label-writeguardabort,`WriteGuardAbort`>>
+|An internal label used to abort a write when a transaction guard refuses it.
+|A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.
 
 |===
 // end::labels[]
@@ -840,12 +844,12 @@ Written: The store and schema records by `setup()`; cursors by `flush()` while a
 
 |`eraseRequestedAt`
 |ZONED DATETIME
-|while an erasure with explicit requester or reason is pending
+|while a whole-partition erasure is pending
 |Time of the original erasure request.
 
 |`eraseRequestedReason`
 |STRING
-|while an erasure with explicit requester or reason is pending
+|while a whole-partition erasure is pending
 |The original reason code carried into recovery.
 
 |`eraseRequestedBy`
@@ -4336,6 +4340,24 @@ Written: When curation finds eligible memories. Review and erasure update the re
 
 |===
 
+[#schema-label-writeguardabort]
+=== `WriteGuardAbort`
+
+An internal label used to abort a write when a transaction guard refuses it.
+
+Written: A refused guarded write attempts duplicate keys. The transaction rolls back both nodes.
+
+[cols="3,2,3,6",options="header"]
+|===
+|Property |Type |Present |What it holds
+
+|`id`
+|STRING
+|during a refused transaction
+|The reserved refusal key checked by the uniqueness constraint.
+
+|===
+
 // end::properties[]
 
 // tag::relationships[]
@@ -5618,6 +5640,10 @@ A run selected when the set was created.
 |`memoryrevision_identifier_rev`
 |`MemoryRevision`
 |`identifier` and `rev` together
+
+|`write_guard_abort_key`
+|`WriteGuardAbort`
+|`id`
 
 |===
 // end::constraints[]

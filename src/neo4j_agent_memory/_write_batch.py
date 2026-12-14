@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Mapping, Protocol, Sequence
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.memory import Memory
@@ -34,42 +34,10 @@ class RevisionEffect:
     revision: str
     stamp: Mapping[str, Any]
     content: Mapping[str, Any]
-    _bind: Callable[[str, str], None] = field(repr=False, compare=False)
-
-    @classmethod
-    def from_candidate(cls, kind: RevisionKind, graph_id: str, candidate: dict,
-                       content: Mapping[str, Any]) -> RevisionEffect:
-        from neo4j_agent_memory.revisions import _CONTENT
-
-        def bind(identifier: str, revision: str) -> None:
-            candidate.update(identifier=identifier, rev=revision)
-
-        return cls(graph_id, kind, candidate["identifier"], candidate["rev"], candidate["stamp"],
-                   {key: content[key] for key in _CONTENT[kind] if key in content}, bind)
 
     @property
     def label(self) -> Literal["Entity", "Statement"]:
         return "Entity" if self.kind == "Entity" else "Statement"
-
-    def bind_identity(self, identifier: str, revision: str) -> None:
-        self._bind(identifier, revision)
-
-    def content_update(self, old: Mapping[str, Any]) -> dict[str, Any]:
-        if self.kind == "Entity":
-            aliases = old.get("aliases")
-            if self.content["name"] not in (old.get("name"), *(aliases or ())):
-                aliases = [*(aliases or ()), self.content["name"]]
-            props = {"aliases": aliases}
-            if self.content.get("description") is not None:
-                props["description"] = self.content["description"]
-            return props
-        return dict(self.content)
-
-    def changes(self, old: Mapping[str, Any]) -> bool:
-        proposed = self.content_update(old)
-        if self.kind != "Entity":
-            proposed = {key: proposed.get(key) for key in ("text", "chosen", "alternatives", "reason", "outcome", "status")}
-        return any(old.get(key) != value for key, value in proposed.items())
 
 
 @dataclass(frozen=True)
