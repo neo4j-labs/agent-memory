@@ -8,6 +8,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from .evidence import HISTORY
+
 SDK = "neo4j-agent-memory"
 VERSION = r"\d+\.\d+\.\d+"
 GOOGLE = Path("examples/financial-services-advisor/google-cloud-financial-advisor")
@@ -71,13 +73,8 @@ def _rewrite(path, text, version, cap):
         return match[1] + ("==" + version if match[2] == "==" else f">={version},<{cap}")
 
     if path.suffix in {".adoc", ".md"}:
-        history = re.compile(
-            r"^\s*[>*_-]*\s*(?:since|formerly|previous(?:ly)?|historical(?:ly)?|before|"
-            r"verified against|in (?:python )?v?\d+\.\d+)\b",
-            re.I,
-        )
         text = "".join(
-            line if history.match(line) else PIN.sub(pin, line)
+            line if HISTORY.match(line) else PIN.sub(pin, line)
             for line in text.splitlines(keepends=True)
         )
     else:

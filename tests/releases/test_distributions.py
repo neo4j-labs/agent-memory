@@ -11,6 +11,7 @@ import pytest
 
 from scripts.python_release import distributions as dist
 from scripts.python_release import pypi
+from scripts.python_release.evidence import pin_readme
 
 VERSION = "1.2.3"
 IDENTITY = {
@@ -166,6 +167,60 @@ def test_invalid_current_instructions(readme):
         dist.check_metadata(
             f"Name: {dist.PROJECT}\nVersion: {VERSION}\n\n{readme}", VERSION, readme
         )
+
+
+def test_prepare_mixed_install_options():
+    history = "Previously use `pip install neo4j-agent-memory==0.7.0`\n"
+    readme = (
+        "pip install neo4j-agent-memory==0.9.1\n"
+        'Use `pip install --upgrade "neo4j-agent-memory[nams]==0.7.0"` here.\n'
+        "pip install -U --index-url https://example.org/simple  "
+        "'neo4j-agent-memory==0.8.0' other==0.7.0\n" + history
+    )
+    prepared = pin_readme(readme, "0.9.1")
+    assert prepared == (
+        "pip install neo4j-agent-memory==0.9.1\n"
+        'Use `pip install --upgrade "neo4j-agent-memory[nams]==0.9.1"` here.\n'
+        "pip install -U --index-url https://example.org/simple  "
+        "'neo4j-agent-memory==0.9.1' other==0.7.0\n" + history
+    )
+    dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{prepared}", "0.9.1", prepared)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        'pip install --index-url "https://example.org/simple?a=1&b=2" ',
+        "pip install 'neo4j-agent-memory[openai]==0.9.1' other==0.7.0 ",
+    ],
+)
+def test_prepare_all_pip_requirements(prefix):
+    readme = "pip install neo4j-agent-memory==0.9.1\n" + prefix
+    stale = readme + '"neo4j-agent-memory[nams]==0.7.0"'
+    with pytest.raises(ValueError, match="current install"):
+        dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{stale}", "0.9.1", stale)
+    prepared = pin_readme(stale, "0.9.1")
+    assert prepared == readme + '"neo4j-agent-memory[nams]==0.9.1"'
+    dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{prepared}", "0.9.1", prepared)
+
+
+@pytest.mark.parametrize("pin", ["==0.7.0", "", ">=0.7.0", "==$VERSION"])
+def test_reject_mixed_install_options(pin):
+    readme = (
+        "pip install neo4j-agent-memory==0.9.1\n"
+        f'pip install --upgrade "neo4j-agent-memory[nams]{pin}"'
+    )
+    with pytest.raises(ValueError, match="pin|current install"):
+        dist.check_metadata(f"Name: {dist.PROJECT}\nVersion: 0.9.1\n\n{readme}", "0.9.1", readme)
+    if pin != "==0.7.0":
+        with pytest.raises(ValueError, match="exact"):
+            pin_readme(readme, "0.9.1")
+
+
+def test_previously_is_not_a_current_install():
+    history = "Previously `pip install neo4j-agent-memory==0.9.1`"
+    with pytest.raises(ValueError, match="Missing current install"):
+        pin_readme(history, "0.9.1")
 
 
 def test_mismatched_packaged_readme():
