@@ -106,3 +106,7 @@ A missing or unknown token returns HTTP 401. A refused push leaves unacknowledge
 A slice request for an unbound user returns HTTP 403.
 With a valid token, an individual journal operation that lost a required permission is rejected.
 Its local changes are quarantined for review. A fresh slice omits spaces the token can no longer read.
+
+== Related
+
+* https://github.com/neo4j-labs/agent-memory/blob/v1.0-graphrag-gds/examples/03-organisational-memory.ipynb[Notebook: organisational memory], which hosts this server in its own process over a central store with curation on
