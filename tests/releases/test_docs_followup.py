@@ -15,26 +15,14 @@ from scripts.python_release import candidate
 from scripts.python_release import docs_followup as docs
 from scripts.python_release.evidence import git
 from tests.releases.test_candidate import commit
+from tests.releases.test_consumers import URL, edit, write
 from tests.releases.test_consumers import package as package
-from tests.releases.test_consumers import write
 
 TAG = "python-v0.9.0"
-URL = "https://github.com/neo4j-labs/agent-memory/pull/33"
 FEATURE = "Check the SDK version"
 INDEX = docs.ROOT + "pages/how-to/index.adoc"
 PAGE = docs.ROOT + "pages/how-to/version.adoc"
 SAMPLE = docs.ROOT + "examples/version.py"
-
-
-def edit(key, path, before, after, **options):
-    return {
-        "id": key,
-        "summary": "Explain " + key,
-        "group": "existing",
-        "evidence": [URL],
-        "files": [{"path": path, "before": before, "after": after}],
-        **options,
-    }
 
 
 def new_lesson(key="version", **options):
@@ -347,6 +335,52 @@ def test_final_lesson_failure_keeps_independent_edits(release, monkeypatch):
         for path in (INDEX, docs.NAV):
             text = (root / path).read_text()
             assert text.count("xref:") == 1 and "how-to/independent.adoc" in text
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "block"),
+    [
+        ("README.md", "old API", "```python\n{}\n```"),
+        (INDEX, "Guides", "[source,python]\n----\n{}\n----"),
+    ],
+    ids=["markdown", "asciidoc"],
+)
+@pytest.mark.parametrize("matching", [False, True], ids=["missing-helper", "matching"])
+def test_final_snippet_matches_retained_program(
+    release, monkeypatch, path, before, block, matching
+):
+    verified = Path.cwd()
+    program = "examples/demo.py"
+    code = "def helper(): return 1\nprint(helper())"
+    snippet = edit("snippet", path, before, block.format(code))
+    snippet["files"].append(
+        {"path": program, "before": "raise RuntimeError('old call')", "after": code}
+    )
+    updated = code.replace("return 1", "return 2") if matching else "print(1)"
+    revise = edit("revise", program, code, updated)
+    if matching:
+        revise["files"].append({"path": path, "before": code, "after": updated})
+    prs, results = run(
+        release,
+        monkeypatch,
+        [snippet, revise, edit("independent", docs.NAV, "Start", "Getting started")],
+    )
+    for name in (path, program, docs.NAV):
+        assert git("show", f"HEAD:{name}") == (verified / name).read_text()
+    assert git("show", f"HEAD:{docs.NAV}") == "Getting started\n"
+    assert results["independent"]["status"] == "passed"
+    assert "run " + program in results["revise"]["checks"]
+    if matching:
+        assert results["snippet"]["status"] == results["revise"]["status"] == "passed"
+        assert block.format(updated) in git("show", f"HEAD:{path}")
+        assert git("show", f"HEAD:{program}") == updated + "\n"
+    else:
+        assert results["snippet"]["status"] == "unavailable"
+        assert results["revise"]["status"] == "invalid"
+        assert "supply a runnable program" in prs[0]["body"]
+        assert "supply an exact unique source excerpt" in prs[0]["body"]
+        assert before in git("show", f"HEAD:{path}")
+        assert "helper" not in git("diff", TAG, "HEAD")
 
 
 def test_no_model_keeps_pins(release, monkeypatch):
