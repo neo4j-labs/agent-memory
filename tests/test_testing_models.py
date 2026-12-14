@@ -307,7 +307,7 @@ ALL_STAGES = {"distill.enabled": True, "extract.enabled": True, "resolve.enabled
               "outcome.conversations": True}
 
 
-async def test_a_flush_with_every_stage_on_runs_on_the_stand_ins(store, request):
+async def test_a_flush_with_every_stage_on_runs_on_the_stand_ins(store):
     llm, embedder = teacher(), ScriptedEmbedder()
     config = MemoryConfig(embedding=scripted_embedding()).with_values(ALL_STAGES)
     memory = Memory(store, embedder=embedder, config=config, llm=llm, clock=ticking())
@@ -326,11 +326,8 @@ async def test_a_flush_with_every_stage_on_runs_on_the_stand_ins(store, request)
         report = result.stage(stage)
         assert report is not None and sum(report.written.values()) >= 1, (stage, report)
     assert result.stage("reconcile").written.get("superseded_by") == 1
-    assert result.stage("resolve") is not None
-    if "relate" in request.node.callspec.id:
-        # "Northwind Labs" and "Northwind Labs Berlin" score in the judge's band on embedded Relate.
-        # Neo4j's fuzzy and vector scores may place the pair elsewhere; there only the stage is checked.
-        assert llm.calls["Judgement"] >= 1
+    # "Northwind Labs" and "Northwind Labs Berlin" score in the judge's band: the judge is asked once.
+    assert result.stage("resolve") is not None and llm.calls["Judgement"] >= 1
     assert embedder.calls >= 1
 
     learner = Memory(store, embedder=embedder, config=MemoryConfig(embedding=scripted_embedding()).with_values(
