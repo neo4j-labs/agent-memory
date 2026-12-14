@@ -162,11 +162,11 @@ def _runtime(package, change, original):
     # Inline code must have a runnable counterpart. Never execute arbitrary
     # shell fences or treat snippet syntax checks as execution evidence.
     blocks = r"(?ms)^(?:\x60{3}python\s*\n(.*?)^\x60{3}|\[source,python.*?\]\n----\n(.*?)^----)"
-    programs = [change["files"][name] for name in original if name.endswith(".py")]
+    programs = [(package.root / name).read_text() for name in original if name.endswith(".py")]
     for path, before in original.items():
         if path.endswith((".md", ".adoc")):
             old = re.findall(blocks, before or "")
-            for block in re.findall(blocks, change["files"][path]):
+            for block in re.findall(blocks, (package.root / path).read_text()):
                 if block not in old and not any("".join(block).strip() in p for p in programs):
                     checks.append(
                         {
@@ -188,7 +188,7 @@ def _apply(root, files):
             file.write_text(text)
 
 
-def _stage(package, change, row, accepted, render, previous=None):
+def _stage(package, change, row, accepted, render, *, replay=False):
     """Resolve one edit against its retained predecessors, including on replay."""
     root = package.root
     checks = row["checks"]
@@ -199,14 +199,13 @@ def _stage(package, change, row, accepted, render, previous=None):
             {"check": "prerequisites", "status": "unavailable", "detail": ", ".join(missing)}
         )
         return
-    if render is not None:
-        try:
-            change = dict(change, files=render(change))
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            checks.append({"check": "render", "status": "invalid", "detail": str(exc)})
-            return
+    try:
+        files = render(change)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        checks.append({"check": "render", "status": "invalid", "detail": str(exc)})
+        return
     original = {}
-    for path, text in change["files"].items():
+    for path, text in files.items():
         file = root / path
         if not allowed_content(path) or file.resolve() != file or not isinstance(text, str):
             raise ValueError(f"invalid content: {path}")
@@ -214,10 +213,7 @@ def _stage(package, change, row, accepted, render, previous=None):
         if text != before:
             original[path] = before
     row["paths"] = list(original)
-    if previous is not None and render is None and original != previous:
-        # A full-file snapshot cannot be rebased safely without source excerpts.
-        checks.append({"check": "replay", "status": "unavailable", "detail": "source changed"})
-    elif not original:
+    if not original:
         checks.append({"check": "diff", "status": "skipped", "detail": "no changes"})
     elif change["group"] == "new" and not any(
         path.endswith(".py") and old is None for path, old in original.items()
@@ -226,8 +222,8 @@ def _stage(package, change, row, accepted, render, previous=None):
     elif _status(checks) == "passed":
         key = change["id"]
         try:
-            _apply(root, {name: change["files"][name] for name in original})
-            if previous is None:
+            _apply(root, {name: files[name] for name in original})
+            if not replay:
                 checks.extend(_runtime(package, change, original))
                 if _status(checks) == "passed":
                     checks.extend(package.gates())
@@ -238,14 +234,12 @@ def _stage(package, change, row, accepted, render, previous=None):
                 _apply(root, original)
 
 
-def verify_changes(
-    package: ReleasedPackage, changes: list[dict], *, pins=(), render=None
-) -> list[dict]:
+def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pins=()) -> list[dict]:
     """Apply ordered atomic edits to a candidate. A failed final gate excludes the diff.
 
-    Each change contains id, group (existing/new), files (path to full text),
+    Each change contains id, group (existing/new), files (source excerpts),
     and optional depends_on (prior ids), requires (environment names), tests
-    (relevant pytest node ids, including integration tests). For replacements,
+    (relevant pytest node ids, including integration tests).
     render(change) resolves files against the current candidate as the writer does.
     Pin edits are already staged by update_pins. Commit only passed results.
     """
@@ -262,12 +256,10 @@ def verify_changes(
             "checks": [probe],
             "status": probe["status"],
         }
-    proposals = {}
     for change in changes:
         key = change["id"]
         if key == "pins" or key in results or change["group"] not in {"existing", "new"}:
             raise ValueError(f"invalid or duplicate change: {key}")
-        proposals[key] = change
         row = {"id": key, "group": change["group"], "paths": [], "checks": [probe]}
         results[key] = row
         _stage(package, change, row, accepted, render)
@@ -297,9 +289,9 @@ def verify_changes(
             break  # Shared gate failure rejects the entire remaining diff.
 
         previous, accepted = accepted, {}
-        for key, (_, original) in previous.items():
+        for key, (change, _) in previous.items():
             row = results[key]
             if row["status"] == "passed":
-                _stage(package, proposals[key], row, accepted, render, previous=original)
+                _stage(package, change, row, accepted, render, replay=True)
                 row["status"] = _status(row["checks"])
     return list(results.values())

@@ -4,11 +4,12 @@ import importlib
 import subprocess
 import sys
 import zipfile
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from scripts.python_release import verification
+from scripts.python_release import docs_followup, verification
 from scripts.python_release.consumers import DOCKER, GOOGLE, allowed_content, update_pins
 from scripts.python_release.verification import released_package, verify_changes
 
@@ -196,32 +197,51 @@ def package(tmp_path, monkeypatch):
         yield pkg
 
 
-def change(key, files, **kwargs):
-    return {"id": key, "group": "existing", "files": files, **kwargs}
+URL = "https://github.com/neo4j-labs/agent-memory/pull/33"
 
 
-def test_verification_runs_program_and_omits_failed_dependencies(package):
+def edit(key, path, before, after, **options):
+    return {
+        "id": key,
+        "summary": "Explain " + key,
+        "group": "existing",
+        "evidence": [URL],
+        "files": [{"path": path, "before": before, "after": after}],
+        **options,
+    }
+
+
+@pytest.fixture
+def verify(package, monkeypatch):
+    monkeypatch.chdir(package.root)
+    write(package.root / "README.md", "existing")
+    write(package.root / "examples/demo.py", "pass")
+    render = partial(docs_followup.render, evidence={"changes": [URL]})
+    return partial(verify_changes, package, render=render)
+
+
+def test_verification_runs_program_and_omits_failed_dependencies(package, verify):
     root = package.root
-    write(root / "README.md", "existing\n")
     program = "import neo4j_agent_memory as sdk\nassert sdk.__version__ == '0.9.0'\n"
-    rows = verify_changes(
-        package,
+    broken = edit("broken", "examples/demo.py", program, "raise ValueError('runtime only')")
+    broken["files"].append({"path": "README.md", "before": "existing", "after": "bad"})
+    rows = verify(
         [
-            change("working", {"examples/demo.py": program}, group="new"),
-            change(
-                "broken",
-                {"examples/bad.py": "raise ValueError('runtime only')", "README.md": "bad"},
+            edit(
+                "working",
+                "examples/demo.py",
+                "pass",
+                program,
+                tests=["tests/docs/test_runtime.py::test_release"],
             ),
-            change("dependent", {"examples/bad.md": "run bad.py"}, depends_on=["broken"]),
-            change("missing", {"examples/needs.py": program}, requires=["NO_SUCH_SERVICE_FIXTURE"]),
-            change(
-                "skip", {"examples/skip.py": program}, tests=["tests/docs/test_needs_service.py"]
+            broken,
+            edit("dependent", "README.md", "existing", "run bad.py", depends_on=["broken"]),
+            edit("missing", "README.md", "existing", "setup", requires=["NO_SUCH_SERVICE_FIXTURE"]),
+            edit(
+                "skip", "README.md", "existing", "setup", tests=["tests/docs/test_needs_service.py"]
             ),
-            change(
-                "untested",
-                {"examples/demo.md": "\x60\x60\x60python\nraise RuntimeError()\n\x60\x60\x60"},
-            ),
-            change("docs", {"README.md": "run demo.py"}, depends_on=["working"]),
+            edit("untested", "README.md", "existing", "```python\nraise RuntimeError()\n```"),
+            edit("docs", "README.md", "existing", "run demo.py", depends_on=["working"]),
         ],
     )
     assert [row["status"] for row in rows] == [
@@ -238,53 +258,50 @@ def test_verification_runs_program_and_omits_failed_dependencies(package):
     assert [p.name for p in (root / "examples").iterdir()] == ["demo.py"]
     assert (root / "checks").read_text().splitlines() == ["checked"] * 3
     assert "site-packages" in rows[0]["checks"][0]["detail"]
-    assert verify_changes(package, []) == []
+    assert verify([]) == []
     assert (
-        verify_changes(package, [change("same", {"README.md": "run demo.py"})])[0]["status"]
-        == "skipped"
+        verify([edit("same", "README.md", "run demo.py", "run demo.py")])[0]["status"] == "skipped"
     )
 
 
-def test_exit_zero_skipped_program_and_its_instructions_are_omitted(package):
-    rows = verify_changes(
-        package,
+def test_exit_zero_skipped_program_and_its_instructions_are_omitted(package, verify):
+    rows = verify(
         [
-            change(
+            edit(
                 "partial",
-                {"examples/partial.py": 'print("Section 1 passed\\nSKIPPED — missing service")'},
-                group="new",
+                "examples/demo.py",
+                "pass",
+                'print("Section 1 passed\\nSKIPPED — missing service")',
             ),
-            change("instructions", {"README.md": "run partial.py"}, depends_on=["partial"]),
+            edit("instructions", "README.md", "existing", "run demo.py", depends_on=["partial"]),
         ],
     )
     assert [row["status"] for row in rows] == ["skipped", "unavailable"]
-    assert not (package.root / "examples/partial.py").exists()
-    assert not (package.root / "README.md").exists()
+    assert (package.root / "examples/demo.py").read_text() == "pass"
+    assert (package.root / "README.md").read_text() == "existing"
 
 
-def test_checkout_shadow_and_wrong_version(package):
+def test_checkout_shadow_and_wrong_version(package, verify):
     write(package.root / "examples/neo4j_agent_memory/__init__.py", '__version__ = "0.9.0"\n')
-    result = verify_changes(
-        package, [change("demo", {"examples/demo.py": "import neo4j_agent_memory"})]
-    )
+    result = verify([edit("demo", "examples/demo.py", "pass", "import neo4j_agent_memory")])
     assert result[0]["status"] == "checkout-shadowed"
     package.version = "0.9.1"
     assert package.check("probe")["status"] == "failed"
 
 
-def test_final_recheck_and_stale_pins(package):
+def test_final_recheck_and_stale_pins(package, verify):
     write(package.root / "Makefile", "docs-lint:\n\ttest ! -f checked && touch checked\n")
-    result = verify_changes(package, [change("doc", {"README.md": "hello"})])
+    result = verify([edit("doc", "README.md", "existing", "hello")])
     assert result[0]["status"] == "failed"
-    assert not (package.root / "README.md").exists()
+    assert (package.root / "README.md").read_text() == "existing"
     write(package.root / "README.md", "neo4j-agent-memory==0.8.0")
-    assert verify_changes(package, [], pins=["README.md"])[0]["status"] == "failed"
+    assert verify([], pins=["README.md"])[0]["status"] == "failed"
 
 
-def test_verified_pins_can_stand_alone(package):
+def test_verified_pins_can_stand_alone(package, verify):
     write(package.root / "README.md", "neo4j-agent-memory==0.8.0")
     pins = update_pins(package.root, package.version)
-    (row,) = verify_changes(package, [], pins=pins)
+    (row,) = verify([], pins=pins)
     assert row["paths"] == ["README.md"]
     assert row["status"] == "passed"
     assert [check["check"].split()[0] for check in row["checks"]] == [
