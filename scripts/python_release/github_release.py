@@ -193,17 +193,11 @@ def recover_080(*, create_draft=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    normal = commands.add_parser("finish")
-    normal.add_argument("--record", type=Path, required=True)
-    normal.add_argument("--dist", type=Path, required=True)
+    commands = parser.add_subparsers(required=True)
     recovery = commands.add_parser("recover-080")
     recovery.add_argument("--create-draft", action="store_true")
     args = parser.parse_args()
-    if args.command == "finish":
-        print(finish(json.loads(args.record.read_text(encoding="utf-8")), args.dist))
-    else:
-        recover_080(create_draft=args.create_draft)
+    recover_080(create_draft=args.create_draft)
 
 
 if __name__ == "__main__":

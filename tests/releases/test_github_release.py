@@ -96,18 +96,19 @@ def record(tmp_path, monkeypatch):
     }
 
 
-def test_finish_verbatim_and_rerun(github, record, tmp_path, monkeypatch, capsys):
-    path = tmp_path / "record.json"
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    for name in record["files"]:
-        (tmp_path / name).rename(dist / name)
-    path.write_text(json.dumps(record))
+def test_standalone_finish_rejected(github, monkeypatch, capsys):
     monkeypatch.setattr(
-        sys, "argv", ["github_release", "finish", "--record", str(path), "--dist", str(dist)]
+        sys, "argv", ["github_release", "finish", "--record", "record.json", "--dist", "dist"]
     )
-    gh.main()
-    assert capsys.readouterr().out.strip() == URL
+    with pytest.raises(SystemExit) as error:
+        gh.main()
+    assert error.value.code == 2
+    assert "invalid choice: 'finish'" in capsys.readouterr().err
+    assert not github.writes
+
+
+def test_finish_verbatim_and_rerun(github, record, tmp_path):
+    assert gh.finish(record, tmp_path) == URL
     (release,) = github.releases
     assert not release["draft"] and release["body"] == NOTES
     assert release["tag_name"] == TAG and release["target_commitish"] == SHA
@@ -115,7 +116,7 @@ def test_finish_verbatim_and_rerun(github, record, tmp_path, monkeypatch, capsys
         n: "sha256:" + d for n, d in record["files"].items()
     }
     github.writes.clear()
-    assert gh.finish(record, dist) == URL
+    assert gh.finish(record, tmp_path) == URL
     assert not github.writes
 
 
