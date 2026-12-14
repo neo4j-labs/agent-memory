@@ -248,6 +248,15 @@ def test_replies_add_or_replace_a_default():
         ScriptedLLM(slots=[("(x)", "the user", 3)])
 
 
+def test_a_pattern_that_cannot_teach_raises_value_error_naming_the_argument():
+    with pytest.raises(ValueError, match="slots: the pattern 'budget is now' has no group"):
+        ScriptedLLM(slots=[("budget is now", "the user", "budget")])
+    with pytest.raises(ValueError, match=r"slots: bad pattern '\(unclosed'"):
+        ScriptedLLM(slots=[("(unclosed", "the user", "budget")])
+    with pytest.raises(ValueError, match=r"relations: bad verb pattern 'works\['"):
+        ScriptedLLM(relations=[("Dana", "works[", "Northwind", "WORKS_AT")])
+
+
 async def test_calls_and_last_prompt_record_each_call():
     llm = teacher()
     assert llm.last_prompt("Summary") is None and llm.calls["Summary"] == 0

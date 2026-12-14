@@ -149,9 +149,18 @@ def _targets(text: str) -> list[tuple[int, str, str]]:
     return [(n, role, body) for n, role, body in out]
 
 
+def _compile(pattern: str, argument: str, what: str) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern, re.I)
+    except re.error as error:
+        raise ValueError(f"{argument}: bad {what} {pattern!r}: {error}") from None
+
+
 class _Slot:
     def __init__(self, pattern: str, subject: str, predicate: str) -> None:
-        self.pattern = re.compile(pattern, re.I)
+        self.pattern = _compile(pattern, "slots", "pattern")
+        if self.pattern.groups < 1:
+            raise ValueError(f"slots: the pattern {pattern!r} has no group: its last group is the value")
         self.subject = subject
         self.predicate = predicate
         self.fact = re.compile(rf"^{re.escape(subject)}: {re.escape(predicate)} is (.+?)\.?$", re.I)
@@ -485,6 +494,10 @@ class ScriptedLLM(LLMInterfaceV2):
     message dicts, or one prompt string) that returns the reply's JSON text; it adds to or replaces
     the defaults. `calls` counts the calls made per output model's name ("text" for a call with no
     output model), and `last_prompt(name)` returns a copy of what the last call for it sent.
+
+    A call for an output model with no entry raises `LookupError`: extraction with
+    `extract.schema` set asks for plain text, so it needs `replies={"text": ...}`. A slot pattern
+    with no group, or a pattern that does not compile, raises `ValueError` naming the argument.
     """
 
     supports_structured_output = True
@@ -508,7 +521,7 @@ class ScriptedLLM(LLMInterfaceV2):
         taught_relations = []
         for relation in relations or ():
             source, verb, target, kind = _strings(relation, 4, "relations")
-            taught_relations.append((source, re.compile(verb, re.I), target, kind))
+            taught_relations.append((source, _compile(verb, "relations", "verb pattern"), target, kind))
         taught_slots = [_Slot(*_strings(slot, 3, "slots")) for slot in slots or ()]
         teach = _Teaching(taught_entities, taught_relations, taught_slots)
         self._replies: dict[str, Callable[[Any], str]] = {
