@@ -3902,6 +3902,10 @@ DELETE_MESSAGE_STATEMENTS = scoped(
     "DETACH DELETE s"
 )
 # 5. The summaries drawn only from the message, by the lists worked out from the reads above.
+DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS = scoped(
+    f"MATCH (c:Conversation {{id: $conversationId}}) WHERE {_in_user('c')} "
+    "SET c.summaryInputs = coalesce(c.summaryInputs, 0) + 1"
+)
 DELETE_MESSAGE_USER_REFLECTIONS_DRAWN = (
     "MATCH (r:Reflection) WHERE r.id IN $drawnUserReflections AND r.conversationId IS NULL AND r.userId = $userId "
     + delete_with_revisions("r")
@@ -3912,8 +3916,7 @@ DELETE_MESSAGE_CONVERSATION_REFLECTIONS_DRAWN = scoped(
 )
 DELETE_MESSAGE_OBSERVATIONS_DRAWN = scoped(
     f"MATCH (c:Conversation {{id: $conversationId}})-[:HAS_OBSERVATION]->(o:Observation) WHERE {_in_user('c')} "
-    "AND o.id IN $drawnObservations SET c.summaryInputs=coalesce(c.summaryInputs,0) + 1 WITH o "
-    + delete_with_revisions("o")
+    "AND o.id IN $drawnObservations " + delete_with_revisions("o")
 )
 # 6. The ids leave the source lists of the summaries that stay.
 DELETE_MESSAGE_SUMMARY_SOURCES = scoped(

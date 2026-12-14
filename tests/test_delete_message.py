@@ -178,6 +178,7 @@ async def test_statements_entities_relations_retention_and_cursors(store):
 async def test_rules_and_summaries_drawn_only_from_a_system_message(store):
     memory = await seeded(store)
     assert await memory.short_term.delete_message(Scope("u1"), "c1-3") is True  # a user scope reaches it too
+    assert await one(store, "MATCH (c:Conversation {id: 'c1'}) RETURN c.summaryInputs AS v") == 1
     statements = await ids_of(store, "MATCH (s:Statement) RETURN s.id AS id")
     assert "rule-only" not in statements and "rule-two" in statements
     assert await one(store, "MATCH (:Statement {id: 'rule-two'})-[:GROUNDED_IN]->(m) RETURN collect(m.id) AS v") == ["c2-0"]

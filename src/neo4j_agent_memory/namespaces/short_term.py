@@ -258,8 +258,8 @@ class ShortTermMemory:
         (ADR 0078 rejected) with their `mentionCount` recounted, its id leaves the relations'
         `sourceMessages`, `validUntil` and retention's superseded states are repaired, the stage
         cursors' counts are corrected, and the user's analysis records go so that the next flush
-        computes the graph analytics again. One fixed list of statements
-        (`queries.delete_message_statements`), in one transaction, under the flush lock.
+        computes the graph analytics again. The deletion and any reflection input version
+        update share a transaction under the flush lock.
 
         It is not an erasure of what the message said: an entity's description and aliases, a
         relation (kept with an empty `sourceMessages` when this was its only source), and an item
@@ -279,8 +279,10 @@ class ShortTermMemory:
                       "conversationFound": True, **await self._drawn_summaries(scope, row)}
             ops = [(statement, params) for statement in Q.delete_message_statements(scope)]
             batches = await across_levels(self._m, scope, context, message_id, summaries=tuple(params["drawnSummaries"]))
+            # Fence reflection commits before deleting any of their inputs.
+            summary_inputs = [(Q.DELETE_MESSAGE_TOUCH_SUMMARY_INPUTS, params)] if params["drawnObservations"] else []
             extra = [op for batch in batches for op in batch]
-            await commit(extra + ops + await forgetting.transaction_records(self._m, ops, context))
+            await commit(summary_inputs + extra + ops + await forgetting.transaction_records(self._m, ops, context))
             buffer = self._m._retrievals
             if buffer is not None and scope.user_id in buffer:  # a deleted id is never written by a later flush
                 buffer[scope.user_id]["ids"].pop(message_id, None)

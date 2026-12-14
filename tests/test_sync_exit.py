@@ -26,6 +26,7 @@ from support.sync_cases import A, NOW
 
 from support.sync_http import (
     GRANTS,
+    Clock,
     client,
     distilling_sync,
     scripted,
