@@ -142,9 +142,10 @@ CODE_BLOCK_PATTERN = re.compile(
 )
 
 
-def expand_example_includes(code: str, file_path: Path) -> str:
+def expand_example_includes(code: str, file_path: Path, *, sources: set[Path] | None = None) -> str:
     """Resolve the full Antora example resources used by maintained programs.
 
+    If supplied, sources collects the actual files behind the listings.
     Missing files and unsupported include options fail visibly instead of
     silently certifying a block that contains only an include directive.
     """
@@ -175,6 +176,8 @@ def expand_example_includes(code: str, file_path: Path) -> str:
             if not source.is_relative_to(repository):
                 raise ValueError(f"Registered example escapes repository: {target}")
         text = source.read_text(encoding="utf-8")
+        if sources is not None:
+            sources.add(source)
         if tags is None:
             return text.rstrip()
         active: set[str] = set()

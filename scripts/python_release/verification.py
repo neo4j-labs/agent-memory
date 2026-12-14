@@ -5,6 +5,7 @@ credentials. Install docs and rendering dependencies per docs/MAINTAINING.md
 before calling verify_changes. The caller supplies paths returned by update_pins.
 """
 
+import ast
 import os
 import re
 import subprocess
@@ -12,8 +13,11 @@ import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from pathlib import Path
+
+from tests.docs.utils.extract_code import expand_example_includes
 
 from .consumers import allowed_content, update_pins
 
@@ -159,23 +163,62 @@ def _runtime(package, change, original):
         if not re.fullmatch(r"tests/(docs|examples)/test_\w+\.py(?:::\w+)*", test):
             raise ValueError(f"invalid test selector: {test}")
         checks.append(package.check("pytest", str(package.root / test)))
-    # Inline code must have a runnable counterpart. Never execute arbitrary
-    # shell fences or treat snippet syntax checks as execution evidence.
-    blocks = r"(?ms)^(?:\x60{3}python\s*\n(.*?)^\x60{3}|\[source,python.*?\]\n----\n(.*?)^----)"
-    programs = [(package.root / name).read_text() for name in original if name.endswith(".py")]
-    for path, before in original.items():
-        if path.endswith((".md", ".adoc")):
-            old = re.findall(blocks, before or "")
-            for block in re.findall(blocks, (package.root / path).read_text()):
-                if block not in old and not any("".join(block).strip() in p for p in programs):
-                    checks.append(
-                        {
-                            "check": path,
-                            "status": "unavailable",
-                            "detail": "supply a runnable program for the changed Python block",
-                        }
-                    )
     return checks
+
+
+PYTHON_BLOCK = re.compile(
+    r"(?ms)^```python[ \t]*\n(.*?)^```|^\[source,python[^\n]*\]\n----\n(.*?)^----"
+)
+
+
+def _blocks(text):
+    return Counter(md or adoc for md, adoc in PYTHON_BLOCK.findall(text or ""))
+
+
+def _changed_blocks(root, edits):
+    """Compare each final page to its pinned baseline, retaining the introducing edit."""
+    pages = defaultdict(list)
+    for key, (_, original) in edits.items():
+        for path, before in original.items():
+            if path.endswith((".md", ".adoc")):
+                pages[path].append((key, _blocks(before)))
+    for path, history in pages.items():
+        final = _blocks((root / path).read_text())
+        baseline = history[0][1]
+        for block, count in (final - baseline).items():
+            # Walk back to the edit that introduced each extra occurrence.
+            for index in range(baseline[block], baseline[block] + count):
+                owner = next(key for key, before in reversed(history) if before[block] <= index)
+                yield owner, path, block
+
+
+def _matches(statements, program):
+    """Match consecutive Python statements in a single suite, never text in comments or strings."""
+    for node in ast.walk(program):
+        for _, suite in ast.iter_fields(node):
+            if isinstance(suite, list) and suite and isinstance(suite[0], ast.stmt):
+                body = [ast.dump(stmt) for stmt in suite]
+                if any(body[i : i + len(statements)] == statements for i in range(len(body))):
+                    return True
+    return False
+
+
+def _listing_failures(root, edits, programs):
+    """Only programs which ran successfully may support a changed listing."""
+    for owner, path, block in _changed_blocks(root, edits):
+        try:
+            sources = set()
+            code = expand_example_includes(block, root / path, sources=sources)
+            if missing := sources - programs:
+                raise ValueError(f"example was not verified: {min(missing)}")
+            statements = [ast.dump(stmt) for stmt in ast.parse(code).body]
+            if not statements or not any(
+                _matches(statements, ast.parse(program.read_text()))
+                for program in sources or programs
+            ):
+                raise ValueError("supply a runnable program for the changed Python block")
+        except (OSError, SyntaxError, ValueError) as exc:
+            yield owner, {"check": path, "status": "unavailable", "detail": str(exc)}
 
 
 def _apply(root, files):
@@ -186,6 +229,12 @@ def _apply(root, files):
         else:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(text)
+
+
+def _programs(root, edits):
+    return {
+        root / path for _, original in edits.values() for path in original if path.endswith(".py")
+    }
 
 
 def _stage(package, change, row, accepted, render, *, replay=False):
@@ -225,6 +274,11 @@ def _stage(package, change, row, accepted, render, *, replay=False):
             _apply(root, {name: files[name] for name in original})
             if not replay:
                 checks.extend(_runtime(package, change, original))
+                if _status(checks) == "passed":
+                    # Reject unsupported edits before they can displace later source excerpts.
+                    staged = {key: (change, original)}
+                    programs = _programs(root, accepted | staged)
+                    checks.extend(check for _, check in _listing_failures(root, staged, programs))
                 if _status(checks) == "passed":
                     checks.extend(package.gates())
             if _status(checks) == "passed":
@@ -273,6 +327,12 @@ def verify_changes(package: ReleasedPackage, changes: list[dict], *, render, pin
             row["checks"].extend(checks)
             row["status"] = _status(checks)
             failed |= row["status"] != "passed"
+        if not failed:
+            programs = _programs(package.root, accepted)
+            for key, check in _listing_failures(package.root, accepted, programs):
+                results[key]["checks"].append(check)
+                results[key]["status"] = check["status"]
+                failed = True
         if not failed:
             gates = package.gates()
             for row in results.values():
