@@ -13,7 +13,8 @@ a tutorial runs without a model:
         slots=[(r"on the (\\w+) plan", "Northwind Labs", "database plan")],
     )
 
-This module is not imported by `neo4j_agent_memory`; it loads only when imported by name. Both
+This module is not imported by `neo4j_agent_memory`; it loads only when imported by name.
+Importing it loads neo4j-graphrag, and with it neo4j, numpy and pandas. Both
 classes subclass neo4j-graphrag's interfaces (`Embedder` with only `embed_query`, as
 `OpenAIEmbeddings` has; `LLMInterfaceV2` returning `LLMResponse` with structured output), so the
 library takes the path it takes with a provider's class. They are deterministic: the same input
