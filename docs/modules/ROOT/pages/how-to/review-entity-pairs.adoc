@@ -79,6 +79,9 @@ To apply one decision across the queue, use `decide_many()` with a minimum simil
 Each pair is decided in its own write, highest confidence first.
 A pair invalidated by an earlier merge is skipped.
 
+If you know both entity ids, a workbench member's session can also xref:how-to/write-entities-facts-preferences.adoc[merge the entities directly] with `session.long_term.merge_duplicate_entities(source_id, target_id)`.
+This requires the same `read` and `share` permissions on `org:` as undoing a merge, even when `curation.direct_writes` is off.
+
 == Undo a merge
 
 Look up the pair's two entity ids with `memory.long_term.get_entity()`.

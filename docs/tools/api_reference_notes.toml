@@ -565,17 +565,17 @@ KeyError = "raised by a stored row missing a column, which only a bug in the lib
 
 ["LongTermMemory.merge_duplicate_entities"]
 text = "Merges one entity into another: the target gains the source's relationships, and its names as aliases, and the source is kept as a record pointing at the target (`merged_into`)."
-scope = "Both entities must be live in the selected partition or, with agents enabled, in the workspace. A session needs write permission on the user or agent space. With agents enabled, direct writes without an end user or agent require `curation.direct_writes` and a session needs write permission on `org:`."
+scope = 'With agents off, both entities must be live in the selected partition and a session needs `write` there. With agents on, both entities must be live in the workspace. A session needs `read` and `share` on `org:` regardless of `curation.direct_writes`. A trusted program can merge workspace entities with `Scope("U")`. A shared program scope without a user or agent requires `curation.direct_writes`.'
 returns = "The target entity after the merge."
 ["LongTermMemory.merge_duplicate_entities".params]
 by = "An optional writer id from the program. A session supplies its own principal and refuses this argument."
-scope = "Whose entities they are."
+scope = "A writable scope for the program. Omit it through a session."
 source_id = "The entity to merge away."
 target_id = "The entity that remains."
 canonical_name = "A new canonical name for the target. `None`: the target's is kept."
 ["LongTermMemory.merge_duplicate_entities".raises]
 LocalStoreError = "A local cache cannot perform this operation or the write is outside its slice."
-VisibilityError = "A direct workspace merge with agents enabled requires `curation.direct_writes`."
+VisibilityError = "The session lacks a required grant, the program used a wide scope, or its shared scope requires `curation.direct_writes`."
 TypeError = "The writer id `by` must be a string when supplied."
 ScopeError = "The user's whole-user forget job is pending; write again after `forget()` returns."
 SchemaError = "The store has no schema record, because `setup()` has not run on it. Nothing is written."

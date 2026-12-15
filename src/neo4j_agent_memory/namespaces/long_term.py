@@ -20,7 +20,7 @@ from neo4j_agent_memory.models import Entity, Fact, Preference, Relationship, Se
 from neo4j_agent_memory.namespaces._conversations import ensure_conversation
 from neo4j_agent_memory.namespaces._ids import FACT, PREFERENCE, IdRule, RecordIO, Values, caller_id, write_once
 from neo4j_agent_memory.schema.v1 import NAMS_FALLBACK_RELATION
-from neo4j_agent_memory.scope import Scope
+from neo4j_agent_memory.scope import Scope, _SessionScope
 from neo4j_agent_memory._relationships import copied_properties, relationship_batch, relationship_row, support_ops
 
 if TYPE_CHECKING:
@@ -243,7 +243,8 @@ class LongTermMemory:
         """Merge source into target: the target gains the source's relationships
         and names. The merged-away entity points to the target via `mergedInto`."""
         self._m._writable()
-        self._workspace_write(scope)
+        if not isinstance(scope, _SessionScope):
+            self._workspace_write(scope)
         async with self._m._scoped_write(scope) as commit:
             writer = scope
             if self._m.config.agents.enabled:
