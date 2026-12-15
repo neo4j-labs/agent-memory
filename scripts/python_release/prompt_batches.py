@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from pathlib import Path
 
 from . import drafts, editorial
@@ -47,18 +48,28 @@ def fragments(url: str, patch: str, limit: int):
     """Keep files together where possible. Even a single line may exceed the limit."""
     header = patch.partition("\n")[0]
     offset = 0
-    while patch:
-        size = min(len(patch), limit)
-        while size:
-            part = {"url": url, "file": header, "offset": offset, "diff": patch[:size]}
-            encoded = json.dumps(part)
-            if len(encoded) <= limit:
-                break
-            size //= 2
-        else:
-            raise Oversize("A diff header exceeds the prompt budget")
+    while offset < len(patch):
+
+        def encode(size: int, start: int = offset) -> str:
+            return json.dumps(
+                {
+                    "url": url,
+                    "file": header,
+                    "offset": start,
+                    "diff": patch[start : start + size],
+                }
+            )
+
+        size = min(len(patch) - offset, limit)
+        encoded = encode(size)
+        if len(encoded) > limit:
+            # Find the longest prefix that fits after JSON escaping. Halving blindly
+            # can exhaust the batch count on one large but otherwise admissible file.
+            size = bisect_right(range(1, size + 1), limit, key=lambda n: len(encode(n)))
+            if not size:
+                raise Oversize("A diff header exceeds the prompt budget")
+            encoded = encode(size)
         yield encoded
-        patch = patch[size:]
         offset += size
 
 

@@ -19,7 +19,7 @@ run = test_prepare.run
 
 def oversized(history):
     first, second = history["changes"]
-    # One line exceeds a whole batch after JSON escaping. Keep a late public API change.
+    # A file exceeds a whole batch after JSON escaping. Keep a late public API change.
     patch = '+"escape \\ \u2603"\n' * 71000
     diff = (
         f"commit {first['sha']}\ndiff --git a/tests/a b/tests/a\n{patch}"
@@ -49,6 +49,22 @@ def summaries(work, data):
         "".join(f"commit {c['sha']}\n" + patches[c["url"]] for c in data["changes"]) == data["diff"]
     )
     return indices
+
+
+def test_one_long_line_fits_without_exhausting_the_call_budget(history, tmp_path):
+    first, second = history["changes"]
+    data = dict(
+        history,
+        diff=(
+            f"commit {first['sha']}\ndiff --git a/src/a b/src/a\n+"
+            + "x" * 1_445_517
+            + f"\ncommit {second['sha']}\ndiff --git a/src/b b/src/b\n+last"
+        ),
+    )
+    indices = prompts.write_prompts(tmp_path, data)
+    assert len(indices) == 6
+    (tmp_path / "batches.json").write_text(json.dumps(indices))
+    summaries(tmp_path, data)
 
 
 def test_large_history_reaches_final_review(history, github, monkeypatch, tmp_path):
