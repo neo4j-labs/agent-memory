@@ -177,6 +177,33 @@ def test_prepare_and_override(history):
     assert check(base)["version"] == "1.0.0"
 
 
+def test_render_preserves_markdown_headings_in_migration_bullets(history):
+    draft = response(history)
+    draft["breaking_changes"] = [
+        {
+            "text": "Use `## literal` in the breaking API.",
+            "evidence": [history["changes"][0]["url"]],
+        }
+    ]
+    draft["migration"] = [
+        {
+            "text": "Move from `## literal` to the new API.",
+            "evidence": [history["changes"][0]["url"]],
+        }
+    ]
+
+    changelog, notes = editorial.render("", draft)
+
+    assert (
+        "## Breaking changes\n\n- Use `## literal` in the breaking API.\n\n## Migration\n\n- Move from `## literal` to the new API."
+        in notes
+    )
+    assert (
+        "### Breaking changes\n\n- Use `## literal` in the breaking API.\n\n### Migration\n\n- Move from `## literal` to the new API."
+        in changelog
+    )
+
+
 @pytest.mark.parametrize("invalid", ["missing", "unknown", "inline", "fields", "migration"])
 def test_fallback(history, invalid):
     draft = response(history)

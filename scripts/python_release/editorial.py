@@ -105,14 +105,18 @@ def render(entries: str, draft: dict | None) -> tuple[str, str]:
             groups.append(f"### {name}\n\n{bullets(claims)}")
     notes = "## Highlights\n\n" + bullets(draft["highlights"])
     if draft["breaking_changes"]:
-        migration = (
-            "## Breaking changes\n\n"
-            + bullets(draft["breaking_changes"])
-            + "\n\n## Migration\n\n"
-            + bullets(draft["migration"])
-        )
-        notes += "\n\n" + migration
-        groups.append(migration.replace("## ", "### "))
+
+        def breaking_and_migration(level: int) -> str:
+            heading = "#" * level
+            return (
+                f"{heading} Breaking changes\n\n"
+                + bullets(draft["breaking_changes"])
+                + f"\n\n{heading} Migration\n\n"
+                + bullets(draft["migration"])
+            )
+
+        notes += "\n\n" + breaking_and_migration(2)
+        groups.append(breaking_and_migration(3))
     return "\n\n".join(groups), notes
 
 
