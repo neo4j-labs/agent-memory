@@ -380,3 +380,35 @@ async def test_a_gap_in_the_migration_chain_is_an_error(store, config):
 def test_default_config_targets_schema_version_2():
     assert CURRENT_VERSION == v2.SCHEMA_VERSION == 2
     assert MemoryConfig().embedding == EmbeddingConfig()
+
+
+async def test_setup_refuses_legacy_wildcard_identities(store, config):
+    from support.recording import dump
+
+    await setup(store, config)
+    await store.write("CREATE (:Other {userId:'*'}), (:Conversation {id:'run*1', userId:'user:V'})", {})
+    for record in (
+        "Agent {id:'a*'}", "Conversation {id:'c', userId:'x*'}", "Conversation {id:'c', agentId:'a*b'}",
+        "Statement {id:'s', identifier:'i', space:'user:*'}", "Statement {id:'s', identifier:'i', space:'agent:a*'}",
+        "Statement {id:'s', identifier:'i', space:'team:*'}", "Statement {id:'s', identifier:'i', teamId:'x*'}",
+        "Tombstone {id:'t', space:'user:*'}", "PipelineMeta {id:'forget:bad*', workspaceId:''}",
+        "PipelineMeta {id:'slice:desk', workspaceId:'', users:['u*']}",
+        """JournalEntry {id:'j', scope:'{"team_id":"*"}'}""",
+    ):
+        await store.write(f"CREATE (n:{record}) SET n.legacy = true", {})
+        before = await dump(store)
+        for enabled in (False, True):
+            memory = Memory(store, config=config.with_values({"agents.enabled": enabled}), read_only=enabled)
+            with pytest.raises(SchemaError, match=r"move or erase"):
+                await memory.setup()
+            assert memory.origin is None
+        assert await dump(store) == before
+        await store.write("MATCH (n {legacy:true}) DELETE n", {})
+    await store.write("""CREATE (:JournalEntry {id:'j', scope:'{"conversation_id":"*"}'})""", {})
+    await store.write(
+        "CREATE (:Entity {id:'a', key:'a', identifier:'a'})-[:RELATED_TO {id:'r',createdByAgent:'a*'}]->"
+        "(:Entity {id:'b', key:'b', identifier:'b'})", {})
+    with pytest.raises(SchemaError, match="move or erase"):
+        await setup(store, config)
+    await store.write("MATCH ()-[r:RELATED_TO]->() DELETE r", {})
+    assert (await setup(store, config)).action == "verified"

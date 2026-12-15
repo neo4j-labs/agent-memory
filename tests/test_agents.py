@@ -1,5 +1,6 @@
 """Agent ids, criteria history and retirement."""
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
@@ -35,6 +36,38 @@ async def test_operating_without_agents_does_not_enable_workbench(store, config)
         await memory.short_term.add_message(Scope("u", "c"), "user", "hi", token_count=1)
     with pytest.raises(ConfigError):
         await memory.reasoning.add_step(Scope("u", "c"), "trace", influenced=["unknown"])
+
+
+async def test_literal_agent_targets_precede_reads(store, config, monkeypatch):
+    memory = Memory(store, config=config.with_values({"agents.enabled": True, "curation.enabled": True}))
+    await memory.setup()
+    agent = await memory.agents.create(Scope.workspace(), "旅 行:a", name="Travel")
+    assert agent.id == "旅 行:a"
+    before = await dump(store)
+    now = datetime.now(timezone.utc)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid target reached the store")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "read", unexpected)
+        for api, scope in ((memory, (Scope.workspace(),)), (session(memory, grants_workspace(), "actor"), ()),
+                           (session(memory, (), "actor"), ())):
+            for call, args, kwargs in (
+                (api.agents.create, ("*",), {"name": "bad"}),
+                (api.agents.get, ("*x",), {}),
+                (api.runs.assign, (["run"], "x*"), {}),
+                (api.runs.list, (), {"agent_id": "x*y"}),
+                (api.runs.stats, (), {"agent_id": "*"}),
+                (api.runs.markers, (), {"agent_id": "x*"}),
+                (api.review.remove_by_agent, ("a*", now), {}),
+                (api.curation.demote_by_agent, ("*a", now), {}),
+                (api.ontologies.assign, ("a*", "revision"), {}),
+                (api.skills.distill, (), {"agent_id": "a*"}),
+            ):
+                with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+                    await call(*scope, *args, **kwargs)
+    assert await dump(store) == before
 
 
 async def test_registry_and_history(workbench):

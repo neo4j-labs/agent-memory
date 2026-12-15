@@ -57,11 +57,14 @@ def test_only_user_reads_accept_parts(key, permission, part):
 
 def test_identifiers_cannot_turn_an_exact_grant_into_a_pattern():
     for factory in (grants_user, grants_agent_wide, grants_team_writer):
-        with pytest.raises(ValueError):
-            factory("*")
+        for identifier in ("*", "a*b"):
+            with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+                factory(identifier)
     for identifier in ("", "*"):
         with pytest.raises(ValueError):
             grants_user("u", team=identifier)
+    with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+        Grant("agent:a*b", "read")
     ctx = context("store", grants_user("app:customer"))
     check(ctx, "read", "user:app:customer")
     with pytest.raises(VisibilityError):

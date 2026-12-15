@@ -917,7 +917,7 @@ A coroutine: call it with `await`.
 |`read_only` is `True` and the store is empty.
 
 |xref:reference/errors.adoc#api-schemaerror[`SchemaError`]
-|The store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent.
+|A stored user, agent or team id contains `*`, the store holds data but no schema record, nodes lack required key properties, a required schema object is missing, an index failed to come online within `index_timeout`, or `migrations` is inconsistent.
 
 |xref:reference/errors.adoc#api-storeerror[`StoreError`]
 |The store declares a `read_only` that is not a bool.

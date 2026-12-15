@@ -379,6 +379,7 @@ async def setup(
     if version == CURRENT_VERSION:
         _require_erasure_indexes(state.index_names)
         await _check_declared(store, state, index_timeout)
+        await current.check_literal_ids(store)
         if not read_only:
             await ensure_batch_guard(store, state.constraint_names)
         await current.check_node_keys(store)

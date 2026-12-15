@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, AbstractSet
 
 from neo4j_agent_memory.errors import ConfigError, ScopeError, VisibilityError
-from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _string, _validate_space
+from neo4j_agent_memory.scope import Grant, Scope, SessionContext, _SessionScope, _literal_id, _string, _validate_space
 
 if TYPE_CHECKING:
     from neo4j_agent_memory.session import MemorySession
@@ -50,9 +50,7 @@ async def _check_agents(store: GraphStore, agent: str | None, spaces: tuple[Read
 
 def _key(kind: str, identifier: str) -> str:
     _string(kind, identifier, empty=kind == "agent")
-    # Substituting an identifier into a grant must never produce a wildcard.
-    if "*" in identifier:
-        raise ValueError("a space identifier cannot contain a wildcard")
+    _literal_id(identifier)
     return f"{kind}:{identifier}"
 
 

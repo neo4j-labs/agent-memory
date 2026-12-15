@@ -177,10 +177,10 @@ async def test_unbound_tool_call_never_reads_a_trace(store, config, monkeypatch)
     for changes in [dict(user_id="unbound"), dict(agent_id="other"), dict(team_id="other")]:
         forged = replace(call, scope={**call.scope, **changes})
         assert await apply(memory, AGENT, GRANTS, [forged]) == [Ack("1", "rejected", "forbidden")]
-    for user in ["*", "   ", "partial*"]:
+    for user, reason in [("*", "invalid"), ("   ", "forbidden"), ("partial*", "invalid")]:
         forged = replace(call, scope={**call.scope, "user_id": user})
         assert await apply(memory, AGENT, (Grant("user:*", "write"),), [forged]) == [
-            Ack("1", "rejected", "forbidden")]
+            Ack("1", "rejected", reason)]
 
 
 async def test_bad_step_blocks_other_conversations_on_the_trace_and_dependent_tools(store, config):

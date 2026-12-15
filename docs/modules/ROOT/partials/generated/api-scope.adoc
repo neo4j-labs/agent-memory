@@ -51,7 +51,7 @@ The user and optional conversation for a call. With agents enabled, a program ca
 |`user_id`, `agent_id` or `team_id` is supplied with the wrong type.
 
 |`ValueError`
-|A supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent("")` for a wide read of Unassigned.
+|A user, agent or team id contains `*`, a supplied conversation or workspace id is not a non-empty string, or a supplied agent or team id is empty. Use `Scope.agent("")` for a wide read of Unassigned.
 
 |===
 
@@ -90,6 +90,9 @@ Creates the wide scope for one agent. It allows no direct writes or reads of per
 
 |`TypeError`
 |The agent id is not a string.
+
+|`ValueError`
+|The agent id contains `*`.
 
 |===
 
@@ -175,7 +178,7 @@ The person or program your application authenticated.
 |A field has the wrong type.
 
 |`ValueError`
-|An empty id or an unknown kind.
+|The id is empty, the kind is unknown or an agent id contains `*`.
 
 |===
 
@@ -294,7 +297,7 @@ The identity and conversation your application binds with `memory.session()`. Th
 |A field has the wrong type, including a non-grant in `grants`.
 
 |`ValueError`
-|A required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent.
+|A user, agent or team id contains `*`, a required non-empty string is empty, the consent value is unknown or an agent principal differs from the agent.
 
 |===
 

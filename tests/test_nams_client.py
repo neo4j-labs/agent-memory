@@ -299,6 +299,9 @@ async def test_hosted_conversations(monkeypatch):
     ) as transport:
         async with MemoryClient(transport=transport) as client:
             hosted = client.short_term
+            for call in (hosted.create_conversation, hosted.list_conversations):
+                with pytest.raises(ValueError, match=r"^an id cannot contain '\*'$"):
+                    await call(user_id="u*")
             created = await hosted.create_conversation(user_id="alice", metadata=metadata)
             assert (created.id, created.user_id, created.created_at) == ("chat", "alice", NOW)
             first, second = await hosted.list_conversations(user_id="alice", limit=201)
