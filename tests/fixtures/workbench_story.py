@@ -128,9 +128,8 @@ async def _record(memory, run, number):
                                                    influenced=entities[i - 1:i] if i < 5 else entities[4:])
             ids[i] = step.id
             for call in group:
-                output = json.loads(call.output) if call.output.startswith("{") else call.output
-                await memory.reasoning.record_tool_call(s, step.id, call.name, {}, status=call.status, result=output,
-                                                         duration_ms=call.duration, created_at=at)
+                await memory.reasoning.record_tool_call(s, step.id, call.name, {}, status=call.status,
+                                                         result=call.output, duration_ms=call.duration, created_at=at)
     code = CODES[number - 1] if 1 <= number <= len(CODES) and run in GENERATED else ""
     dialogue = DIALOGUE if run == WORKED else (("user", f"{task} {code}", None),)
     await memory.short_term.add_messages(s, [

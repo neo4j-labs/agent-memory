@@ -86,13 +86,20 @@ async def failures(memory: Memory, runs: list[RunSummary]) -> Counter:
     return Counter({row["id"]: row["failures"] for row in rows})
 
 
-def _empty(output: str | None, keys: tuple[str, ...]) -> bool:
-    if output is None:
-        return False
-    try:
-        result = json.loads(output)
-    except ValueError:
-        return not output
+def _tool_answer(output: str | None) -> tuple[Any, str | None]:
+    """Decode the storage wrapper and at most one JSON answer, keeping its text for excerpts."""
+    value: Any = output
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        try:
+            value, output = json.loads(value), value
+        except (ValueError, RecursionError):
+            break
+    return value, output
+
+
+def _empty(result: Any, keys: tuple[str, ...]) -> bool:
     if isinstance(result, dict):
         return not result or any(result.get(k) is False if k == "found" else k in result for k in keys)
     return result == ""
@@ -303,9 +310,10 @@ class RunAggregates:
             async for page in self._call_pages([r["id"] for r in runs]):
                 for row in page:
                     gap = groups[row["name"]]
-                    status, output = row["status"], row["output"]
+                    status = row["status"]
                     gap.statuses[status] += 1
-                    empty = status == "success" and _empty(output, empty_keys)
+                    answer, output = _tool_answer(row["output"])
+                    empty = status == "success" and _empty(answer, empty_keys)
                     if not empty and status not in ("failure", "error", "timeout"):
                         continue
                     gap.empty += empty
