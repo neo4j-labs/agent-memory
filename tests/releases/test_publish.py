@@ -3,7 +3,9 @@
 import hashlib
 import io
 import json
+import shutil
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,10 +17,14 @@ import yaml
 from scripts.python_release import github_release
 from scripts.python_release import publish as pub
 
-from .test_distributions import ABSENT, get
+from . import test_distributions, test_merge_gate
+from .test_distributions import ABSENT
 from .test_distributions import index as pypi_index
 from .test_github_release import NOTES, URL, GitHub
-from .test_merge_gate import RUN_REPO, TAG, created, remote
+from .test_merge_gate import RUN_REPO, TAG, created
+
+get = test_distributions.get
+remote = test_merge_gate.remote
 
 FILES = {
     name: hashlib.sha256(name.encode()).hexdigest() for name in pub.distributions.filenames(TAG[8:])
@@ -75,27 +81,28 @@ def test_workflow_boundaries():
     assert jobs["docs"]["with"]["run_id"] == "${{ needs.prepare.outputs.original }}"
 
 
+def simulated_build(dist, **identity):
+    dist.mkdir(parents=True)
+    for name in FILES:
+        (dist / name).write_bytes(name.encode())
+    return dict(identity, files=FILES)
+
+
 @pytest.fixture
-def publisher(tmp_path, monkeypatch, request):
-    merge = request.getfixturevalue("remote")
-    lookup = request.getfixturevalue("get")
-    created(merge)
-    if merge.files:
-        # The rehearsal supplies a real candidate checkout and exercises the dispatch.
-        pub.gate.merge("dispatch", merge.event, 17)
-        assert merge.writes[-1] == (
-            "actions/workflows/publish-python.yml/dispatches",
-            {"ref": TAG, "inputs": merge.inputs},
-        )
-        monkeypatch.setattr(pub.distributions, "ROOT", Path.cwd())
-    else:
-        monkeypatch.chdir(tmp_path)
-        Path(pub.candidate.NOTES).parent.mkdir(parents=True)
-        Path(pub.candidate.NOTES).write_text("Approved notes")
-        Path(pub.candidate.RECORD).write_text("prepared")
-        merge.pr["body"] = f"<!-- python-release:{pub.candidate.digest('prepared')} -->"
+def simulated_publisher(tmp_path, monkeypatch, remote, get):
+    checkout = tmp_path / "checkout"
+    notes = checkout / pub.candidate.NOTES
+    notes.parent.mkdir(parents=True)
+    notes.write_text("Approved notes")
+    (checkout / pub.candidate.RECORD).write_text("prepared")
+    remote.pr["body"] = f"<!-- python-release:{pub.candidate.digest('prepared')} -->"
+    created(remote)
+    return publisher_harness(checkout, remote, simulated_build, tmp_path, monkeypatch, get)
+
+
+def publisher_harness(checkout, merge, build, tmp_path, monkeypatch, lookup):
+    monkeypatch.chdir(checkout)
     event = {"repository": {"id": 17, "full_name": pub.gate.REPOSITORY}, "inputs": merge.inputs}
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event"))
     monkeypatch.setenv("GITHUB_REPOSITORY_ID", "17")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
@@ -109,7 +116,8 @@ def publisher(tmp_path, monkeypatch, request):
         reviews={},
         archives={},
         summary=tmp_path / "summary",
-        output=tmp_path / "output",
+        prepared={},
+        inspected={},
         environment={
             "id": 99,
             "name": "pypi",
@@ -174,24 +182,17 @@ def publisher(tmp_path, monkeypatch, request):
         SimpleNamespace(check_output=lambda args: state.archives[int(args[-1].split("/")[-2])]),
     )
 
-    real_build = pub.distributions.build
-
-    def build(dist, **identity):
+    def recorded_build(dist, **identity):
         state.builds.append(identity)
-        if merge.files:
-            return real_build(dist, **identity)
-        dist.mkdir(parents=True)
-        for f in FILES:
-            (dist / f).write_bytes(f.encode())
-        return dict(identity, files=FILES)
+        return build(dist, **identity)
 
-    monkeypatch.setattr(pub.distributions, "build", build)
+    monkeypatch.setattr(pub.distributions, "build", recorded_build)
 
-    def save(run, name, paths):
+    def save(run, name, directory, paths):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
             for path in paths:
-                archive.write(path, path.relative_to(state.directory))
+                archive.write(path, path.relative_to(directory))
         data = buffer.getvalue()
         item = {
             "name": name,
@@ -204,47 +205,83 @@ def publisher(tmp_path, monkeypatch, request):
         state.archives[item["id"]] = data
         return item
 
-    def invoke(command, run="10"):
-        state.jobs.setdefault(run, [])
-        if command != "before-upload":
-            state.directory = tmp_path / str(len(list(tmp_path.iterdir()))) / "release"
-        monkeypatch.setenv("RUNNER_TEMP", str(state.directory.parent))
-        monkeypatch.setenv("GITHUB_RUN_ID", run)
-        (tmp_path / "event").write_text(json.dumps(event))
+    def workspace(run, job):
+        return Path(tempfile.mkdtemp(prefix=f"{run}-{job}-", dir=tmp_path)) / "release"
+
+    def invoke(command, run, directory, **env):
+        event_path = directory.parent / "event"
+        event_path.write_text(json.dumps(event))
+        state.output = directory.parent / "output"
         state.output.write_text("")
-        monkeypatch.setattr(sys, "argv", ["publish", command])
-        pub.main()
-        values = dict(line.split("=", 1) for line in state.output.read_text().splitlines())
-        if command == "prepare":
-            monkeypatch.setenv("ORIGINAL", values["original"])
-            monkeypatch.setenv("UPLOAD_RUN", values["previous"])
-            if "retain" in values:
-                state.bundle = state.directory
-                state.original = save(run, "python-release-" + TAG, state.directory.rglob("*"))
-                state.jobs[run].append(
-                    {
-                        "name": "Prepare",
-                        "steps": [{"name": "Retain release", "conclusion": "success"}],
-                    }
-                )
-        elif command == "inspect":
-            monkeypatch.setenv("UPLOAD_RUN", values["upload_run"])
-            monkeypatch.setenv("SOURCE", values.get("source", ""))
-        elif command == "approve":
-            save(run, pub.RECEIPT, [state.directory / "receipt.json"])
+        with monkeypatch.context() as patch:
+            patch.setenv("RUNNER_TEMP", str(directory.parent))
+            patch.setenv("GITHUB_RUN_ID", run)
+            patch.setenv("GITHUB_EVENT_PATH", str(event_path))
+            patch.setenv("GITHUB_OUTPUT", str(state.output))
+            for name, value in env.items():
+                patch.setenv(name, value)
+            patch.setattr(sys, "argv", ["publish", command])
+            pub.main()
+        return dict(line.split("=", 1) for line in state.output.read_text().splitlines())
+
+    def prepare(run):
+        state.jobs.setdefault(run, [])
+        directory = workspace(run, "prepare")
+        values = invoke("prepare", run, directory)
+        if values.get("retain") == "true":
+            state.bundle = directory
+            state.original = save(run, "python-release-" + TAG, directory, directory.rglob("*"))
+            state.jobs[run].append(
+                {"name": "Prepare", "steps": [{"name": "Retain release", "conclusion": "success"}]}
+            )
+        state.prepared[run] = values
         return values
 
+    def inspect(run):
+        prepared = state.prepared[run]
+        values = invoke(
+            "inspect",
+            run,
+            workspace(run, "inspect"),
+            ORIGINAL=prepared["original"],
+            UPLOAD_RUN=prepared["previous"],
+        )
+        state.inspected[run] = values
+        return values
+
+    def approve(run):
+        directory = workspace(run, "upload")
+        invoke("approve", run, directory, SOURCE=state.inspected[run]["source"])
+        save(run, pub.RECEIPT, directory, [directory / "receipt.json"])
+        return directory
+
+    def before_upload(run, directory):
+        invoke("before-upload", run, directory)
+
+    def complete(command, run):
+        return invoke(
+            command,
+            run,
+            workspace(run, command),
+            ORIGINAL=state.prepared[run]["original"],
+            UPLOAD_RUN=state.inspected[run]["upload_run"],
+        )
+
     state.save = save
-    state.invoke = invoke
+    state.prepare = prepare
+    state.inspect = inspect
+    state.approve = approve
+    state.before_upload = before_upload
+    state.complete = complete
     return state
 
 
-def attempt(p, run="10", conclusion="failure"):
-    p.invoke("prepare", run)
-    assert p.invoke("inspect", run)["upload"] == "true"
+def attempt(p, run, conclusion="failure"):
+    p.prepare(run)
+    assert p.inspect(run)["upload"] == "true"
     p.reviews[run] = [REVIEW]
-    p.invoke("approve", run)
-    p.invoke("before-upload", run)
+    directory = p.approve(run)
+    p.before_upload(run, directory)
     p.jobs[run].append(
         {
             "name": "Upload",
@@ -253,36 +290,78 @@ def attempt(p, run="10", conclusion="failure"):
     )
 
 
-def test_unsupported_dispatch_and_wrong_tag(publisher, monkeypatch):
-    p = publisher
+@pytest.mark.parametrize(
+    "remote", [[], [{"filename": "pyproject.toml"}]], ids=["empty", "nonempty"], indirect=True
+)
+def test_fake_pr_files_do_not_change_simulated_build(simulated_publisher, remote):
+    p = simulated_publisher
+    p.prepare("10")
+    assert len(p.builds) == 1
+    assert {path.name: path.read_bytes() for path in (p.bundle / "dist").iterdir()} == {
+        name: name.encode() for name in FILES
+    }
+    assert [path for path, _ in remote.writes] == ["git/refs"]
+
+
+def test_before_upload_checks_original_bytes_in_approved_workspace(
+    simulated_publisher, monkeypatch
+):
+    p = simulated_publisher
+    p.prepare("10")
+    shutil.rmtree(p.bundle)
+    assert p.inspect("10")["upload"] == "true"
+    p.reviews["10"] = [REVIEW]
+    approved = p.approve("10")
+    assert approved != p.bundle
+    assert ("10", pub.RECEIPT) in p.artifacts
+
+    verify_files = Mock(wraps=pub.distributions.verify_files)
+    monkeypatch.setattr(pub.distributions, "verify_files", verify_files)
+    p.before_upload("10", approved)
+    dist, record = verify_files.call_args.args
+    verify_files.assert_called_once()
+    assert dist == approved / "dist"
+    assert record["files"] == FILES
+    assert {path.name: path.read_bytes() for path in dist.iterdir()} == {
+        name: name.encode() for name in FILES
+    }
+
+    (dist / next(iter(FILES))).write_bytes(b"changed after approval")
+    with pytest.raises(ValueError, match="Expected .*found"):
+        p.before_upload("10", approved)
+    assert [job["name"] for job in p.jobs["10"]] == ["Prepare"]
+
+
+def test_unsupported_dispatch_and_wrong_tag(simulated_publisher, monkeypatch):
+    p = simulated_publisher
     p.inputs["mode"] = "invalid"
     with pytest.raises(ValueError, match="Unsupported"):
-        p.invoke("prepare")
+        p.prepare("10")
     p.inputs.pop("mode")
     monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     with pytest.raises(ValueError, match="Unsupported"):
-        p.invoke("prepare")
+        p.prepare("10")
     monkeypatch.setenv("GITHUB_REF", "refs/tags/" + TAG)
     p.inputs["tag_attempt"] = "3"
     with pytest.raises(ValueError, match="unproven"):
-        p.invoke("prepare")
+        p.prepare("10")
     assert not p.builds
 
 
-def test_protections_rechecked_and_approval_mandatory(publisher, monkeypatch):
-    p = publisher
-    p.invoke("prepare")
+def test_protections_rechecked_and_approval_mandatory(simulated_publisher, monkeypatch):
+    p = simulated_publisher
+    p.prepare("10")
     p.policy["type"] = "branch"
     with pytest.raises(ValueError, match="Require pypi"):
-        p.invoke("inspect")
+        p.inspect("10")
     p.policy["type"] = "tag"
-    p.invoke("inspect")
+    p.inspect("10")
     summary = p.summary.read_text()
     for item in (TAG, "Approved notes", "Python CI", p.inputs["sha"], *FILES, *FILES.values()):
         assert item in summary
     p.environment["can_admins_bypass"] = True
     with pytest.raises(ValueError, match="Require pypi"):
-        p.invoke("approve")
+        p.approve("10")
     p.environment["can_admins_bypass"] = False
     for reviews in (
         [],
@@ -292,62 +371,61 @@ def test_protections_rechecked_and_approval_mandatory(publisher, monkeypatch):
     ):
         p.reviews["10"] = reviews
         with pytest.raises(ValueError, match="approval"):
-            p.invoke("approve")
+            p.approve("10")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     with pytest.raises(ValueError, match="new dispatch"):
-        p.invoke("approve")
-    monkeypatch.setenv("UPLOAD_RUN", "")
+        p.approve("10")
     with pytest.raises(ValueError, match="fresh approval"):
-        p.invoke("inspect")
+        p.inspect("10")
     assert not p.output.read_text()
 
 
-def test_expired_or_changed_original(publisher):
-    p = publisher
-    p.invoke("prepare")
+def test_expired_or_changed_original(simulated_publisher):
+    p = simulated_publisher
+    p.prepare("10")
     p.original["expired"] = True
     with pytest.raises(ValueError, match="Expected available"):
-        p.invoke("inspect")
+        p.inspect("10")
     p.original["expired"] = False
     p.archives[1] += b"changed"
     with pytest.raises(ValueError, match="Expected artifact"):
-        p.invoke("inspect")
+        p.inspect("10")
     p.artifacts.clear()
-    assert p.invoke("prepare", "11")["original"] == "10"
+    assert p.prepare("11")["original"] == "10"
     with pytest.raises(ValueError, match="found 0"):
-        p.invoke("inspect", "11")
+        p.inspect("11")
     assert len(p.builds) == 1
 
 
-def test_restore_rejects_mismatched_notes_digest(publisher, monkeypatch):
+def test_restore_rejects_mismatched_notes_digest(simulated_publisher, monkeypatch):
     build = pub.distributions.build
 
     def mismatched_build(dist, **identity):
         return dict(build(dist, **identity), notes_sha256="c" * 64)
 
     monkeypatch.setattr(pub.distributions, "build", mismatched_build)
-    publisher.invoke("prepare")
+    simulated_publisher.prepare("10")
     with pytest.raises(ValueError, match="in original run"):
-        publisher.invoke("inspect")
+        simulated_publisher.inspect("10")
 
 
-def test_failed_upload_retry_requires_fresh_approval(publisher):
-    p = publisher
-    attempt(p)
+def test_failed_upload_retry_requires_fresh_approval(simulated_publisher):
+    p = simulated_publisher
+    attempt(p, "10")
     p.inputs["mode"] = "docs"
-    p.invoke("prepare", "11")
+    p.prepare("11")
     with pytest.raises(ValueError, match="absent"):
-        p.invoke("inspect", "11")
+        p.inspect("11")
     p.inputs["mode"] = "publish"
-    p.invoke("prepare", "12")
-    p.invoke("inspect", "12")
+    p.prepare("12")
+    p.inspect("12")
     with pytest.raises(ValueError, match="approval"):
-        p.invoke("approve", "12")
+        p.approve("12")
     p.reviews["12"] = [REVIEW]
-    p.invoke("approve", "12")
+    directory = p.approve("12")
     p.get.return_value = index()
     with pytest.raises(ValueError, match="match"):
-        p.invoke("before-upload", "12")
+        p.before_upload("12", directory)
     assert len(p.builds) == 1
 
 
@@ -360,74 +438,79 @@ def test_failed_upload_retry_requires_fresh_approval(publisher):
         (500, b""),
     ],
 )
-def test_incomplete_or_uncertain_state_blocks_resume(publisher, observed):
-    p = publisher
-    attempt(p)
+def test_incomplete_or_uncertain_state_blocks_resume(simulated_publisher, observed):
+    p = simulated_publisher
+    attempt(p, "10")
     p.get.return_value = observed
     with pytest.raises(ValueError, match="expected.*observed"):
-        p.invoke("verify")
-    p.invoke("prepare", "11")
+        p.complete("verify", "10")
+    p.prepare("11")
     with pytest.raises(ValueError, match="expected.*observed"):
-        p.invoke("inspect", "11")
+        p.inspect("11")
     assert len(p.builds) == 1
 
 
-def test_match_without_evidence_stops(publisher):
-    p = publisher
+def test_match_without_evidence_stops(simulated_publisher):
+    p = simulated_publisher
     p.get.return_value = index()
     with pytest.raises(ValueError, match="Missing original"):
-        p.invoke("prepare")
+        p.prepare("10")
     assert not p.builds
     p.get.return_value = ABSENT
-    attempt(p)
+    attempt(p, "10")
     p.get.return_value = index()
     p.reviews.clear()
     with pytest.raises(ValueError, match="approval"):
-        p.invoke("verify")
+        p.complete("verify", "10")
     p.reviews["10"] = [REVIEW]
     p.jobs["10"][1]["steps"][0]["conclusion"] = "skipped"
     with pytest.raises(ValueError, match="approved upload step"):
-        p.invoke("verify")
+        p.complete("verify", "10")
 
 
 @pytest.mark.parametrize("command", ["verify", "github"])
-def test_absent_files_cannot_request_upload_or_complete(publisher, monkeypatch, command):
-    p = publisher
-    attempt(p)
+def test_absent_files_cannot_request_upload_or_complete(simulated_publisher, monkeypatch, command):
+    p = simulated_publisher
+    attempt(p, "10")
     monkeypatch.setattr(github_release, "finish", lambda *_: pytest.fail("premature write"))
     with pytest.raises(ValueError, match="unknown"):
-        p.invoke(command)
+        p.complete(command, "10")
     assert not p.output.read_text()
 
 
 @pytest.mark.parametrize("mode", ["publish", "github", "docs"])
-def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
-    p = publisher
-    attempt(p, conclusion="success")
+def test_completion_requires_original_receipt(simulated_publisher, monkeypatch, mode):
+    p = simulated_publisher
+    attempt(p, "10", conclusion="success")
     p.inputs["mode"] = mode
     p.get.return_value = index()
-    assert p.invoke("prepare", "11") == {"original": "10", "previous": "10"}
+    assert p.prepare("11") == {"original": "10", "previous": "10"}
     monkeypatch.setattr(github_release, "finish", lambda *_: pytest.fail("premature write"))
-    commands = ["inspect", "verify"]
+    assert p.inspect("11") == {"upload_run": "10"}
+    commands = ["verify"]
     if mode != "docs":
         commands.append("github")
 
     receipt = p.artifacts.pop(("10", pub.RECEIPT))
+    with pytest.raises(ValueError, match="Expected one python-approval"):
+        p.inspect("11")
     for command in commands:
         with pytest.raises(ValueError, match="Expected one python-approval"):
-            p.invoke(command, "11")
+            p.complete(command, "11")
         assert not p.output.read_text()
 
     p.artifacts["10", pub.RECEIPT] = receipt
     p.reviews["10"] = [dict(REVIEW, user=dict(REVIEW["user"], id=99))]
+    with pytest.raises(ValueError, match="Expected approval receipt"):
+        p.inspect("11")
     for command in commands:
         with pytest.raises(ValueError, match="Expected approval receipt"):
-            p.invoke(command, "11")
+            p.complete(command, "11")
         assert not p.output.read_text()
 
     p.reviews["10"] = [REVIEW]
-    assert p.invoke("inspect", "11") == {"upload_run": "10"}
-    p.invoke("verify", "11")
+    assert p.inspect("11") == {"upload_run": "10"}
+    p.complete("verify", "11")
     assert len(p.builds) == 1
 
 
@@ -441,43 +524,42 @@ def test_completion_requires_original_receipt(publisher, monkeypatch, mode):
         ("pypi", "expected.*observed"),
     ],
 )
-def test_github_rejects_changed_inputs(publisher, monkeypatch, change, error):
-    p = publisher
+def test_github_rejects_changed_inputs(simulated_publisher, monkeypatch, change, error):
+    p = simulated_publisher
     server = GitHub()
     monkeypatch.setattr(github_release, "_api", server)
     if change == "blank":
         Path(pub.candidate.NOTES).write_text("  \n")
-    attempt(p, conclusion="success")
+    attempt(p, "10", conclusion="success")
     p.get.return_value = index()
     if change in {"file", "record"}:
-        p.directory = p.bundle
         if change == "file":
-            (p.directory / "dist" / next(iter(FILES))).write_bytes(b"changed")
+            (p.bundle / "dist" / next(iter(FILES))).write_bytes(b"changed")
         else:
-            path = p.directory / "record.json"
+            path = p.bundle / "record.json"
             path.write_text(json.dumps(dict(json.loads(path.read_text()), run_id="11")))
-        p.save("10", p.original["name"], p.directory.rglob("*"))
+        p.save("10", p.original["name"], p.bundle, p.bundle.rglob("*"))
     elif change == "notes":
         Path(pub.candidate.NOTES).write_text("Changed notes")
     elif change == "pypi":
         p.get.return_value = index(dict.fromkeys(FILES, "b" * 64))
     with pytest.raises(ValueError, match=error):
-        p.invoke("github")
+        p.complete("github", "10")
     assert not server.writes
 
 
-def test_interrupted_upload_and_independent_completion(publisher, monkeypatch):
-    p = publisher
+def test_interrupted_upload_and_independent_completion(simulated_publisher, monkeypatch):
+    p = simulated_publisher
     Path(pub.candidate.NOTES).write_bytes(NOTES.encode())
-    attempt(p, conclusion="timed_out")
+    attempt(p, "10", conclusion="timed_out")
     p.get.return_value = index()
-    p.invoke("verify")
+    p.complete("verify", "10")
 
     reconcile = Mock(wraps=pub.pypi.reconcile)
     monkeypatch.setattr(pub.pypi, "reconcile", reconcile)
     monkeypatch.setattr(github_release, "_api", Mock(side_effect=OSError("GitHub unavailable")))
     with pytest.raises(OSError, match="GitHub unavailable"):
-        p.invoke("github")
+        p.complete("github", "10")
     assert reconcile.call_count == 1
 
     server = GitHub()
@@ -485,12 +567,12 @@ def test_interrupted_upload_and_independent_completion(publisher, monkeypatch):
     monkeypatch.setattr(github_release, "_api", server)
     for run, mode in (("11", "docs"), ("12", "github"), ("13", "publish")):
         p.inputs["mode"] = mode
-        assert p.invoke("prepare", run) == {"original": "10", "previous": "10"}
-        assert p.invoke("inspect", run) == {"upload_run": "10"}
-        p.invoke("verify", run)
+        assert p.prepare(run) == {"original": "10", "previous": "10"}
+        assert p.inspect(run) == {"upload_run": "10"}
+        p.complete("verify", run)
         if mode != "docs":
             reconcile.reset_mock()
-            p.invoke("github", run)
+            p.complete("github", run)
             assert reconcile.call_count == 1
             assert reconcile.call_args.args[0]["run_id"] == "10"
             if run == "12":
@@ -507,15 +589,15 @@ def test_interrupted_upload_and_independent_completion(publisher, monkeypatch):
     assert "attestations" in p.summary.read_text() and URL in p.summary.read_text()
 
 
-def test_new_approval_preserves_build_after_upload_failure(publisher):
-    p = publisher
-    attempt(p)
+def test_new_approval_preserves_build_after_upload_failure(simulated_publisher):
+    p = simulated_publisher
+    attempt(p, "10")
     attempt(p, "11", "success")
     p.get.return_value = index()
-    p.invoke("verify", "11")
-    assert p.invoke("prepare", "12") == {"original": "10", "previous": "11"}
-    assert p.invoke("inspect", "12") == {"upload_run": "11"}
+    p.complete("verify", "11")
+    assert p.prepare("12") == {"original": "10", "previous": "11"}
+    assert p.inspect("12") == {"upload_run": "11"}
     assert len(p.builds) == 1
     p.artifacts["11", pub.RECEIPT][0]["expired"] = True
     with pytest.raises(ValueError, match="Expected available python-approval"):
-        p.invoke("verify", "12")
+        p.complete("verify", "12")
