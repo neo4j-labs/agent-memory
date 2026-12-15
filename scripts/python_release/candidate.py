@@ -25,7 +25,6 @@ from .evidence import (
     split_changelog,
     version_tuple,
 )
-from .rollback import register_restore
 
 RECORD = ".github/python-release/record.json"
 NOTES = ".github/python-release/notes.md"
@@ -160,6 +159,9 @@ def proposal(
 
 def install(files: dict[Path, str]) -> None:
     """Stage beside each target and unwind handled failures in the disposable checkout."""
+    # The checkout-free Upload job imports candidate without the writer helpers.
+    from .rollback import register_restore
+
     with ExitStack() as rollback:
         with ExitStack() as staging:
             staged = {}

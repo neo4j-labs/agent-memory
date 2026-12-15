@@ -3,7 +3,9 @@
 import hashlib
 import io
 import json
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -40,9 +42,13 @@ def index(files=FILES):
     return pypi_index(files, version=TAG[8:])
 
 
-def test_workflow_boundaries():
+@pytest.fixture
+def workflow():
     path = Path(__file__).parents[2] / pub.WORKFLOW
-    workflow = yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text())
+
+
+def test_workflow_boundaries(workflow):
     assert list(workflow[True]) == ["workflow_dispatch"]
     assert workflow["permissions"] == {}
     assert workflow["concurrency"] == {
@@ -79,6 +85,25 @@ def test_workflow_boundaries():
             f"!cancelled() && needs.verify.result == 'success' && inputs.mode != '{excluded}'"
         )
     assert jobs["docs"]["with"]["run_id"] == "${{ needs.prepare.outputs.original }}"
+
+
+def test_upload_import(workflow, tmp_path):
+    steps = workflow["jobs"]["upload"]["steps"]
+    commands = "\n".join(step.get("run", "") for step in steps)
+    (modules,) = re.findall(r"^for module in (.+); do$", commands, re.MULTILINE)
+    package = tmp_path / "scripts/python_release"
+    package.mkdir(parents=True)
+    for module in modules.split():
+        shutil.copy(Path(pub.__file__).with_name(f"{module}.py"), package)
+
+    probe = """
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+import scripts.python_release.publish as publish
+assert Path(publish.__file__) == Path.cwd() / "scripts/python_release/publish.py"
+"""
+    subprocess.run([sys.executable, "-I", "-S", "-c", probe], cwd=tmp_path, check=True)
 
 
 def simulated_build(dist, **identity):
