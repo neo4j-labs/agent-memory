@@ -118,11 +118,13 @@ def proposal(
     day = old["date"] if refresh else datetime.now(UTC).date().isoformat()
     changes = [{k: c[k] for k in ("sha", "url", "pr", "author")} for c in evidence["changes"]]
     urls = {c["url"] for c in changes}
+    draft_error = None
     try:
         editorial.validate(draft, urls)
-    except ValueError:
-        if draft is not None:
+    except editorial.DraftError as exc:
+        if draft is not None or fallback == "invalid":
             fallback = "invalid"
+            draft_error = str(exc)
         draft = None
     manual_changelog = manual_notes = False
     body, highlights = editorial.render(evidence["unreleased"], draft)
@@ -160,6 +162,8 @@ def proposal(
     }
     if draft is None:
         record["fallback"] = fallback
+        if draft_error:
+            record["draft_error"] = draft_error
     record["preview_sha256"] = digest(editorial.preview(record, files[NOTES]))
     files[RECORD] = json.dumps(record, indent=2, sort_keys=True) + "\n"
     checked = check(base, version, proposed=files)
