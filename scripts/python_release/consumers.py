@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .evidence import rewrite_installs
+from .evidence import MCP_JSON_PIN, recognize_installs, replace_versions
 
 SDK = "neo4j-agent-memory"
 VERSION = r"\d+\.\d+\.\d+"
@@ -18,6 +18,17 @@ PIN = re.compile(
     r"(?:[ \t]*,[ \t]*<[ \t]*\d+\.\d+(?:\.\d+)?)?"
 )
 EXCLUSIONS = {".git", ".venv", "node_modules", "dist", "build", "__pycache__", "frontend"}
+
+# The SDK check in the tutorial setup is a specific command. Retain its
+# quoting, whitespace and backslash continuations byte for byte.
+BREAK = r"(?:\s|\\\r?\n)+"
+ASSERTION = rf"""assert version\(['"]{SDK}['"]\) == ['"](?P<assertion>{VERSION})['"]"""
+CONFIRMATION = rf"SDK (?P<confirmation>{VERSION}) import verified"
+IMPORT_CHECK = re.compile(
+    rf'python -c "from importlib.metadata import version;{BREAK}'
+    rf"import neo4j_agent_memory;{BREAK}{ASSERTION};{BREAK}"
+    rf"""print\('{CONFIRMATION}'\)"\s*"""
+)
 
 
 def allowed_content(path: str) -> bool:
@@ -74,20 +85,35 @@ def _rewrite(path, text, version, cap):
     def pin(match):
         return match[1] + ("==" + version if match[2] == "==" else f">={version},<{cap}")
 
-    def update(line):
-        line = PIN.sub(pin, line)
+    def update(span):
+        line = span.pinned(version)
+        if span.kind == "json":
+            return MCP_JSON_PIN.sub(rf"\g<1>{version}", line)
+        if span.kind in {"prose", "release"}:
+            line = PIN.sub(pin, line)
+        elif span.kind == "unfenced" and PIN.fullmatch(line.strip()):
+            return PIN.sub(pin, line)
+
         if path.suffix != ".adoc":
             return line
-        # Explicit setup instructions and the tutorial's observable import check.
-        return re.sub(
-            rf"""(version\(['"]{SDK}['"]\) == ['"]|SDK (?={VERSION} import verified)|"""
-            rf"""Install Python |published Python (?={VERSION} package)){VERSION}""",
-            rf"\g<1>{version}",
-            line,
-        )
+        if span.kind == "shell" and (check := IMPORT_CHECK.fullmatch(line)):
+            return replace_versions(
+                line, (check.span("assertion"), check.span("confirmation")), version
+            )
+        if span.kind in {"unfenced", "expected"} and re.fullmatch(CONFIRMATION, line.strip()):
+            return re.sub(VERSION, version, line)
+        if span.kind == "unfenced" and re.fullmatch(ASSERTION, line.strip()):
+            return re.sub(VERSION, version, line)
+        if span.kind == "prose":
+            return re.sub(
+                rf"(^[= ]*Install Python |published Python (?={VERSION} package)){VERSION}",
+                rf"\g<1>{version}",
+                line,
+            )
+        return line
 
     if path.suffix in {".adoc", ".md"}:
-        return rewrite_installs(text, version, prose=update)
+        return "".join(update(span) for span in recognize_installs(text))
     text = PIN.sub(pin, text)
     if path.name == "pyproject.toml":
         text = re.sub(rf'({SDK} = .*tag = "python-v){VERSION}', rf"\g<1>{version}", text)
