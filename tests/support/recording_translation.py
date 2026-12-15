@@ -72,7 +72,7 @@ def _changed(recording: str, expected: Any, variant: str) -> Any:
 
 
 def _replacements(recording: str) -> dict[str, Replacement]:
-    assert recording in LEGACY_RECORDING_FILES, recording
+    assert recording in LEGACY_RECORDING_FILES or recording == "default", recording
     return {r.old: r for r in RECORDING_STATEMENTS if recording in r.recordings}
 
 
@@ -149,7 +149,7 @@ def translate(recording: str, expected: Any, at: tuple[str, ...] = ()) -> Any:
             tag, ops = call
             out.extend(["read", c, p] for cypher, params in ops for c, p in sent_before(Placed.READ, cypher, params))
             new = [op for cypher, params in ops for op in rewritten(cypher, params)]
-            if tag == _BATCH:
+            if tag == _BATCH and recording in LEGACY_RECORDING_FILES:
                 out.extend(write_guard(new))
             out.extend([[tag, [[c, p] for c, p in new]]] if tag == _BATCH else [[tag, c, p] for c, p in new])
             if tag != _BATCH:

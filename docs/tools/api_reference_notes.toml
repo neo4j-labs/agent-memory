@@ -1518,6 +1518,7 @@ text = "Wraps a driver you created. Creating the store does not connect."
 driver = "An `AsyncDriver` from the `neo4j` package."
 database = "The database to use."
 owns_driver = "`True`: `close()` also closes the driver."
+notifications_min_severity = 'Minimum severity of server query notifications on the store’s sessions. Use `"OFF"` to disable them, `"WARNING"` or `"INFORMATION"` to receive them, or `None` to inherit the driver’s setting.'
 read_only = "`True`: refuse `write()` and `write_batch()` with `ReadOnlyError` before anything is sent, and open every session in read access mode (`read()` is a read transaction either way). A `Memory` over the store is read-only. Other sessions of the same driver, and other drivers with the same credentials, can still write."
 
 ["stores.Neo4jStore.connect"]

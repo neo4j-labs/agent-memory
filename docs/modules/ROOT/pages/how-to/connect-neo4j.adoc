@@ -39,7 +39,6 @@ include::example$connect-neo4j/connect.out[]
 ----
 
 `connect()` passes any further keyword arguments to the Neo4j driver, such as `max_transaction_retry_time` or `connection_timeout`.
-It turns the server's query notifications off unless you pass `notifications_min_severity` yourself.
 
 == Connect with a driver you create
 
@@ -65,6 +64,14 @@ include::example$connect-neo4j/own_driver.out[]
 ----
 
 The output says `verified` because `connect.py` had already set up this database.
+
+== Check query notifications
+
+Both ways of connecting turn off server query notifications by default for sessions the store opens.
+Sessions you open directly on the same driver keep their own settings.
+
+To see warnings while debugging, pass `notifications_min_severity="WARNING"` to `Neo4jStore.connect()` or `Neo4jStore(driver, ...)`.
+To use your existing driver's notification setting, pass `notifications_min_severity=None` when wrapping it.
 
 == Choose the database
 

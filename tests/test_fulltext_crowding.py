@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import axis
 from neo4j_agent_memory import EmbeddingConfig, Memory, MemoryConfig, Scope
 from neo4j_agent_memory import queries as Q
 from neo4j_agent_memory.checks import sanitise_fulltext
 from neo4j_agent_memory.models import LegReport, SearchResult
-from neo4j_agent_memory.search import FULLTEXT, run_legs
+from neo4j_agent_memory.search import FULLTEXT, VECTOR, run_legs
 from support.fulltext import CROWD, OTHERS, T0, bound, crowd_messages
 from support.recording_compatibility import old_statement
 
@@ -274,11 +275,15 @@ async def test_statement_ties_are_ordered_by_kind_text_and_id(store):
     await subject.setup()
     rows = (("z-decision", "Decision"), ("a-fact", "Fact"), ("z-fact", "Fact"), ("z-preference", "Preference"),
             ("z-rule", "Rule"))
-    for id, label in rows:
-        await store.write(f"CREATE (s:Statement:{label} {{id: $id}}) SET s += $props",
-                          {"id": id, "props": {"userId": "u1", "text": "the same words", "saidAt": T0}})
-    legs, _ = await run_legs(subject.store, subject.config, "the same words", Scope("u1"), "statement", 10, None)
-    assert [row["id"] for row in dict(legs)[FULLTEXT]] == [id for id, _ in rows]
+    props = {"userId": "u1", "text": "the same words", "saidAt": T0, "embedding": axis(0)}
+    for id, label in reversed(rows):
+        await store.write(f"CREATE (s:Statement:{label} {{id: $id}}) SET s += $props", {"id": id, "props": props})
+    legs, _ = await run_legs(subject.store, subject.config, "the same words", Scope("u1"), "statement", 10, axis(0))
+    # The vector and reconciliation searches order by the alias, the paged search by labels(s).
+    candidates = await store.read(Q.CONTEXT_STATEMENT_FULLTEXT_SEARCH,
+                                  {"userId": "u1", "text": "words", "fetch": 100, "k": 10})
+    for hits in (dict(legs)[FULLTEXT], dict(legs)[VECTOR], candidates):
+        assert [row["id"] for row in hits] == [id for id, _ in rows]
 
 
 async def test_crowding_applies_to_the_union_of_readable_spaces(store):
