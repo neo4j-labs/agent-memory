@@ -1181,7 +1181,7 @@ async def snapshot_graph(
 
 From `neo4j_agent_memory.snapshot`.
 
-Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and embedding settings. Do not write to the store meanwhile. A store holding a node with a label the snapshot format does not know, such as a policy rule, is refused.
+Writes every node and relationship of any store, a Neo4j database included, to a JSON-lines file, through Cypher, readable and writable by its owner only (mode 600 on Linux and macOS). The file's header records the store's schema version and embedding settings. Do not write to the store meanwhile. The snapshot includes learned policy rules. Export fails if a node has an unknown label.
 
 A coroutine: call it with `await`.
 

@@ -935,8 +935,8 @@ USER_EDGE_QUERIES = (USER_EDGES_FROM_STATEMENT, USER_EDGES_FROM_ENTITY, USER_EDG
 # outgoing relationships. A node is identified by `id`, or `toolName` for Tool.
 
 SNAPSHOT_KEYS = {"Tool": "toolName"}  # every other label is keyed on `id`
-SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.COMMUNITY_LABEL,
-                   v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
+SNAPSHOT_LABELS = (*(label for label in v1.NAMS_LABELS if label != v1.META_LABEL), *v1.CORE_LABELS, v1.RULE_LABEL,
+                   v1.COMMUNITY_LABEL, v1.ENTITY_PATH_LABEL, "Ontology", "OntologyRevision", "MemoryRevision", "Agent", "CriteriaRevision", "Marker", "EntityContribution", "Tombstone", "Withdrawal", "Verdict", "RunSet", "Proposal", "JournalEntry")
 
 SNAPSHOT_COUNT_NODES = "MATCH (n) WHERE NOT n:PipelineMeta RETURN count(n) AS n"
 SNAPSHOT_COUNT_RELATIONSHIPS = "MATCH ()-[r]->() RETURN count(r) AS n"

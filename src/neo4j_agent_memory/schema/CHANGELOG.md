@@ -47,7 +47,7 @@ Added 2026-11-27 without a version change (ADR 0094; ADR 0059), for entity commu
 
 Added 2026-11-27 without a version change (ADR 0099; ADR 0059), for procedural memory, decision traces and skill grounding, written only while `learn.enabled` is on:
 
-- A `Rule` label on `Statement` nodes (`v1.RULE_LABEL`): a verbatim policy rule, user-level (no `conversationId`), with `text`, `category`, `saidAt`, `createdAt`, `updatedAt`, `embedding`. Found by the existing statement indexes. Kept out of `v1.CORE_LABELS`, so the snapshot's queries do not change; `snapshot_graph` refuses a store that holds rules.
+- A `Rule` label on `Statement` nodes (`v1.RULE_LABEL`): a verbatim policy rule, user-level (no `conversationId`), with `text`, `category`, `saidAt`, `createdAt`, `updatedAt`, `embedding`. Found by the existing statement indexes.
 - On `Skill` (NAMS's label; the core writes NAMS's own properties too): `userId`, `origin: 'learn'`, `leaderTraceId`, `intent`, `topics`, `toolChain`, `retiredAt`, `retiredReason` (`v1.LEARN_SKILL_PROPERTIES`). In version 1 the library left `namespace` unset and refused `Scope.namespace`.
 - On `SkillVersion`: `settingsDigest`, `prompt`, `model`, `memberCount`, `laterSuccesses`, `laterFailures`, `checkedAt` (`v1.LEARN_SKILL_VERSION_PROPERTIES`); and NAMS's `groundingScore` and `provenanceJson` (node ids, not NAMS's claim map) with `learn.grounding`.
 - On `Statement:Decision`: `outcome`, `traceId`, `origin: 'learn'`, `precedentCheckedAt` (`v1.LEARN_DECISION_PROPERTIES`).
@@ -83,6 +83,12 @@ store a digest of each operation. Graph recovery retains this metadata and
 excludes temporary worker leases.
 The final schema record and graph snapshot header omit `schemaDraft`.
 Rebuild development stores. Restoring a development draft is refused.
+
+2026-12-14 (ADR 0448). Graph snapshots now include `Rule` in
+`queries.SNAPSHOT_LABELS` with `Statement` as the primary label.
+Earlier graph snapshots restore unchanged because the exporter refused
+stores with rules. No DDL, schema version change, migration or NAMS
+change is required. See [snapshot tests](../../../tests/test_snapshot.py).
 
 **Reaching version 2.** Call `setup()` on an empty store. Stop writers and
 take a native backup before calling `migrate()` on an existing store.
