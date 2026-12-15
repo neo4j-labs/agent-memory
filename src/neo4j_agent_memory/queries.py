@@ -445,25 +445,28 @@ ENTITIES_BY_NAME = scoped(
 
 # $relationships rows: {sourceId, targetId, type, id, method, props}. The type is
 # validated against the allowlist before it gets here (keys.relation_type).
-# Both ends must be live: an edge on a merged-away entity would be invisible.
-RELATIONSHIPS_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    "MERGE (s)-[r:$(row.type)]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+# Explicit writes require two live ends. A workspace merge also copies the
+# other end's tombstone edges so undo can restore either end independently.
+def _relationship_write(*, fallback: bool, workspace_merge: bool = False) -> str:
+    relation = f"{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}" if fallback else "$(row.type)"
+    if workspace_merge:
+        ends = ("s.space='org:' AND t.space='org:' AND "
+                "((s.id=$targetId AND s.mergedInto IS NULL) OR (t.id=$targetId AND t.mergedInto IS NULL))")
+    else:
+        ends = f"{_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL"
+    return scoped(
+        "UNWIND $relationships AS row "
+        "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
+        f"WHERE {ends} MERGE (s)-[r:{relation}]->(t) "
+        "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
+        "SET r += row.props, r.lastSeenAt = $now", exact=workspace_merge
+    )
 
-# The fallback for a name not on the allowlist, as NAMS writes it.
-RELATED_TO_WRITE = scoped(
-    "UNWIND $relationships AS row "
-    "MATCH (s:Entity {id: row.sourceId}), (t:Entity {id: row.targetId}) "
-    f"WHERE {_in_user('s')} AND {_in_user('t')} AND s.mergedInto IS NULL AND t.mergedInto IS NULL "
-    f"MERGE (s)-[r:{v1.NAMS_FALLBACK_RELATION} {{predicate: row.predicate}}]->(t) "
-    "ON CREATE SET r.id = row.id, r.firstSeenAt = $now, r.method = row.method, r.space = s.space, r.createdByAgent = row.createdByAgent "
-    "SET r += row.props, r.lastSeenAt = $now"
-)
+
+RELATIONSHIPS_WRITE = _relationship_write(fallback=False)
+RELATED_TO_WRITE = _relationship_write(fallback=True)
+MERGED_RELATIONSHIPS_WRITE = _relationship_write(fallback=False, workspace_merge=True)
+MERGED_RELATED_TO_WRITE = _relationship_write(fallback=True, workspace_merge=True)
 
 RELATIONSHIP_GET = scoped(
     "MATCH (s:Entity {id: $sourceId})-[r]->(t:Entity {id: $targetId}) "

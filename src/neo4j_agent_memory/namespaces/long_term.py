@@ -298,7 +298,8 @@ class LongTermMemory:
                 raise ValueError(f"relationship type {kind!r} is not on long_term.allowed_relations")
             rows.append(relationship_row(source, target, kind, predicate, method, props, agent=agent))
         now = self._m._now()
-        ops = relationship_batch(scope, now, rows)
+        merge_target = merged["targetId"] if merged and self._m.config.agents.enabled else None
+        ops = relationship_batch(scope, now, rows, merge_target=merge_target)
         marks = {"relationship": [row["id"] for row in rows]}
         if self._m.config.agents.enabled:
             support = await support_ops(self._m, rows, now, writer=writer, merged=merged)

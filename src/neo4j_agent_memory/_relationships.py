@@ -28,15 +28,18 @@ def relationship_row(source: str, target: str, kind: str, predicate: str | None,
     }
 
 
-def relationship_batch(scope: Scope, now, rows: Sequence[dict]) -> list[tuple[str, dict]]:
+def relationship_batch(scope: Scope, now, rows: Sequence[dict], *, merge_target: str | None = None) -> list[tuple[str, dict]]:
     typed, fallback = [], []
     for row in rows:
         (fallback if row["type"] == NAMS_FALLBACK_RELATION else typed).append(row)
-    return [
-        (statement, {**scope.params(), "now": now, "relationships": group})
-        for statement, group in ((Q.RELATIONSHIPS_WRITE, typed), (Q.RELATED_TO_WRITE, fallback))
-        if group
-    ]
+    if merge_target is None:
+        params = scope.params()
+        queries = Q.RELATIONSHIPS_WRITE, Q.RELATED_TO_WRITE
+    else:
+        params = {"targetId": merge_target}
+        queries = Q.MERGED_RELATIONSHIPS_WRITE, Q.MERGED_RELATED_TO_WRITE
+    return [(statement, {**params, "now": now, "relationships": group})
+            for statement, group in zip(queries, (typed, fallback)) if group]
 
 
 def _support(row, agent, user, run, props, position):
@@ -61,6 +64,11 @@ def _original(row, source, target):
 def _copy_id(edge, contribution):
     # Even the same writer and conversation can independently support both edges.
     return keys.derived_id("relationship-copy", edge, contribution)
+
+
+def _origin(item):
+    # A copy at both ends must have the same key in either merge order.
+    return item.get("copiedSource") or item.get("copiedTarget") or item["id"]
 
 
 async def support_ops(memory, rows, now, *, writer=None, merged=None):
@@ -94,8 +102,10 @@ async def support_ops(memory, rows, now, *, writer=None, merged=None):
                     item = c["item"]
                     patch = _support(row, item["agentId"], item.get("forUserId"),
                                      next(iter(item["runIds"]), None), c["values"], position)
-                    origin = item.get(end, item["id"])
-                    patch["item"][end] = origin
+                    origin = _origin(item)
+                    for field in ("copiedSource", "copiedTarget"):
+                        if field == end or field in item:
+                            patch["item"][field] = origin
                     patch["item"]["id"] = _copy_id(row["id"], origin)
                     if end in item:
                         moved[item["id"]] = item["rev"]
@@ -108,7 +118,15 @@ async def support_ops(memory, rows, now, *, writer=None, merged=None):
                     added = [i for i in row["sourceMessages"] if i not in previous.get("sourceMessages", ())]
                     if added:
                         row["props"]["mergedMessages"] = [*previous.get("mergedMessages", ()), *added]
-                transferred = entry["edge"].get("mergedMessages", ())
+                transferred = set()
+                # Repoint only evidence from members at this end. A merge at
+                # the opposite end still needs its copy here until undone.
+                if added_messages := entry["edge"].get("mergedMessages"):
+                    params = {**Scope.workspace().params(), "entityId": merged["sourceId"]}
+                    for member in await memory._read(Q.RESOLVE_TOMBSTONES, params):
+                        prior = _original(row, member["id"], merged["targetId"])
+                        for r in await memory._read(Q.RELATION_CONTRIBUTIONS, prior):
+                            transferred.update(set(added_messages).intersection(r["edge"].get("sourceMessages", ())))
                 if moved or transferred:
                     stamp = merged["stamp"]
                     context = await deletion_context(memory, Scope.workspace(), "error", stamp.get("principalId"))
@@ -165,7 +183,7 @@ async def undo_support(memory, copies, source, target, context):
         for row in await memory._read(Q.RELATION_CONTRIBUTIONS, edge):
             held = row["contributions"]
             original = await memory._read(Q.RELATION_CONTRIBUTIONS, _original(copy, source, target))
-            copied = {_copy_id(edge["id"], c["item"]["id"]) for r in original for c in r["contributions"]}
+            copied = {_copy_id(edge["id"], _origin(c["item"])) for r in original for c in r["contributions"]}
             lost = {c["item"]["id"]: c["item"]["rev"] for c in held if c["item"]["id"] in copied}
             current = row["edge"]
             removed_messages = copy["removed"].intersection(current.get("mergedMessages", ()))

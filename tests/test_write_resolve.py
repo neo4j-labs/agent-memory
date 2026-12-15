@@ -1057,3 +1057,54 @@ async def test_unmerge_relationship_preserves_overlapping_messages(store, config
     await memory.review.unmerge(Scope.workspace(), source.id)
     assert await store.read(query, {"id": target.id}) == [{"sources": ["shared"]}]
     assert await store.read(query, {"id": source.id}) == [{"sources": ["shared", "copied"]}]
+
+
+@pytest.mark.parametrize("method", ["direct", "confirm"])
+@pytest.mark.parametrize("undo_first", ["source", "target"])
+async def test_unmerge_relationship_copied_at_both_ends(store, config, method, undo_first):
+    from test_forget_levels import _merge_pair, references
+
+    memory = Memory(store, config=config.with_values({"agents.enabled": True}))
+    await memory.setup()
+    owner, writer = Scope("owner"), Scope("writer")
+    s, t, o, p = [await memory.long_term.add_entity(owner, name, "person") for name in "STOP"]
+    link = memory.long_term.add_relationship
+    original = await link(writer, s.id, o.id, "KNOWS", properties={"note": "private"})
+    await memory.remember(Scope("writer", "run"), [{"id": "m", "role": "user", "content": "evidence"}])
+    await store.write("MATCH (m:Message {id:'m'}), (s:Entity)-[r:KNOWS {id:$id}]->(o:Entity) "
+                      "SET r.sourceMessages=['m'] CREATE (m)-[:MENTIONS]->(s), (m)-[:MENTIONS]->(o)",
+                      {"id": original.id})
+    await link(writer, o.id, s.id, "works with", properties={"note": "private"})
+    await link(owner, p.id, t.id, "works with", properties={"note": "independent"})
+    edges = ("MATCH (a:Entity)-[r]->(b:Entity) WHERE r.id IS NOT NULL "
+             "RETURN a.name + b.name AS ends, r.note AS note")
+    support = ("MATCH (a:Entity)<-[o:SUPPORTED_BY]-(c:EntityContribution)-[v:TARGETS]->(b:Entity) "
+               "RETURN a.name + b.name AS ends, v.note AS note, o.note AS position, c.entityId AS id, c.rev AS rev")
+    before = await store.read(support, {})
+    await _merge_pair(memory, s, t, method)
+    await _merge_pair(memory, o, p, method)
+    copies = [r for r in await store.read(support, {}) if r not in before]
+
+    async def check(pairs):
+        expected = {ends: "private" for pair in pairs for ends in (pair, pair[::-1])}
+        rows = await store.read(support, {})
+        assert len(rows) == len(expected) + 1 and all(r["position"] > 0 for r in rows)
+        assert {r["ends"]: r["note"] for r in rows if r["note"] == "private"} == expected
+        expected.setdefault("PT", "independent")
+        assert {r["ends"]: r["note"] for r in await store.read(edges, {})} == expected
+        messages = await store.read("MATCH (a:Entity)-[r:KNOWS]->(b:Entity) WHERE 'm' IN r.sourceMessages "
+                                    "RETURN a.name + b.name AS ends", {})
+        assert {r["ends"] for r in messages} == (set(pairs) if method == "confirm" else {"SO"})
+        retired = {(r["id"], r["rev"]) for r in copies if r not in rows}
+        assert {(r["id"], r["rev"]) for r in await references(store)} == retired
+
+    await check(["SO", "SP", "TO", "TP"])
+    first, last = (s, o) if undo_first == "source" else (o, s)
+    await memory.review.unmerge(Scope.workspace(), first.id)
+    await check(["SO", "SP" if first == s else "TO"])
+    await memory.review.unmerge(Scope.workspace(), last.id)
+    await check(["SO"])
+    assert all(row in before for row in await store.read(support, {}))
+    await memory.forget(writer)
+    assert await store.read(edges, {}) == [{"ends": "PT", "note": "independent"}]
+    assert await store.read(support, {}) == [r for r in before if r["note"] == "independent"]

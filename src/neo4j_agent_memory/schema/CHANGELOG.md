@@ -498,8 +498,9 @@ contributors by conversation. Its `SUPPORTED_BY` link to the source entity
 holds the write order for each caller property. Its `TARGETS` link to the
 destination holds the values. A merge keys each copy by destination edge id
 and original contribution id so undo can distinguish it from an independent
-assignment by the same writer. The optional `copiedSource` or `copiedTarget`
-holds the original contribution id across successive merges at that endpoint.
+assignment by the same writer. The optional `copiedSource` and `copiedTarget`
+hold the original contribution id across successive merges at each endpoint.
+When both ends merge, copies retain both markers so either merge can be undone first.
 On the survivor's relationship, `mergedMessages` lists only the source message
 ids added by a resolver merge. Undo preserves earlier observations of the same
 message. The library reserves this field and omits it from slices.
